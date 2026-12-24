@@ -47,9 +47,24 @@ pub async fn run(app: Arc<App>) {
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
-async fn stopped(app: &App, id: i64) -> bool { sqlx::query_scalar::<_, String>("SELECT state FROM recordings WHERE id = ?").bind(id).fetch_optional(&app.db).await.ok().flatten().as_deref() != Some("recording") }
+/// Only a clear answer ends a recording: a database that is busy for a moment does not.
+async fn stopped(app: &App, id: i64) -> bool { sqlx::query_scalar::<_, String>("SELECT state FROM recordings WHERE id = ?").bind(id).fetch_optional(&app.db).await.is_ok_and(|s| s.as_deref() != Some("recording")) }
 
-/// Reads from the same tuner as everyone watching. MPEG-TS can simply be joined end to end, so an outage costs seconds rather than the recording.
+/// The stretches of a recording on disk, oldest first. Versions before 24 December 2026 wrote a single one without a number.
+async fn parts(dir: &std::path::Path, stem: &str) -> std::io::Result<Vec<(u32, PathBuf)>> {
+    let (mut v, mut d) = (vec![], tokio::fs::read_dir(dir).await?);
+    while let Some(f) = d.next_entry().await? {
+        let name = f.file_name().to_string_lossy().into_owned();
+        let Some(n) = name.strip_prefix(stem).and_then(|n| n.strip_suffix("part")) else { continue };
+        if let Some(n) = if n.is_empty() { Some(0) } else { n.strip_suffix('.').and_then(|n| n.parse().ok()) } { v.push((n, f.path())); }
+    }
+    v.sort(); Ok(v)
+}
+/// What ffmpeg's concat reader wants.
+fn playlist(parts: &[PathBuf]) -> String { parts.iter().map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\'', "'\\''"))).collect() }
+
+/// Reads from the same tuner as everyone watching. An outage or a restart begins a new stretch on a clock of its own,
+/// and the stretches are joined at the end, so it costs seconds rather than the recording.
 async fn record(app: &Arc<App>, r: &Rec, end: i64) -> anyhow::Result<(PathBuf, probe::Probe)> {
     let safe = |s: &str| s.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).take(80).collect::<String>().trim().trim_matches('.').to_string();
     let when = chrono::DateTime::from_timestamp(r.start, 0).unwrap_or_default().with_timezone(&chrono::Local).format("%Y-%m-%d %H%M");
@@ -57,10 +72,10 @@ async fn record(app: &Arc<App>, r: &Rec, end: i64) -> anyhow::Result<(PathBuf, p
     let dir = app.record_dir().join(&title);
     tokio::fs::create_dir_all(&dir).await.map_err(|_| anyhow::anyhow!("The recordings folder cannot be written to."))?;
     let base = format!("{title} - {when}{}", if r.sub.is_empty() { String::new() } else { format!(" - {}", safe(&r.sub)) });
-    let (ts, mkv) = (dir.join(format!(".{base}.{}.part", r.id)), dir.join(format!("{base} [{}].mkv", r.id)));
-    let mut out = tokio::fs::OpenOptions::new().create(true).append(true).open(&ts).await?;
+    let (stem, mkv) = (format!(".{base}.{}.", r.id), dir.join(format!("{base} [{}].mkv", r.id)));
+    let mut n = parts(&dir, &stem).await?.last().map_or(0, |p| p.0);
     let mut trouble = "The channel did not send any video.".to_string();
-    let mut first = tokio::fs::metadata(&ts).await?.len() == 0;
+    let mut first = n == 0 && !dir.join(format!("{stem}part")).exists();
     while now() < end && !stopped(app, r.id).await {
         match tune(app, &r.channel_id, Why::Record).await {
             Err(e) => trouble = e.1,
@@ -72,6 +87,8 @@ async fn record(app: &Arc<App>, r: &Rec, end: i64) -> anyhow::Result<(PathBuf, p
                     let from = if first { (r.start - app.settings().pad_before) as f64 - w.lag() } else { w.edge };
                     first = false;
                     let Some(m) = h.tuner.mark(from) else { continue };
+                    n += 1;
+                    let mut out = tokio::fs::File::create(dir.join(format!("{stem}{n}.part"))).await?;
                     let (mut rd, mut check) = (h.tuner.reader(m), now());
                     loop {
                         let b = tokio::time::timeout(Duration::from_secs(5), rd.next()).await;
@@ -80,17 +97,24 @@ async fn record(app: &Arc<App>, r: &Rec, end: i64) -> anyhow::Result<(PathBuf, p
                         if t >= end { break; }
                         if t - check >= 5 { check = t; if stopped(app, r.id).await { break; } }
                     }
+                    out.flush().await?;
                 }
             }
         }
         if now() < end { tokio::time::sleep(Duration::from_secs(4)).await; }
     }
-    out.flush().await?;
-    if tokio::fs::metadata(&ts).await?.len() < 100_000 { let _ = tokio::fs::remove_file(&ts).await; anyhow::bail!("{trouble}"); }
+    let all: Vec<PathBuf> = parts(&dir, &stem).await?.into_iter().map(|p| p.1).collect();
+    // One stretch without a picture in it would end the joined video early.
+    let mut good = vec![];
+    for p in &all { if tokio::fs::metadata(p).await?.len() >= 100_000 && probe::file(&app.cfg.ffprobe, p).await.is_ok_and(|x| x.video.is_some()) { good.push(p.clone()); } }
+    if good.is_empty() { for p in &all { if tokio::fs::metadata(p).await?.len() < 100_000 { let _ = tokio::fs::remove_file(p).await; } } anyhow::bail!("{trouble}"); }
     // Repackaged so that seeking works everywhere.
-    let ok = Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-y", "-fflags", "+genpts+igndts", "-f", "mpegts", "-i"]).arg(&ts).args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy"]).arg(&mkv).stdin(Stdio::null()).status().await?.success();
+    let list = dir.join(format!("{stem}list"));
+    tokio::fs::write(&list, playlist(&good)).await?;
+    let ok = Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-y", "-fflags", "+genpts+igndts", "-f", "concat", "-safe", "0", "-i"]).arg(&list).args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy"]).arg(&mkv).stdin(Stdio::null()).status().await?.success();
+    let _ = tokio::fs::remove_file(&list).await;
     if !ok { anyhow::bail!("The recording could not be saved as a video file. The raw copy is still in the recordings folder."); }
-    let _ = tokio::fs::remove_file(&ts).await;
+    for p in &all { let _ = tokio::fs::remove_file(p).await; }
     let p = probe::file(&app.cfg.ffprobe, &mkv).await?;
     Ok((mkv, p))
 }
@@ -134,4 +158,17 @@ pub async fn drop_rule(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Va
     sqlx::query("DELETE FROM recordings WHERE rule_id = ? AND state = 'scheduled'").bind(id).execute(&app.db).await?;
     sqlx::query("DELETE FROM rules WHERE id = ?").bind(id).execute(&app.db).await?;
     Ok(Json(json!({})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test] async fn stretches_in_order() {
+        let d = std::env::temp_dir().join(format!("mako-dvr-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap();
+        for f in [".It's on.7.part", ".It's on.7.2.part", ".It's on.7.10.part", ".It's on.7.list", ".It's on.71.1.part", "It's on [7].mkv"] { std::fs::write(d.join(f), "").unwrap(); }
+        let p = parts(&d, ".It's on.7.").await.unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(p.iter().map(|p| p.0).collect::<Vec<_>>(), [0, 2, 10]);
+        assert!(playlist(&[p[1].1.clone()]).ends_with("/.It'\\''s on.7.2.part'\n"));
+    }
 }
