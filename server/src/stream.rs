@@ -155,10 +155,18 @@ fn args(j: &Job, hw: &Hw, dir: &Path) -> Vec<String> {
             _ => {}
         }
     }
+    // More threads than this get in each other's way: twelve were slower than four and used far more of the processor.
+    push!("-filter_threads", 4, "-filter_complex_threads", 4);
     if j.live { push!("-fflags", "+genpts+discardcorrupt", "-analyzeduration", "1000000", "-probesize", "3000000"); }
     if let Some((t, exact)) = j.seek { if !exact { push!("-noaccurate_seek"); } push!("-ss", format!("{t:.3}")); }
     a.extend(j.input.iter().cloned());
     push!("-i", j.src);
+    // Subtitles that get drawn in are read separately. From the same input, together with TrueHD sound, ffmpeg runs far ahead
+    // and keeps thousands of finished pictures in memory.
+    if let Vid::Encode { burn: Some(_), .. } = j.video {
+        if let Some((t, _)) = j.seek { push!("-ss", format!("{t:.3}")); }
+        a.extend(j.input.iter().cloned()); push!("-i", j.src);
+    }
     match &j.video {
         Vid::Copy { tag } => { push!("-map", "0:v:0", "-c:v", "copy"); if let Some(t) = tag { push!("-tag:v", t); } }
         Vid::Encode { w, h, kbps, hdr, deint, burn } => {
@@ -178,7 +186,7 @@ fn args(j: &Job, hw: &Hw, dir: &Path) -> Vec<String> {
                 // 4K discs still draw them at 1080p, so they are stretched to the film's width, unless the film was cropped at the sides.
                 Some((s, from)) => {
                     let upload = if vaapi { f.pop() } else { None };
-                    push!("-filter_complex", format!("[0:v:0]{}[film];[0:s:{s}]scale=w='if(gt(iw,{from}),iw*{w}/{from},{w})':h=-2[text];[film][text]overlay=(W-w)/2:H-h:eof_action=pass{}[v]", f.join(","), upload.map(|u| format!(",{u}")).unwrap_or_default()), "-map", "[v]")
+                    push!("-filter_complex", format!("[0:v:0]{}[film];[1:s:{s}]scale=w='if(gt(iw,{from}),iw*{w}/{from},{w})':h=-2[text];[film][text]overlay=(W-w)/2:H-h:eof_action=pass{}[v]", f.join(","), upload.map(|u| format!(",{u}")).unwrap_or_default()), "-map", "[v]")
                 }
                 None => push!("-map", "0:v:0", "-vf", f.join(",")),
             }
@@ -187,8 +195,10 @@ fn args(j: &Job, hw: &Hw, dir: &Path) -> Vec<String> {
             match hw {
                 Hw::Off => push!("-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-maxrate", max, "-bufsize", buf),
                 Hw::Vaapi(_) => push!("-rc_mode", "VBR", "-b:v", format!("{}k", kbps * 3 / 4), "-maxrate", max, "-bufsize", buf),
-                Hw::Nvenc => push!("-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", max, "-bufsize", buf),
-                Hw::Qsv | Hw::VideoToolbox => push!("-b:v", format!("{}k", kbps * 3 / 4), "-maxrate", max, "-bufsize", buf),
+                // Without this, forced keyframes are not places to cut, and the first piece takes twelve seconds of film.
+                Hw::Nvenc => push!("-forced-idr", "1", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", max, "-bufsize", buf),
+                Hw::Qsv => push!("-forced_idr", "1", "-b:v", format!("{}k", kbps * 3 / 4), "-maxrate", max, "-bufsize", buf),
+                Hw::VideoToolbox => push!("-b:v", format!("{}k", kbps * 3 / 4), "-maxrate", max, "-bufsize", buf),
             }
             push!("-force_key_frames", format!("expr:gte(t,n_forced*{})", if j.live { LIVE_SEG } else { SEG }), "-g", "300", "-sc_threshold", "0");
             if *hw != Hw::Off { a.truncate(a.len() - 2); }
