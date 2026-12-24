@@ -77,3 +77,10 @@ CREATE TABLE IF NOT EXISTS watches (
   duration REAL NOT NULL DEFAULT 0, started INTEGER NOT NULL, ended INTEGER NOT NULL, secs REAL NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS watches_started ON watches(started);
 CREATE INDEX IF NOT EXISTS watches_user ON watches(user_id, ended);
+-- What people asked for. `seasons` is a list of numbers for a show. `state` is waiting, approved, declined or done;
+-- `stage`, `detail` and `progress` say how an approved one is getting on.
+CREATE TABLE IF NOT EXISTS requests (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, tmdb INTEGER, tvdb INTEGER,
+  title TEXT NOT NULL, year INTEGER, poster TEXT, backdrop TEXT, seasons TEXT, state TEXT NOT NULL DEFAULT 'waiting', stage TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '', progress REAL, note TEXT NOT NULL DEFAULT '', hidden INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS requests_state ON requests(state);

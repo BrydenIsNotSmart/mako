@@ -1,0 +1,241 @@
+import "pkg:/components/lib/ask.bs"
+
+' One movie or show from Discover, on a page in its own colour like the ones on this server: { kind, id }.
+sub init()
+    m.on = "row"
+end sub
+sub enter()
+    if m.f = invalid then spin() else wear()
+    reload()
+end sub
+sub leave()
+    never("again")
+end sub
+sub reload()
+    a = m.top.args
+    api("GET", "/discover/" + a.kind + "/" + enc(a.id), invalid, onFound)
+end sub
+sub wear()
+    m.top.getScene().callFunc("setPaper", m.K.bg)
+end sub
+sub onFound(res as object, ctx as dynamic)
+    if not res.ok
+        if m.f = invalid then middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        return
+    end if
+    if not m.top.visible then return
+    clearMiddle()
+    first = m.f = invalid
+    m.f = res.data
+    if first
+        hue = m.f.hue
+        if hue = invalid then hue = hueOf(m.f.title)
+        m.K = colors(hue)
+        build()
+    end if
+    wear()
+    fill()
+    paint()
+    for each r in m.f.requests
+        if r.state = "waiting" or r.state = "approved" then later("again", 10000, "reload")
+    end for
+end sub
+sub build()
+    K = m.K
+    m.page = group(m.top)
+    m.slide = new Slide(m.top, m.page)
+    if some(m.f.backdrop)
+        pic(m.page, m.f.backdrop, 269, 0, 691, 389, 1280)
+        image(m.page, "title-foot", 269, 0, 691, 389, K.bg)
+        image(m.page, "title-side", 269, 0, 691, 389, K.bg)
+    end if
+    m.head = group(m.page)
+end sub
+sub fill()
+    f = m.f
+    K = m.K
+    admin = m.global.me.admin = true
+    movie = f.kind = "movie"
+    m.head.removeChildrenIndex(m.head.getChildCount(), 0)
+    y = 84
+    l = text(m.head, { t: f.title, s: 42, w: "800", x: 40, y: y, width: 560, lines: 2 })
+    y = under(l, y, 42) + 8
+    line = findFacts(f)
+    if some(f.rating) then line.push(oneDecimal(f.rating) + " out of 10")
+    l = text(m.head, { t: joined(line, "   "), s: 14.5, w: "500", c: K.soft, x: 40, y: y, width: 560 })
+    y = under(l, y, 14.5)
+    if some(f.tagline)
+        l = text(m.head, { t: f.tagline, w: "600", x: 40, y: y + 12, width: 520, lines: 2 })
+        y = under(l, y + 12, 15)
+    end if
+    if some(f.overview)
+        l = text(m.head, { t: f.overview, c: K.soft, x: 40, y: y + 10, width: 520, lines: 5 })
+        y = under(l, y + 10, 15)
+    end if
+    for each r in f.requests
+        y += 14
+        g = group(m.head, 40, y)
+        y += doing(g, r, 520, 15) + 4
+        text(m.head, { t: askedBy(r), s: 13, c: K.soft, x: 40, y: y, width: 520 })
+        y += 18
+    end for
+    if f.state = "coming" and f.requests.count() = 0
+        text(m.head, { t: pick(movie, "Radarr", "Sonarr") + " is already looking for this", w: "600", x: 40, y: y + 14 })
+        y += 34
+    end if
+    y += 18
+
+    items = []
+    if some(f.titleId) then items.push({ id: "watch", icon: "play", label: pick(movie, "Watch it here", "See episodes here"), up: true })
+    if canAsk(f)
+        some1 = false
+        if not movie
+            for each s in f.seasons
+                if s.state <> "" then some1 = true
+            end for
+        end if
+        items.push({ id: "ask", icon: "plus", label: pick(some1, "Request more seasons", "Request"), up: true })
+    end if
+    for each r in f.requests
+        waits = r.state = "waiting"
+        if admin or (r.mine = true and waits)
+            label = "Options"
+            if waits then label = pick(admin, "Answer " + pick(r.mine = true, "your request", r.user), "Take back")
+            items.push({ id: "r" + r.id.toStr(), icon: pick(admin and waits, "check", "sliders"), label: label })
+        end if
+    end for
+    if m.row = invalid then m.row = new Strip(m.page, 40, y, 880)
+    m.row.set(items)
+    place(m.row.root, 40, y)
+    if items.count() > 0 then y += 38
+    if some(f.seasons)
+        m.seasonY = y + 12
+        if m.seasons = invalid
+            m.seasons = new Rail(m.top, m.page, "season", "Seasons", f.seasons, m.seasonY)
+            m.seasons.paper = K.bg
+            for each s in f.seasons
+                s.id = s.number
+            end for
+            m.seasons.build()
+        else
+            for each s in f.seasons
+                s.id = s.number
+            end for
+            m.seasons.update(f.seasons)
+        end if
+        place(m.seasons.root, 0, m.seasonY)
+        y = m.seasonY + 124
+    end if
+    if some(f.similar)
+        m.similarY = y + 14
+        if m.similar = invalid
+            m.similar = new Rail(m.top, m.page, "poster", pick(movie, "More like this", "Similar shows"), f.similar, m.similarY)
+            m.similar.paper = K.bg
+            m.similar.build()
+        else
+            m.similar.update(f.similar)
+        end if
+        place(m.similar.root, 0, m.similarY)
+    end if
+    if not there(m.on) then m.on = nextTo("", 1)
+end sub
+
+' ---- The remote ----
+
+function there(where as string) as boolean
+    if where = "row" then return m.row <> invalid and m.row.items.count() > 0
+    if where = "seasons" then return m.seasons <> invalid
+    if where = "similar" then return m.similar <> invalid
+    return false
+end function
+' The next part of the page that is there, or "".
+function nextTo(where as string, d as integer) as string
+    all = ["row", "seasons", "similar"]
+    at = -1
+    for i = 0 to 2
+        if all[i] = where then at = i
+    end for
+    at += d
+    while at >= 0 and at < 3
+        if there(all[at]) then return all[at]
+        at += d
+    end while
+    return ""
+end function
+sub paint()
+    if m.row = invalid then return
+    on = m.top.isInFocusChain()
+    m.row.focus(on and m.on = "row")
+    if m.seasons <> invalid then m.seasons.focus(on and m.on = "seasons")
+    if m.similar <> invalid then m.similar.focus(on and m.on = "similar")
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    paint()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.f = invalid
+        if k = "OK" and m.midRow <> invalid
+            clearMiddle()
+            enter()
+            return true
+        end if
+        return false
+    end if
+    if k = "up" or k = "down"
+        n = nextTo(m.on, pick(k = "up", -1, 1))
+        if n <> ""
+            m.on = n
+            paint()
+            y = 0
+            if n = "seasons" then y = m.seasonY + 124 - 540 + 14
+            if n = "similar" then y = m.similarY + 262 - 540 + 14
+            m.slide.go(0, -larger(0, y))
+        end if
+        return true
+    end if
+    if k = "left" or k = "right"
+        d = pick(k = "left", -1, 1)
+        if m.on = "row" then m.row.move(d)
+        if m.on = "seasons" then m.seasons.step(d)
+        if m.on = "similar" then m.similar.step(d)
+        return true
+    end if
+    if k = "OK" or k = "hold"
+        if m.on = "similar"
+            openFound(m.similar.item())
+        else if m.on = "seasons"
+            s = m.seasons.item()
+            if m.f.may = true and (s.state = "" or s.state = "partly")
+                seasonSheet(m.f, s.number)
+            else
+                if some(m.f.titleId) and s.state = "here" then go("Title", { id: m.f.titleId })
+            end if
+        else if m.on = "row"
+            press(m.row.id())
+        end if
+        return true
+    end if
+    return false
+end function
+sub press(id as string)
+    f = m.f
+    if id = "watch"
+        go("Title", { id: f.titleId })
+    else if id = "ask"
+        if f.kind = "movie"
+            askIt(f, invalid)
+        else if f.seasons.count() > 1
+            seasonSheet(f)
+        else
+            askIt(f, openSeasons(f))
+        end if
+    else
+        for each r in f.requests
+            if id = "r" + r.id.toStr() then requestSheet(r, false)
+        end for
+    end if
+end sub
+sub onSheet(id as string)
+    answered(id)
+end sub

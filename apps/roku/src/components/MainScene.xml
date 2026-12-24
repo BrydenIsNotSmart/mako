@@ -15,5 +15,6 @@
     <function name="signOut" />
     <function name="forgetServer" />
     <function name="findServer" />
+    <function name="freshMe" />
   </interface>
 </component>

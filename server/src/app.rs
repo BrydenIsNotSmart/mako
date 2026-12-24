@@ -61,13 +61,17 @@ pub struct Settings {
     /// Days a finished recording is kept. 0 is forever.
     pub keep_days: i64,
     pub guide_hours: i64,
+    pub radarr: crate::arr::Arr,
+    pub sonarr: crate::arr::Arr,
+    /// How much one person may ask for in a week. 0 is any number.
+    pub request_limit: i64,
 }
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             id: random_id(12), name: "Mako".into(), language: "en-US".into(), tmdb_key: String::new(), remote: false, upnp: true, host: String::new(),
             duckdns_token: String::new(), external_port: 443, public_url: String::new(), remote_kbps: 8000, hardware: "auto".into(),
-            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, guide_hours: 12,
+            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, guide_hours: 12, radarr: Default::default(), sonarr: Default::default(), request_limit: 0,
         }
     }
 }
@@ -87,6 +91,8 @@ pub struct App {
     pub tuners: crate::tuner::Tuners,
     pub controls: crate::control::Controls,
     pub health: crate::insight::Health,
+    pub arr: crate::arr::Watch,
+    pub finds: crate::discover::Finds,
     pub started: i64,
     /// Rings when the owner asks for a restart.
     pub again: tokio::sync::Notify,
@@ -102,7 +108,7 @@ impl App {
         std::env::var("MAKO_TMDB_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).unwrap_or_else(|| TMDB_KEY.into())
     }
     pub async fn new(cfg: Config) -> anyhow::Result<Arc<App>> {
-        for d in ["images", "gpu", "cache", "subs", "tls", "recordings"] { std::fs::create_dir_all(cfg.data.join(d))?; }
+        for d in ["images/passing", "gpu", "cache", "subs", "tls", "recordings"] { std::fs::create_dir_all(cfg.data.join(d))?; }
         // Leftovers from a previous run are useless: every stream is per-process.
         let _ = std::fs::remove_dir_all(cfg.data.join("cache"));
         std::fs::create_dir_all(cfg.data.join("cache"))?;
@@ -116,6 +122,7 @@ impl App {
             ("sources", "streams", "INTEGER NOT NULL DEFAULT 0"), ("sources", "streams_set", "INTEGER"),
             ("users", "remote", "INTEGER NOT NULL DEFAULT 1"), ("users", "record", "INTEGER NOT NULL DEFAULT 1"), ("users", "streams", "INTEGER NOT NULL DEFAULT 0"), ("users", "paused", "INTEGER NOT NULL DEFAULT 0"),
             ("invites", "remote", "INTEGER NOT NULL DEFAULT 1"), ("invites", "record", "INTEGER NOT NULL DEFAULT 1"), ("invites", "streams", "INTEGER NOT NULL DEFAULT 0"),
+            ("users", "request", "INTEGER NOT NULL DEFAULT 1"), ("invites", "request", "INTEGER NOT NULL DEFAULT 1"),
         ] {
             let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?").bind(table).bind(column).fetch_one(&db).await?;
             if there == 0 { sqlx::raw_sql(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}")).execute(&db).await?; }
@@ -124,7 +131,7 @@ impl App {
         let settings: Settings = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
         let plays = crate::stream::Plays::default();
-        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), health: Default::default(), started: now(), again: Default::default() });
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), health: Default::default(), arr: Default::default(), finds: Default::default(), started: now(), again: Default::default() });
         app.save_settings(settings).await?;
         Ok(app)
     }

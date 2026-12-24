@@ -1,6 +1,6 @@
 # Mako
 
-A media server for your home: movies, TV shows and live TV with a guide, recordings and rewind. It runs on your own computer. There is no Mako account and no central service; people sign in to your server.
+A media server for your home: movies, TV shows and live TV with a guide, recordings and rewind, and requests through Radarr and Sonarr. It runs on your own computer. There is no Mako account and no central service; people sign in to your server.
 
 ![The web app on live TV: a rewound channel with the kept part, live and your place marked](docs/live.png)
 
@@ -81,6 +81,18 @@ Settings, Live TV takes an M3U playlist (address or file), an Xtream login, or a
 
 **Recordings** of a programme that is already on include the part that is still in the buffer.
 
+## Discover and requests
+
+Discover shows movies and TV shows that are not on the server yet, in the web app and on Android, Android TV and Roku. Search finds them too, under what you already have. Pressing Request passes a movie to [Radarr](https://radarr.video) or a show, by season, to [Sonarr](https://sonarr.tv). Mako follows it from there: waiting for approval, looking, downloading with a percentage, ready to watch.
+
+Connect them under Settings, Requests, with their address and API key (in Radarr and Sonarr: Settings, General). Mako looks for both on the server's own computer first. Then choose the quality and the folder.
+
+- **Who may ask** is set per person under Family: not at all, after the owner approves, or straight away. A number of requests per week can be set for everybody except owners. Age limits apply to Discover as well.
+- **Folders:** Radarr and Sonarr have to save where a Mako library looks. New files are then picked up by themselves.
+- **More to browse:** without a TMDB key, Discover shows what Radarr, Sonarr and TVmaze offer. With one it adds trending titles, genres, new releases and what is coming soon.
+
+Mako only passes requests on. Where Radarr and Sonarr look, and what they may download, is up to how you set them up.
+
 ## The phone as the remote
 
 Every person can control the TVs that are signed in with their account, from the Android app: the remote icon at the top. Play, pause, stop, jump, change channel, subtitles and sound, an arrow pad, and typing into the TV's search. "Play on TV" on a movie or an episode starts it there. Volume works on Android TV; a Roku does not let apps change it.
@@ -92,7 +104,7 @@ It goes through the server, so nothing has to be paired and the phone does not n
 Settings opens on a dashboard: who is watching what, on which device, how it is sent and why it is converted, with buttons to pause it, send a message or stop it. Below that are the open channels and the server's network, processor and memory.
 
 - **Activity:** hours watched per day, by person, title, device and hour of the week, and the full history.
-- **Family:** per person: libraries by age, live TV, recording, use away from home, how many streams at once, and pausing an account.
+- **Family:** per person: libraries by age, live TV, recording, requests, use away from home, how many streams at once, and pausing an account.
 - **Devices:** everything that is signed in, with names you can change and a way to sign it out.
 - **Playback:** limits for streams and conversions at the same time.
 - **Log, backup and restart** from the browser.

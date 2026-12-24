@@ -8,6 +8,8 @@ sub init()
 end sub
 sub draw()
     me = m.top.me
+    was = ""
+    if m.strip <> invalid and m.strip.lit then was = m.strip.id()
     if m.strip <> invalid
         m.top.removeChild(m.strip.root)
         m.top.removeChild(m.face)
@@ -18,11 +20,18 @@ sub draw()
     m.ring = add(m.top, "Poster", { uri: "pkg:/images/ring44.9.png", translation: [1760, 18], width: 88, height: 88, blendColor: colors().text, visible: false })
     items = [{ id: "Home", label: "Home" }, { id: "Movies", label: "Movies" }, { id: "Shows", label: "TV shows" }]
     if me.hasLive = true and (me.live = true or me.admin = true) then items.push({ id: "Live", label: "Live TV" })
+    if me.discover = true then items.push({ id: "Discover", label: "Discover", count: me.waiting })
     items.push({ spring: true })
     items.push({ id: "Search", icon: "search", label: "Search" })
     items.push({ id: "You", label: "", wide: 46 })
     m.strip.set(items)
     onCurrent()
+    ' Drawn again while the remote is here: it stays where it was.
+    if was <> ""
+        m.strip.choose(was)
+        m.strip.focus(true)
+        m.ring.visible = m.strip.id() = "You"
+    end if
 end sub
 sub onCurrent()
     if m.strip = invalid then return

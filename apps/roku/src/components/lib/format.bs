@@ -185,6 +185,17 @@ function joined(list as object, by = " · " as string) as string
     end for
     return out
 end function
+' "Just now", "5 h ago"
+function ago(s as dynamic) as string
+    if not some(s) then return "Never"
+    n = (nowS() - s) \ 60
+    if n < 2 then return "Just now"
+    if n < 60 then return n.toStr() + " min ago"
+    if n < 1440 then return (n \ 60).toStr() + " h ago"
+    if n < 2880 then return "1 day ago"
+    if n < 43200 then return (n \ 1440).toStr() + " days ago"
+    return shortDate(s)
+end function
 ' Neither missing, empty, zero nor false.
 function some(x as dynamic) as boolean
     if x = invalid then return false

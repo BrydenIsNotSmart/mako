@@ -85,6 +85,7 @@ sub fill()
     end if
     items.push({ id: "list", icon: "heart", label: pick(t.listed = true, "In my list", "My list"), on: t.listed = true })
     items.push({ id: "seen", icon: "check", label: "", up: t.watched = true })
+    if some(t.find) then items.push({ id: "ask", icon: "plus", label: "More seasons" })
     if m.row = invalid then m.row = new Strip(m.page, 40, y, 880)
     m.row.set(items)
     place(m.row.root, 40, y)
@@ -299,6 +300,7 @@ sub press(id as string)
     t = m.t
     if id = "play" then playIt(invalid)
     if id = "over" then playIt(0)
+    if id = "ask" then go("Found", { kind: "show", id: t.find })
     if id = "list"
         t.listed = not (t.listed = true)
         fill()

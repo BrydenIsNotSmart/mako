@@ -31,7 +31,7 @@ for (const [n, d, c] of [['play', mark.play, mark.white], ['fin', mark.fin, '#0f
 
 /** Rounded shapes stretch from their middle pixel. The black dots on the edge say so (a "9-patch"). */
 const patch = (file, r, body) => { const n = 2 * r + 2, e = n + 2, mid = r + 1, dot = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#000"/>`; draw(`${file}.9`, svg(e, e, `<g transform="translate(1 1)">${body(n)}</g><g shape-rendering="crispEdges">${dot(mid, 0, 2, 1)}${dot(0, mid, 1, 2)}${dot(1, e - 1, n, 1)}${dot(e - 1, 1, 1, n)}</g>`)); };
-for (const r of [4, 5, 7, 8, 9, 10, 12, 14, 16, 20, 22, 23, 24, 28, 30, 32, 34, 36, 38, 40, 48, 52]) patch(`r${r}`, r, (n) => `<rect width="${n}" height="${n}" rx="${r}" fill="#fff"/>`);
+for (const r of [4, 5, 7, 8, 9, 10, 12, 14, 16, 18, 20, 22, 23, 24, 28, 30, 32, 34, 36, 38, 40, 48, 52]) patch(`r${r}`, r, (n) => `<rect width="${n}" height="${n}" rx="${r}" fill="#fff"/>`);
 for (const [r, w] of [[14, 6], [18, 4], [30, 6], [34, 6], [38, 6], [44, 6], [48, 6], [62, 6]]) patch(`ring${r}`, r, (n) => `<rect x="${w / 2}" y="${w / 2}" width="${n - w}" height="${n - w}" rx="${r - w / 2}" fill="none" stroke="#fff" stroke-width="${w}"/>`);
 /** What is outside a rounded picture, painted in the page's colour: a Roku cannot round a picture itself. */
 for (const r of [10, 14, 20, 28]) patch(`corner${r}`, r, (n) => `<path fill-rule="evenodd" fill="#fff" d="M0 0H${n}V${n}H0ZM${r} 0A${r} ${r} 0 0 0 0 ${r}V${n - r}A${r} ${r} 0 0 0 ${r} ${n}H${n - r}A${r} ${r} 0 0 0 ${n} ${n - r}V${r}A${r} ${r} 0 0 0 ${n - r} 0Z"/>`);

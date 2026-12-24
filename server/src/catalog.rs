@@ -140,6 +140,11 @@ pub async fn title(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>
         v["next"] = json!(up_next(&eps).map(Ep::json));
         v["episodes"] = json!(eps.iter().map(Ep::json).collect::<Vec<_>>());
         v["files"] = json!(files.iter().take(1).map(info).collect::<Vec<_>>());
+        // Where to ask for the seasons that are not here.
+        if crate::requests::asks(&app, &u)["show"] == true {
+            let (p, pid): (Option<String>, Option<String>) = sqlx::query_as("SELECT provider, provider_id FROM titles WHERE id = ?").bind(id).fetch_one(&app.db).await?;
+            v["find"] = json!(match (p.as_deref(), pid) { (Some("tmdb"), Some(i)) => Some(i), (Some("tvmaze"), Some(i)) => Some(format!("maze-{i}")), _ => None });
+        }
     }
     let more: Vec<Card> = sqlx::query_as(&format!("{} WHERE {} AND t.kind = ?1 AND t.id != ?2 AND (SELECT COUNT(*) FROM json_each(t.genres) a JOIN json_each(?3) b ON a.value = b.value) > 0
         ORDER BY (SELECT COUNT(*) FROM json_each(t.genres) a JOIN json_each(?3) b ON a.value = b.value) DESC, ABS(COALESCE(t.year, 0) - ?4) LIMIT 18", cards(&u), u.sees())).bind(&c.kind).bind(id).bind(&c.genres).bind(c.year.unwrap_or(0)).fetch_all(&app.db).await?;

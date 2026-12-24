@@ -1,8 +1,10 @@
 export type Kind = 'movie' | 'show';
 export type PlayKind = 'movie' | 'episode' | 'channel' | 'recording';
 
-export interface User { id: number; name: string; admin: boolean; hue: number; maxAge: number | null; live: boolean; libraries: number[] | null; /** Works away from home */ remote: boolean; record: boolean; /** Devices at once, 0 is any number */ streams: number; paused: boolean; seen?: number | null }
-export interface Me extends User { addresses: Addresses; local: boolean; hasLive: boolean }
+export interface User { id: number; name: string; admin: boolean; hue: number; maxAge: number | null; live: boolean; libraries: number[] | null; /** Works away from home */ remote: boolean; record: boolean; request: Asking; /** Devices at once, 0 is any number */ streams: number; paused: boolean; seen?: number | null }
+/** Discover and requests: 0 is off, 1 needs the owner's yes, 2 starts straight away. */
+export type Asking = 0 | 1 | 2;
+export interface Me extends User { addresses: Addresses; local: boolean; hasLive: boolean; /** Whether there is a Discover page */ discover: boolean; asks: { movie: boolean; show: boolean }; /** Requests the owner has not answered yet */ waiting: number }
 export interface Addresses { lan: string | null; remote: string | null }
 export interface ServerInfo { app: 'mako'; id: string; name: string; version: string; /** Nobody has made the owner account yet. */ setup: boolean; local: boolean; users: { name: string; hue: number }[] }
 
@@ -14,7 +16,7 @@ export interface Card {
 export interface Episode { id: number; titleId: number; season: number; number: number; name: string; overview: string; aired: string | null; still: string | null; runtime: number | null; watched: boolean; progress: number | null }
 export interface MediaFile { id: number; size: number; duration: number; path?: string; video: { codec: string; width: number; height: number; hdr: boolean; bits: number } | null; audio: { codec: string; channels: number; lang: string; title: string }[]; subs: { lang: string; title: string }[] }
 export interface Person { name: string; role: string; image: string | null }
-export interface Title extends Card { overview: string; tagline: string; people: Person[]; listed: boolean; state: string; files: MediaFile[]; similar: Card[]; position?: number; next?: Episode | null; episodes?: Episode[] }
+export interface Title extends Card { overview: string; tagline: string; people: Person[]; listed: boolean; state: string; files: MediaFile[]; similar: Card[]; /** Where Discover has this show, to ask for more of it */ find?: string | null; position?: number; next?: Episode | null; episodes?: Episode[] }
 export interface Row { id: string; title: string; items: Card[] }
 export interface Home { continue: Card[]; hero: Card[]; rows: Row[]; empty: boolean }
 export interface Page { total: number; items: Card[]; genres: string[] }
@@ -56,10 +58,10 @@ export interface Tuned { channel: string; name: string; viewers: number; recordi
 export interface Step { state: '' | 'ok' | 'working' | 'manual' | 'problem'; detail: string }
 export interface RemoteStatus { state: 'off' | 'working' | 'ready' | 'problem' | ''; url: string | null; ip: string | null; router: Step; certificate: Step }
 export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string; started: number }
-export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; shareTvs: boolean; showNames: boolean; maxStreams: number; maxConverts: number; keepDays: number; guideHours: number; tlsPort: number; addresses: Addresses }
+export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; shareTvs: boolean; showNames: boolean; maxStreams: number; maxConverts: number; /** Requests per person a week, 0 is any number */ requestLimit: number; keepDays: number; guideHours: number; tlsPort: number; addresses: Addresses }
 export interface Device { id: number; device: string; platform: string; ip: string; seen: number; created: number }
 export interface Match { provider: string; id: string; title: string; year: number | null; overview: string; poster: string | null }
-export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; streams: number }
+export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; request: Asking; streams: number }
 export interface SignedIn extends Device { user: string; hue: number; current: boolean; on: boolean }
 export interface Health { every: number; past: { t: number; cpu: number; mem: number; kbps: number }[]; memory: number | null; cores: number; started: number; known: boolean }
 export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: Kind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number }
@@ -72,3 +74,19 @@ export interface Stats {
 export interface Watch { id: number; user: string; hue: number; kind: PlayKind; title: string; sub: string; titleId: number | null; device: string; platform: string; local: boolean; mode: PlaySession['mode']; started: number; ended: number; secs: number; duration: number; bytes: number }
 export interface History { total: number; items: Watch[] }
 export interface LogLine { t: number; level: 'info' | 'warn' | 'error'; text: string }
+
+/** Where something from outside is on its way to this server. */
+export type FindState = '' | 'waiting' | 'coming' | 'here';
+/** A movie or show that does not have to be on the server. `id` is its number at TMDB, or like tvdb-123. */
+export interface Find { kind: Kind; id: string; title: string; year: number | null; date: string | null; overview: string; poster: string | null; backdrop: string | null; rating: number | null; genres: string[]; titleId: number | null; state: FindState; progress: number | null }
+export interface FindSeason { number: number; episodes: number | null; aired: string | null; have: number; state: FindState | 'partly' }
+export interface FindFull extends Find { tagline: string; runtime: number | null; certificate: string | null; people: Person[]; logo: string | null; /** A YouTube video */ trailer: string | null; network: string | null; hue: number | null; seasons: FindSeason[]; requests: Request[]; similar: Find[]; /** Whether this person can ask for it */ may: boolean }
+export interface Discover { rows: { id: string; title: string; items: Find[]; more: boolean }[]; genres: { row: string; name: string }[] }
+export interface FindPage { title: string; items: Find[]; page: number; pages: number }
+export interface Request {
+  id: number; kind: Kind; ref: string; title: string; year: number | null; poster: string | null; backdrop: string | null; seasons: number[]; state: 'waiting' | 'approved' | 'declined' | 'done'; stage: '' | 'looking' | 'soon' | 'downloading' | 'importing' | 'arriving' | 'problem' | 'lost';
+  detail: string; progress: number | null; /** What the owner said when declining */ note: string; created: number; updated: number; user: string; hue: number; mine: boolean; titleId: number | null;
+}
+export interface Requests { items: Request[]; /** How many more this week, null is any number */ left: number | null; trouble: string[] }
+/** Radarr or Sonarr, as the owner set it up */
+export type GetApp = { on: false } | { on: true; url: string; version?: string; profile: number; folder: string; error: string | null; profiles: { id: number; name: string }[]; folders: { path: string; free: number | null }[] }

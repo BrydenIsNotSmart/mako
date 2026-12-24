@@ -84,6 +84,8 @@ export function Sheet({ title, onClose, children, open = true }: { title?: strin
   </Modal>;
 }
 export function Line({ icon, label, hint, on, ...p }: { icon?: IconName; label: string; hint?: string; on?: boolean } & Omit<TapProps, 'children' | 'style'>) { const C = useC(); return <Tap scrollSnapAlign="center" lit={{ backgroundColor: C.text }} accessibilityState={{ selected: on }} {...p} style={[st.row, { minHeight: 46, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, gap: 13 }]}>{(f) => <>{icon && <Icon n={icon} size={20} color={f ? C.bg : C.soft} />}<View style={{ flex: 1 }}><T w={on ? 700 : 500} s={15.5} c={f ? C.bg : C.text}>{label}</T>{hint && <T s={13} c={f ? C.lift : C.soft}>{hint}</T>}</View>{on && <Icon n="check" size={18} color={f ? C.bg : C.text} />}</>}</Tap>; }
+/** How many things wait for you. */
+export const Count = ({ n }: { n: number }) => { const C = useC(); return <View style={{ minWidth: 18, height: 18, borderRadius: 99, paddingHorizontal: 5, backgroundColor: C.live, alignItems: 'center', justifyContent: 'center' }}><T w={700} s={11} c={C.onLive} maxFontSizeMultiplier={1}>{n}</T></View>; };
 export const Group = ({ title }: { title: string }) => <T w={600} s={13} soft style={{ paddingHorizontal: 12, paddingTop: 14, paddingBottom: 4 }}>{title}</T>;
 
 let show: ((t: string, ms?: number) => void) | null = null;

@@ -1,4 +1,5 @@
 import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/finds.bs"
 
 ' Moves a group to a place quickly, from wherever it is now.
 class Slide
@@ -37,6 +38,7 @@ class PosterCard
     year as object
     ring as object
     item as object
+    last as object
     function new(parent as object, w = 112 as dynamic)
         m.root = group(parent)
         m.art = new Art(m.root, w, false)
@@ -47,10 +49,11 @@ class PosterCard
     end function
     sub set(c as object)
         m.item = c
+        if lastCard(m, c, m.art.w, m.art.h) then return
         m.art.set(c.title, c.poster)
         left = 0
         if c.kind = "show" and c.left <> invalid then left = c.left
-        m.art.mark(c.watched = true, left)
+        m.art.mark(c.watched = true or awaited(c), left, signOf(c))
         m.art.progress(c.progress)
         m.name.text = c.title
         if c.year <> invalid then m.year.text = c.year.toStr() else m.year.text = ""
@@ -142,7 +145,136 @@ class NowCard
         m.root.scale = pick(on, [1.04, 1.04], [1, 1])
     end sub
 end class
+
+' Something Discover has, with a wide picture.
+class WideCard
+    root as object
+    art as object
+    name as object
+    more as object
+    ring as object
+    item as object
+    last as object
+    function new(parent as object, w = 216 as dynamic)
+        m.root = group(parent)
+        m.art = new Art(m.root, w, true)
+        m.root.scaleRotateCenter = [w, m.art.h]
+        m.name = text(m.root, { s: 14, w: "600", y: m.art.h + 8, width: w })
+        m.more = text(m.root, { s: 12.5, c: colors().soft, y: m.art.h + 27, width: w })
+        m.ring = halo(m.root, w, m.art.h)
+    end function
+    sub set(c as object)
+        m.item = c
+        if lastCard(m, c, m.art.w, m.art.h) then return
+        m.art.set(c.title, c.backdrop)
+        m.art.mark(awaited(c), 0, signOf(c))
+        m.art.progress(c.progress)
+        m.name.text = c.title
+        f = [pick(c.kind = "movie", "Movie", "Show")]
+        if some(c.year) then f.push(c.year.toStr())
+        if some(c.genres) then f.push(c.genres[0])
+        m.more.text = joined(f)
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.05, 1.05], [1, 1])
+    end sub
+end class
+
+' A request, and how far it is.
+class AskedCard
+    root as object
+    art as object
+    name as object
+    more as object
+    ring as object
+    item as object
+    doing as object
+    last as object
+    w as float
+    function new(parent as object, w = 260 as dynamic)
+        m.w = w
+        m.root = group(parent)
+        m.root.scaleRotateCenter = [w, 87]
+        slab(m.root, 0, 0, w, 87, 12, colors().glass)
+        m.art = new Art(m.root, 46, false, 5)
+        place(m.art.root, 9, 9)
+        m.art.paper(lighter(colors().bg, 26))
+        m.name = text(m.root, { s: 14.5, w: "600", x: 67, width: w - 79 })
+        m.more = text(m.root, { s: 12.5, c: colors().soft, x: 67, width: w - 79 })
+        m.ring = halo(m.root, w, 87, 12)
+    end function
+    sub set(c as object)
+        m.item = c
+        if m.doing <> invalid then m.root.removeChild(m.doing)
+        m.doing = invalid
+        if lastCard(m, c, m.w, 87) then return
+        m.art.set(c.title, c.poster)
+        m.name.text = c.title
+        m.more.text = seasonsLine(c.seasons)
+        m.doing = group(m.root, 67, 0)
+        h = doing(m.doing, c, m.w - 79, 13, 2)
+        t = 20 + pick(m.more.text <> "", 19, 0) + 2 + h
+        y = (87 - t) / 2
+        place(m.name, 67, y + 1.5)
+        place(m.more, 67, y + 22)
+        place(m.doing, 67, y + t - h)
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.03, 1.03], [1, 1])
+    end sub
+end class
+
+class SeasonCard
+    root as object
+    name as object
+    more as object
+    back as object
+    ring as object
+    item as object
+    art as object
+    function new(parent as object, w = 164 as dynamic)
+        m.root = group(parent)
+        m.root.scaleRotateCenter = [w, 62]
+        m.back = slab(m.root, 0, 0, w, 62, 12, colors().glass)
+        m.name = text(m.root, { s: 14.5, w: "600", x: 12, y: 11, width: w - 24 })
+        m.more = text(m.root, { s: 13, c: "0xffffffb8", x: 12, y: 32, width: w - 24 })
+        m.ring = halo(m.root, w, 62, 12)
+    end function
+    sub set(c as object)
+        m.item = c
+        m.name.text = "Season " + c.number.toStr()
+        m.more.text = seasonLine(c)
+        place(m.name, 12, pick(m.more.text = "", 21, 11) + 1.9)
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+    end sub
+end class
+
+' The card behind the last one, which opens the whole list. Slots are used again, so it can become an ordinary one.
+function lastCard(card as object, c as object, w as dynamic, h as dynamic) as boolean
+    on = c.all = true
+    if on and card.last = invalid
+        card.last = group(card.root)
+        slab(card.last, 0, 0, w, h, 10, "0xffffff1a")
+        icon(card.last, "right", (w - 22) / 2, h / 2 - 21, 22, colors().text)
+        text(card.last, { t: "See all", s: 13, w: "600", y: h / 2 + 4, width: w, align: "center" })
+    end if
+    if card.last <> invalid then card.last.visible = on
+    card.art.root.visible = not on
+    if on
+        card.name.text = ""
+        if card.year <> invalid then card.year.text = ""
+        if card.more <> invalid then card.more.text = ""
+    end if
+    return on
+end function
 function newCard(kind as string, parent as object, w as dynamic) as object
+    if kind = "wide" then return new WideCard(parent, w)
+    if kind = "asked" then return new AskedCard(parent, w)
+    if kind = "season" then return new SeasonCard(parent, w)
     if kind = "going" then return new GoingCard(parent, w)
     if kind = "now" then return new NowCard(parent, w)
     return new PosterCard(parent, w)
@@ -172,8 +304,9 @@ class Rail
         m.kind = kind
         m.items = items
         m.title = title
-        m.w = pick(kind = "poster", 112, 216)
-        m.h = pick(kind = "poster", 262, pick(kind = "going", 217, 186))
+        sizes = { poster: [112, 262], going: [216, 217], wide: [216, 217], now: [216, 186], asked: [260, 152], season: [164, 124] }
+        m.w = sizes[kind][0]
+        m.h = sizes[kind][1]
         m.root = group(parent, 0, y)
         m.y = y
         m.ix = 0

@@ -190,15 +190,15 @@ class Art
         m.bar.visible = true
         m.fill.width = larger(4, (m.w - 16) * clamp(at, 0, 1)) * 2
     end sub
-    ' "watched", a number of episodes left, or nothing
-    sub mark(watched as boolean, count = 0 as integer)
+    ' "watched", a number of episodes left, or nothing. sign is another picture than the check.
+    sub mark(watched as boolean, count = 0 as integer, sign = "check" as string)
         if not watched and count <= 0
             if m.badge <> invalid then m.badge.visible = false
             return
         end if
         if m.badge = invalid
             m.badge = add(m.root, "Poster", { uri: "pkg:/images/r23.9.png", height: 46, width: 46 })
-            m.tick = icon(m.root, "check", 0, 10.5, 14, colors().text)
+            m.tick = icon(m.root, sign, 0, 10.5, 14, colors().text)
             m.badgeText = text(m.root, { s: 12, w: "700", c: colors().bg, y: 6, h: 23, width: 23, align: "center" })
         end if
         w = 23
@@ -211,6 +211,7 @@ class Art
         m.badge.blendColor = pick(watched, "0x0d1424d8", colors().text)
         m.badge.visible = true
         m.tick.visible = watched
+        if watched then m.tick.uri = "pkg:/images/icons/" + sign + ".png"
         m.badgeText.visible = not watched
         m.badgeText.text = count.toStr()
     end sub
@@ -269,7 +270,7 @@ class Bar
 end class
 
 ' Buttons, filters or tabs next to each other, of which the remote is on one.
-' item: id, icon, label, on, quiet, wide. An item { spring: true } pushes what follows to the right.
+' item: id, icon, label, on, quiet, wide, count, solid. An item { spring: true } pushes what follows to the right.
 class Strip
     root as object
     inner as object
@@ -346,6 +347,12 @@ class Strip
             if face <> invalid then at += pick(it.id = "Search", 9, 8)
             label = text(root, { t: it.label, s: fs, w: "600", x: at, h: h })
             at += widthOf(label)
+            if some(it.count)
+                bw = larger(20, 12 + len(it.count.toStr()) * 7)
+                slab(root, at + 7, (h - 20) / 2, bw, 20, 10, c.live)
+                text(root, { t: it.count.toStr(), s: 11.5, w: "700", c: c.onLive, x: at + 7, y: (h - 20) / 2, width: bw, h: 20, align: "center" })
+                at += 7 + bw
+            end if
             w = at + side
         else
             w = h
@@ -365,7 +372,7 @@ class Strip
             back = c.glass
             if m.kind = "chip" or (m.kind = "tab" and it.id <> "Search")
                 back = pick(it.on = true, c.glassUp, "0x00000000")
-                if it.on <> true then ink = c.soft
+                if it.solid = true then back = c.glass else if it.on <> true then ink = c.soft
             else if it.id = "Search" and m.kind = "tab"
                 ink = c.soft
             else if it.quiet = true

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { query, useAct, useApi, useSend, type Folder, type Kind, type Library } from '@mako/core';
+import { query, useAct, useApi, useGet, useSend, type Folder, type Kind, type Library } from '@mako/core';
 import { Dialog, Field, I, toast } from '../ui.tsx';
 
 export function FolderPicker({ start, onPick, onClose }: { start?: string; onPick: (p: string) => void; onClose: () => void }) {
@@ -47,5 +47,16 @@ export function TmdbForm({ done, label = 'Save key' }: { done?: () => void; labe
   return <form style={{ display: 'grid', gap: 14 }} onSubmit={(e) => { e.preventDefault(); save.send(); }}>
     <Field label="TMDB key" value={key} onChange={(e) => setKey(e.target.value)} spellCheck={false} autoComplete="off" hint={<>Free for personal use. Create an account at <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer" style={{ textDecoration: 'underline', color: 'var(--text)' }}>themoviedb.org</a> and copy the API key or the read access token.</>} />
     {save.error && <p className="err" role="alert">{save.error}</p>}<div className="acts"><button className="btn main" disabled={!key.trim() || save.busy}>{save.busy ? 'Checking' : label}</button></div>
+  </form>;
+}
+/** Connects Radarr or Sonarr. When one runs next to Mako, its address is filled in already. */
+export function ArrForm({ name, title, what, url, done, cancel }: { name: 'radarr' | 'sonarr'; title: string; what: string; url: string; done: () => void; cancel?: () => void }) {
+  const api = useApi(), [f, setF] = useState({ url, key: '' }), near = useGet<Record<string, string | null>>(['nearby'], url ? null : '/apps/find', { stale: 60_000 }).data?.[name];
+  useEffect(() => { if (near) setF((x) => (x.url ? x : { ...x, url: near })); }, [near]);
+  const save = useSend(() => api.post(`/apps/${name}`, { url: f.url, key: f.key || undefined }), () => { toast(`${title} is connected`); done(); });
+  return <form style={{ display: 'grid', gap: 14 }} onSubmit={(e) => { e.preventDefault(); save.send(); }}>
+    <p className="soft">{near && f.url === near ? `${title} is running next to Mako. Only its API key is missing.` : `Finds and downloads ${what} that people request.`}</p>
+    <div className="split"><Field label="Address" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder={`http://192.168.1.20:${name === 'radarr' ? 7878 : 8989}`} spellCheck={false} autoComplete="off" required /><Field label="API key" type="password" value={f.key} onChange={(e) => setF({ ...f, key: e.target.value })} autoComplete="new-password" required={!url || f.url !== url} hint={`In ${title} under Settings, General.`} /></div>
+    {save.error && <p className="err" role="alert">{save.error}</p>}<div className="acts"><button className="btn main" disabled={save.busy}>{save.busy ? 'Connecting' : `Connect ${title}`}</button>{cancel && <button type="button" className="btn quiet" onClick={cancel}>Cancel</button>}</div>
   </form>;
 }

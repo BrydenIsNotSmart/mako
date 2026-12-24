@@ -44,6 +44,7 @@ function Episodes({ t }: { t: Title }) {
   const list = t.episodes!.filter((e) => e.season === s), done = list.every((e) => e.watched);
   return <section className="row-sec"><header style={{ alignItems: 'center' }}>
     {seasons.length > 1 ? <div className="chips" role="group" aria-label="Season">{seasons.map((n) => <button key={n} className="chip" aria-pressed={n === s} onClick={() => setS(n)}>{seasonName(n)}</button>)}</div> : <h2>{seasonName(s)}</h2>}
+    {t.find && <Link className="btn quiet" to={`/discover/show/${t.find}`}><I n="plus" />More seasons</Link>}
     <span className="grow" /><button className="btn quiet" onClick={() => attempt(act.watched('show', t.id, !done, s))}><I n="check" />{done ? 'Mark as not watched' : 'Mark season as watched'}</button></header>
     <ul className="eps">{list.map((e) => <Ep key={e.id} e={e} next={e.id === t.next?.id} title={t.title} open={() => go(`/watch/episode/${e.id}`)} />)}</ul>
   </section>;

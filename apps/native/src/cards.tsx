@@ -1,8 +1,9 @@
 import { memo, type ReactNode } from 'react';
-import { FlatList, TVFocusGuideView, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
-import { episodeCode, nowS, span, useMe, type Card, type OnNow } from '@mako/core';
-import { Art, Avatar, Bar, Brand, Halo, Icon, Logo, PAD, PosterMarks, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
+import { LinearGradient } from 'expo-linear-gradient';
+import { episodeCode, hueOf, nowS, span, useMe, type Card, type OnNow, type Person } from '@mako/core';
+import { Art, Avatar, Bar, Brand, Halo, Icon, Logo, PAD, Pic, PosterMarks, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
 import { useMyTvs } from './remote.tsx';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { genreHex } from '@mako/core';
@@ -22,15 +23,30 @@ export const Now = memo(function Now({ c, onFocus }: { c: OnNow; onFocus?: () =>
   return <Tap onFocus={onFocus} ring grow={1.04} onPress={() => router.navigate({ pathname: '/live', params: { ch: c.id } })} style={{ width: WIDE, padding: 12, gap: 8, borderRadius: 12, backgroundColor: genreHex(c.genre) }}><View style={[st.row, { gap: 9 }]}><Logo id={c.id} name={c.name} has={c.logo} w={44} /><T w={600} s={13} numberOfLines={1} style={{ flex: 1 }}>{c.name}</T></View><T w={700} s={15} numberOfLines={2} style={{ minHeight: 40 }}>{p?.title ?? 'Live'}</T>{p && <><T s={12.5} c="#ffffffcc">{span(p.stop - n)} left</T><Bar at={(n - p.start) / (p.stop - p.start)} /></>}</Tap>;
 });
 /** A sideways row. On a TV the focused card slides to the left edge and the row remembers where you were. */
-export function Rail<X>({ title, data, width, render, id, more }: { title: string; data: X[]; width: number; render: (x: X, i: number) => ReactNode; id: (x: X) => string | number; more?: () => void }) {
+export function Rail<X>({ title, data, width, render, id, more, high = width * (width > 150 ? 0.5625 : 1.5) }: { title: string; data: X[]; width: number; render: (x: X, i: number) => ReactNode; id: (x: X) => string | number; more?: () => void; /** How tall the last card, See all, is */ high?: number }) {
   const step = width + 14, C = useC();
   return <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight scrollSnapAlign="center" style={{ marginTop: TV ? 10 : 24 }}>
     <View style={[st.row, { paddingHorizontal: PAD, gap: 12 }]}><T w={700} s={TV ? 16 : 18.5}>{title}</T>{more && !TV && <Tap onPress={more} hitSlop={10}><T w={600} s={14} c={C.soft}>See all</T></Tap>}</View>
     <FlatList {...STEPS} snapToItemPadding={PAD} horizontal data={data} keyExtractor={(x) => String(id(x))} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, gap: 14, paddingVertical: 10, paddingRight: TV ? 700 : PAD }} getItemLayout={(_, i) => ({ length: step, offset: PAD + step * i, index: i })} initialNumToRender={TV ? 9 : 5} windowSize={7}
-      renderItem={({ item, index }) => <View collapsable={false} scrollSnapAlign="start">{render(item, index)}</View>} />
+      renderItem={({ item, index }) => <View collapsable={false} scrollSnapAlign="start">{render(item, index)}</View>}
+      ListFooterComponent={TV && more ? <Tap onPress={more} ring lit={{ backgroundColor: C.glassUp }} accessibilityLabel={`See all, ${title}`} style={{ width: 96, height: high, borderRadius: 10, backgroundColor: C.glass, alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon n="right" size={22} /><T w={600} s={13}>See all</T></Tap> : undefined} />
   </TVFocusGuideView>;
 }
 export function Header({ title }: { title?: string }) {
   const safe = useSafeAreaInsets(), me = useMe().data!, tvs = useMyTvs(); if (TV) return null;
   return <View style={[st.row, { paddingTop: safe.top + 8, paddingBottom: 8, paddingHorizontal: PAD, gap: 14 }]}>{title ? <T w={800} s={28}>{title}</T> : <Brand />}<View style={{ flex: 1 }} />{tvs.length > 0 && <Tap hitSlop={8} onPress={() => router.push('/remote')} accessibilityLabel="TV remote"><Icon n="remote" size={24} /></Tap>}<Tap hitSlop={8} onPress={() => router.push('/search')} accessibilityLabel="Search"><Icon n="search" size={24} /></Tap><Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`}><Avatar name={me.name} hue={me.hue} /></Tap></View>;
 }
+/** The page of one movie or show: its picture behind the top, everything else over it. */
+export function Stage({ backdrop, head, children, over }: { backdrop: string | null; head: ReactNode; children: ReactNode; over?: ReactNode }) {
+  const C = useC(), safe = useSafeAreaInsets(), { width, height } = useWindowDimensions(), wide = TV || width > height, art = wide ? { width: Math.min(width * 0.72, height * 1.6), height: Math.min(width * 0.405, height * 0.9) } : { width, height: width * 0.72 };
+  return <View style={{ flex: 1, backgroundColor: C.bg }}>
+    <ScrollView {...STEPS} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: safe.bottom + 40 }}>
+      <View style={{ position: 'absolute', top: 0, right: 0, ...art }}>{backdrop && <Pic src={backdrop} w={1280} style={StyleSheet.absoluteFill} contentPosition="top" transition={400} />}<LinearGradient colors={[`${C.bg}00`, C.bg]} start={{ x: 0, y: 0.45 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFill} />{wide && <LinearGradient colors={[C.bg, `${C.bg}d9`, `${C.bg}00`]} locations={[0, 0.45, 1]} start={{ x: 0, y: 0 }} end={{ x: 0.72, y: 0 }} style={StyleSheet.absoluteFill} />}</View>
+      <View collapsable={false} scrollSnapAlign="start" style={{ paddingTop: wide ? (TV ? 84 : safe.top + 60) : art.height - 34, paddingHorizontal: PAD, maxWidth: wide ? 600 : undefined }}>{head}</View>
+      {children}
+    </ScrollView>
+    {over}
+    {!TV && <Tap onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} hitSlop={10} accessibilityLabel="Back" style={{ position: 'absolute', left: 12, top: safe.top + 8, width: 42, height: 42, borderRadius: 99, backgroundColor: C.shade, alignItems: 'center', justifyContent: 'center' }}><Icon n="left" size={22} /></Tap>}
+  </View>;
+}
+export const Cast = ({ people }: { people: Person[] }) => (people.length > 0 && !TV ? <Rail title="Cast" data={people} width={86} id={(p) => p.name + p.role} render={(p) => <View style={{ width: 86, alignItems: 'center' }}>{p.image ? <Pic src={p.image} w={200} contentPosition="top" style={{ width: 86, height: 86, borderRadius: 99 }} /> : <Avatar name={p.name} hue={hueOf(p.name)} size={84} />}<T w={600} s={13} center numberOfLines={2} style={{ marginTop: 7 }}>{p.name}</T><T soft s={12} center numberOfLines={1}>{p.role}</T></View>} /> : null);

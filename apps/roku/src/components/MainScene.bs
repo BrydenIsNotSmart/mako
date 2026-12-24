@@ -177,7 +177,7 @@ end sub
 ' ---- Which screen ----
 
 function isTab(name as string) as boolean
-    return name = "Home" or name = "Movies" or name = "Shows" or name = "Live"
+    return name = "Home" or name = "Movies" or name = "Shows" or name = "Live" or name = "Discover"
 end function
 ' Starts over with one screen.
 sub reset(name as string)
@@ -243,6 +243,21 @@ sub enter(p as object, onTabs = false as boolean)
     ' The remote stays on the tab that was pressed, except on Live TV, which takes it.
     if onTabs and p.name <> "Live" then m.tabs.setFocus(true) else p.setFocus(true)
     onLinkTick()
+    if onTop or p.name = "You" then freshMe()
+end sub
+' What this person may do, and how many requests wait, can change while the app is open.
+sub freshMe(now = false as boolean)
+    if m.global.token = "" or m.global.me.id = invalid then return
+    if not now and m.meAt <> invalid and nowS() - m.meAt < 30 then return
+    m.meAt = nowS()
+    api("GET", "/me", invalid, onFreshMe)
+end sub
+sub onFreshMe(res as object, ctx as dynamic)
+    if not res.ok or m.global.token = "" then return
+    was = m.global.me
+    me = res.data
+    m.global.me = me
+    if was.waiting <> me.waiting or was.discover <> me.discover or was.hasLive <> me.hasLive or was.live <> me.live or was.name <> me.name then m.tabs.me = me
 end sub
 sub goBack()
     if m.stack.count() > 1

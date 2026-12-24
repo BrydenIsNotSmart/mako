@@ -38,7 +38,7 @@ pub fn genres(raw: impl IntoIterator<Item = String>) -> Vec<String> {
     out
 }
 
-async fn get(app: &App, url: &str, bearer: Option<&str>, query: &[(&str, &str)]) -> anyhow::Result<Value> {
+pub async fn get(app: &App, url: &str, bearer: Option<&str>, query: &[(&str, &str)]) -> anyhow::Result<Value> {
     for wait in [1u64, 4, 10, 0] {
         let mut r = app.http.get(url).query(query).timeout(Duration::from_secs(20));
         if let Some(b) = bearer { r = r.bearer_auth(b); }
@@ -52,8 +52,8 @@ async fn get(app: &App, url: &str, bearer: Option<&str>, query: &[(&str, &str)])
     }
     bail!("the metadata service is busy")
 }
-fn s(v: &Value) -> Option<String> { v.as_str().filter(|s| !s.is_empty()).map(str::to_string) }
-fn year(v: &Value) -> Option<i64> { v.as_str().and_then(|s| s.get(..4)).and_then(|y| y.parse().ok()) }
+pub fn s(v: &Value) -> Option<String> { v.as_str().filter(|s| !s.is_empty()).map(str::to_string) }
+pub fn year(v: &Value) -> Option<i64> { v.as_str().and_then(|s| s.get(..4)).and_then(|y| y.parse().ok()) }
 
 #[derive(Clone, Debug)]
 pub struct Candidate { pub provider: &'static str, pub id: String, pub title: String, pub year: Option<i64>, pub overview: String, pub poster: Option<String> }
@@ -71,8 +71,8 @@ fn best(c: Vec<Candidate>, title: &str, year: Option<i64>) -> Option<Candidate> 
 }
 
 fn tmdb_base() -> String { std::env::var("MAKO_TMDB_URL").unwrap_or_else(|_| "https://api.themoviedb.org/3".into()) }
-fn tvmaze_base() -> String { std::env::var("MAKO_TVMAZE_URL").unwrap_or_else(|_| "https://api.tvmaze.com".into()) }
-async fn tmdb(app: &App, path: &str, q: &[(&str, &str)]) -> anyhow::Result<Value> {
+pub fn tvmaze_base() -> String { std::env::var("MAKO_TVMAZE_URL").unwrap_or_else(|_| "https://api.tvmaze.com".into()) }
+pub async fn tmdb(app: &App, path: &str, q: &[(&str, &str)]) -> anyhow::Result<Value> {
     let (st, key) = (app.settings(), app.tmdb_key());
     let mut q = q.to_vec();
     q.push(("language", &st.language));
@@ -133,32 +133,40 @@ fn title_logo(v: &Value) -> Option<String> {
 }
 async fn tmdb_movie(app: &App, id: &str) -> anyhow::Result<Meta> {
     let v = tmdb(app, &format!("/movie/{id}"), &[("append_to_response", "credits,release_dates,images"), ("include_image_language", "en,null")]).await?;
+    Ok(movie_of(app, &v))
+}
+/// The certificate where the server is, else the American one, from what TMDB lists under `results`.
+pub fn cert(app: &App, kind: &str, results: &Value) -> Option<String> {
     let region = app.settings().language.split('-').nth(1).unwrap_or("US").to_string();
-    let cert = |r: &str| v["release_dates"]["results"].as_array().into_iter().flatten().find(|x| x["iso_3166_1"] == r).and_then(|x| x["release_dates"].as_array()?.iter().find_map(|d| s(&d["certification"])));
-    Ok(Meta {
+    let at = |r: &str| results.as_array().into_iter().flatten().find(|x| x["iso_3166_1"] == r).and_then(|x| if kind == "movie" { x["release_dates"].as_array()?.iter().find_map(|d| s(&d["certification"])) } else { s(&x["rating"]) });
+    at(&region).or_else(|| at("US"))
+}
+pub fn movie_of(app: &App, v: &Value) -> Meta {
+    Meta {
         title: s(&v["title"]), year: year(&v["release_date"]), overview: s(&v["overview"]).unwrap_or_default(), tagline: s(&v["tagline"]).unwrap_or_default(),
-        runtime: v["runtime"].as_i64().filter(|r| *r > 0), rating: v["vote_average"].as_f64().filter(|r| *r > 0.0), certificate: cert(&region).or_else(|| cert("US")),
+        runtime: v["runtime"].as_i64().filter(|r| *r > 0), rating: v["vote_average"].as_f64().filter(|r| *r > 0.0), certificate: cert(app, "movie", &v["release_dates"]["results"]),
         genres: genres(v["genres"].as_array().into_iter().flatten().filter_map(|g| s(&g["name"]))), people: people(&v["credits"]["cast"], &v["credits"]["crew"], |c| s(&c["character"]).unwrap_or_default()),
-        poster: pic("w780", &v["poster_path"]), backdrop: pic("w1280", &v["backdrop_path"]), logo: title_logo(&v), ..Default::default()
-    })
+        poster: pic("w780", &v["poster_path"]), backdrop: pic("w1280", &v["backdrop_path"]), logo: title_logo(v), ..Default::default()
+    }
+}
+pub fn show_of(app: &App, v: &Value) -> Meta {
+    Meta {
+        title: s(&v["name"]), year: year(&v["first_air_date"]), overview: s(&v["overview"]).unwrap_or_default(), tagline: s(&v["tagline"]).unwrap_or_default(),
+        runtime: v["episode_run_time"][0].as_i64(), rating: v["vote_average"].as_f64().filter(|r| *r > 0.0), certificate: cert(app, "show", &v["content_ratings"]["results"]),
+        genres: genres(v["genres"].as_array().into_iter().flatten().filter_map(|g| s(&g["name"]))), people: people(&v["aggregate_credits"]["cast"], &Value::Null, |c| s(&c["roles"][0]["character"]).unwrap_or_default()),
+        poster: pic("w780", &v["poster_path"]), backdrop: pic("w1280", &v["backdrop_path"]), logo: title_logo(v), ..Default::default()
+    }
 }
 async fn tmdb_show(app: &App, id: &str, seasons: &[i64]) -> anyhow::Result<Meta> {
     let v = tmdb(app, &format!("/tv/{id}"), &[("append_to_response", "aggregate_credits,content_ratings,images"), ("include_image_language", "en,null")]).await?;
-    let region = app.settings().language.split('-').nth(1).unwrap_or("US").to_string();
-    let cert = |r: &str| v["content_ratings"]["results"].as_array().into_iter().flatten().find(|x| x["iso_3166_1"] == r).and_then(|x| s(&x["rating"]));
-    let mut m = Meta {
-        title: s(&v["name"]), year: year(&v["first_air_date"]), overview: s(&v["overview"]).unwrap_or_default(), tagline: s(&v["tagline"]).unwrap_or_default(),
-        runtime: v["episode_run_time"][0].as_i64(), rating: v["vote_average"].as_f64().filter(|r| *r > 0.0), certificate: cert(&region).or_else(|| cert("US")),
-        genres: genres(v["genres"].as_array().into_iter().flatten().filter_map(|g| s(&g["name"]))), people: people(&v["aggregate_credits"]["cast"], &Value::Null, |c| s(&c["roles"][0]["character"]).unwrap_or_default()),
-        poster: pic("w780", &v["poster_path"]), backdrop: pic("w1280", &v["backdrop_path"]), logo: title_logo(&v), ..Default::default()
-    };
+    let mut m = show_of(app, &v);
     for n in seasons {
         let Ok(v) = tmdb(app, &format!("/tv/{id}/season/{n}"), &[]).await else { continue };
         m.episodes.extend(v["episodes"].as_array().into_iter().flatten().map(|e| EpMeta { season: *n, number: e["episode_number"].as_i64().unwrap_or(0), name: s(&e["name"]).unwrap_or_default(), overview: s(&e["overview"]).unwrap_or_default(), aired: s(&e["air_date"]), still: pic("w500", &e["still_path"]), runtime: e["runtime"].as_i64() }));
     }
     Ok(m)
 }
-fn plain(html: &str) -> String {
+pub fn plain(html: &str) -> String {
     let mut out = String::new(); let mut tag = false;
     for c in html.chars() { match c { '<' => tag = true, '>' => tag = false, c if !tag => out.push(c), _ => {} } }
     out.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ").trim().to_string()

@@ -10,11 +10,23 @@ use crate::{app::{App, E, R, S, sha}, auth::User};
 
 static WORK: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(6));
 static FRAMES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
-const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/"];
+const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/"];
 const WIDTHS: &[u32] = &[96, 200, 400, 780, 1280, 1920];
 const MAX_BYTES: usize = 25_000_000;
 
-fn slot(app: &App, src: &str) -> PathBuf { app.cfg.data.join("images").join(&sha(src)[..32]) }
+/// Added to the address of artwork for things that are not on this server. It is only kept for a while.
+pub const PASSING: &str = "#d";
+fn slot(app: &App, src: &str) -> PathBuf { let d = app.cfg.data.join("images"); if src.ends_with(PASSING) { d.join("passing") } else { d }.join(&sha(src)[..32]) }
+/// Once a day, artwork of things people only looked at goes.
+pub async fn forget_passing(app: std::sync::Arc<App>) {
+    loop {
+        let d = app.cfg.data.join("images/passing");
+        let _ = tokio::task::spawn_blocking(move || for f in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            if f.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() > 21 * 86400) { let _ = std::fs::remove_file(f.path()); }
+        }).await;
+        tokio::time::sleep(std::time::Duration::from_secs(86400)).await;
+    }
+}
 
 pub async fn download(app: &App, url: &str) -> anyhow::Result<Vec<u8>> {
     let mut r = app.http.get(url).timeout(std::time::Duration::from_secs(30)).send().await?.error_for_status()?;

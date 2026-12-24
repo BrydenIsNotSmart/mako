@@ -1,3 +1,5 @@
+import "pkg:/components/lib/finds.bs"
+
 ' Letters at the left, answers at the right. The Roku phone app and voice remotes can type here as well.
 sub init()
     m.words = ""
@@ -61,7 +63,22 @@ sub ask()
         note("")
         return
     end if
+    m.d = invalid
+    m.away = []
+    m.awayBusy = m.global.me.discover = true and len(q) > 1
     api("GET", "/search?q=" + enc(q), invalid, onFound, { n: m.asked, q: q })
+    if m.awayBusy then api("GET", "/discover/search?q=" + enc(q), invalid, onAway, m.asked)
+end sub
+' What is not on this server comes a little later, from further away.
+sub onAway(res as object, n as integer)
+    if n <> m.asked then return
+    m.awayBusy = false
+    if res.ok
+        for each f in res.data
+            if f.state <> "here" then m.away.push(f)
+        end for
+    end if
+    if m.d <> invalid and (m.away.count() > 0 or m.blocks.count() = 0) then arrange(true)
 end sub
 sub onFound(res as object, c as object)
     if c.n <> m.asked then return
@@ -70,17 +87,34 @@ sub onFound(res as object, c as object)
         note(res.error)
         return
     end if
-    d = res.data
+    m.d = res.data
+    arrange(false)
+end sub
+' keep: the remote stays on what it is on
+sub arrange(keep as boolean)
+    d = m.d
+    here = ""
+    ix = 0
+    if keep and m.blocks.count() > 0
+        here = m.blocks[m.b].id
+        if m.blocks[m.b].rail <> invalid then ix = m.blocks[m.b].rail.ix else ix = m.blocks[m.b].lines.ix
+    end if
     m.page.removeChildrenIndex(m.page.getChildCount(), 0)
     m.blocks = []
     m.b = 0
-    m.slide.go(0, 0, true)
     y = 14
     if d.titles.count() > 0
         r = new Rail(m.top, m.page, "poster", "Movies and shows", d.titles, y)
         r.start = 24
         r.build()
-        m.blocks.push({ rail: r, y: y, h: 262 })
+        m.blocks.push({ id: "titles", rail: r, y: y, h: 262 })
+        y += 262
+    end if
+    if m.away.count() > 0
+        r = new Rail(m.top, m.page, "poster", "Not on this server", m.away, y)
+        r.start = 24
+        r.build()
+        m.blocks.push({ id: "away", rail: r, y: y, h: 262 })
         y += 262
     end if
     lists = [{ t: "Channels", l: d.channels, kind: "channel" }, { t: "On TV", l: d.programmes, kind: "programme" }, { t: "Episodes", l: d.episodes, kind: "episode" }]
@@ -93,15 +127,27 @@ sub onFound(res as object, c as object)
             rowH = pick(s.kind = "episode", 68, 56)
             l = new Lines(m.page, 16, y + 42, 600, rowH, drawFound)
             l.set(s.l)
-            m.blocks.push({ lines: l, y: y, h: 42 + s.l.count() * rowH })
+            m.blocks.push({ id: s.kind, lines: l, y: y, h: 42 + s.l.count() * rowH })
             y += 42 + s.l.count() * rowH + 4
         end if
     end for
     m.total = y
     if m.blocks.count() = 0
-        note("Nothing matches “" + c.q + "”.")
+        if not m.awayBusy then note("Nothing matches “" + m.shown + "”.")
         m.on = "keys"
+        m.slide.go(0, 0, true)
+        paint()
+        return
     end if
+    for i = 0 to m.blocks.count() - 1
+        b = m.blocks[i]
+        if b.id = here
+            m.b = i
+            if ix > 0 and b.rail <> invalid then b.rail.step(ix)
+            if ix > 0 and b.lines <> invalid then b.lines.move(ix)
+        end if
+    end for
+    if m.on = "found" then scroll() else m.slide.go(0, 0, true)
     paint()
 end sub
 sub drawFound(r as object, x as object)
@@ -220,7 +266,8 @@ function onKey(k as string, times as integer) as boolean
     end if
     if k = "OK" or k = "play"
         if b.rail <> invalid
-            go("Title", { id: b.rail.item().id })
+            c = b.rail.item()
+            if b.id = "away" then go("Found", { kind: c.kind, id: c.id }) else go("Title", { id: c.id })
         else
             x = b.lines.item()
             if x.what = "channel" then go("Live", { ch: x.id })

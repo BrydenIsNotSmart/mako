@@ -1,0 +1,66 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/timers.bs"
+
+' The picture at the top right of Home and Discover, which follows the remote.
+sub backing()
+    m.art = group(m.top, 320, 0)
+    m.back = pic(m.art, invalid, 0, 0, 640, 360, 1280)
+    m.back.opacity = 0
+    m.next = pic(m.art, invalid, 0, 0, 640, 360, 1280)
+    m.next.opacity = 0
+    m.next.observeField("loadStatus", "onArt")
+    image(m.art, "home-side", 0, 0, 640, 360, m.C.bg)
+    image(m.art, "home-foot", 0, 0, 640, 360, m.C.bg)
+    image(m.art, "fade-up", 0, 0, 640, 90, m.C.bg).opacity = 0.65
+    m.fade = m.top.createChild("ParallelAnimation")
+end sub
+sub showArt(from as dynamic)
+    src = ""
+    if some(from) then src = imageUrl(from, 1280)
+    if src = m.artSrc then return
+    m.artSrc = src
+    if src = ""
+        swap(false)
+    else
+        m.next.uri = src
+        if m.next.loadStatus = "ready" then onArt()
+    end if
+end sub
+sub onArt()
+    if m.next.loadStatus = "ready" and m.next.uri = m.artSrc then swap(true)
+end sub
+' The new picture fades in over the old one, which then becomes the spare.
+sub swap(shown as boolean)
+    m.fade.control = "stop"
+    m.fade.removeChildrenIndex(m.fade.getChildCount(), 0)
+    n = m.next
+    if not shown then n = m.back
+    m.next.id = "artNew"
+    m.back.id = "artOld"
+    a = m.fade.createChild("Animation")
+    a.duration = 0.3
+    a.easeFunction = "linear"
+    i = a.createChild("FloatFieldInterpolator")
+    i.key = [0, 1]
+    i.fieldToInterp = n.id + ".opacity"
+    i.keyValue = [n.opacity, pick(shown, 1.0, 0.0)]
+    m.fade.control = "start"
+    if shown
+        ' The one behind has to stay until the fade is over; the order of drawing is what changes.
+        old = m.back
+        m.art.insertChild(n, 1)
+        m.back = n
+        m.next = old
+        m.next.unobserveField("loadStatus")
+        later("spare", 320, "onSpare")
+        n.unobserveField("loadStatus")
+    end if
+end sub
+sub onSpare()
+    m.next.opacity = 0
+    m.next.observeField("loadStatus", "onArt")
+    if some(m.artSrc) and m.back.uri <> m.artSrc
+        m.next.uri = m.artSrc
+        onArt()
+    end if
+end sub

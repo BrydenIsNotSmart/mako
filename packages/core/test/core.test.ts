@@ -5,6 +5,7 @@ import { airline } from '../src/live.ts';
 import { clock, facts, span } from '../src/format.ts';
 import { Playback, type Engine } from '../src/playback.ts';
 import { TvLink } from '../src/tvs.ts';
+import { requestLine, seasonsLine } from '../src/requests.ts';
 import { cuesAt, parseVtt } from '../src/subtitles.ts';
 import { hex } from '../src/theme.ts';
 
@@ -86,4 +87,16 @@ test('a TV does what a phone asks, once, and reports what matters', async () => 
   give!({ after: 7, orders: [{ do: 'key', key: 'up' }, { do: 'pause' }, { do: 'stop' }, { do: 'open', kind: 'movie', id: 3 }] }); await wait(200);
   assert.deepEqual(did, ['up', 'stop', 'open 3']); assert.equal(p.state.status, 'paused'); assert.deepEqual(asked, { after: 7 }); assert.equal(sent.at(-1).play.status, 'paused');
   off(); await wait(200); assert.equal(sent.at(-1).play, null); link.stop(); await p.close();
+});
+
+test('requests are described in words everybody knows', () => {
+  const r = { state: 'approved', stage: 'looking', detail: '', progress: null, note: '' } as const;
+  assert.equal(requestLine({ ...r, state: 'waiting' }), 'Waiting for approval');
+  assert.equal(requestLine({ ...r, state: 'declined', note: 'Too long' }), 'Declined: Too long');
+  assert.equal(requestLine({ ...r, stage: 'downloading', progress: 0.456, detail: '12 min left' }), 'Downloading, 46%, 12 min left');
+  assert.equal(requestLine({ ...r, stage: 'problem' }), 'Something went wrong. The owner can see why.');
+  assert.equal(seasonsLine([2]), 'Season 2');
+  assert.equal(seasonsLine([1, 2]), 'Seasons 1 and 2');
+  assert.equal(seasonsLine([1, 2, 3, 4]), 'Seasons 1 to 4');
+  assert.equal(seasonsLine([1, 3, 5]), 'Seasons 1, 3 and 5');
 });

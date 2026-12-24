@@ -1,0 +1,78 @@
+import "pkg:/components/lib/finds.bs"
+
+' One whole list from Discover: { row, title }.
+sub init()
+    m.items = []
+    m.seen = {}
+    m.page = 0
+    m.pages = 1
+end sub
+sub enter()
+    if m.grid <> invalid then return
+    text(m.top, { t: m.top.args.title, s: 24, w: "800", x: 40, y: 24, h: 38, width: 880 })
+    m.grid = new Grid(m.top, m.top, 70)
+    spin()
+    load()
+end sub
+sub load()
+    if m.busy = true or m.page >= m.pages then return
+    m.busy = true
+    api("GET", "/discover/list?row=" + enc(m.top.args.row) + "&page=" + (m.page + 1).toStr(), invalid, onPage)
+end sub
+sub onPage(res as object, ctx as dynamic)
+    m.busy = false
+    if not res.ok
+        if m.items.count() = 0 then middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        return
+    end if
+    m.page = res.data.page
+    m.pages = res.data.pages
+    for each f in res.data.items
+        k = f.kind + f.id
+        if m.seen[k] = invalid
+            m.seen[k] = true
+            m.items.push(f)
+        end if
+    end for
+    if m.shown = true
+        m.grid.grow(m.items)
+        return
+    end if
+    ' A page can be all things that are here already.
+    if m.items.count() < 21 and m.page < m.pages and m.page < 5
+        load()
+        return
+    end if
+    clearMiddle()
+    if m.items.count() = 0
+        middle({ title: "Nothing here", text: "Everything in this list is on the server already, or not for this account." })
+        return
+    end if
+    m.grid.set(m.items)
+    m.grid.focus(m.top.isInFocusChain())
+    m.shown = true
+end sub
+sub onLit(on as boolean)
+    if m.grid <> invalid then m.grid.focus(on)
+    if m.midRow <> invalid then m.midRow.focus(on)
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.midRow <> invalid and k = "OK"
+        clearMiddle()
+        spin()
+        load()
+        return true
+    end if
+    if m.shown <> true then return false
+    if k = "left" or k = "right" or k = "up" or k = "down"
+        m.grid.go(k)
+        if m.grid.ix > m.items.count() - 28 then load()
+        return true
+    end if
+    if k = "OK" or k = "hold"
+        f = m.grid.item()
+        go("Found", { kind: f.kind, id: f.id })
+        return true
+    end if
+    return false
+end function

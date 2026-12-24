@@ -1,0 +1,108 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/net.bs"
+import "pkg:/components/lib/keys.bs"
+import "pkg:/components/lib/finds.bs"
+
+' Asking for something, and everything that can be done with one request.
+' The page has a sub reload(), which gets everything again, and gives onSheet to answered(id) first.
+
+sub openFound(f as object)
+    go("Found", { kind: f.kind, id: f.id })
+end sub
+sub requestSheet(r as object, details = true as boolean)
+    m.about1 = r
+    admin = m.global.me.admin = true
+    items = []
+    if admin and r.state = "waiting"
+        items.push({ id: "r:yes", icon: "check", label: "Approve" })
+        items.push({ id: "r:no", icon: "close", label: "Decline" })
+    end if
+    if admin and r.state = "approved" and (r.stage = "problem" or r.stage = "lost") then items.push({ id: "r:yes", icon: "refresh", label: "Try again" })
+    if some(r.titleId) then items.push({ id: "r:watch", icon: "play", label: "Watch it here" })
+    if details then items.push({ id: "r:see", icon: "compass", label: "See details" })
+    if admin or r.state <> "approved" then items.push({ id: "r:drop", icon: "trash", label: pick(r.state = "waiting" and not admin, "Take back", "Remove from the list") })
+    items.push({ id: "", label: "Close" })
+    sheet({ title: r.title, text: [{ t: requestLine(r) }, { t: askedBy(r), s: 13, soft: true }], items: items })
+end sub
+function answered(id as string) as boolean
+    if left(id, 2) = "s:"
+        chooseSeason(mid(id, 3))
+        return true
+    end if
+    if left(id, 2) <> "r:" then return false
+    r = m.about1
+    what = mid(id, 3)
+    path = "/requests/" + r.id.toStr()
+    if what = "yes" then api("POST", path, { "approve": true, "note": "" }, onAsked, r.title + " is being looked for")
+    if what = "no" then askFor({ title: "Decline " + r.title + "?", text: "You can say why. " + pick(r.mine = true, "It is shown", r.user + " sees it") + " next to the request." }, declineIt)
+    if what = "drop" then api("DELETE", path, invalid, onAsked, "Removed")
+    if what = "watch" then go("Title", { id: r.titleId })
+    if what = "see" then openFound({ kind: r.kind, id: r.ref })
+    return true
+end function
+sub declineIt(words as string)
+    api("POST", "/requests/" + m.about1.id.toStr(), { "approve": false, "note": left(words.trim(), 200) }, onAsked, "Declined")
+end sub
+sub onAsked(res as object, words as string)
+    if res.ok then toast(words) else toast(res.error)
+    m.top.getScene().callFunc("freshMe", true)
+    reload()
+end sub
+
+' Which seasons to ask for. The panel opens again after every choice.
+sub seasonSheet(f as object, only = 0 as integer)
+    m.ask1 = f
+    m.free = openSeasons(f)
+    m.want = {}
+    for each n in m.free
+        ' Long running shows would be a lot at once, so then nothing is chosen for you.
+        if n = only or (only = 0 and m.free.count() <= 3) then m.want[n.toStr()] = true
+    end for
+    drawSeasonSheet(pick(m.want.count() > 0, "s:send", "s:all"))
+end sub
+function wanted() as object
+    out = []
+    for each n in m.free
+        if m.want[n.toStr()] = true then out.push(n)
+    end for
+    return out
+end function
+sub drawSeasonSheet(first as string)
+    list = wanted()
+    items = [{ id: "s:send", icon: "send", label: pick(list.count() > 0, "Request " + lcase(seasonsLine(list)), "Choose seasons below") }]
+    if m.free.count() > 1 then items.push({ id: "s:all", label: "All seasons", on: list.count() = m.free.count() })
+    for each s in m.ask1.seasons
+        if s.state = "" or s.state = "partly" then items.push({ id: "s:" + s.number.toStr(), label: "Season " + s.number.toStr(), hint: seasonLine(s), on: m.want[s.number.toStr()] = true })
+    end for
+    sheet({ title: "Request " + m.ask1.title, items: items, first: first })
+end sub
+sub chooseSeason(id as string)
+    list = wanted()
+    if id = "send"
+        if list.count() > 0 then askIt(m.ask1, list) else drawSeasonSheet("s:all")
+        return
+    end if
+    if id = "all"
+        every = list.count() < m.free.count()
+        for each n in m.free
+            m.want[n.toStr()] = every
+        end for
+    else
+        m.want[id] = not (m.want[id] = true)
+    end if
+    drawSeasonSheet("s:" + id)
+end sub
+sub askIt(f as object, seasons as dynamic)
+    b = { "kind": f.kind, "id": f.id }
+    if seasons <> invalid then b["seasons"] = seasons
+    api("POST", "/requests", b, onSent)
+end sub
+sub onSent(res as object, ctx as dynamic)
+    if not res.ok
+        toast(res.error)
+    else
+        toast(pick(res.data.state = "waiting", "Requested. The owner will take a look.", "Requested. It is being looked for."))
+        m.top.getScene().callFunc("freshMe", true)
+    end if
+    reload()
+end sub

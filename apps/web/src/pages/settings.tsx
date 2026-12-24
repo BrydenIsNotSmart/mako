@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router';
-import { ago, bytes, HUES, plural, span, useAct, useApi, useDevices, useInvites, useLibraries, useMe, useSend, useServer, useSettings, useSources, useStatus, useUsers, type Access, type IconName, type Library, type RemoteStatus, type Settings as Conf, type Step, type User } from '@mako/core';
+import { ago, bytes, HUES, plural, span, useAct, useApi, useApps, useDevices, useInvites, useLibraries, useMe, useSend, useServer, useSettings, useSources, useStatus, useUsers, type Access, type Asking, type GetApp, type IconName, type Library, type RemoteStatus, type Settings as Conf, type Step, type User } from '@mako/core';
 import { attempt, Avatar, Bar, Dialog, Field, I, Pop, prefs, Select, toast, useTitleTag } from '../ui.tsx';
 import { Activity, Confirm, Devices, Log, Overview, Pane, Wait } from './admin.tsx';
-import { FolderPicker, LibraryForm, SourceForm, TmdbForm } from './forms.tsx';
+import { ArrForm, FolderPicker, LibraryForm, SourceForm, TmdbForm } from './forms.tsx';
 
-const PAGES: [string, IconName, string, () => React.ReactNode][] = [['overview', 'home', 'Overview', Overview], ['activity', 'chart', 'Activity', Activity], ['libraries', 'folder', 'Libraries', Libraries], ['live', 'guide', 'Live TV', LiveTv], ['family', 'people', 'Family', Family], ['devices', 'tv', 'Devices', Devices], ['remote', 'globe', 'Away from home', Remote], ['playback', 'sliders', 'Playback', Playing], ['general', 'gear', 'General', General], ['log', 'list', 'Log', Log]];
+const PAGES: [string, IconName, string, () => React.ReactNode][] = [['overview', 'home', 'Overview', Overview], ['activity', 'chart', 'Activity', Activity], ['libraries', 'folder', 'Libraries', Libraries], ['live', 'guide', 'Live TV', LiveTv], ['family', 'people', 'Family', Family], ['requests', 'compass', 'Requests', Asks], ['devices', 'tv', 'Devices', Devices], ['remote', 'globe', 'Away from home', Remote], ['playback', 'sliders', 'Playback', Playing], ['general', 'gear', 'General', General], ['log', 'list', 'Log', Log]];
 const MINE: typeof PAGES = [['profile', 'user', 'Profile', Profile], ['link', 'plus', 'Sign in a TV', LinkTv]];
 export default function Settings() {
   const me = useMe().data!, { tab = me.admin ? 'overview' : 'profile' } = useParams(), all = me.admin ? [...PAGES, ...MINE] : MINE, page = all.find((p) => p[0] === tab); useTitleTag(page?.[2] ?? 'Settings');
@@ -63,6 +63,7 @@ function AccessFields({ v, set }: { v: Access; set: (a: Access) => void }) {
   return <><label className="line"><span className="grow"><b>May watch</b>{v.maxAge !== null && <p>Movies and shows without an age rating are hidden. Live TV is not filtered by age.</p>}</span><Select label="May watch" value={v.maxAge ?? ''} onChange={(e) => set({ ...v, maxAge: e.target.value ? Number(e.target.value) : null })}>{AGES.map(([a, n]) => <option key={a} value={a}>{n}</option>)}</Select></label>
     <Switch title="Live TV" on={v.live} set={(live) => set({ ...v, live })} />
     {v.live && <Switch title="Record TV" hint="Watching recordings is always possible." on={v.record} set={(record) => set({ ...v, record })} />}
+    <label className="line"><span className="grow"><b>Discover and request</b><p>Browse what is not on this server and ask for it.</p></span><Select label="Discover and request" value={v.request} onChange={(e) => set({ ...v, request: Number(e.target.value) as Asking })}><option value={0}>Off</option><option value={1}>You approve</option><option value={2}>Starts straight away</option></Select></label>
     <Switch title="Watch away from home" on={v.remote} set={(remote) => set({ ...v, remote })} />
     <label className="line"><b className="grow">Devices at the same time</b><Select label="Devices at the same time" value={v.streams} onChange={(e) => set({ ...v, streams: Number(e.target.value) })}>{[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n || 'Any number'}</option>)}</Select></label>
     {libs.length > 1 && <div className="group"><b>Libraries</b><div className="acts">{libs.map((l) => { const on = !v.libraries || v.libraries.includes(l.id); return <button type="button" key={l.id} className="chip" style={{ background: on ? undefined : 'var(--glass)' }} aria-pressed={on} onClick={() => { const n = libs.filter((x) => (x.id === l.id ? !on : !v.libraries || v.libraries.includes(x.id))).map((x) => x.id); set({ ...v, libraries: n.length === libs.length ? null : n }); }}>{l.name}</button>; })}</div></div>}</>;
@@ -79,17 +80,38 @@ function Family() {
 const copy = (t: string) => { const done = () => toast('Copied'); if (navigator.clipboard) attempt(navigator.clipboard.writeText(t).then(done)); else { const a = Object.assign(document.createElement('textarea'), { value: t }); (document.querySelector('dialog[open]') ?? document.body).append(a); a.select(); document.execCommand('copy'); a.remove(); done(); } };
 const Copyable = ({ text }: { text: string }) => <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><p className="code grow">{text}</p><button className="icon-btn solid" onClick={() => copy(text)} aria-label="Copy" title="Copy"><I n="copy" /></button></div>;
 function Invite({ onClose }: { onClose: () => void }) {
-  const api = useApi(), [a, setA] = useState<Access>({ maxAge: null, live: true, libraries: null, remote: true, record: true, streams: 0 }), [got, setGot] = useState<{ code: string; addresses: { lan: string | null; remote: string | null } } | null>(null), go = useSend(() => api.post<NonNullable<typeof got>>('/invites', a), setGot);
+  const api = useApi(), [a, setA] = useState<Access>({ maxAge: null, live: true, libraries: null, remote: true, record: true, request: 1, streams: 0 }), [got, setGot] = useState<{ code: string; addresses: { lan: string | null; remote: string | null } } | null>(null), go = useSend(() => api.post<NonNullable<typeof got>>('/invites', a), setGot);
   return <Dialog title="Invite someone" onClose={onClose}>{got ? <><p className="soft">Send this link. It works once, for 7 days, and lets them choose their own name and password.</p>
     {got.addresses.remote && <div className="group" style={{ gap: 6 }}><b className="small">From anywhere</b><Copyable text={`${got.addresses.remote}/join/${got.code}`} /></div>}<div className="group" style={{ gap: 6 }}><b className="small">On your home network</b><Copyable text={`${got.addresses.lan ?? location.origin}/join/${got.code}`} /></div>{!got.addresses.remote && <p className="soft small">Turn on Away from home to get a link that works everywhere.</p>}
     <div className="acts end"><button className="btn main" onClick={onClose}>Done</button></div></> : <><AccessFields v={a} set={setA} />{go.error && <p className="err">{go.error}</p>}<div className="acts end"><button className="btn main" disabled={go.busy} onClick={() => go.send()}>Create link</button></div></>}</Dialog>;
 }
 function Person({ u, onClose }: { u: User; onClose: () => void }) {
-  const api = useApi(), { fresh } = useAct(), [a, setA] = useState<Access>({ maxAge: u.maxAge, live: u.live, libraries: u.libraries, remote: u.remote, record: u.record, streams: u.streams }), [admin, setAdmin] = useState(u.admin), [paused, setPaused] = useState(u.paused), [pass, setPass] = useState(''), [sure, setSure] = useState(false);
+  const api = useApi(), { fresh } = useAct(), [a, setA] = useState<Access>({ maxAge: u.maxAge, live: u.live, libraries: u.libraries, remote: u.remote, record: u.record, request: u.request, streams: u.streams }), [admin, setAdmin] = useState(u.admin), [paused, setPaused] = useState(u.paused), [pass, setPass] = useState(''), [sure, setSure] = useState(false);
   const done = () => { void fresh('users'); onClose(); }, save = useSend(() => api.patch(`/users/${u.id}`, { access: a, admin, paused: admin ? false : paused, password: pass || undefined }), done), drop = useSend(() => api.delete(`/users/${u.id}`), done);
   return <Dialog title={u.name} onClose={onClose}>{!admin && <><Switch title="Pause this account" hint="Stops what they are watching, and nothing works until you turn this off." on={paused} set={setPaused} /><AccessFields v={a} set={setA} /></>}<Switch title="Owner" hint="Can change every setting on this server and sees everything." on={admin} set={setAdmin} />
     <Field label="New password" type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} minLength={8} hint="Only if they forgot theirs. It signs them out everywhere." />{(save.error || drop.error) && <p className="err">{save.error || drop.error}</p>}
     <div className="acts"><button className="btn quiet danger" onClick={() => (sure ? drop.send() : setSure(true))}>{sure ? `Yes, remove ${u.name}` : 'Remove'}</button><span className="grow" /><button className="btn main" disabled={save.busy} onClick={() => save.send()}>Save</button></div></Dialog>;
+}
+function Asks() {
+  const q = useApps(), conf = useSettings().data, save = useSave(), d = q.data, on = d && (d.radarr.on || d.sonarr.on);
+  if (!d) return <Wait q={q} />;
+  return <Pane title="Requests" lead="Let people discover movies and shows that are not on this server and ask for them. Radarr finds the movies and Sonarr the shows, and Mako follows each request until it can be watched.">
+    <Arr name="radarr" title="Radarr" what="movies" c={d.radarr} /><Arr name="sonarr" title="Sonarr" what="shows" c={d.sonarr} />
+    {on && conf && <section className="group"><h2>Limits</h2><label className="line"><span className="grow"><b>Requests per person</b><p>Owners have no limit. Who may request, and whether you approve it first, is set for each person in <Link to="/settings/family" style={{ textDecoration: 'underline' }}>Family</Link>.</p></span><Select label="Requests per person" value={conf.requestLimit} onChange={(e) => save({ requestLimit: Number(e.target.value) })}>{[...new Set([0, 1, 2, 3, 5, 10, 20, conf.requestLimit])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n ? `${n} a week` : 'Any number'}</option>)}</Select></label></section>}
+    {on && conf && !conf.tmdb && <p className="soft">With a TMDB key, Discover has far more to browse: genres, new releases, best rated and what is coming soon. You can add one under <Link to="/settings/libraries" style={{ textDecoration: 'underline' }}>Libraries</Link>.</p>}
+    {on && <p className="soft small">Downloads must end up in a folder that is also a library in Mako. Radarr and Sonarr move them there by themselves when they save in the same folders.</p>}
+  </Pane>;
+}
+function Arr({ name, title, what, c }: { name: 'radarr' | 'sonarr'; title: string; what: string; c: GetApp }) {
+  const api = useApi(), { fresh } = useAct(), [edit, setEdit] = useState(false), [drop, setDrop] = useState(false);
+  const set = (b: object) => attempt(api.post(`/apps/${name}`, b).finally(() => fresh('apps')), 'Saved'), done = () => { setEdit(false); void fresh('apps', 'me', 'discover', 'found', 'settings'); };
+  return <section className="group"><h2>{title}</h2>
+    {c.on && !edit ? <><div className="line"><span className={`dot ${c.error ? 'problem' : 'ok'}`} /><div className="grow"><b>{c.error ? 'Not working' : 'Connected'}</b><p style={{ overflowWrap: 'anywhere' }}>{c.error ? <span className="err">{c.error}</span> : c.url}</p></div><button className="btn" onClick={() => setEdit(true)}>Change</button><button className="btn quiet" onClick={() => setDrop(true)}>Disconnect</button></div>
+      {!c.error && <><label className="line"><b className="grow">Quality</b><Select label="Quality" value={c.profile} onChange={(e) => set({ profile: Number(e.target.value) })}>{c.profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
+        <label className="line"><b className="grow">Save {what} in</b><Select label={`Save ${what} in`} value={c.folder} onChange={(e) => set({ folder: e.target.value })}>{c.folders.map((f) => <option key={f.path} value={f.path}>{f.path}{f.free ? ` (${bytes(f.free)} free)` : ''}</option>)}</Select></label></>}</>
+      : <ArrForm name={name} title={title} what={what} url={c.on ? c.url : ''} done={done} cancel={c.on ? () => setEdit(false) : undefined} />}
+    {drop && <Confirm title={`Disconnect ${title}?`} text={`People can no longer request ${what}. Nothing changes in ${title} itself.`} yes="Disconnect" run={() => api.delete(`/apps/${name}`).then(done)} onClose={() => setDrop(false)} />}
+  </section>;
 }
 function Remote() {
   const q = useSettings(), st = useStatus(2000).data?.remote, save = useSave(), api = useApi(), c = q.data; if (!c || !st) return <Wait q={q} />;

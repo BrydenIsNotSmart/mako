@@ -1,4 +1,4 @@
-mod admin; mod app; mod auth; mod catalog; mod control; mod dvr; mod images; mod insight; mod library; mod live; mod meta; mod parse; mod probe; mod remote; mod stream; mod tuner;
+mod admin; mod app; mod arr; mod auth; mod catalog; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod meta; mod parse; mod probe; mod remote; mod requests; mod stream; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -34,6 +34,9 @@ fn router(app: Arc<app::App>) -> Router {
         .route("/live/channels/{id}/favorite", post(live::set_favorite)).route("/live/channels/{id}/logo", get(live::logo))
         .route("/live/sources", get(live::sources).post(live::add_source)).route("/live/sources/{id}", patch(live::edit_source).delete(live::drop_source)).route("/live/sources/{id}/refresh", post(live::refresh_source))
         .route("/recordings", get(dvr::list).post(dvr::add)).route("/recordings/{id}", delete(dvr::remove)).route("/rules/{id}", delete(dvr::drop_rule))
+        .route("/discover", get(discover::front)).route("/discover/list", get(discover::list)).route("/discover/search", get(discover::search)).route("/discover/{kind}/{id}", get(discover::about))
+        .route("/requests", get(requests::list).post(requests::add)).route("/requests/{id}", post(requests::answer).delete(requests::remove))
+        .route("/apps", get(arr::list)).route("/apps/find", get(arr::find)).route("/apps/{name}", post(arr::edit).delete(arr::remove))
         .route("/status", get(admin::status)).route("/settings", get(admin::settings).patch(admin::edit)).route("/remote/retry", post(remote::retry))
         .route("/health", get(insight::health)).route("/storage", get(insight::storage)).route("/stats", get(insight::stats)).route("/history", get(insight::history).delete(insight::clear)).route("/log", get(insight::log)).route("/backup", get(insight::backup)).route("/restart", post(insight::restart))
         .layer(DefaultBodyLimit::max(64 << 20));
@@ -62,7 +65,7 @@ async fn main() -> anyhow::Result<()> {
     let l = tokio::net::TcpListener::bind(("0.0.0.0", app.cfg.port)).await?;
     tracing::info!("Mako is on http://localhost:{}{}", app.cfg.port, remote::lan_ip().map(|i| format!(" and http://{i}:{}", app.cfg.port)).unwrap_or_default());
     { let a = app.clone(); tokio::spawn(async move { stream::detect(&a).await }); }
-    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(remote::run(app.clone()));
+    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone()));
     tokio::spawn(remote::serve_tls(app.clone(), r.clone()));
     let _mdns = remote::announce(&app);
     let quit = async {

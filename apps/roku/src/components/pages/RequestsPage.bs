@@ -1,0 +1,140 @@
+import "pkg:/components/lib/ask.bs"
+
+' Everything that was asked for: by everybody for the owner, by you for everybody else.
+sub init()
+    m.page = group(m.top)
+    m.slide = new Slide(m.top, m.page)
+    m.blocks = []
+    m.b = 0
+    m.total = 0
+end sub
+sub enter()
+    if m.d = invalid then spin()
+    reload()
+end sub
+sub leave()
+    never("again")
+end sub
+sub reload()
+    api("GET", "/requests", invalid, onRequests)
+end sub
+sub onRequests(res as object, ctx as dynamic)
+    if not res.ok
+        if m.d = invalid then middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        return
+    end if
+    clearMiddle()
+    m.d = res.data
+    build()
+    if m.top.visible and m.d.items.count() > 0 then later("again", 15000, "reload")
+end sub
+sub build()
+    admin = m.global.me.admin = true
+    here = invalid
+    if m.blocks.count() > 0 then here = m.blocks[m.b].lines.item().id
+    m.page.removeChildrenIndex(m.page.getChildCount(), 0)
+    m.blocks = []
+    text(m.page, { t: "Requests", s: 24, w: "800", x: 40, y: 24, h: 38 })
+    y = 68
+    if m.d.items.count() = 0
+        middle({ title: "No requests yet", text: pick(admin, "When someone asks for a movie or show, it appears here for you to approve.", "Find something in Discover and request it. You can follow it here until it is ready to watch.") })
+        return
+    end if
+    if m.d.left <> invalid
+        text(m.page, { t: pick(m.d.left > 0, "You can request " + m.d.left.toStr() + " more this week.", "You have used all your requests for this week."), s: 14, c: m.C.soft, x: 40, y: y })
+        y += 24
+    end if
+    for each t in m.d.trouble
+        l = text(m.page, { t: t, s: 14, c: m.C.bad, x: 40, y: y, width: 880, lines: 2 })
+        y = under(l, y, 14) + 4
+    end for
+    parts = [{ t: pick(admin, "Waiting for your answer", "Waiting for approval"), l: [] }, { t: "On the way", l: [] }, { t: "Earlier", l: [] }]
+    for each r in m.d.items
+        i = 2
+        if r.state = "waiting" then i = 0
+        if r.state = "approved" then i = 1
+        parts[i].l.push(r)
+    end for
+    m.b = 0
+    for each p in parts
+        if p.l.count() > 0
+            text(m.page, { t: p.t, s: 16.5, w: "700", x: 40, y: y + 12 })
+            l = new Lines(m.page, 32, y + 40, 896, 97, drawRequest)
+            for i = 0 to p.l.count() - 1
+                if here <> invalid and p.l[i].id = here
+                    l.ix = i
+                    m.b = m.blocks.count()
+                end if
+            end for
+            l.set(p.l)
+            h = 40 + p.l.count() * 97 + 6
+            m.blocks.push({ lines: l, y: y, h: h })
+            y += h
+        end if
+    end for
+    m.total = y + 20
+    m.blocks[m.b].lines.focus(m.top.isInFocusChain())
+    scroll(true)
+end sub
+sub drawRequest(r as object, x as object)
+    page = GetGlobalAA()
+    r.art = new Art(r.root, 54, false, 5)
+    place(r.art.root, 8, 8)
+    r.art.set(x.title, x.poster)
+    g = group(r.root, 76, 0)
+    text(g, { t: requestTitle(x), s: 15.5, w: "600", width: 800 })
+    d = group(g, 0, 24)
+    h = 24 + doing(d, x, 800, 14, 1) + 5
+    at = 0
+    if page.global.me.admin = true
+        avatar(g, x.user, x.hue, 0, h, 18)
+        l = text(g, { t: x.user, s: 13, c: page.C.soft, x: 25, y: h })
+        at = 25 + widthOf(l) + 12
+    end if
+    text(g, { t: ago(x.created), s: 13, c: page.C.soft, x: at, y: h })
+    place(g, 76, (97 - h - 18) / 2)
+end sub
+sub scroll(now = false as boolean)
+    if m.blocks.count() = 0 then return
+    b = m.blocks[m.b]
+    m.slide.go(0, -clamp(b.y + 40 + b.lines.ix * 97 + 48 - 270, 0, larger(0, m.total - 540)), now)
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    if m.blocks.count() > 0 then m.blocks[m.b].lines.focus(on)
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.midRow <> invalid and k = "OK"
+        clearMiddle()
+        enter()
+        return true
+    end if
+    if m.blocks.count() = 0 then return false
+    b = m.blocks[m.b]
+    if k = "up" or k = "down"
+        d = pick(k = "up", -1, 1)
+        if not b.lines.move(d) and m.b + d >= 0 and m.b + d < m.blocks.count()
+            b.lines.focus(false)
+            m.b += d
+            m.blocks[m.b].lines.focus(true)
+        end if
+        scroll()
+        return true
+    end if
+    if k = "OK" or k = "hold"
+        r = b.lines.item()
+        ' For most there is nothing to do but look, so then the page opens right away.
+        if m.global.me.admin = true or r.state = "waiting" or r.state = "declined"
+            requestSheet(r)
+        else if some(r.titleId)
+            go("Title", { id: r.titleId })
+        else
+            openFound({ kind: r.kind, id: r.ref })
+        end if
+        return true
+    end if
+    return false
+end function
+sub onSheet(id as string)
+    answered(id)
+end sub
