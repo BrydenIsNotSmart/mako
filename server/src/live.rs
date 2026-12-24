@@ -178,6 +178,20 @@ pub fn refresh(app: &Arc<App>, id: i64) -> futures::future::BoxFuture<'_, ()> { 
     if let Err(e) = crate::dvr::plan(app).await { tracing::error!("recording rules: {e:#}"); }
     app.live.busy.lock().unwrap().remove(&id);
 }) }
+fn most(info: &Value) -> i64 { let m = &info["user_info"]["max_connections"]; m.as_i64().or_else(|| m.as_str()?.trim().parse().ok()).unwrap_or(0) }
+/// The server, name and password in addresses such as `http://host/live/name/password/123.ts`, if all channels share them.
+fn account(list: &[Entry]) -> Option<(&str, &str, &str)> {
+    let read = |u: &'_ str| -> Option<(usize, usize, usize)> {
+        let host = u.find("://")? + 3; let host = host + u[host..].find('/')?;
+        let from = host + if u[host..].starts_with("/live/") { 6 } else { 1 };
+        let (user, rest) = u[from..].split_once('/')?; let (pass, file) = rest.split_once('/')?;
+        let id = file.strip_suffix(".ts").or(file.strip_suffix(".m3u8")).unwrap_or(file);
+        (!user.is_empty() && !pass.is_empty() && !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some((host, from + user.len(), from + user.len() + 1 + pass.len()))
+    };
+    let first = &list.first()?.url; let (host, user, pass) = read(first)?;
+    let from = host + if first[host..].starts_with("/live/") { 6 } else { 1 };
+    list.iter().all(|e| read(&e.url).is_some() && e.url.get(..pass) == first.get(..pass)).then(|| (&first[..host], &first[from..user], &first[user + 1..pass]))
+}
 async fn limit(app: &App, id: i64, n: i64) -> anyhow::Result<()> { sqlx::query("UPDATE sources SET streams = ? WHERE id = ?").bind(n.clamp(0, 1000)).bind(id).execute(&app.db).await?; Ok(()) }
 fn count(app: &App, id: i64, n: usize) { app.live.busy.lock().unwrap().insert(id, n); }
 
@@ -195,8 +209,7 @@ async fn import(app: &Arc<App>, id: i64) -> anyhow::Result<()> {
             let info = call("").await?;
             let auth = &info["user_info"]["auth"];
             if info["user_info"].is_null() || auth.as_i64() == Some(0) || auth.as_str() == Some("0") { bail!("The username or password was not accepted."); }
-            let most = &info["user_info"]["max_connections"];
-            limit(app, id, most.as_i64().or_else(|| most.as_str()?.trim().parse().ok()).unwrap_or(0)).await?;
+            limit(app, id, most(&info)).await?;
             let (cats, streams) = (call("get_live_categories").await?, call("get_live_streams").await?);
             let text = |v: &Value| match v { Value::String(s) => s.clone(), Value::Number(n) => n.to_string(), _ => String::new() };
             let groups: HashMap<String, String> = cats.as_array().into_iter().flatten().map(|c| (text(&c["category_id"]), text(&c["category_name"]))).collect();
@@ -228,6 +241,11 @@ async fn load(app: &Arc<App>, s: &Source, path: PathBuf) -> anyhow::Result<()> {
     if head.starts_with("#EXT") {
         let (list, guides) = tokio::task::spawn_blocking(move || -> std::io::Result<(Vec<Entry>, Vec<String>)> { let (mut l, mut g) = (vec![], vec![]); m3u(open(&path)?, &mut g, |e| l.push(e))?; Ok((l, g)) }).await??;
         sqlx::query("UPDATE sources SET kind = 'playlist' WHERE id = ?").bind(s.id).execute(&app.db).await?;
+        // Most paid playlists are an Xtream account in disguise, which can say how many channels may be on at once.
+        if let Some((server, user, pass)) = account(&list) {
+            let r = app.http.get(format!("{server}/player_api.php?username={user}&password={pass}")).header("user-agent", UA).timeout(Duration::from_secs(20)).send().await;
+            if let Ok(r) = r && let Ok(v) = r.json::<Value>().await { limit(app, s.id, most(&v)).await?; }
+        }
         store(app, s.id, list).await?;
         for g in guides { guide_child(app, s, &g).await?; }
     } else if low.contains("<tv") || (low.starts_with("<?xml") && !low.contains("<html")) {
@@ -458,6 +476,13 @@ pub async fn search(app: &App, q: &str) -> R<(Value, Value)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn finds_the_account() {
+        let l = |u: &[&str]| u.iter().map(|u| Entry { url: u.to_string(), ..Default::default() }).collect::<Vec<_>>();
+        assert_eq!(account(&l(&["http://h:80/live/me/pw/1.ts", "http://h:80/live/me/pw/22.ts"])), Some(("http://h:80", "me", "pw")));
+        assert_eq!(account(&l(&["https://h/me/pw/1", "https://h/me/pw/2.m3u8"])), Some(("https://h", "me", "pw")));
+        assert_eq!(account(&l(&["http://h/live/me/pw/1.ts", "http://h/live/you/pw/2.ts"])), None);
+        assert_eq!(account(&l(&["http://h/stream/abc.ts"])), None); assert_eq!(account(&[]), None);
+    }
     #[test] fn playlists() {
         let t = "\u{feff}#EXTM3U x-tvg-url=\"http://g/a.xml,http://g/b.xml.gz\"\n#EXTINF:-1 tvg-id=\"a.us\" tvg-logo=\"http://l\" group-title=\"News, World\",Channel, One HD\n#EXTVLCOPT:http-user-agent=UA 1\nhttp://s/1.ts\n#EXTINF:-1,Two\nhttp://s/2.m3u8|Referer=http://r&User-Agent=x\n#EXTINF:-1,Bad\nfile:///etc/passwd\n";
         let (mut g, mut l) = (vec![], vec![]);

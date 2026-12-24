@@ -20,6 +20,9 @@ const PACKET: usize = 188;
 
 /* ---------- Reading the transport stream ---------- */
 
+/// Clocks run at 90 kHz in 33 bits and start over after 26 hours.
+const WRAP: i64 = 1 << 33;
+fn stamp(b: &[u8]) -> i64 { ((b[0] as i64 >> 1) & 7) << 30 | (b[1] as i64) << 22 | (b[2] as i64 >> 1) << 15 | (b[3] as i64) << 7 | (b[4] as i64 >> 1) }
 /// Follows a transport stream packet by packet, just closely enough to know where pictures start.
 #[derive(Default)]
 struct Ts { pat: Vec<u8>, pmt: Vec<u8>, pmt_pid: Option<u16>, video: Option<u16>, clock: Option<i64> }
@@ -55,9 +58,7 @@ impl Ts {
             return None;
         }
         if Some(pid) != self.video || !first || b.len() < 14 || b[..3] != [0, 0, 1] || b[7] & 0x80 == 0 { return None; }
-        let raw = ((b[9] as i64 >> 1) & 7) << 30 | (b[10] as i64) << 22 | (b[11] as i64 >> 1) << 15 | (b[12] as i64) << 7 | (b[13] as i64 >> 1);
-        // The counter is 33 bits and starts over after 26 hours.
-        const WRAP: i64 = 1 << 33;
+        let raw = stamp(&b[9..]);
         let pts = match self.clock { None => raw, Some(c) => { let d = (raw - c).rem_euclid(WRAP); c + if d > WRAP / 2 { d - WRAP } else { d } } };
         self.clock = Some(pts);
         Some(Picture { pts, key: extra && p[4] > 0 && p[5] & 0x40 != 0 })
@@ -165,9 +166,9 @@ impl Tuner {
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-fflags", "+genpts+discardcorrupt", "-analyzeduration", "1500000", "-probesize", "3000000"]);
         if c.url.starts_with("http") {
             cmd.args(probe::net_args(&c.ua, &c.referer));
-            if !c.url.contains(".m3u8") { cmd.args(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "4"]); }
+            // ffmpeg must not reconnect by itself: only the writer can tell what was sent before.
         } else { cmd.args(["-protocol_whitelist", probe::NET]); }
-        cmd.args(["-i", &c.url, "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-sn", "-dn", "-max_muxing_queue_size", "4096", "-muxdelay", "0", "-muxpreload", "0", "-output_ts_offset", &format!("{:.3}", w.resume()), "-flush_packets", "1", "-f", "mpegts", "pipe:1"]);
+        cmd.args(["-i", &c.url, "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-sn", "-dn", "-max_muxing_queue_size", "4096", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "-f", "mpegts", "pipe:1"]);
         let log = std::fs::File::create(log)?;
         let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(log).kill_on_drop(true).spawn()?;
         let mut pipe = child.stdout.take().unwrap();
@@ -184,48 +185,142 @@ impl Tuner {
 }
 impl Drop for Tuner { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
 
-struct Writer { tuner: Arc<Tuner>, ts: Ts, rest: Vec<u8>, file: Option<tokio::fs::File>, n: u64, len: u64, base: Option<f64>, marked: f64, last: f64 }
+/// What was last written for one of the channel's tracks.
+#[derive(Default)]
+struct Track { count: u8, /// Decoding time on our clock, 33 bits
+    time: Option<i64>, /// Waiting for a new connection to get past what is already there
+    behind: bool }
+/// The start of a new connection, held until its first keyframe is complete.
+#[derive(Default)]
+struct Lead { ts: Ts, all: Vec<u8>, frame: Vec<u8>, at: Option<i64> }
+
+struct Writer {
+    tuner: Arc<Tuner>, ts: Ts, rest: Vec<u8>, file: Option<tokio::fs::File>, n: u64, len: u64, base: Option<f64>, marked: f64, last: f64,
+    lead: Option<Lead>, shift: i64, top: Option<i64>, tracks: HashMap<u16, Track>, /// The picture being received
+    held: Vec<u8>, pic: Option<(Picture, i64)>, /// Recent keyframes, to recognise what a new connection sends again
+    keys: VecDeque<(u64, i64)>, out: Vec<u8>, marks: Vec<Mark>, edge: Option<f64>,
+}
+/// The data in a run of packets of one picture, whatever its timestamps say.
+fn digest(packets: &[u8]) -> u64 {
+    let mut b = Vec::with_capacity(packets.len());
+    for (i, p) in packets.chunks_exact(PACKET).enumerate() {
+        if p[3] & 0x10 == 0 { continue; }
+        let mut at = if p[3] & 0x20 != 0 { 5 + p[4] as usize } else { 4 };
+        if i == 0 { at += 9 + p.get(at + 8).copied().unwrap_or(0) as usize; }
+        b.extend_from_slice(p.get(at..).unwrap_or_default());
+    }
+    let mut h = std::hash::DefaultHasher::new(); std::hash::Hash::hash(&b, &mut h); std::hash::Hasher::finish(&h)
+}
+/// Moves a packet's clocks. Answers with its decoding time if it has one.
+fn shift(p: &mut [u8], by: i64) -> Option<i64> {
+    let (extra, load) = (p[3] & 0x20 != 0, p[3] & 0x10 != 0);
+    if extra && p[4] >= 7 && p[5] & 0x10 != 0 {
+        let v = ((p[6] as i64) << 25 | (p[7] as i64) << 17 | (p[8] as i64) << 9 | (p[9] as i64) << 1 | p[10] as i64 >> 7) + by;
+        let v = v.rem_euclid(WRAP); p[6] = (v >> 25) as u8; p[7] = (v >> 17) as u8; p[8] = (v >> 9) as u8; p[9] = (v >> 1) as u8; p[10] = p[10] & 0x7f | (v << 7) as u8;
+    }
+    let body = if extra { 5 + p[4] as usize } else { 4 };
+    if !load || p[1] & 0x40 == 0 || body + 14 > PACKET || p[body..body + 3] != [0, 0, 1] || !matches!(p[body + 3], 0xbd | 0xc0..=0xef | 0xfd) || p[body + 7] & 0x80 == 0 { return None; }
+    let mut time = None;
+    for at in [body + 9, body + 14].into_iter().take(if p[body + 7] & 0x40 != 0 { 2 } else { 1 }) {
+        if at + 5 > PACKET { break; }
+        let v = (stamp(&p[at..]) + by).rem_euclid(WRAP);
+        p[at] = p[at] & 0xf1 | ((v >> 30) as u8 & 7) << 1; p[at + 1] = (v >> 22) as u8; p[at + 2] = (v >> 14) as u8 | 1; p[at + 3] = (v >> 7) as u8; p[at + 4] = (v << 1) as u8 | 1;
+        time = Some(v);
+    }
+    time
+}
+/// How far `a` is after `b` on a clock that starts over.
+fn after(a: i64, b: i64) -> i64 { let d = (a - b).rem_euclid(WRAP); if d > WRAP / 2 { d - WRAP } else { d } }
+
 impl Writer {
-    fn new(tuner: Arc<Tuner>) -> Writer { Writer { tuner, ts: Ts::default(), rest: vec![], file: None, n: 0, len: 0, base: None, marked: 0.0, last: 0.0 } }
-    /// Where the next connection's clock should start for the timeline to carry on without a seam.
-    fn resume(&self) -> f64 { (self.ts.clock.unwrap_or(0) as f64 / 90_000.0 + 0.04) % 95_443.0 + if self.ts.clock.is_none() { 1.0 } else { 0.0 } }
-    fn begin(&mut self) { self.rest.clear(); }
+    fn new(tuner: Arc<Tuner>) -> Writer {
+        Writer { tuner, ts: Ts::default(), rest: vec![], file: None, n: 0, len: 0, base: None, marked: 0.0, last: 0.0, lead: Some(Lead::default()), shift: 0, top: None, tracks: HashMap::new(), held: vec![], pic: None, keys: VecDeque::new(), out: vec![], marks: vec![], edge: None }
+    }
+    /// A new connection. The picture that was coming in when the last one broke is incomplete, so it goes.
+    fn begin(&mut self) {
+        self.rest.clear(); self.held.clear(); self.pic = None; self.lead = Some(Lead::default());
+        for t in self.tracks.values_mut() { t.behind = t.time.is_some(); }
+    }
     async fn write(&mut self, b: &[u8], keep: f64) -> anyhow::Result<()> {
         self.rest.extend_from_slice(b);
         let data = std::mem::take(&mut self.rest);
-        let (mut i, mut out, mut marks, mut edge) = (0, Vec::with_capacity(data.len()), vec![], None);
+        let mut i = 0;
         while i + PACKET <= data.len() {
             if data[i] != 0x47 { i += 1; continue; }
             let p = &data[i..i + PACKET]; i += PACKET;
-            if let Some(pic) = self.ts.packet(p) {
-                let t = pic.pts as f64 / 90_000.0;
-                let t = t + *self.base.get_or_insert_with(|| clock() - t);
-                // Some channels never flag a keyframe; a rough place to start beats none.
-                if self.file.is_some() && (pic.key || t - self.marked > 10.0) || self.file.is_none() && pic.key || self.file.is_none() && t - self.last > 10.0 && self.last > 0.0 {
-                    if self.file.is_none() || self.len + out.len() as u64 >= CHUNK {
-                        self.flush(&mut out, &mut marks, edge.take()).await?;
-                        self.rotate(keep).await?;
-                    }
-                    marks.push(Mark { t, n: self.n, at: self.len + out.len() as u64 }); self.marked = t;
-                }
-                if self.last == 0.0 { self.last = t; }
-                edge = Some(edge.unwrap_or(t).max(t));
-            }
-            // Nothing before the first keyframe can be shown.
-            if self.file.is_some() { out.extend_from_slice(p); }
+            if self.lead.is_none() { self.put(p, keep).await?; continue; }
+            if self.place(p) { let all = self.lead.take().unwrap().all; for p in all.chunks_exact(PACKET) { self.put(p, keep).await?; } }
         }
         self.rest = data[i.min(data.len())..].to_vec();
-        self.flush(&mut out, &mut marks, edge).await
+        self.flush().await
     }
-    async fn flush(&mut self, out: &mut Vec<u8>, marks: &mut Vec<Mark>, edge: Option<f64>) -> anyhow::Result<()> {
+    /// Works out where a new connection belongs. Providers often begin with the last seconds again, on a clock of their own;
+    /// a keyframe that is already in the buffer tells exactly how the two line up. Without one, it simply carries on.
+    fn place(&mut self, p: &[u8]) -> bool {
+        let l = self.lead.as_mut().unwrap();
+        l.all.extend_from_slice(p);
+        let pic = l.ts.packet(p);
+        let video = l.ts.video == Some(((p[1] & 0x1f) as u16) << 8 | p[2] as u16);
+        if let (Some(at), Some(_)) = (l.at, &pic) {
+            let known = { let h = digest(&l.frame); self.keys.iter().rev().find(|k| k.0 == h).map(|k| k.1) };
+            self.shift = match (known, self.top) { (Some(t), _) => t - at, (_, Some(top)) => top + 3600 - at, _ => 90_000 };
+            if self.top.is_some() { tracing::debug!("{} is back, {}", self.tuner.name, match known { Some(t) => format!("repeating {:.1} s", (self.top.unwrap() - t) as f64 / 90_000.0), None => "with nothing repeated".into() }); }
+            return true;
+        }
+        // Some channels never flag a keyframe; a rough place to start beats none.
+        if let Some(pic) = pic && l.at.is_none() && (pic.key || l.all.len() > 6 << 20) { l.at = Some(pic.pts); }
+        if l.at.is_some() && video { l.frame.extend_from_slice(p); }
+        false
+    }
+    async fn put(&mut self, p: &[u8], keep: f64) -> anyhow::Result<()> {
+        let mut p: [u8; PACKET] = p.try_into()?;
+        let pid = ((p[1] & 0x1f) as u16) << 8 | p[2] as u16;
+        let time = shift(&mut p, self.shift);
+        let video = self.ts.video == Some(pid);
+        let t = self.tracks.entry(pid).or_default();
+        if t.behind { if let (Some(new), Some(old)) = (time, t.time) && after(new, old) > 0 { t.behind = false; } else { return Ok(()); } }
+        if !video && time.is_some() { t.time = time; }
+        let pic = self.ts.packet(&p);
+        if video {
+            if let Some(pic) = pic { self.release(keep).await?; self.pic = Some((pic, time.unwrap_or(0))); }
+            if self.pic.is_some() { self.held.extend_from_slice(&p); }
+        } else if self.file.is_some() { self.emit(p); }
+        Ok(())
+    }
+    /// Numbers a packet to follow the last one of its track, or readers would take it for damaged.
+    fn emit(&mut self, mut p: [u8; PACKET]) {
+        let t = self.tracks.entry(((p[1] & 0x1f) as u16) << 8 | p[2] as u16).or_default();
+        if p[3] & 0x10 != 0 { t.count = (t.count + 1) & 15; }
+        p[3] = p[3] & 0xf0 | t.count; self.out.extend_from_slice(&p);
+    }
+    /// Writes the picture that has now been received completely.
+    async fn release(&mut self, keep: f64) -> anyhow::Result<()> {
+        let (Some((pic, time)), held) = (self.pic.take(), std::mem::take(&mut self.held)) else { return Ok(()) };
+        let t = pic.pts as f64 / 90_000.0;
+        let t = t + *self.base.get_or_insert_with(|| clock() - t);
+        if self.file.is_some() && (pic.key || t - self.marked > 10.0) || self.file.is_none() && (pic.key || t - self.last > 10.0 && self.last > 0.0) {
+            if self.file.is_none() || self.len + self.out.len() as u64 >= CHUNK { self.flush().await?; self.rotate(keep).await?; }
+            self.marks.push(Mark { t, n: self.n, at: self.len + self.out.len() as u64 }); self.marked = t;
+        }
+        if self.last == 0.0 { self.last = t; }
+        // Nothing before the first keyframe can be shown.
+        if self.file.is_none() { return Ok(()); }
+        self.edge = Some(self.edge.unwrap_or(t).max(t));
+        self.top = Some(self.top.unwrap_or(pic.pts).max(pic.pts));
+        if let Some(v) = self.ts.video { self.tracks.entry(v).or_default().time = Some(time); }
+        if pic.key { if self.keys.len() >= 600 { self.keys.pop_front(); } self.keys.push_back((digest(&held), pic.pts)); }
+        for p in held.chunks_exact(PACKET) { self.emit(p.try_into()?); }
+        Ok(())
+    }
+    async fn flush(&mut self) -> anyhow::Result<()> {
         let Some(f) = self.file.as_mut() else { return Ok(()) };
-        f.write_all(out).await?; f.flush().await?;
-        self.len += out.len() as u64; out.clear();
+        f.write_all(&self.out).await?; f.flush().await?;
+        self.len += self.out.len() as u64; self.out.clear();
         {
             let mut t = self.tuner.tape.lock().unwrap();
             if let Some(c) = t.chunks.back_mut() { c.len = self.len; }
-            t.marks.extend(marks.drain(..));
-            if let Some(e) = edge { t.edge = t.edge.max(e); }
+            t.marks.extend(self.marks.drain(..));
+            if let Some(e) = self.edge.take() { t.edge = t.edge.max(e); }
             t.head = self.ts.head();
         }
         self.tuner.news.send_modify(|n| *n += 1);
@@ -294,7 +389,8 @@ pub async fn tune(app: &Arc<App>, channel: &str, why: Why) -> R<Hold> {
         return Err(E(StatusCode::CONFLICT, if limit == 1 { format!("{source} allows one channel at a time, and {} is on. You can join it, or wait until it is free.", busy[0]) } else { format!("{source} allows {limit} channels at a time, and they are all in use: {}. You can join one of those.", busy.join(", ")) }));
     }
     // Without a known limit, a channel nobody watches could be holding the only connection there is.
-    let spare = if limit > 0 { (limit - 1) as usize - busy.len() } else { 0 };
+    // With one, other apps may be using the same account, so no more than one is left open.
+    let spare = if limit > 0 { ((limit - 1) as usize - busy.len()).min(1) } else { 0 };
     let mut idle: Vec<(Instant, Arc<Tuner>)> = same.iter().filter_map(|t| Some((t.idle()?, t.clone()))).collect();
     idle.sort_by_key(|i| i.0);
     for (_, t) in idle.iter().take(idle.len().saturating_sub(spare)) { map.remove(&t.channel); t.stop().await; }
@@ -358,6 +454,35 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mako-test-{}", crate::app::random_id(8))); std::fs::create_dir_all(&dir).unwrap();
         Arc::new(Tuner { channel: "a".into(), name: "A".into(), source: 1, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), gate: Default::default() })
     }
+    /// A picture whose content depends on `n`, with sound next to it.
+    fn frame(n: i64, clock: i64) -> Vec<u8> {
+        let mut v = pic(n * 3600 + clock, n % 10 == 0); let l = v.len(); v[l - 2..].copy_from_slice(&(n as u16).to_be_bytes());
+        let mut a = pic(n * 3600 + clock, false); a[1] = 0x41; a[2] = 0x01; let b = a.len() - 16; a[b + 3] = 0xc0;
+        [v, a].concat()
+    }
+    #[tokio::test] async fn a_new_connection_repeats_nothing() {
+        let t = tuner(); let mut w = Writer::new(t.clone());
+        // Three connections. The second sends six seconds again on another clock, the third has missed a few.
+        for (from, to, clock) in [(0, 500, 0), (350, 900, 7_000_000), (1000, 1200, WRAP - 1_000_000)] {
+            w.begin(); w.write(&tables().concat(), 600.0).await.unwrap();
+            let all: Vec<u8> = (from..to).flat_map(|n| frame(n, clock)).collect();
+            // Broken off in the middle of a packet.
+            for part in all[..all.len() - 100].chunks(1000) { w.write(part, 600.0).await.unwrap(); }
+        }
+        let mut r = t.reader(t.mark(0.0).unwrap()); let mut got = vec![];
+        while let Ok(Some(b)) = tokio::time::timeout(Duration::from_millis(80), r.next()).await { got.extend(b); }
+        let (mut seen, mut times, mut counts) = (vec![], vec![], HashMap::<u16, u8>::new());
+        for p in got[2 * PACKET..].chunks(PACKET) {
+            let pid = ((p[1] & 0x1f) as u16) << 8 | p[2] as u16;
+            if let Some(c) = counts.insert(pid, p[3] & 15) { assert_eq!((c + 1) & 15, p[3] & 15, "a packet of {pid:#x} is missing"); }
+            if pid == 0x100 { seen.push(u16::from_be_bytes([p[186], p[187]]) as i64); times.push(stamp(&p[PACKET - 16 + 9..])); }
+        }
+        let want: Vec<i64> = (0..899).chain(1000..1199).collect();
+        assert_eq!(seen.len(), want.len()); assert_eq!(seen, want);
+        assert!(times.windows(2).all(|x| x[1] - x[0] == 3600), "the clock has a seam");
+        let sound = got.chunks(PACKET).filter(|p| p[1] & 0x1f == 1 && p[2] == 1).count();
+        assert!((sound as i64 - want.len() as i64).abs() < 4, "{sound}");
+    }
     #[tokio::test] async fn rewinds_and_forgets() {
         let t = tuner(); let mut w = Writer::new(t.clone());
         w.write(&tables().concat(), 60.0).await.unwrap();
@@ -381,8 +506,9 @@ mod tests {
         let mut got = first.len() as u64;
         while let Ok(Some(b)) = tokio::time::timeout(Duration::from_millis(80), r.next()).await { got += b.len() as u64; }
         assert!((got as f64 / filler.len() as f64 - 22.0).abs() < 1.5, "read {got}");
-        w.write(&pic(300 * 90_000, true), 60.0).await.unwrap();
-        assert_eq!(r.next().await.unwrap().len(), PACKET);
+        // A picture counts once the next one shows that it is complete.
+        w.write(&[pic(300 * 90_000, true), pic(301 * 90_000, false)].concat(), 60.0).await.unwrap();
+        for _ in 0..2 { assert_eq!(r.next().await.unwrap().len(), PACKET); }
         t.tape.lock().unwrap().dead = Some("over".into());
         assert!(r.next().await.is_none());
         // A place that has been forgotten ends the reader instead of skipping silently.
