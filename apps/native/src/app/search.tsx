@@ -4,15 +4,15 @@ import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { day, episodeCode, nowS, time, useMe, useSearch } from '@mako/core';
 import { Poster, POSTER, Rail } from '../cards.tsx';
-import { Art, Icon, Input, Logo, PAD, Spin, st, T, Tap, TV, useC } from '../kit.tsx';
+import { Art, Icon, Input, Logo, PAD, Spin, st, STEPS, T, Tap, TV, useC } from '../kit.tsx';
 
 export default function Search() {
   const [q, setQ] = useState(''), r = useSearch(q), d = q.trim() ? r.data : undefined, me = useMe().data!, safe = useSafeAreaInsets(), C = useC(), live = (id: string) => router.dismissTo({ pathname: '/live', params: { ch: id } });
-  const row = (key: string, art: React.ReactNode, name: string, more: string, go: () => void) => <Tap key={key} onPress={go} lit={{ backgroundColor: C.glassUp }} style={[st.row, { gap: 14, padding: 8, marginHorizontal: PAD - 8, borderRadius: 12 }]}>{art}<View style={{ flex: 1 }}><T w={600} numberOfLines={1}>{name}</T><T soft s={13} numberOfLines={1}>{more}</T></View></Tap>;
+  const row = (key: string, art: React.ReactNode, name: string, more: string, go: () => void) => <Tap key={key} scrollSnapAlign="center" onPress={go} lit={{ backgroundColor: C.glassUp }} style={[st.row, { gap: 14, padding: 8, marginHorizontal: PAD - 8, borderRadius: 12 }]}>{art}<View style={{ flex: 1 }}><T w={600} numberOfLines={1}>{name}</T><T soft s={13} numberOfLines={1}>{more}</T></View></Tap>;
   const head = (t: string) => <T w={700} s={17} style={{ paddingHorizontal: PAD, marginTop: 18, marginBottom: 4 }}>{t}</T>;
   return <View style={{ flex: 1, paddingTop: safe.top + (TV ? 24 : 8) }}>
     <View style={[st.row, { paddingHorizontal: PAD, gap: 12 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<View style={{ flex: 1 }}><Input autoFocus value={q} onChangeText={setQ} placeholder={me.hasLive ? 'Movies, shows, channels, what is on' : 'Movies, shows, people'} accessibilityLabel="Search" returnKeyType="search" autoCorrect={false} style={TV ? { height: 52, fontSize: 19 } : undefined} /></View>{r.isFetching && <Spin size="small" />}</View>
-    <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: safe.bottom + 40 }}>
+    <ScrollView {...STEPS} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: safe.bottom + 40 }}>
       {d && <>{d.titles.length > 0 && <Rail title="Movies and shows" data={d.titles} width={POSTER} id={(c) => c.id} render={(c, f) => <Poster c={c} onFocus={f} />} />}
         {d.channels.length > 0 && <>{head('Channels')}{d.channels.map((c) => row(c.id, <Logo id={c.id} name={c.name} has={c.logo} />, c.name, `Channel ${c.num}`, () => live(c.id)))}</>}
         {d.programmes.length > 0 && <>{head('On TV')}{d.programmes.map((p) => row(`${p.id}${p.channelId}`, <Logo id={p.channelId} name={p.channel} has={p.logo} />, p.title, `${p.start <= nowS() ? 'On now' : `${day(p.start)}, ${time(p.start)}`} · ${p.channel}`, () => live(p.channelId)))}</>}

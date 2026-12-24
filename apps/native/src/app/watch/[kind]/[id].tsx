@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { clock, episodeCode, useAct, useApi, usePlayback, type PlayKind } from '@mako/core';
 import { createPlayer, type Player } from '../../../engine.ts';
 import { Art, Big, Btn, Icon, st, T, Tap, TV, useC } from '../../../kit.tsx';
-import { Captions, Options, Screen, State, Subtitles, useAwake, useBackground, useRemote, useSideways } from '../../../player.tsx';
+import { Captions, Options, Screen, State, stride, Subtitles, useAwake, useBackground, useRemote, useSideways } from '../../../player.tsx';
 import { prefs } from '../../../store.ts';
 
 export default function Watch() {
@@ -22,13 +22,12 @@ export default function Watch() {
   const next = x?.next, left = p.upNext, offer = !!next && left !== null && !stay, playNext = () => next && router.replace(`/watch/episode/${next.id}`), auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && marker.kind !== 'credits' ? marker : null;
   useEffect(() => { if (s.status === 'ended' && offer && auto) playNext(); else if (s.status === 'ended' && !offer) router.back(); }, [s.status]);
   useEffect(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => { if (TV && wake.awake && s.status === 'playing' && !offer) { wake.rest(); return true; } return false; }); return () => b.remove(); });
-  const hidden = !wake.awake && !offer && !skip, [onBar, setOnBar] = useState(false), [aim, setAim] = useState(false);
-  useEffect(() => { if (!wake.awake) setAim(false); }, [wake.awake]);
-  useRemote((k) => {
+  const hidden = !wake.awake && !offer && !skip, [onBar, setOnBar] = useState(false);
+  useRemote((k, n) => {
     if (!TV || menu) return;
     if (['playPause', 'play', 'pause'].includes(k)) wake.poke(); // the system's media session does the rest
-    else if (k === 'fastForward') { p.skip(30); wake.poke(); } else if (k === 'rewind') { p.skip(-10); wake.poke(); } else if (k === 'next') playNext();
-    else if (['left', 'right'].includes(k) && (hidden || onBar)) { setAim(true); p.skip(k === 'left' ? -10 : 30); wake.poke(); }
+    else if (k === 'fastForward' || k === 'rewind') { p.skip(stride(k, n)); wake.poke(); } else if (k === 'next') playNext();
+    else if (['left', 'right'].includes(k) && (hidden || onBar)) { p.skip(stride(k, n)); wake.poke(); }
     else if (['up', 'down', 'left', 'right'].includes(k)) wake.poke();
   });
   const playing = s.status === 'playing' || s.status === 'loading';
@@ -42,9 +41,9 @@ export default function Watch() {
       <View style={[st.row, { position: 'absolute', top: TV ? 28 : safe.top + 12, left: TV ? 48 : safe.left + 16, right: TV ? 48 : safe.right + 16, gap: 12 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<View style={{ flex: 1 }}><T w={700} s={TV ? 22 : 17} numberOfLines={1}>{x?.title}</T>{!!x?.subtitle && <T s={14} c="#dfe5f2" numberOfLines={1}>{x.subtitle}</T>}</View></View>
       {!TV && s.status !== 'loading' && s.seeking === null && <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 44 }]}><Big n="back10" label="Back 10 seconds" go={() => { p.skip(-10); wake.poke(); }} /><Big n={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} size={44} go={() => { p.toggle(); wake.poke(); }} /><Big n="forward30" label="Forward 30 seconds" go={() => { p.skip(30); wake.poke(); }} /></View>}
       <View style={{ position: 'absolute', bottom: TV ? 26 : safe.bottom + 10, left: TV ? 48 : safe.left + 18, right: TV ? 48 : safe.right + 18, gap: TV ? 12 : 4 }}>
-        <View style={[st.row, { gap: 14 }]}><T w={600} s={14}>{clock(s.position)}</T><Track first={aim} player={player} focus={setOnBar} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>
+        <View style={[st.row, { gap: 14 }]}><T w={600} s={14}>{clock(s.position)}</T><Track first={!offer && !skip} player={player} focus={setOnBar} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>
         <TVFocusGuideView autoFocus style={[st.row, { gap: 8 }]}>
-          {TV && <><Btn first={!offer && !skip && !aim} icon={playing ? 'pause' : 'play'} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => p.toggle()} onFocus={wake.poke} style={{ width: 44 }} /></>}<View style={{ flex: 1 }} />
+          {TV && <><Btn icon={playing ? 'pause' : 'play'} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => p.toggle()} onFocus={wake.poke} style={{ width: 44 }} /></>}<View style={{ flex: 1 }} />
           {next && <Btn quiet={!TV} icon="next" label="Next" onPress={playNext} onFocus={wake.poke} />}{!!x?.subs.length && <Btn quiet={!TV} icon="captions" label="Subtitles" on={!!s.subtitle} onPress={() => setMenu('subs')} onFocus={wake.poke} />}<Btn quiet={!TV} icon="sliders" label="Options" onPress={() => setMenu('options')} onFocus={wake.poke} />
         </TVFocusGuideView>
       </View>

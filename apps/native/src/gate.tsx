@@ -3,12 +3,12 @@ import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApi, useSend } from '@mako/core';
 import { reach, scan, type Found } from './find.ts';
-import { Avatar, Brand, Btn, Halo, Icon, Input, Spin, st, T, Tap, TV, useC } from './kit.tsx';
+import { Avatar, Brand, Btn, Halo, Icon, Input, Spin, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
 import { useSession } from './session.tsx';
 
 function Frame({ children }: { children: React.ReactNode }) {
   const safe = useSafeAreaInsets();
-  return <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingTop: safe.top + (TV ? 28 : 16), paddingBottom: safe.bottom + 24, paddingHorizontal: TV ? 40 : 22 }}><Brand /><View style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 20, paddingVertical: 24 }}>{children}</View></ScrollView></KeyboardAvoidingView>;
+  return <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><ScrollView {...STEPS} keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingTop: safe.top + (TV ? 28 : 16), paddingBottom: safe.bottom + 24, paddingHorizontal: TV ? 40 : 22 }}><Brand /><View style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 20, paddingVertical: 24 }}>{children}</View></ScrollView></KeyboardAvoidingView>;
 }
 const Col = ({ children }: { children: React.ReactNode }) => <View style={{ width: '100%', maxWidth: 420, gap: 14 }}>{children}</View>;
 

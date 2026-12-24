@@ -40,6 +40,12 @@ test('seeks inside the stream, and asks for a new one outside it', async () => {
   p.seek(10); p.seek(20); await wait(400); assert.equal(plays.length, 3); assert.equal(plays[2].start, 20); p.close();
 });
 
+test('a run of quick steps adds up and moves the player once at the end', async () => {
+  const { p, engine } = rig({}); await p.open({ kind: 'movie', id: 1 }, 200); p.playing(); p.time(200, 300, 1000);
+  for (let i = 0; i < 5; i++) { p.skip(-10); p.time(200, 300, 1000); }
+  assert.equal(p.state.position, 150); assert.deepEqual(engine.seeks, [190]); await wait(320);
+  assert.deepEqual(engine.seeks, [190, 150]); assert.equal(p.state.seeking, null); p.close();
+});
 test('live: rewinds inside the stream, further back through the server, and returns to live', async () => {
   const t0 = 1_800_000_000, now = Date.now() / 1000;
   const { p, plays, engine } = rig({ mode: 'remux', hls: true, live: true, start: t0 - 10, window: { from: t0 - 3000, edge: t0, now } });

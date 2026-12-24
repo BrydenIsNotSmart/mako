@@ -10,6 +10,8 @@ export const TV = Platform.isTV;
 /** Screens keep this distance from the edge. Many TVs still cut off the outermost few percent. */
 export const PAD = TV ? 40 : 16;
 export const R = 10;
+/** For every scrolling view. Left alone, Android moves the page first and the focus only on the next press when the next thing is far away. This way one press is one step, and what has `scrollSnapAlign` is brought fully into view. */
+export const STEPS = TV ? { snapToAlignment: 'item' as const, scrollAnimationDuration: 200 } : {};
 const Palette = createContext<Colors>(colors());
 export const useC = () => useContext(Palette);
 export const Tint = ({ hue, children }: { hue: number | null; children: ReactNode }) => { const c = useMemo(() => colors(hue), [hue]); return <Palette.Provider value={c}>{children}</Palette.Provider>; };
@@ -40,7 +42,7 @@ export function Btn({ ref, icon, label, main, quiet, on, busy, big, style, disab
     {(f) => { const ink = f || (main && !TV) ? C.bg : quiet ? C.soft : C.text; return <>{busy ? <ActivityIndicator size="small" color={ink} /> : icon && <Icon n={icon} size={18} color={on ? C.live : ink} />}{label && <T w={600} s={14.5} c={ink} numberOfLines={1}>{label}</T>}</>; }}
   </Tap>;
 }
-export const Chip = ({ label, on, ...p }: { label: string; on: boolean } & Omit<TapProps, 'children' | 'style'>) => { const C = useC(); return <Tap accessibilityState={{ selected: on }} lit={{ backgroundColor: C.text }} {...p} style={{ height: 34, paddingHorizontal: 14, borderRadius: 99, justifyContent: 'center', backgroundColor: on ? (TV ? C.glassUp : C.text) : 'transparent' }}>{(f) => <T w={600} s={14} c={f || (on && !TV) ? C.bg : on ? C.text : C.soft}>{label}</T>}</Tap>; };
+export const Chip = ({ label, on, ...p }: { label: string; on: boolean } & Omit<TapProps, 'children' | 'style'>) => { const C = useC(); return <Tap scrollSnapAlign="center" accessibilityState={{ selected: on }} lit={{ backgroundColor: C.text }} {...p} style={{ height: 34, paddingHorizontal: 14, borderRadius: 99, justifyContent: 'center', backgroundColor: on ? (TV ? C.glassUp : C.text) : 'transparent' }}>{(f) => <T w={600} s={14} c={f || (on && !TV) ? C.bg : on ? C.text : C.soft}>{label}</T>}</Tap>; };
 export const Bar = ({ at, style, color }: { at: number; style?: StyleProp<ViewStyle>; color?: string }) => { const C = useC(); return <View style={[{ height: 4, borderRadius: 9, backgroundColor: '#ffffff3a', overflow: 'hidden' }, style]}><View style={{ height: 4, borderRadius: 9, width: `${Math.max(0, Math.min(1, at)) * 100}%`, backgroundColor: color ?? C.text }} /></View>; };
 export const Avatar = ({ name, hue, size = 34 }: { name: string; hue: number; size?: number }) => { const a = avatar(hue); return <View style={{ width: size, height: size, borderRadius: size > 60 ? size * 0.27 : 99, backgroundColor: a.back, alignItems: 'center', justifyContent: 'center' }}><T w={700} s={size * 0.38} c={a.ink}>{initials(name)}</T></View>; };
 /** The round buttons in the middle of the picture on a phone. */
@@ -76,12 +78,12 @@ export function Sheet({ title, onClose, children, open = true }: { title?: strin
   return <Modal visible={open} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent supportedOrientations={['portrait', 'landscape']}>
     <Pressable focusable={false} isTVSelectable={false} style={{ flex: 1, backgroundColor: '#060a14a8', justifyContent: 'flex-end', alignItems: side ? 'flex-end' : 'stretch' }} onPress={onClose}>
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={[{ backgroundColor: C.raise, overflow: 'hidden' }, side ? { width: 340, height, borderTopLeftRadius: 18, borderBottomLeftRadius: 18, paddingVertical: TV ? 24 : safe.top } : { borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: height * 0.8, paddingBottom: safe.bottom + 8 }]}>
-        <Pressable focusable={false} isTVSelectable={false} style={side ? { flex: 1 } : { flexShrink: 1 }}>{title && <T w={700} s={20} style={{ paddingHorizontal: 22, paddingTop: 20, paddingBottom: 8 }}>{title}</T>}<ScrollView contentContainerStyle={{ padding: 12, gap: 2 }}>{children}</ScrollView></Pressable>
+        <Pressable focusable={false} isTVSelectable={false} style={side ? { flex: 1 } : { flexShrink: 1 }}>{title && <T w={700} s={20} style={{ paddingHorizontal: 22, paddingTop: 20, paddingBottom: 8 }}>{title}</T>}<ScrollView {...STEPS} contentContainerStyle={{ padding: 12, gap: 2 }}>{children}</ScrollView></Pressable>
       </TVFocusGuideView>
     </Pressable>
   </Modal>;
 }
-export function Line({ icon, label, hint, on, ...p }: { icon?: IconName; label: string; hint?: string; on?: boolean } & Omit<TapProps, 'children' | 'style'>) { const C = useC(); return <Tap lit={{ backgroundColor: C.text }} accessibilityState={{ selected: on }} {...p} style={[st.row, { minHeight: 46, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, gap: 13 }]}>{(f) => <>{icon && <Icon n={icon} size={20} color={f ? C.bg : C.soft} />}<View style={{ flex: 1 }}><T w={on ? 700 : 500} s={15.5} c={f ? C.bg : C.text}>{label}</T>{hint && <T s={13} c={f ? C.lift : C.soft}>{hint}</T>}</View>{on && <Icon n="check" size={18} color={f ? C.bg : C.text} />}</>}</Tap>; }
+export function Line({ icon, label, hint, on, ...p }: { icon?: IconName; label: string; hint?: string; on?: boolean } & Omit<TapProps, 'children' | 'style'>) { const C = useC(); return <Tap scrollSnapAlign="center" lit={{ backgroundColor: C.text }} accessibilityState={{ selected: on }} {...p} style={[st.row, { minHeight: 46, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, gap: 13 }]}>{(f) => <>{icon && <Icon n={icon} size={20} color={f ? C.bg : C.soft} />}<View style={{ flex: 1 }}><T w={on ? 700 : 500} s={15.5} c={f ? C.bg : C.text}>{label}</T>{hint && <T s={13} c={f ? C.lift : C.soft}>{hint}</T>}</View>{on && <Icon n="check" size={18} color={f ? C.bg : C.text} />}</>}</Tap>; }
 export const Group = ({ title }: { title: string }) => <T w={600} s={13} soft style={{ paddingHorizontal: 12, paddingTop: 14, paddingBottom: 4 }}>{title}</T>;
 
 let show: ((t: string) => void) | null = null;

@@ -3,13 +3,13 @@ import { Linking, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { QUALITIES, useApi, useMe, useSend, type Me } from '@mako/core';
-import { Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, T, Tap, toast, TV } from '../kit.tsx';
+import { Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, STEPS, T, Tap, toast, TV } from '../kit.tsx';
 import { useSession } from '../session.tsx';
 import { prefs } from '../store.ts';
 
 export default function You() {
   const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), [sheet, setSheet] = useState<'quality' | 'link' | 'leave' | null>(null);
-  return <ScrollView contentContainerStyle={{ paddingTop: safe.top + (TV ? 36 : 12), paddingBottom: safe.bottom + 30, paddingHorizontal: PAD - 12, alignSelf: 'center', width: '100%', maxWidth: 620 }}>
+  return <ScrollView {...STEPS} contentContainerStyle={{ paddingTop: safe.top + (TV ? 36 : 12), paddingBottom: safe.bottom + 30, paddingHorizontal: PAD - 12, alignSelf: 'center', width: '100%', maxWidth: 620 }}>
     <View style={[st.row, { gap: 14, paddingHorizontal: 12, marginBottom: 10 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<Avatar name={me.name} hue={me.hue} size={52} /><View style={{ flex: 1 }}><T w={800} s={24}>{me.name}</T><T soft s={14}>{s.name} · {api.base.startsWith('https') ? 'Away from home' : 'At home'}</T></View></View>
     <Line first icon="heart" label="My list" onPress={() => router.push('/list')} />
     {!TV && <Line icon="tv" label="Sign in a TV" hint="Enter the code the TV shows" onPress={() => setSheet('link')} />}

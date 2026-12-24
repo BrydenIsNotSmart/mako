@@ -39,7 +39,7 @@ export class Playback implements EngineEvents {
   /** `start` undefined resumes where this person stopped. */
   open(item: Item, start?: number) { void this.close(); this.mode = ''; this.burn = undefined; this.audio = undefined; this.cues = []; this.retries = 0; this.want = true; this.set({ ...IDLE, quality: this.state.quality, item, position: start ?? 0 }); return this.begin(start); }
   private async begin(start?: number) {
-    const run = ++this.run, item = this.state.item; if (!item) return;
+    const run = ++this.run, item = this.state.item; clearTimeout(this.seeker); this.target = null; if (!item) return;
     const old = this.state.session;
     this.started = false; this.engine.stop(); this.set({ status: 'loading', error: '' });
     // The old stream goes first: some TV providers allow only one connection.
@@ -90,6 +90,8 @@ export class Playback implements EngineEvents {
   /* What the engine reports */
   time(t: number, buffered: number, seekable: number, first = 0) {
     const s = this.state.session; if (!s || this.state.seeking !== null) return;
+    // Right after a jump the engine can still report where it was, which would undo the step.
+    if (this.target !== null) { if (Math.abs(t - this.target) > 1.5 && Date.now() - this.jumped < 1500) return; this.target = null; }
     this.first = first; this.seekable = seekable;
     if (this.started && Math.abs((s.live ? t : s.offset + t) - this.since) > 20) this.retries = 0;
     if (s.live) {
@@ -134,18 +136,24 @@ export class Playback implements EngineEvents {
       if (to >= edge - 3) { this.goLive(); return; }
       const t = Math.max(to, from + 1), near = t >= this.first && t <= this.seekable - 3;
       this.settle = false;
-      this.set({ seeking: near ? null : t, position: t, behind: Math.max(0, edge - t) });
-      if (near) this.engine.seek(t); else this.seeker = setTimeout(() => void this.begin(t), 350);
+      this.set({ position: t, behind: Math.max(0, edge - t) }); if (near) this.jump(t, t); else { this.set({ seeking: t }); this.seeker = setTimeout(() => void this.begin(t), 350); }
       return;
     }
     const t = Math.max(0, Math.min(to, s.duration - 1)), rel = t - s.offset;
-    if (!s.hls || (rel >= 0 && rel <= this.seekable + 1)) { this.engine.seek(Math.max(0, rel)); this.set({ position: t, seeking: null }); if (this.state.status === 'ended') this.play(); return; }
+    if (!s.hls || (rel >= 0 && rel <= this.seekable + 1)) { this.set({ position: t }); this.jump(t, Math.max(0, rel)); if (this.state.status === 'ended') this.play(); return; }
     // Outside what exists: ask for a new stream there, once the person has settled on a spot.
     this.set({ seeking: t, position: t });
     this.seeker = setTimeout(() => void this.begin(t), 350);
   }
+  /** Moves within what the engine has. A run of quick steps ends in one move: jumping for each of them stalls slower devices. */
+  private jump(t: number, to: number) {
+    const go = () => { this.jumped = Date.now(); this.target = to; this.engine.seek(to); this.set({ seeking: null }); };
+    if (Date.now() - this.jumped > 450) { go(); return; }
+    this.jumped = Date.now(); this.set({ seeking: t }); this.seeker = setTimeout(go, 280);
+  }
+  private jumped = 0; private target: number | null = null;
   goLive() {
-    clearTimeout(this.seeker); const { edge, status } = this.state; this.want = true;
+    clearTimeout(this.seeker); this.target = null; const { edge, status } = this.state; this.want = true;
     this.set({ position: edge, seeking: null, behind: 0 });
     if (status !== 'error' && this.started && edge >= this.first && edge <= this.seekable - 1) { this.engine.seek(edge); this.engine.play(); } else void this.begin();
   }

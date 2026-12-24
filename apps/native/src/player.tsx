@@ -32,32 +32,34 @@ export function Options({ player, open, onClose }: { player: Player; open: boole
   </Sheet>;
 }
 /** Remote keys. Android reports a press when the key is let go, and a held key once as "longRight" and again on release, so holding repeats here. */
-export function useRemote(run: (key: string) => void) {
+export function useRemote(run: (key: string, times: number) => void) {
   const f = useRef(run), held = useRef<ReturnType<typeof setInterval>>(undefined), stop = () => clearInterval(held.current); f.current = run;
   useEffect(() => stop, []);
   const [on] = useState(() => (e: { eventType: string; eventKeyAction?: number }) => {
     const long = /^long(Left|Right|Up|Down|Rewind|FastForward|ChannelUp|ChannelDown)$/.exec(e.eventType); stop();
-    if (!long) { if (e.eventKeyAction !== 0 && !e.eventType.startsWith('long')) f.current(e.eventType); return; }
-    if (e.eventKeyAction === 1) return; const key = long[1][0].toLowerCase() + long[1].slice(1); f.current(key); held.current = setInterval(() => f.current(key), 320);
+    if (!long) { if (e.eventKeyAction !== 0 && !e.eventType.startsWith('long')) f.current(e.eventType, 0); return; }
+    if (e.eventKeyAction === 1) return; const key = long[1][0].toLowerCase() + long[1].slice(1); let n = 0; f.current(key, 0); held.current = setInterval(() => f.current(key, ++n), 320);
   });
   useTVEventHandler(on);
 }
+/** How far an arrow moves through a video. Holding it goes faster and faster. */
+export const stride = (key: string, times: number) => (key === 'left' || key === 'rewind' ? -10 : 30) * (times > 18 ? 12 : times > 10 ? 6 : times > 4 ? 3 : 1);
 export function useAwake(hold: boolean, ms: number) {
   const [awake, set] = useState(true), t = useRef<ReturnType<typeof setTimeout>>(undefined), poke = () => { set(true); clearTimeout(t.current); if (!hold) t.current = setTimeout(() => set(false), ms); };
   useEffect(() => { if (hold) { clearTimeout(t.current); set(true); } else poke(); return () => clearTimeout(t.current); }, [hold]);
   return { awake: awake || hold, poke, rest: () => { clearTimeout(t.current); set(false); } };
 }
 /** A live channel's timeline: what aired, how much of it is still here, where live is and where you are. Phones can drag it; on a TV the arrow keys move along it. */
-export function AirTrack({ player, air, hold }: { player: Player; air: Air; hold: (h: boolean) => void }) {
+export function AirTrack({ player, air, hold, lit }: { player: Player; air: Air; hold: (h: boolean) => void; lit?: boolean }) {
   const p = player.playback, C = useC(), [drag, setDrag] = useState<number | null>(null), w = useRef(1), x0 = useRef(0), now = useRef({ p, air }); now.current = { p, air };
   const len = air.end - air.start, pct = (t: number) => Math.min(100, Math.max(0, ((t - air.start) / len) * 100)), at = drag ?? air.position, wide = (a: number, b: number) => `${Math.max(0, pct(b) - pct(a))}%` as const, left = (t: number) => `${pct(t)}%` as const;
   const [pan] = useState(() => { const spot = (x: number) => { const a = now.current.air; return Math.min(a.edge, Math.max(a.from, a.start + Math.min(1, Math.max(0, x / w.current)) * (a.end - a.start))); }; return PanResponder.create({ onStartShouldSetPanResponder: () => !TV, onMoveShouldSetPanResponder: () => !TV, onPanResponderTerminationRequest: () => false, onPanResponderGrant: (e) => { x0.current = e.nativeEvent.locationX; hold(true); setDrag(spot(x0.current)); }, onPanResponderMove: (_, g) => setDrag(spot(x0.current + g.dx)), onPanResponderRelease: (_, g) => { const { p } = now.current; p.seek(p.moment(spot(x0.current + g.dx))); setDrag(null); hold(false); }, onPanResponderTerminate: () => { setDrag(null); hold(false); } }); });
-  const h = TV ? 7 : 6, show = drag !== null ? air.shows.find((s) => drag >= s[1] && drag < s[2])?.[3] : undefined;
+  const h = lit ? 9 : TV ? 7 : 6, dot = lit ? 22 : 16, show = drag !== null ? air.shows.find((s) => drag >= s[1] && drag < s[2])?.[3] : undefined;
   return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13 }}><T w={600} s={13} soft>{time(air.start)}</T>
     <View {...pan.panHandlers} onLayout={(e) => { w.current = e.nativeEvent.layout.width; }} accessibilityRole="adjustable" accessibilityLabel="Position on the channel" accessibilityValue={{ text: air.behind ? `${time(at)}, ${clock(air.behind)} behind live` : 'Live' }} style={{ flex: 1, height: TV ? 26 : 40, justifyContent: 'center' }}>
       <View pointerEvents="none" style={{ height: h, borderRadius: 9, backgroundColor: '#ffffff2b', overflow: 'hidden' }}><View style={{ position: 'absolute', height: h, left: left(air.from), width: wide(air.from, air.edge), backgroundColor: '#ffffff55' }} /><View style={{ position: 'absolute', height: h, left: left(air.from), width: wide(air.from, at), backgroundColor: C.text }} />{air.shows.filter((s) => s[1] > air.start && s[1] < air.end).map((s) => <View key={s[0]} style={{ position: 'absolute', left: left(s[1]), width: 3, height: h, backgroundColor: C.bg }} />)}</View>
       <View pointerEvents="none" style={{ position: 'absolute', left: left(air.edge), marginLeft: -1.5, width: 3, height: 17, borderRadius: 3, backgroundColor: C.live }} />
-      <View pointerEvents="none" style={{ position: 'absolute', left: left(at), marginLeft: -8, width: 16, height: 16, borderRadius: 99, backgroundColor: '#fff' }} />
+      <View pointerEvents="none" style={{ position: 'absolute', left: left(at), marginLeft: -dot / 2, width: dot, height: dot, borderRadius: 99, backgroundColor: '#fff' }} />
       {(air.behind > 0 || drag !== null) && <View pointerEvents="none" style={{ position: 'absolute', left: left(at), marginLeft: -90, width: 180, alignItems: 'center', bottom: TV ? 26 : 36 }}><View style={{ backgroundColor: C.text, borderRadius: 7, paddingHorizontal: 9, paddingVertical: 2 }}><T w={700} s={13} c={C.bg} numberOfLines={1}>{show ? `${show} · ` : ''}{time(at)}</T></View></View>}
     </View><T w={600} s={13} soft>{time(air.end)}</T></View>;
 }

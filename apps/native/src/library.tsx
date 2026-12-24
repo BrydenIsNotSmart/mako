@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { FlatList, ScrollView, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
 import { useMe, useTitles, type Kind } from '@mako/core';
 import { Header, Poster, POSTER } from './cards.tsx';
-import { Btn, Chip, Failed, Group, Icon, Line, Middle, PAD, Sheet, st, T, TV } from './kit.tsx';
+import { Btn, Chip, Failed, Group, Icon, Line, Middle, PAD, Sheet, st, STEPS, T, TV } from './kit.tsx';
 import { prefs } from './store.ts';
 
 const SORTS = [['title', 'By name'], ['added', 'Newest first'], ['year', 'By year'], ['rating', 'Best rated']] as const;
@@ -16,11 +16,11 @@ export function Library({ kind }: { kind: Kind | '' }) {
   return <View style={{ flex: 1 }}><Header title={name} />
     <TVFocusGuideView autoFocus style={[st.row, { paddingLeft: TV ? PAD : PAD - 3, paddingRight: PAD, paddingBottom: 6, gap: 8 }]}>
       {TV && <T w={800} s={24} style={{ marginRight: 10 }}>{name}</T>}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 3, padding: 3 }}><Chip label="All" on={!genre} onPress={() => setGenre('')} />{(items.length > 0 || genre || unwatched) && top?.genres.map((g) => <Chip key={g} label={g} on={g === genre} onPress={() => setGenre(g === genre ? '' : g)} />)}</ScrollView>
+      <ScrollView {...STEPS} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 3, padding: 3 }}><Chip label="All" on={!genre} onPress={() => setGenre('')} />{(items.length > 0 || genre || unwatched) && top?.genres.map((g) => <Chip key={g} label={g} on={g === genre} onPress={() => setGenre(g === genre ? '' : g)} />)}</ScrollView>
       <Btn icon="sliders" onPress={() => setMenu(true)} accessibilityLabel="Sort and filter" on={unwatched} style={{ width: 38, height: 38, minWidth: 38 }} />
     </TVFocusGuideView>
     {!top ? <Middle busy /> : none ? <Middle title={genre || unwatched ? 'Nothing matches' : kind ? `No ${kind === 'movie' ? 'movies' : 'shows'} yet` : 'Your list is empty'} text={genre || unwatched ? undefined : kind ? (me.admin ? 'Add a folder in the web app and they will appear here.' : 'The owner of this server has not added any.') : 'Add a movie or show from its page, and it will be here on every device.'}>{(genre || unwatched) && <Btn label="Clear filters" onPress={() => { setGenre(''); setUnwatched(false); }} />}</Middle>
-      : <FlatList key={cols} data={items} numColumns={cols} keyExtractor={(c) => String(c.id)} columnWrapperStyle={{ gap }} contentContainerStyle={{ paddingHorizontal: PAD, paddingTop: 10, paddingBottom: 40, gap: 18 }} renderItem={({ item, index }) => <Poster c={item} width={w} first={TV && !kind && index === 0} />} onEndReached={() => { if (r.hasNextPage && !r.isFetchingNextPage) void r.fetchNextPage(); }} onEndReachedThreshold={1.5} initialNumToRender={TV ? 21 : 15} windowSize={7} showsVerticalScrollIndicator={false} />}
+      : <FlatList {...STEPS} snapToItemPadding={10} key={cols} data={items} numColumns={cols} keyExtractor={(c) => String(c.id)} columnWrapperStyle={{ gap }} contentContainerStyle={{ paddingHorizontal: PAD, paddingTop: 10, paddingBottom: 40, gap: 18 }} renderItem={({ item, index }) => <Poster c={item} width={w} first={TV && !kind && index === 0} />} onEndReached={() => { if (r.hasNextPage && !r.isFetchingNextPage) void r.fetchNextPage(); }} onEndReachedThreshold={1.5} initialNumToRender={TV ? 21 : 15} windowSize={7} showsVerticalScrollIndicator={false} />}
     <Sheet open={menu} title="Sort and filter" onClose={() => setMenu(false)}>{SORTS.map(([v, n]) => <Line key={v} label={n} on={sort === v} onPress={() => { setSort(v); prefs.set(`sort.${kind}`, v); setMenu(false); }} />)}<Group title="Show" /><Line label="Everything" on={!unwatched} onPress={() => { setUnwatched(false); setMenu(false); }} /><Line label="Only unwatched" on={unwatched} onPress={() => { setUnwatched(true); setMenu(false); }} /></Sheet>
   </View>;
 }

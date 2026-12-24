@@ -44,8 +44,8 @@ function Couch({ h, now }: Props) {
     {/* Android would only scroll towards a row that is more than half a screen away, so this list never scrolls by itself. */}
     <FlatList ref={list} data={rows} scrollEnabled={false} removeClippedSubviews={false} keyExtractor={(r) => r.id} style={{ marginTop: 178 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 260 }} initialNumToRender={3} windowSize={7} onScrollToIndexFailed={() => {}}
       renderItem={({ item: r, index }) => { const top = () => list.current?.scrollToIndex({ index, animated: true }); return r.kind === 'now' ? <Rail title={r.title} data={r.items as Props['now']} width={WIDE} id={(c) => c.id} onRow={top} render={(c, f) => <Now c={c} onFocus={f} />} />
-        : r.kind === 'going' ? <Rail title={r.title} data={r.items as Card[]} width={WIDE} id={(c) => c.id} onRow={top} render={(c, f, i) => <Going c={c} first={index === start && i === 0} onFocus={() => { f(); setSpot(c); }} />} />
-          : <Rail title={r.title} data={r.items as Card[]} width={POSTER} id={(c) => c.id} onRow={top} render={(c, f, i) => <Poster c={c} first={index === start && i === 0} onFocus={() => { f(); setSpot(c); }} />} />; }} />
+        : r.kind === 'going' ? <Rail title={r.title} data={r.items as Card[]} width={WIDE} id={(c) => c.id} onRow={top} render={(c, f, i) => <Going c={c} first={index === start && i === 0} onFocus={() => { f?.(); setSpot(c); }} />} />
+          : <Rail title={r.title} data={r.items as Card[]} width={POSTER} id={(c) => c.id} onRow={top} render={(c, f, i) => <Poster c={c} first={index === start && i === 0} onFocus={() => { f?.(); setSpot(c); }} />} />; }} />
   </View>;
 }
 function Spot({ c }: { c: Card }) {
