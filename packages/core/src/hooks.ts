@@ -1,0 +1,81 @@
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { keepPreviousData, QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, query, type Api } from './api.ts';
+import { airline, lineup, type Air, type Epg } from './live.ts';
+import type { Playback } from './playback.ts';
+import type { Device, Home, Kind, Library, LineupData, Match, Me, OnNow, Page, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
+
+export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
+const Ctx = createContext<Api | null>(null);
+export const ApiProvider = Ctx.Provider;
+export function useApi(): Api { const a = useContext(Ctx); if (!a) throw new Error('No server'); return a; }
+
+const useGet = <T,>(key: readonly unknown[], path: string | null, o: { poll?: number; keep?: boolean; stale?: number; calm?: boolean } = {}) => { const api = useApi(); return useQuery<T, Error>({ queryKey: [api.key, ...key], queryFn: () => api.get<T>(path!), enabled: path !== null, refetchInterval: o.poll, placeholderData: o.keep ? keepPreviousData : undefined, retryOnMount: !o.calm, ...(o.stale !== undefined && { staleTime: o.stale }) }); };
+export const useServer = () => useGet<ServerInfo>(['server'], '/server');
+/** Being signed out is an answer, not a failure to try again each time a screen asks. */
+export const useMe = () => useGet<Me>(['me'], '/me', { calm: true });
+export const useHome = () => useGet<Home>(['home'], '/home', { stale: 5_000 });
+export const useOnNow = (on: boolean) => useGet<OnNow[]>(['now'], on ? '/live/now' : null, { poll: 60_000 });
+export const useTitle = (id: number) => useGet<Title>(['title', id], `/titles/${id}`, { stale: 2_000 });
+export const useRecordings = () => { const q = useGet<Recordings>(['recordings'], '/recordings', { poll: 15_000, stale: 2_000 }), busy = q.data?.recordings.some((r) => r.state === 'saving'), { refetch } = q; useEffect(() => { if (!busy) return; const t = setInterval(() => void refetch(), 1_500); return () => clearInterval(t); }, [busy, refetch]); return q; };
+export const useStatus = (poll = 3_000) => useGet<Status>(['status'], '/status', { poll, stale: 0 });
+export const useLibraries = (poll?: number) => useGet<Library[]>(['libraries'], '/libraries', { poll, stale: 0 });
+export const useSources = (poll?: number) => useGet<Sources>(['sources'], '/live/sources', { poll, stale: 0 });
+export const useSettings = () => useGet<Settings>(['settings'], '/settings', { stale: 0 });
+export const useUsers = () => useGet<User[]>(['users'], '/users', { stale: 0 });
+export const useInvites = () => useGet<{ code: string; expires: number; maxAge: number | null }[]>(['invites'], '/invites', { stale: 0 });
+export const useDevices = () => useGet<{ current: number; devices: Device[] }>(['devices'], '/devices', { stale: 0 });
+export const useMatches = (id: number, q: string | null) => useGet<Match[]>(['matches', id, q], q === null ? null : `/titles/${id}/matches${query({ q })}`);
+export function useSearch(q: string) { const s = useDebounced(q.trim(), 180); return useGet<SearchResult>(['search', s], s ? `/search${query({ q: s })}` : null, { keep: true }); }
+
+export interface Browse { kind: Kind | ''; genre: string; sort: string; unwatched: boolean; list?: boolean }
+const PAGE = 120;
+export function useTitles(b: Browse) {
+  const api = useApi();
+  return useInfiniteQuery({ queryKey: [api.key, 'titles', b], initialPageParam: 0, queryFn: ({ pageParam }) => api.get<Page>(`/titles${query({ ...b, offset: pageParam, limit: PAGE })}`), getNextPageParam: (last, all) => { const n = all.length * PAGE; return n < last.total ? n : undefined; }, placeholderData: keepPreviousData });
+}
+export function useLineup(on = true) {
+  const api = useApi();
+  const q = useQuery({ queryKey: [api.key, 'lineup'], queryFn: () => api.get<LineupData>('/live', 120_000), staleTime: 300_000, enabled: on });
+  const data = q.data;
+  const parsed = useMemo(() => (data ? lineup(data) : null), [data]);
+  return { ...q, lineup: parsed, favorites: data?.favorites ?? NONE };
+}
+const NONE: string[] = [];
+
+/** Sends a change, then refreshes whatever it could have touched. */
+export function useAct() {
+  const api = useApi(), qc = useQueryClient();
+  const fresh = (...keys: string[]) => Promise.all(keys.map((k) => qc.invalidateQueries({ queryKey: [api.key, k] })));
+  return useMemo(() => ({
+    fresh,
+    async listed(id: number, listed: boolean) {
+      qc.setQueryData<Title>([api.key, 'title', id], (t) => t && { ...t, listed });
+      try { await api.post(`/titles/${id}/list`, { listed }); } finally { await fresh('home', 'titles', 'title'); }
+    },
+    async watched(kind: 'movie' | 'episode' | 'show', id: number, watched: boolean, season?: number) { await api.post('/watched', { kind, id, watched, season }); await fresh('home', 'titles', 'title'); },
+    async favorite(id: string, favorite: boolean) {
+      qc.setQueryData<LineupData>([api.key, 'lineup'], (d) => d && { ...d, favorites: favorite ? [...d.favorites.filter((x) => x !== id), id] : d.favorites.filter((x) => x !== id) });
+      await api.post(`/live/channels/${id}/favorite`, { favorite }); await fresh('now');
+    },
+    async record(channel: string, programme: number, series: boolean) { await api.post('/recordings', { channel, programme, series }); await fresh('recordings'); },
+    async dropRecording(id: number) { await api.delete(`/recordings/${id}`); await fresh('recordings'); },
+    async dropRule(id: number) { await api.delete(`/rules/${id}`); await fresh('recordings'); },
+  }), [api, qc]);
+}
+/** For forms and buttons: running state and a message that can be shown. */
+export function useSend<A extends unknown[], T>(fn: (...a: A) => Promise<T>, done?: (r: T) => void) {
+  const m = useMutation<T, Error, A>({ mutationFn: (a) => fn(...a), onSuccess: done });
+  return { send: (...a: A) => m.mutate(a), busy: m.isPending, error: m.error?.message ?? '', ok: m.isSuccess, clear: m.reset };
+}
+/** Where someone is on a live channel's timeline, with the guide laid over it. Null until the channel is on. */
+export function useAir(p: Playback, epg: Epg, guide: number): Air | null {
+  const s = usePlayback(p); useSyncExternalStore(epg.subscribe, epg.snapshot, epg.snapshot);
+  const on = !!s.session?.live, from = on ? p.clock(s.from) : 0, to = on ? p.clock(s.edge) : 0;
+  useEffect(() => { if (on) void epg.load(guide, from, to + 4 * 3600); }, [on, guide, Math.floor(from / 1800), Math.floor(to / 1800)]);
+  return on ? airline(s, (t) => p.clock(t), (a, b) => (guide ? epg.range(guide, a, b).list : [])) : null;
+}
+export const usePlayback = (p: Playback) => useSyncExternalStore(p.subscribe, p.snapshot, p.snapshot);
+export function useDebounced<T>(v: T, ms: number): T { const [s, set] = useState(v); useEffect(() => { const t = setTimeout(() => set(v), ms); return () => clearTimeout(t); }, [v, ms]); return s; }
+/** Re-renders on a timer, for clocks and progress bars. */
+export function useTick(ms: number) { const [n, set] = useState(0); useEffect(() => { const t = setInterval(() => set((x) => x + 1), ms); return () => clearInterval(t); }, [ms]); return n; }

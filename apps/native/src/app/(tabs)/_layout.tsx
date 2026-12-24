@@ -1,0 +1,36 @@
+import { View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { router } from 'expo-router';
+import { Tabs } from 'expo-router/js-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { TVFocusGuideView } from 'react-native';
+import { useMe, type IconName } from '@mako/core';
+import { Avatar, Brand, Icon, PAD, st, T, Tap, TV, useC } from '../../kit.tsx';
+
+const NAMES: Record<string, [IconName, string]> = { index: ['home', 'Home'], movies: ['film', 'Movies'], shows: ['shows', 'TV shows'], live: ['guide', 'Live TV'] };
+export default function Layout() {
+  const me = useMe().data!;
+  return <Tabs backBehavior="initialRoute" screenOptions={{ headerShown: false, lazy: true, tabBarPosition: TV ? 'top' : 'bottom', animation: 'none', sceneStyle: { backgroundColor: 'transparent', paddingTop: TV ? 62 : 0 } }} tabBar={(p) => {
+    const active = p.state.routes[p.state.index], style = p.descriptors[active.key].options.tabBarStyle as { display?: string } | undefined; if (style?.display === 'none') return null;
+    const items = p.state.routes.filter((r) => NAMES[r.name] && (r.name !== 'live' || me.hasLive && (me.live || me.admin))), go = (r: (typeof items)[number]) => { if (!p.emitter.emit({ type: 'tabPress', target: r.key, canPreventDefault: true }).defaultPrevented) p.navigateToTab(r.key); };
+    return TV ? <TopBar items={items.map((r) => ({ key: r.key, name: NAMES[r.name][1], on: r.key === active.key, go: () => go(r) }))} /> : <BottomBar items={items.map((r) => ({ key: r.key, icon: NAMES[r.name][0], name: NAMES[r.name][1], on: r.key === active.key, go: () => go(r) }))} />;
+  }}>{Object.keys(NAMES).map((n) => <Tabs.Screen key={n} name={n} />)}</Tabs>;
+}
+interface Item { key: string; name: string; on: boolean; go: () => void }
+function TopBar({ items }: { items: Item[] }) {
+  const C = useC(), me = useMe().data!, [here, setHere] = useState<(View & { requestTVFocus?: () => void }) | null>(null);
+  // Pressing Back returns to Home without anything there having focus.
+  useEffect(() => { if (here && items[0]?.on) here.requestTVFocus?.(); }, [here]);
+  // It floats over the screen so artwork can reach the top. Coming up from below lands on the current tab.
+  return <TVFocusGuideView destinations={here ? [here] : undefined} style={[st.row, { position: 'absolute', left: 0, right: 0, top: 0, height: 62, paddingHorizontal: PAD, gap: 4, zIndex: 5 }]}>
+    <Brand /><View style={{ width: 22 }} />
+    {items.map((t) => <Tap key={t.key} ref={t.on ? setHere : undefined} onPress={t.go} accessibilityState={{ selected: t.on }} lit={{ backgroundColor: C.text }} style={{ height: 36, paddingHorizontal: 15, borderRadius: 99, justifyContent: 'center', backgroundColor: t.on ? C.glassUp : 'transparent' }}>{(f) => <T w={600} c={f ? C.bg : t.on ? C.text : C.soft}>{t.name}</T>}</Tap>)}
+    <View style={{ flex: 1 }} />
+    <Tap onPress={() => router.push('/search')} accessibilityLabel="Search" lit={{ backgroundColor: C.text }} style={[st.row, { height: 36, paddingHorizontal: 15, gap: 9, borderRadius: 99, backgroundColor: C.glass }]}>{(f) => <><Icon n="search" size={17} color={f ? C.bg : C.soft} /><T w={600} s={14} c={f ? C.bg : C.soft}>Search</T></>}</Tap>
+    <Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`} ring style={{ borderRadius: 99, marginLeft: 8 }}><Avatar name={me.name} hue={me.hue} /></Tap>
+  </TVFocusGuideView>;
+}
+function BottomBar({ items }: { items: (Item & { icon: IconName })[] }) {
+  const C = useC(), safe = useSafeAreaInsets();
+  return <View style={{ flexDirection: 'row', backgroundColor: C.deep, paddingTop: 7, paddingBottom: safe.bottom + 5 }}>{items.map((t) => <Tap key={t.key} onPress={t.go} accessibilityRole="tab" accessibilityState={{ selected: t.on }} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 4 }}><Icon n={t.icon} size={23} color={t.on ? C.text : C.soft} /><T w={600} s={11.5} c={t.on ? C.text : C.soft} maxFontSizeMultiplier={1.1}>{t.name}</T></Tap>)}</View>;
+}

@@ -1,0 +1,190 @@
+import { ApiError, type Api } from './api.ts';
+import { cuesAt, parseVtt, type Cue } from './subtitles.ts';
+import type { AirWindow, Caps, Marker, PlayKind, PlaySession, SubTrack } from './types.ts';
+
+/** What a platform has to provide: hls.js and a video element on the web, ExoPlayer or AVPlayer on native. Times are the engine's own, except on live channels: there they are moments on the channel's timeline, read from the playlist's dates. */
+export interface Engine { load(src: { url: string; hls: boolean; live: boolean; start: number }): void; play(): void; pause(): void; seek(t: number): void; rate(r: number): void; stop(): void }
+export interface EngineEvents { time(position: number, buffered: number, seekable: number, first?: number): void; playing(): void; paused(): void; waiting(): void; ended(): void; failed(gone: boolean): void }
+export interface Prefs { get<T>(key: string, or: T): T; set(key: string, value: unknown): void }
+
+export interface Item { kind: PlayKind; id: number | string; file?: number }
+export interface PlayState {
+  status: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'; error: string; item: Item | null; session: PlaySession | null;
+  position: number; buffered: number; duration: number; seeking: number | null;
+  /** Live only: the oldest moment that can be watched, the newest, and how far behind it this person is. */
+  from: number; edge: number; behind: number;
+  subtitle: string | null; loadingSubs: boolean; quality: number; rate: number;
+}
+const IDLE: PlayState = { status: 'idle', error: '', item: null, session: null, position: 0, buffered: 0, duration: 0, from: 0, edge: 0, behind: 0, seeking: null, subtitle: null, loadingSubs: false, quality: 0, rate: 1 };
+export const QUALITIES = [{ value: 0, label: 'Original' }, { value: 1080, label: '1080p' }, { value: 720, label: '720p' }, { value: 480, label: '480p' }];
+/** Seconds behind that still count as watching live. */
+export const LATE = 6;
+export const RATES = [0.75, 1, 1.25, 1.5, 2];
+
+/**
+ * Everything about watching that is not drawing it. A repackaged or converted stream starts wherever
+ * it was asked to, so the real position is always `session.offset` plus the engine's time.
+ */
+export class Playback implements EngineEvents {
+  state: PlayState; engine!: Engine;
+  private api: Api; private caps: Caps; private prefs: Prefs;
+  private listeners = new Set<() => void>(); private run = 0; private mode = ''; private burn?: number; private audio?: number; private cues: Cue[] = [];
+  private win: (AirWindow & { at: number }) | null = null; /** How far behind the newest moment a player sits when it is as live as it gets. */ private rest = 10; private settle = false; private ticker?: ReturnType<typeof setInterval>; private since = 0;
+  private pinger?: ReturnType<typeof setInterval>; private seeker?: ReturnType<typeof setTimeout>; private guard?: ReturnType<typeof setTimeout>; private retries = 0; private started = false; private want = true;
+  constructor(api: Api, caps: Caps, prefs: Prefs) { this.api = api; this.caps = caps; this.prefs = prefs; this.state = { ...IDLE, quality: prefs.get('quality', 0) }; }
+  subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
+  snapshot = () => this.state;
+  private set(p: Partial<PlayState>) { this.state = { ...this.state, ...p }; for (const l of this.listeners) l(); }
+
+  /** `start` undefined resumes where this person stopped. */
+  open(item: Item, start?: number) { void this.close(); this.mode = ''; this.burn = undefined; this.audio = undefined; this.cues = []; this.retries = 0; this.want = true; this.set({ ...IDLE, quality: this.state.quality, item, position: start ?? 0 }); return this.begin(start); }
+  private async begin(start?: number) {
+    const run = ++this.run, item = this.state.item; if (!item) return;
+    const old = this.state.session;
+    this.started = false; this.engine.stop(); this.set({ status: 'loading', error: '' });
+    // The old stream goes first: some TV providers allow only one connection.
+    if (old) await this.api.delete(`/play/${old.id}`).catch(() => {});
+    if (run !== this.run) return;
+    try {
+      const s = await this.api.play({ ...item, start, caps: this.caps, mode: this.mode, audio: this.audio, lang: this.prefs.get('audio', ''), burn: this.burn, quality: this.state.quality });
+      if (run !== this.run) { void this.api.delete(`/play/${s.id}`).catch(() => {}); return; }
+      this.set({ session: s, duration: s.duration, position: s.start, seeking: null, behind: 0 });
+      this.since = s.start; clearInterval(this.ticker); this.settle = !!s.live && start === undefined;
+      if (s.window) { this.heard(s.window); this.ticker = setInterval(() => this.tick(), 1000); }
+      this.engine.load({ url: this.api.url(s.url), hls: s.hls, live: !!s.live, start: s.live ? 0 : Math.max(0, s.start - s.offset) });
+      if (this.want) this.engine.play();
+      this.engine.rate(this.state.rate);
+      clearInterval(this.pinger); this.pinger = setInterval(() => this.ping(), 10_000);
+      clearTimeout(this.guard); this.guard = setTimeout(() => { if (run === this.run && !this.started && this.state.status === 'loading') this.failed(false); }, 45_000);
+      if (this.burn === undefined && !this.cues.length) this.autoSubtitle(s);
+    } catch (e) {
+      if (run !== this.run) return;
+      this.set({ status: 'error', session: null, seeking: null, error: e instanceof ApiError ? e.message : 'Playback could not start.' });
+    }
+  }
+  /** Resolves once the server knows where this stopped. */
+  close(): Promise<unknown> {
+    this.run++; clearInterval(this.pinger); clearInterval(this.ticker); clearTimeout(this.seeker); clearTimeout(this.guard); this.engine?.stop();
+    const s = this.state.session;
+    const told = this.ping();
+    if (s) void told.finally(() => this.api.delete(`/play/${s.id}`).catch(() => {}));
+    this.cues = []; this.set({ ...IDLE, quality: this.state.quality });
+    return told;
+  }
+  private ping(): Promise<unknown> {
+    const { session: s, position, status } = this.state;
+    if (!s) return Promise.resolve();
+    // Until the first frame, the position is only a plan.
+    return this.api.post<{ window?: AirWindow }>(`/play/${s.id}`, { position: this.started || s.live ? position : 0, paused: status === 'paused' }).then((r) => { if (r?.window && this.state.session?.id === s.id) this.heard(r.window); }).catch(() => {});
+  }
+
+  /* The channel's timeline */
+  private heard(w: AirWindow) { this.win = { ...w, at: Date.now() / 1000 }; this.tick(); }
+  /** The newest moment the server has, right now. */
+  private get newest() { return this.win ? this.win.edge + Date.now() / 1000 - this.win.at : 0; }
+  private tick() { if (!this.win) return; const edge = Math.max(this.newest - this.rest, this.win.from), at = this.state.seeking ?? this.state.position; this.set({ from: this.win.from, edge, behind: Math.max(0, edge - at) }); }
+  /** Moments on the timeline to clock times and back. The two drift apart when a channel drops out or starts with a burst. */
+  clock(t: number) { return this.win ? t + this.win.now - this.win.edge : t; }
+  moment(clock: number) { return this.win ? clock - this.win.now + this.win.edge : clock; }
+
+  /* What the engine reports */
+  time(t: number, buffered: number, seekable: number, first = 0) {
+    const s = this.state.session; if (!s || this.state.seeking !== null) return;
+    this.first = first; this.seekable = seekable;
+    if (this.started && Math.abs((s.live ? t : s.offset + t) - this.since) > 20) this.retries = 0;
+    if (s.live) {
+      if (this.settle && this.state.status === 'playing') { this.settle = false; this.rest = Math.min(30, Math.max(3, this.newest - t)); }
+      const edge = Math.max(this.newest - this.rest, this.state.from);
+      this.set({ position: t, buffered, edge, behind: Math.max(0, edge - t) }); return;
+    } this.set({ position: s.offset + t, buffered: s.offset + buffered });
+  }
+  private seekable = 0; private first = 0;
+  playing() { this.started = true; clearTimeout(this.guard); this.set({ status: 'playing' }); }
+  paused() { if (this.state.status === 'playing') { this.set({ status: 'paused' }); void this.ping(); } }
+  waiting() { if (this.state.status === 'playing') this.set({ status: 'loading' }); }
+  ended() {
+    // A live stream only ends when the channel dropped out or this place in it was forgotten; both have a way on.
+    if (this.state.session?.live) { this.failed(true); return; }
+    this.set({ status: 'ended', position: this.state.duration }); void this.ping();
+  }
+  /** Falls back from the file itself, to a repackaged copy, to a conversion. `gone` means the stream itself ended, for example after the laptop slept. */
+  failed(gone: boolean) {
+    const s = this.state.session; if (!s) return;
+    const at = this.here();
+    // Once a channel has played, trouble is the connection's fault, not the format's.
+    gone ||= !!s.live && this.started && Math.abs(this.state.position - this.since) > 5;
+    if (gone && this.retries++ < 3) { void this.begin(at); return; }
+    if (s.mode !== 'transcode' && !gone) { this.mode = s.mode === 'direct' ? 'remux' : 'transcode'; void this.begin(at); return; }
+    this.engine.stop(); this.set({ status: 'error', error: s.live ? 'The channel stopped sending video.' : 'This device could not play the video.' });
+  }
+
+  /* What people do */
+  toggle() { if (this.state.status === 'error') { this.mode = ''; this.retries = 0; void this.begin(this.state.item?.kind === 'channel' ? undefined : this.state.position); } else if (this.state.status === 'ended') this.seek(0); else if (this.state.status === 'paused' || !this.want) this.play(); else this.pause(); }
+  play() { this.want = true; this.engine.play(); }
+  pause() { this.want = false; this.engine.pause(); if (this.state.status !== 'error') this.set({ status: 'paused' }); }
+  skip(by: number) {
+    if (by > 0 && this.state.session?.live && this.state.behind < LATE) return; // nothing is newer than live
+    this.seek((this.state.seeking ?? this.state.position) + by);
+  }
+  seek(to: number) {
+    const s = this.state.session; if (!s) return;
+    clearTimeout(this.seeker);
+    if (s.live) {
+      const { from, edge } = this.state;
+      if (to >= edge - 3) { this.goLive(); return; }
+      const t = Math.max(to, from + 1), near = t >= this.first && t <= this.seekable - 3;
+      this.settle = false;
+      this.set({ seeking: near ? null : t, position: t, behind: Math.max(0, edge - t) });
+      if (near) this.engine.seek(t); else this.seeker = setTimeout(() => void this.begin(t), 350);
+      return;
+    }
+    const t = Math.max(0, Math.min(to, s.duration - 1)), rel = t - s.offset;
+    if (!s.hls || (rel >= 0 && rel <= this.seekable + 1)) { this.engine.seek(Math.max(0, rel)); this.set({ position: t, seeking: null }); if (this.state.status === 'ended') this.play(); return; }
+    // Outside what exists: ask for a new stream there, once the person has settled on a spot.
+    this.set({ seeking: t, position: t });
+    this.seeker = setTimeout(() => void this.begin(t), 350);
+  }
+  goLive() {
+    clearTimeout(this.seeker); const { edge, status } = this.state; this.want = true;
+    this.set({ position: edge, seeking: null, behind: 0 });
+    if (status !== 'error' && this.started && edge >= this.first && edge <= this.seekable - 1) { this.engine.seek(edge); this.engine.play(); } else void this.begin();
+  }
+  setQuality(q: number) { this.prefs.set('quality', q); this.set({ quality: q }); void this.begin(this.here()); }
+  setAudio(i: number) { this.audio = i; const l = this.state.session?.audio.find((a) => a.index === i)?.lang; if (l) this.prefs.set('audio', l); void this.begin(this.here()); }
+  setRate(r: number) { this.set({ rate: r }); this.engine.rate(r); }
+  private here() { return this.state.session?.live && this.state.behind < LATE ? undefined : this.state.position; }
+
+  private autoSubtitle(s: PlaySession) {
+    const lang = this.prefs.get<string | null>('subtitles', null);
+    const pick = lang ? s.subs.find((x) => x.lang === lang && x.text && !x.forced) : s.subs.find((x) => x.forced && x.text && (x.default || x.lang === s.audio[s.audioIndex ?? 0]?.lang));
+    if (pick) void this.setSubtitle(pick.id, false);
+  }
+  async setSubtitle(id: string | null, remember = true) {
+    const s = this.state.session; if (!s) return;
+    const sub: SubTrack | undefined = s.subs.find((x) => x.id === id);
+    if (remember) this.prefs.set('subtitles', sub?.lang ?? null);
+    const wasBurned = this.burn !== undefined;
+    this.cues = []; this.burn = sub && !sub.text ? sub.index : undefined;
+    this.set({ subtitle: sub ? sub.id : null });
+    if (wasBurned || this.burn !== undefined) { void this.begin(this.here()); if (!sub?.text) return; }
+    if (!sub?.url) return;
+    this.set({ loadingSubs: true });
+    try {
+      const r = await fetch(this.api.url(sub.url)); if (!r.ok) throw new Error();
+      const cues = parseVtt(await r.text());
+      if (this.state.subtitle === id) this.cues = cues;
+    } catch { if (this.state.subtitle === id) this.set({ subtitle: null }); }
+    finally { this.set({ loadingSubs: false }); }
+  }
+  get captions(): Cue[] { return this.cues.length ? cuesAt(this.cues, this.state.position) : []; }
+  /** The intro, recap or credits playing right now. */
+  get marker(): Marker | null { const p = this.state.position; return this.state.session?.markers.find((m) => p >= m.start && p < m.end - 1) ?? null; }
+  /** Seconds until the next episode, once this one is nearly over. */
+  get upNext(): number | null {
+    const { session: s, position, duration, status } = this.state;
+    if (!s?.next || !duration) return null;
+    if (status === 'ended') return 0;
+    const left = duration - position, credits = s.markers.find((m) => m.kind === 'credits');
+    return left < 25 || (credits && position >= credits.start) ? left : null;
+  }
+}

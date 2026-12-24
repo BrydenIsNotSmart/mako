@@ -1,0 +1,70 @@
+import { useEffect, useRef, useState } from 'react';
+import { BackHandler, PanResponder, Pressable, StyleSheet, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useKeepAwake } from 'expo-keep-awake';
+import { LinearGradient } from 'expo-linear-gradient';
+import { NavigationBar } from 'expo-navigation-bar';
+import { StatusBar } from 'expo-status-bar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { clock, episodeCode, useAct, useApi, usePlayback, type PlayKind } from '@mako/core';
+import { createPlayer, type Player } from '../../../engine.ts';
+import { Art, Big, Btn, Icon, st, T, Tap, TV, useC } from '../../../kit.tsx';
+import { Captions, Options, Screen, State, Subtitles, useAwake, useBackground, useRemote, useSideways } from '../../../player.tsx';
+import { prefs } from '../../../store.ts';
+
+export default function Watch() {
+  const { kind, id, from } = useLocalSearchParams<{ kind: PlayKind; id: string; from?: string }>(), api = useApi(), act = useAct(), [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), x = s.session, { height } = useWindowDimensions(), safe = useSafeAreaInsets();
+  const [menu, setMenu] = useState<'subs' | 'options' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), wake = useAwake(!!menu || scrub || s.status === 'paused' || s.status === 'ended' || s.status === 'error', TV ? 4500 : 3500);
+  useKeepAwake(); useBackground(player);
+  useEffect(() => () => { player.engine.release(); }, []);
+  useEffect(() => { setStay(false); void p.open({ kind, id: Number(id) }, from === undefined ? undefined : Number(from)); return () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings')); }; }, [kind, id]);
+  useSideways(true);
+  const next = x?.next, left = p.upNext, offer = !!next && left !== null && !stay, playNext = () => next && router.replace(`/watch/episode/${next.id}`), auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && marker.kind !== 'credits' ? marker : null;
+  useEffect(() => { if (s.status === 'ended' && offer && auto) playNext(); else if (s.status === 'ended' && !offer) router.back(); }, [s.status]);
+  useEffect(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => { if (TV && wake.awake && s.status === 'playing' && !offer) { wake.rest(); return true; } return false; }); return () => b.remove(); });
+  const hidden = !wake.awake && !offer && !skip, [onBar, setOnBar] = useState(false), [aim, setAim] = useState(false);
+  useEffect(() => { if (!wake.awake) setAim(false); }, [wake.awake]);
+  useRemote((k) => {
+    if (!TV || menu) return;
+    if (['playPause', 'play', 'pause'].includes(k)) wake.poke(); // the system's media session does the rest
+    else if (k === 'fastForward') { p.skip(30); wake.poke(); } else if (k === 'rewind') { p.skip(-10); wake.poke(); } else if (k === 'next') playNext();
+    else if (['left', 'right'].includes(k) && (hidden || onBar)) { setAim(true); p.skip(k === 'left' ? -10 : 30); wake.poke(); }
+    else if (['up', 'down', 'left', 'right'].includes(k)) wake.poke();
+  });
+  const playing = s.status === 'playing' || s.status === 'loading';
+  return <View style={{ flex: 1, backgroundColor: '#000' }}>
+    <StatusBar hidden />{!TV && <NavigationBar hidden />}
+    <Screen player={player} pip={!TV} /><Captions player={player} raised={wake.awake} size={Math.max(17, Math.min(30, height * (TV ? 0.045 : 0.052)))} />
+    {TV ? hidden && <Tap first style={StyleSheet.absoluteFill} accessibilityLabel="Show controls" onPress={() => { p.toggle(); wake.poke(); }} /> : <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Show or hide controls" onPress={() => (wake.awake ? wake.rest() : wake.poke())} />}
+    <State player={player} first={TV}><Btn label="Go back" onPress={() => router.back()} /></State>
+    {wake.awake && s.status !== 'error' && <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+      <LinearGradient pointerEvents="none" colors={['#0a0f1ccc', '#0a0f1c00']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 120 }} /><LinearGradient pointerEvents="none" colors={['#0a0f1c00', '#0a0f1ce6']} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 190 }} />
+      <View style={[st.row, { position: 'absolute', top: TV ? 28 : safe.top + 12, left: TV ? 48 : safe.left + 16, right: TV ? 48 : safe.right + 16, gap: 12 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<View style={{ flex: 1 }}><T w={700} s={TV ? 22 : 17} numberOfLines={1}>{x?.title}</T>{!!x?.subtitle && <T s={14} c="#dfe5f2" numberOfLines={1}>{x.subtitle}</T>}</View></View>
+      {!TV && s.status !== 'loading' && s.seeking === null && <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 44 }]}><Big n="back10" label="Back 10 seconds" go={() => { p.skip(-10); wake.poke(); }} /><Big n={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} size={44} go={() => { p.toggle(); wake.poke(); }} /><Big n="forward30" label="Forward 30 seconds" go={() => { p.skip(30); wake.poke(); }} /></View>}
+      <View style={{ position: 'absolute', bottom: TV ? 26 : safe.bottom + 10, left: TV ? 48 : safe.left + 18, right: TV ? 48 : safe.right + 18, gap: TV ? 12 : 4 }}>
+        <View style={[st.row, { gap: 14 }]}><T w={600} s={14}>{clock(s.position)}</T><Track first={aim} player={player} focus={setOnBar} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>
+        <TVFocusGuideView autoFocus style={[st.row, { gap: 8 }]}>
+          {TV && <><Btn first={!offer && !skip && !aim} icon={playing ? 'pause' : 'play'} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => p.toggle()} onFocus={wake.poke} style={{ width: 44 }} /></>}<View style={{ flex: 1 }} />
+          {next && <Btn quiet={!TV} icon="next" label="Next" onPress={playNext} onFocus={wake.poke} />}{!!x?.subs.length && <Btn quiet={!TV} icon="captions" label="Subtitles" on={!!s.subtitle} onPress={() => setMenu('subs')} onFocus={wake.poke} />}<Btn quiet={!TV} icon="sliders" label="Options" onPress={() => setMenu('options')} onFocus={wake.poke} />
+        </TVFocusGuideView>
+      </View>
+    </View>}
+    {skip && !offer && <Btn key={skip.kind} first main big label={skip.kind === 'intro' ? 'Skip intro' : 'Skip recap'} onPress={() => p.seek(skip.end)} style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 130 : 40 }} />}
+    {offer && next && <View style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 124 : 32 }}><UpNext next={next} left={auto ? left! : 0} go={playNext} stay={() => setStay(true)} ended={s.status === 'ended'} /></View>}
+    <Subtitles player={player} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
+  </View>;
+}
+function UpNext({ next, left, go, stay, ended }: { next: { name: string; season: number; number: number; still: string }; left: number; go: () => void; stay: () => void; ended: boolean }) {
+  const C = useC(); return <View style={{ width: 290, borderRadius: 16, padding: 12, gap: 9, backgroundColor: C.raise }}><T w={600} s={13.5} soft>{left > 0 ? `Next episode in ${clock(left)}` : 'Next episode'}</T><Art title={next.name} src={next.still} wide width={266} /><T w={600} s={14.5} numberOfLines={1}>{episodeCode(next)} · {next.name}</T><View style={{ flexDirection: 'row', gap: 8 }}><Btn main first icon="play" label="Play now" onPress={go} /><Btn label={ended ? 'Close' : 'Not yet'} onPress={stay} /></View></View>;
+}
+function Track({ player, focus, hold, first }: { player: Player; focus: (f: boolean) => void; hold: (h: boolean) => void; first: boolean }) {
+  const p = player.playback, s = usePlayback(p), C = useC(), [f, setF] = useState(false), [drag, setDrag] = useState<number | null>(null), w = useRef(1), start = useRef(0), len = s.duration || 1, at = drag ?? s.position, pct = (t: number) => `${Math.min(100, Math.max(0, (t / len) * 100))}%` as const;
+  const live = useRef({ p, len: 1 }); live.current = { p, len };
+  const [pan] = useState(() => PanResponder.create({ onStartShouldSetPanResponder: () => !TV, onMoveShouldSetPanResponder: () => !TV, onPanResponderTerminationRequest: () => false, onPanResponderGrant: (e) => { start.current = e.nativeEvent.locationX; hold(true); setDrag((start.current / w.current) * live.current.len); }, onPanResponderMove: (_, g) => setDrag(Math.max(0, Math.min(1, (start.current + g.dx) / w.current)) * live.current.len), onPanResponderRelease: (_, g) => { live.current.p.seek(Math.max(0, Math.min(1, (start.current + g.dx) / w.current)) * live.current.len); setDrag(null); hold(false); }, onPanResponderTerminate: () => { setDrag(null); hold(false); } }));
+  const h = f || drag !== null ? 8 : 5;
+  return <View {...pan.panHandlers} style={{ flex: 1 }} onLayout={(e) => { w.current = e.nativeEvent.layout.width; }}><TVFocusGuideView trapFocusLeft trapFocusRight><Tap first={first} focusable={TV} accessibilityRole="adjustable" accessibilityLabel="Position" accessibilityValue={{ text: `${clock(at)} of ${clock(len)}` }} pointerEvents={TV ? 'auto' : 'none'} onFocus={() => { setF(true); focus(true); }} onBlur={() => { setF(false); focus(false); }} onPress={() => p.toggle()} style={{ height: TV ? 28 : 40, justifyContent: 'center' }}>
+    <View style={{ height: h, borderRadius: 9, backgroundColor: '#ffffff40', overflow: 'hidden' }}><View style={{ position: 'absolute', height: h, width: pct(s.buffered), backgroundColor: '#ffffff40' }} /><View style={{ position: 'absolute', height: h, width: pct(at), backgroundColor: C.text }} /></View>
+    <View style={{ position: 'absolute', left: pct(at), marginLeft: f ? -10 : -7, width: f ? 20 : 14, height: f ? 20 : 14, borderRadius: 99, backgroundColor: '#fff' }} />
+    {drag !== null && <View style={{ position: 'absolute', bottom: 36, left: pct(at), marginLeft: -40, width: 80, alignItems: 'center' }}><View style={{ backgroundColor: C.text, borderRadius: 7, paddingHorizontal: 9, paddingVertical: 3 }}><T w={700} s={14} c={C.bg}>{clock(drag)}</T></View></View>}
+  </Tap></TVFocusGuideView></View>;
+}

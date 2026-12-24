@@ -1,0 +1,29 @@
+import { useState } from 'react';
+import { Linking, ScrollView, View } from 'react-native';
+import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { QUALITIES, useApi, useMe, useSend, type Me } from '@mako/core';
+import { Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, T, Tap, toast, TV } from '../kit.tsx';
+import { useSession } from '../session.tsx';
+import { prefs } from '../store.ts';
+
+export default function You() {
+  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), [sheet, setSheet] = useState<'quality' | 'link' | 'leave' | null>(null);
+  return <ScrollView contentContainerStyle={{ paddingTop: safe.top + (TV ? 36 : 12), paddingBottom: safe.bottom + 30, paddingHorizontal: PAD - 12, alignSelf: 'center', width: '100%', maxWidth: 620 }}>
+    <View style={[st.row, { gap: 14, paddingHorizontal: 12, marginBottom: 10 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<Avatar name={me.name} hue={me.hue} size={52} /><View style={{ flex: 1 }}><T w={800} s={24}>{me.name}</T><T soft s={14}>{s.name} · {api.base.startsWith('https') ? 'Away from home' : 'At home'}</T></View></View>
+    <Line first icon="heart" label="My list" onPress={() => router.push('/list')} />
+    {!TV && <Line icon="tv" label="Sign in a TV" hint="Enter the code the TV shows" onPress={() => setSheet('link')} />}
+    <Group title="On this device" />
+    <Line icon="next" label="Play the next episode automatically" hint={auto ? 'On' : 'Off'} onPress={() => { prefs.set('autoplay', !auto); setAuto(!auto); }} />
+    <Line icon="sliders" label="Video quality" hint={QUALITIES.find((x) => x.value === q)?.label} onPress={() => setSheet('quality')} />
+    {me.admin && !TV && <><Group title="Server" /><Line icon="gear" label="Server settings" hint="Opens in your browser" onPress={() => void Linking.openURL(`${api.base}/settings`)} /></>}
+    <Group title="Account" /><Line icon="out" label="Sign out" onPress={s.signOut} /><Line icon="swap" label="Use another server" onPress={() => setSheet('leave')} />
+    <Sheet open={sheet === 'quality'} title="Video quality" onClose={() => setSheet(null)}>{QUALITIES.map((x) => <Line key={x.value} first={x.value === q} on={x.value === q} label={x.label} hint={x.value ? undefined : 'Best picture, uses the most data'} onPress={() => { prefs.set('quality', x.value); setQ(x.value); setSheet(null); }} />)}</Sheet>
+    <Sheet open={sheet === 'leave'} title="Use another server?" onClose={() => setSheet(null)}><T soft style={{ paddingHorizontal: 12, paddingBottom: 8 }}>This device forgets {s.name}. You can add it again at any time.</T><Line first label="Cancel" onPress={() => setSheet(null)} /><Line label="Forget this server" onPress={s.forget} /></Sheet>
+    <Sheet open={sheet === 'link'} title="Sign in a TV" onClose={() => setSheet(null)}><LinkTv me={me} done={() => setSheet(null)} /></Sheet>
+  </ScrollView>;
+}
+function LinkTv({ me, done }: { me: Me; done: () => void }) {
+  const api = useApi(), [code, setCode] = useState(''), go = useSend(() => api.post<{ device: string }>('/link/approve', { code }), (r) => { toast(`${r.device} is signed in`); done(); });
+  return <View style={{ paddingHorizontal: 12, gap: 14, paddingBottom: 12 }}><T soft>Open Mako on the TV and enter the six digits it shows. It will be signed in as {me.name}.</T><Input value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoFocus accessibilityLabel="Six digit code" placeholder="000000" style={{ height: 64, fontSize: 30, letterSpacing: 10, textAlign: 'center', fontFamily: 'Archivo-700' }} />{!!go.error && <T c="#ff9d92" s={14}>{go.error}</T>}<Btn main big label="Sign in the TV" disabled={code.length < 6} busy={go.busy} onPress={() => go.send()} /></View>;
+}

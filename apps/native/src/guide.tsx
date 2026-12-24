@@ -1,0 +1,60 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { FlatList, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { cancelAnimation, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDecay, withTiming, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import { day, genreHex, midnight, nowS, span, time, type Channel, type Epg, type ShowRow } from '@mako/core';
+import { Logo, PAD, st, T, Tap, TV, useC } from './kit.tsx';
+
+const HALF = 1800, STEP = 360, COL = TV ? 186 : 104, ROW = TV ? 50 : 58, PPM = TV ? 5.4 : 4.6, px = (s: number) => (s / 60) * PPM;
+interface Common { epg: Epg; onPlay: (c: Channel) => void; onInfo: (c: Channel, p?: ShowRow) => void; onCell?: (c: Channel, p?: ShowRow) => void }
+interface Props extends Common { list: Channel[]; horizon: number; current: string; favorites: Set<string>; recorded: Set<string>; autoFocus?: boolean }
+
+/** The same guide as on the web: rows are channels, time runs sideways, colour is the genre, white is what you are watching. */
+export function Guide({ list, horizon, epg, current, favorites, recorded, onPlay, onInfo, onCell, autoFocus }: Props) {
+  const C = useC(), [now, setNow] = useState(nowS), version = useSyncExternalStore(epg.subscribe, epg.snapshot), [vw, setVw] = useState(TV ? 700 : 280), [page, setPage] = useState(0), [anchor, setAnchor] = useState(0), x = useSharedValue(0), from0 = useSharedValue(0);
+  useEffect(() => { const t = setInterval(() => setNow(nowS()), 20_000); return () => clearInterval(t); }, []);
+  const t0 = Math.floor(now / HALF) * HALF, t1 = Math.max(t0 + 12 * 3600, Math.min(horizon, t0 + 7 * 86400)), max = useSharedValue(1e6); useEffect(() => { max.value = Math.max(0, px(t1 - t0) - vw); }, [t0, t1, vw]);
+  const from = t0 + (Math.max(0, page * STEP - STEP) / PPM) * 60, to = Math.min(t1, t0 + ((page * STEP + vw + STEP * 2) / PPM) * 60);
+  const settle = useCallback((v: number) => setAnchor(v), []), turn = useCallback((p: number, v: number) => { setPage(p); setAnchor(v); }, []);
+  useAnimatedReaction(() => Math.floor(x.value / STEP), (p, old) => { if (p !== old) scheduleOnRN(turn, p, x.value); });
+  const pan = useMemo(() => Gesture.Pan().enabled(!TV).activeOffsetX([-10, 10]).failOffsetY([-12, 12]).onBegin(() => { cancelAnimation(x); }).onStart(() => { from0.value = x.value; }).onUpdate((e) => { x.value = Math.min(max.value, Math.max(0, from0.value - e.translationX)); }).onEnd((e) => { x.value = withDecay({ velocity: -e.velocityX, clamp: [0, max.value] }, () => { scheduleOnRN(settle, x.value); }); }), []);
+  const slide = useAnimatedStyle(() => ({ transform: [{ translateX: -x.value }] }));
+  /** Keeps what the remote is on inside the visible part of the timeline. */
+  const follow = useCallback((left: number, width: number) => { const at = x.value, to = left < at ? left : left + Math.min(width, 170) > at + vw ? Math.max(0, left - vw * 0.3) : at; if (to !== at) { x.value = withTiming(to, { duration: 170 }); setAnchor(to); } }, [vw]);
+  // Rows ask for what they are missing; the requests of one frame travel together.
+  const need = useRef(new Map<number, Set<number>>()), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const want = useCallback((g: number, blocks: number[]) => { for (const b of blocks) { if (!need.current.has(b)) need.current.set(b, new Set()); need.current.get(b)!.add(g); } clearTimeout(timer.current); timer.current = setTimeout(() => { epg.need(need.current); need.current = new Map(); }, 40); }, [epg]);
+  const ticks = []; for (let t = Math.ceil(from / HALF) * HALF; t < to; t += HALF) ticks.push(t);
+  const flat = useRef<FlatList<Channel>>(null), first = Math.max(0, list.findIndex((c) => c.id === current));
+  const shown = t0 + (anchor / PPM) * 60, label = Math.round((midnight(shown + 600) - midnight(now)) / 86400) ? day(shown + 600).replace(/^(\w{3})\w*day/, '$1') : 'Today';
+  return <View style={{ flex: 1, paddingLeft: PAD, overflow: 'hidden' }} onLayout={(e) => setVw(e.nativeEvent.layout.width - PAD - COL)}>
+    <View style={{ height: 28, flexDirection: 'row' }}><Tap focusable={!TV} disabled={TV} hitSlop={6} onPress={() => { x.value = withTiming(0, { duration: 260 }); setAnchor(0); }} style={{ width: COL, justifyContent: 'center' }}><T w={600} s={13}>{label}{anchor > 60 && !TV ? '  ‹ Now' : ''}</T></Tap>
+      <View style={{ flex: 1, overflow: 'hidden' }}><Animated.View style={slide}>{ticks.map((t) => <T key={t} w={600} s={12.5} soft style={{ position: 'absolute', top: 6, left: px(t - t0) + 10 }}>{time(t)}</T>)}</Animated.View></View></View>
+    <GestureDetector gesture={pan}><View style={{ flex: 1 }}>
+      <FlatList ref={flat} data={list} keyExtractor={(c) => c.id} extraData={`${version}|${page}|${anchor}|${now}|${current}`} getItemLayout={(_, i) => ({ length: ROW, offset: ROW * i, index: i })} initialScrollIndex={first > 2 ? first - 1 : 0} initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TV ? 24 : 12 }}
+        renderItem={({ item: c }) => <Line c={c} on={c.id === current} fav={favorites.has(c.id)} recorded={recorded} epg={epg} version={version} from={from} to={to} t0={t0} now={now} anchor={anchor} slide={slide} want={want} follow={follow} onPlay={onPlay} onInfo={onInfo} onCell={onCell} focus={!!autoFocus && TV && c.id === current} vw={vw} />} />
+      <View pointerEvents="none" style={{ position: 'absolute', left: COL, right: 0, top: 0, bottom: 0, overflow: 'hidden' }}><Animated.View style={[slide, { height: '100%' }]}><View style={{ position: 'absolute', left: px(now - t0), top: 0, bottom: 0, width: 2, backgroundColor: C.live }} /></Animated.View></View>
+    </View></GestureDetector>
+    <View pointerEvents="none" style={{ position: 'absolute', left: PAD + COL, right: 0, top: 2, height: 24, overflow: 'hidden' }}><Animated.View style={slide}><View style={{ position: 'absolute', left: px(now - t0) < 34 ? 0 : px(now - t0) - 34, height: 23, borderRadius: 99, paddingHorizontal: 9, justifyContent: 'center', backgroundColor: C.live }}><T w={700} s={12.5} c={C.onLive}>{time(Math.floor(now / 60) * 60)}</T></View></Animated.View></View>
+  </View>;
+}
+interface LineProps extends Common { c: Channel; on: boolean; fav: boolean; recorded: Set<string>; version: number; from: number; to: number; t0: number; now: number; anchor: number; vw: number; slide: object; want: (g: number, b: number[]) => void; follow: (l: number, w: number) => void; focus: boolean }
+const Line = memo(function Line({ c, on, fav, recorded, epg, version, from, to, t0, now, anchor, slide, want, follow, onPlay, onInfo, onCell, focus }: LineProps) {
+  const C = useC(), { list, missing } = c.guide ? epg.range(c.guide, from, to) : { list: [], missing: [] };
+  useEffect(() => { if (missing.length) want(c.guide, missing); }, [missing.length, from, c.guide, version]);
+  const cells: { key: string; a: number; b: number; p?: ShowRow }[] = []; let cur = from;
+  for (const p of list) { const a = Math.max(p[1], cur), b = p[2]; if (b <= a) continue; if (a - cur >= 240) cells.push({ key: `g${Math.round(cur)}`, a: cur, b: a }); cells.push({ key: String(p[0]), a, b, p }); cur = b; }
+  if (to - cur >= 240) cells.push({ key: `g${Math.round(cur)}`, a: cur, b: to });
+  return <View style={{ height: ROW, flexDirection: 'row' }}>
+    <Tap focusable={!TV} disabled={TV} onPress={() => onPlay(c)} onLongPress={() => onInfo(c)} accessibilityLabel={`${c.name}, channel ${c.num}`} style={[st.row, { width: COL, gap: 9, paddingRight: 8 }]}>{TV && <View style={on && { borderRadius: 9, borderWidth: 2, borderColor: C.text, margin: -2 }}><Logo id={c.id} name={c.name} has={c.logo} w={50} /></View>}<View style={{ flex: 1 }}><T w={600} s={12.5} numberOfLines={2}>{c.name}</T><T soft s={11.5}>{c.num}{c.quality ? ` ${c.quality}` : ''}{fav ? <T s={11.5} c={C.live}> ♥</T> : null}</T></View></Tap>
+    <View style={{ flex: 1, overflow: 'hidden' }}><Animated.View style={[{ height: ROW }, slide]}>{cells.map(({ key, a, b, p }) => {
+      const left = px(a - t0), width = px(b - a) - 3, airing = !!p && p[1] <= now && p[2] > now, white = on && airing, tuck = left < anchor ? Math.max(0, Math.min(anchor - left, width - 70)) : 0, rec = !!p && recorded.has(`${c.id}:${p[1]}`); if (width < 3) return null;
+      return <Tap key={key} first={focus && (airing || !c.guide)} accessibilityLabel={p ? `${p[3]}, ${time(p[1])}, ${c.name}` : `${c.name}, nothing listed`} onFocus={() => { follow(left, width); onCell?.(c, p); }} onPress={() => (p && !airing ? onInfo(c, p) : onPlay(c))} onLongPress={() => onInfo(c, p)} lit={{ borderWidth: 3, borderColor: C.text, paddingLeft: 7 + tuck, paddingRight: 5, backgroundColor: white ? C.text : p ? genreHex(p[5] || c.genre) : C.lift }} style={{ position: 'absolute', left, width, top: 1.5, bottom: 1.5, borderRadius: 7, overflow: 'hidden', justifyContent: 'center', paddingLeft: 10 + tuck, paddingRight: 8, backgroundColor: white ? C.text : p ? genreHex(p[5] || c.genre) : '#ffffff09' }}>{(f) => <>
+        {f && white && <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, borderWidth: 2.5, borderColor: C.bg, borderRadius: 5 }} />}
+        {width > 34 && (p ? <><View style={[st.row, { gap: 5 }]}>{rec && <View style={{ width: 7, height: 7, borderRadius: 9, backgroundColor: C.live }} />}<T w={airing ? 700 : 600} s={13.5} numberOfLines={1} c={white ? C.bg : C.text} style={{ flexShrink: 1 }}>{p[3]}</T></View><T s={12} numberOfLines={1} c={white ? C.lift : '#ffffffc4'}>{airing ? `${span(p[2] - now)} left` : time(p[1])}{p[4] && width > 190 ? ` · ${p[4]}` : ''}</T></> : missing.length ? null : <T s={12.5} soft numberOfLines={1}>{c.guide ? 'Nothing listed' : 'No schedule'}</T>)}</>}
+      </Tap>;
+    })}</Animated.View></View>
+  </View>;
+}, (a, b) => a.c === b.c && a.on === b.on && a.fav === b.fav && a.recorded === b.recorded && a.version === b.version && a.from === b.from && a.to === b.to && a.t0 === b.t0 && a.now === b.now && a.anchor === b.anchor && a.focus === b.focus && a.follow === b.follow && a.onPlay === b.onPlay && a.onInfo === b.onInfo && a.onCell === b.onCell);
+export type { SharedValue };

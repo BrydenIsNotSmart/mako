@@ -1,0 +1,10 @@
+node_modules/
+target/
+dist/
+data/
+.expo/
+apps/native/android/
+apps/native/ios/
+*.log
+*.tsbuildinfo
+release/

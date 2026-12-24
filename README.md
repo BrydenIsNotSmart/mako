@@ -1,0 +1,100 @@
+# Mako
+
+A media server for your home: movies, TV shows and live TV with a guide, recordings and rewind. It runs on your own computer. There is no Mako account and no central service; people sign in to your server.
+
+![The web app on live TV: a rewound channel with the kept part, live and your place marked](docs/live.png)
+
+| | |
+| --- | --- |
+| ![Home](docs/home.png) | ![Live TV on Android TV](docs/tv.png) |
+
+| Part | What it is |
+| --- | --- |
+| `server/` | Rust server. One program with the web app inside it, one SQLite database |
+| `apps/web/` | Web app (React, Vite) |
+| `apps/native/` | One app for Android phones, tablets and Android TV (React Native, Expo) |
+| `packages/core/` | Shared by both: API, playback rules, live TV timeline, colours, icons |
+
+## Run it
+
+You need [Rust](https://rustup.rs) 1.90, Node 24 with pnpm, and `ffmpeg` with `ffprobe` on the path.
+
+```sh
+pnpm install
+pnpm build                    # web app, then the server with the web app inside
+./server/target/release/mako  # open http://localhost:8470
+```
+
+The first person to open it from the home network creates the owner account. After that, Settings covers libraries, live TV, family and remote access.
+
+Movies and shows are named the usual way: `Movies/Sintel (2010)/Sintel (2010).mkv`, `Shows/The Bear/Season 1/The Bear S01E03.mkv`. Shows get artwork from TVmaze without any setup. Movie posters and descriptions need a free [TMDB](https://www.themoviedb.org/settings/api) key, added under Settings.
+
+### As a service
+
+```ini
+# /etc/systemd/system/mako.service
+[Unit]
+After=network-online.target
+[Service]
+User=mako
+Environment=MAKO_DATA=/var/lib/mako
+ExecStart=/usr/local/bin/mako
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+```
+
+| Variable | Default | |
+| --- | --- | --- |
+| `MAKO_DATA` | `~/.local/share/mako` | Database, artwork, recordings and temporary video. Use a disk with room |
+| `MAKO_PORT`, `MAKO_TLS_PORT` | `8470`, `8471` | Home network, and HTTPS for remote access |
+| `MAKO_FFMPEG`, `MAKO_FFPROBE` | from the path | |
+| `MAKO_LOG` | `info` | For example `info,mako=debug` |
+
+## Live TV
+
+Settings, Live TV takes an M3U playlist (address or file), an Xtream login, or an HDHomeRun tuner. XMLTV guides named in a playlist are found by themselves; others can be added.
+
+**One connection per channel.** The first viewer opens the channel. The server writes it to a rolling buffer on disk, and everything else reads that buffer: other viewers, lower qualities, people who rewound, and recordings. Ten people on one channel use one connection to the provider or one tuner.
+
+**Rewind.** Pause, go back, start the programme over or jump to live. The bar shows what is kept, where live is and where you are. The buffer starts when the channel is opened and holds 90 minutes unless you change it. It shrinks when the disk has less than 2 GB left. A channel nobody watches is closed after a minute.
+
+**Limits.** Xtream and HDHomeRun say how many channels can be open at once, and playlists can be given a number by hand. When all are in use, Mako says which channels are on so you can join one.
+
+**Recordings** of a programme that is already on include the part that is still in the buffer.
+
+## Away from home
+
+Off until the owner turns it on. Mako then opens port 443 on the router over UPnP and gets a real certificate from Let's Encrypt, for a domain, a free DuckDNS name, or [the bare IP address](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability.html). Settings shows each step and says what to do if the router refuses. This cannot work when the internet provider shares one address between customers (CGNAT); Mako detects that. Use a tunnel or VPN there and enter its `https://` address under Settings.
+
+Accounts can only be created with an invite from the owner, only the HTTPS port is opened on the router, and sign-in attempts are limited.
+
+## The Android app
+
+One APK for phones and Android TV. It needs JDK 17 and the Android SDK.
+
+```sh
+cd apps/native
+pnpm run apk    # android/app/build/outputs/apk/release/app-release.apk
+```
+
+Install it with `adb install` or any file manager. On a TV, the app shows a code; enter it in the web app under Settings, Sign in a TV. The APK is signed with the debug key. Use your own key before publishing it anywhere.
+
+## Working on it
+
+```sh
+pnpm dev:server   # needs apps/web/dist once: pnpm --filter @mako/web build
+pnpm dev:web      # port 5173, talks to the server on 8470
+pnpm check        # types and tests
+```
+
+## Not there yet
+
+- iOS: the code is shared, but it has never been built or run.
+- Preview pictures while scrubbing, downloads for offline viewing, music and photos.
+- Teletext and DVB subtitles on live channels.
+- NVIDIA, Intel Quick Sync and Apple encoders are chosen automatically if they pass a test clip, but only VAAPI and the processor have been used for real.
+
+## Licence
+
+[AGPL-3.0](LICENSE). The Archivo font is under the [SIL Open Font License](apps/web/public/fonts/OFL.txt).

@@ -1,0 +1,62 @@
+export type Kind = 'movie' | 'show';
+export type PlayKind = 'movie' | 'episode' | 'channel' | 'recording';
+
+export interface User { id: number; name: string; admin: boolean; hue: number; maxAge: number | null; live: boolean; libraries: number[] | null; seen?: number | null }
+export interface Me extends User { addresses: Addresses; local: boolean; hasLive: boolean }
+export interface Addresses { lan: string | null; remote: string | null }
+export interface ServerInfo { app: 'mako'; id: string; name: string; version: string; /** Nobody has made the owner account yet. */ setup: boolean; local: boolean; users: { name: string; hue: number }[] }
+
+export interface Card {
+  id: number; kind: Kind; title: string; year: number | null; poster: string | null; backdrop: string | null; logo: string | null; hue: number | null;
+  genres: string[]; certificate: string | null; runtime: number | null; rating: number | null; watched: boolean; left: number; progress: number | null;
+  overview?: string; episode?: Episode;
+}
+export interface Episode { id: number; titleId: number; season: number; number: number; name: string; overview: string; aired: string | null; still: string | null; runtime: number | null; watched: boolean; progress: number | null }
+export interface MediaFile { id: number; size: number; duration: number; path?: string; video: { codec: string; width: number; height: number; hdr: boolean; bits: number } | null; audio: { codec: string; channels: number; lang: string; title: string }[]; subs: { lang: string; title: string }[] }
+export interface Person { name: string; role: string; image: string | null }
+export interface Title extends Card { overview: string; tagline: string; people: Person[]; listed: boolean; state: string; files: MediaFile[]; similar: Card[]; position?: number; next?: Episode | null; episodes?: Episode[] }
+export interface Row { id: string; title: string; items: Card[] }
+export interface Home { continue: Card[]; hero: Card[]; rows: Row[]; empty: boolean }
+export interface Page { total: number; items: Card[]; genres: string[] }
+
+export interface ProgrammeHit { id: number; start: number; stop: number; title: string; sub: string; genre: string; channelId: string; channel: string; logo: boolean }
+export interface ChannelHit { id: string; num: number; name: string; genre: string; logo: boolean }
+export interface EpisodeHit { id: number; titleId: number; season: number; number: number; name: string; show: string; still: string }
+export interface SearchResult { titles: Card[]; episodes: EpisodeHit[]; channels: ChannelHit[]; programmes: ProgrammeHit[] }
+
+/** id, number, name, quality, group index, genre, guide id (0 when none), has a logo */
+export type ChannelRow = [string, number, string, string, number, string, number, 0 | 1];
+/** id, start, stop, title, subtitle, genre */
+export type ShowRow = [number, number, number, string, string, string];
+export interface LineupData { groups: string[]; channels: ChannelRow[]; favorites: string[]; horizon: number | null }
+export interface Programme { id: number; guide: number; start: number; stop: number; title: string; sub: string; desc: string; genre: string; icon: string }
+export interface OnNow { id: string; num: number; name: string; logo: boolean; genre: string; programme: { id: number; start: number; stop: number; title: string; sub: string } | null }
+export interface Recording { id: number; ruleId: number | null; channelId: string; channel: string; title: string; sub: string; desc: string; genre: string; start: number; stop: number; state: 'scheduled' | 'recording' | 'saving' | 'done' | 'failed'; error: string | null; duration: number; still: string | null }
+export interface Recordings { recordings: Recording[]; rules: { id: number; title: string; channel: string }[] }
+
+export interface Caps { containers: string[]; video: string[]; audio: string[]; hdr: boolean; surround: boolean }
+export interface AudioTrack { index: number; lang: string; title: string; codec: string; channels: number; default: boolean }
+export interface SubTrack { id: string; lang: string; title: string; forced: boolean; default: boolean; text: boolean; index?: number; url: string | null }
+export interface Marker { kind: 'intro' | 'recap' | 'credits'; start: number; end: number }
+/** What is buffered of a live channel, on its own timeline, and the server's clock at `edge`. */
+export interface AirWindow { from: number; edge: number; now: number }
+export interface PlaySession {
+  id: string; mode: 'direct' | 'remux' | 'transcode'; url: string; hls: boolean; live?: boolean; window?: AirWindow; offset: number; start: number; duration: number; title: string; subtitle: string; titleId?: number | null;
+  audio: AudioTrack[]; audioIndex: number | null; subs: SubTrack[]; markers: Marker[]; chapters: { start: number; end: number; title: string }[]; height: number;
+  next?: { id: number; season: number; number: number; name: string; still: string } | null;
+}
+
+export interface Task { stage: string; done: number; total: number; running: boolean; problems: string[] }
+export interface Library { id: number; name: string; kind: Kind; paths: string[]; scanned: number | null; titles: number; files: number; size: number; task: Task | null }
+export interface Folder { path: string; parent: string | null; dirs: string[] }
+export interface Source { id: number; kind: 'playlist' | 'guide' | 'xtream' | 'hdhomerun'; name: string; host: string; shift: number; parent: number | null; count: number; error: string | null; refreshed: number | null; busy: number | null; /** Channels open at once: what the source allows, what the owner said, and what is in use. 0 is unknown. */ streams: number; streamsSet: number | null; used: number }
+export interface Sources { matched: number; channels: number; sources: Source[] }
+export interface Stream { id: string; user: string; kind: PlayKind; item: string; label: string; art: string | null; mode: PlaySession['mode']; local: boolean; position: number; duration: number; paused: boolean; started: number; behind: number | null }
+export interface Tuned { channel: string; name: string; viewers: number; recording: boolean; buffered: number }
+export interface Step { state: '' | 'ok' | 'working' | 'manual' | 'problem'; detail: string }
+export interface RemoteStatus { state: 'off' | 'working' | 'ready' | 'problem' | ''; url: string | null; ip: string | null; router: Step; certificate: Step }
+export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string }
+export interface Settings { name: string; language: string; tmdb: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; tlsPort: number; addresses: Addresses }
+export interface Device { id: number; device: string; platform: string; ip: string; seen: number; created: number }
+export interface Match { provider: string; id: string; title: string; year: number | null; overview: string; poster: string | null }
+export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null }

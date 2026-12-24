@@ -1,0 +1,63 @@
+import type { AudioTrack, Card, Episode, MediaFile, SubTrack, Title } from './types.ts';
+
+export const nowS = () => Date.now() / 1000;
+const fTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const fDay = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+const fDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const cache = new Map<number, string>();
+/** Clock time of an epoch second. Cached, because a guide asks for the same ones constantly. */
+export function time(s: number): string {
+  let t = cache.get(s);
+  if (!t) { if (cache.size > 5000) cache.clear(); t = fTime.format(s * 1000); cache.set(s, t); }
+  return t;
+}
+export const midnight = (s: number, add = 0) => { const d = new Date(s * 1000); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + add); return d.getTime() / 1000; };
+export function day(s: number): string {
+  const d = Math.round((midnight(s) - midnight(nowS())) / 86400);
+  return d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : d === -1 ? 'Yesterday' : fDay.format(s * 1000);
+}
+export const date = (iso: string) => { const t = Date.parse(iso.length === 10 ? `${iso}T12:00:00` : iso); return Number.isNaN(t) ? '' : fDate.format(t); };
+export function ago(s: number | null | undefined): string {
+  if (!s) return 'Never';
+  const m = Math.floor((nowS() - s) / 60);
+  return m < 2 ? 'Just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : m < 1440 * 30 ? `${Math.floor(m / 1440)} ${m < 2880 ? 'day' : 'days'} ago` : fDate.format(s * 1000);
+}
+/** "48 min", "2 h 6 min" */
+export function span(sec: number): string { const m = Math.max(1, Math.round(sec / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; }
+/** "1:04:09" */
+export function clock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec || 0)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, p = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${p(m)}:${p(s % 60)}` : `${m}:${p(s % 60)}`;
+}
+export const count = (n: number) => Number(n || 0).toLocaleString();
+export const plural = (n: number, one: string, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
+export function bytes(n: number): string { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++; } return `${n < 10 && i > 2 ? n.toFixed(1) : Math.round(n)} ${u[i]}`; }
+
+export const episodeCode = (e: { season: number; number: number }) => (e.season === 0 ? `Special ${e.number}` : `S${e.season} E${e.number}`);
+export const seasonName = (n: number) => (n === 0 ? 'Specials' : n > 1900 ? String(n) : `Season ${n}`);
+/** The line of facts under a title. */
+export function facts(t: Card & Partial<Title>): string[] {
+  const out: string[] = [];
+  if (t.year) out.push(String(t.year));
+  if (t.kind === 'movie' && t.runtime) out.push(span(t.runtime * 60));
+  if (t.kind === 'show' && t.episodes) { const n = new Set(t.episodes.filter((e) => e.season > 0).map((e) => e.season)).size; if (n) out.push(plural(n, 'season')); }
+  if (t.certificate) out.push(t.certificate);
+  if (t.genres.length) out.push(t.genres.slice(0, 2).join(', '));
+  return out;
+}
+export function quality(f?: MediaFile): string[] {
+  if (!f?.video) return [];
+  const w = f.video.width, out = [w > 2600 ? '4K' : w > 1800 ? '1080p' : w > 1200 ? '720p' : 'SD'];
+  if (f.video.hdr) out.push('HDR');
+  const ch = Math.max(0, ...f.audio.map((a) => a.channels));
+  if (ch > 2) out.push(ch > 6 ? '7.1' : '5.1');
+  return out;
+}
+
+const LANG: Record<string, string> = { en: 'English', eng: 'English', fr: 'French', fre: 'French', fra: 'French', de: 'German', ger: 'German', deu: 'German', es: 'Spanish', spa: 'Spanish', it: 'Italian', ita: 'Italian', pt: 'Portuguese', por: 'Portuguese', nl: 'Dutch', dut: 'Dutch', nld: 'Dutch', sv: 'Swedish', swe: 'Swedish', no: 'Norwegian', nor: 'Norwegian', nob: 'Norwegian', da: 'Danish', dan: 'Danish', fi: 'Finnish', fin: 'Finnish', pl: 'Polish', pol: 'Polish', cs: 'Czech', cze: 'Czech', ces: 'Czech', hu: 'Hungarian', hun: 'Hungarian', ro: 'Romanian', rum: 'Romanian', ron: 'Romanian', ru: 'Russian', rus: 'Russian', uk: 'Ukrainian', ukr: 'Ukrainian', el: 'Greek', gre: 'Greek', ell: 'Greek', tr: 'Turkish', tur: 'Turkish', ar: 'Arabic', ara: 'Arabic', he: 'Hebrew', heb: 'Hebrew', hi: 'Hindi', hin: 'Hindi', ja: 'Japanese', jpn: 'Japanese', ko: 'Korean', kor: 'Korean', zh: 'Chinese', chi: 'Chinese', zho: 'Chinese', th: 'Thai', tha: 'Thai', vi: 'Vietnamese', vie: 'Vietnamese', id: 'Indonesian', ind: 'Indonesian', hr: 'Croatian', hrv: 'Croatian', sr: 'Serbian', srp: 'Serbian', bs: 'Bosnian', bos: 'Bosnian', sl: 'Slovenian', slv: 'Slovenian', bg: 'Bulgarian', bul: 'Bulgarian' };
+export const language = (code: string) => LANG[code.toLowerCase()] ?? (code ? code.toUpperCase() : '');
+const channels = (n: number) => (n > 6 ? '7.1' : n > 2 ? '5.1' : n === 2 ? 'Stereo' : 'Mono');
+export const audioLabel = (a: AudioTrack) => { const l = language(a.lang); const extra = a.title && !a.title.toLowerCase().includes('stereo') && !/^surround|5\.1|7\.1/i.test(a.title) ? a.title : ''; return `${l || extra || `Track ${a.index + 1}`} · ${channels(a.channels)}${l && extra ? ` · ${extra}` : ''}`; };
+export const subLabel = (s: SubTrack, i: number) => [language(s.lang) || s.title || `Track ${i + 1}`, s.forced ? 'Forced' : '', language(s.lang) && s.title && s.title.toLowerCase() !== language(s.lang).toLowerCase() ? s.title : ''].filter(Boolean).join(' · ');
+export const initials = (name: string) => (name.match(/[\p{L}\p{N}]+/gu) ?? ['?']).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase();
+export const progressOf = (e?: Episode | null) => e?.progress ?? null;

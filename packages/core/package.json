@@ -1,0 +1,12 @@
+{
+  "name": "@mako/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": { "check": "tsc --noEmit", "test": "node --test test/*.test.ts" },
+  "dependencies": { "@tanstack/react-query": "^5.108.9" },
+  "peerDependencies": { "react": "*" },
+  "devDependencies": { "@types/react": "~19.2.2", "@types/node": "^24", "typescript": "~6.0.3" }
+}

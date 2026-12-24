@@ -1,0 +1,97 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { BackHandler, Pressable, ScrollView, StyleSheet, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
+import { useKeepAwake } from 'expo-keep-awake';
+import { LinearGradient } from 'expo-linear-gradient';
+import { NavigationBar } from 'expo-navigation-bar';
+import { StatusBar } from 'expo-status-bar';
+import { useQuery } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useApi, useDebounced, useLineup, usePlayback, useRecordings, useTick, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow } from '@mako/core';
+import { createPlayer, type Player } from '../../engine.ts';
+import { Guide } from '../../guide.tsx';
+import { attempt, Bar, Big, Btn, Chip, Failed, Icon, Line, Logo, Middle, PAD, Sheet, st, T, Tap, TV, useC } from '../../kit.tsx';
+import { AirTrack, Captions, Options, Screen, State, useAwake, useBackground, useRemote, useSideways } from '../../player.tsx';
+import { prefs } from '../../store.ts';
+
+export default function Live() { const l = useLineup(), safe = useSafeAreaInsets(); if (l.error) return <Failed error={l.error} retry={() => void l.refetch()} />; if (!l.lineup) return <Middle busy />; return l.lineup.channels.length ? <View style={{ flex: 1, paddingTop: TV ? 0 : safe.top, backgroundColor: undefined }}><Station lineup={l.lineup} favorites={l.favorites} /></View> : <Middle title="No channels yet" text="The owner can connect live TV in the web app." />; }
+const useProgramme = (id?: number) => { const api = useApi(); return useQuery({ queryKey: [api.key, 'programme', id], queryFn: () => api.get<Programme>(`/live/programmes/${id}`), enabled: !!id, staleTime: Infinity }).data; };
+function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof useLineup>['lineup']>; favorites: string[] }) {
+  const C = useC(), api = useApi(), nav = useNavigation(), { ch: asked } = useLocalSearchParams<{ ch?: string }>(), recs = useRecordings().data, { width, height } = useWindowDimensions(), safe = useSafeAreaInsets();
+  const [player] = useState(() => createPlayer(api)), [epg] = useState(() => new Epg(api)), p = player.playback, s = usePlayback(p), [recents, setRecents] = useState<string[]>(() => prefs.get('recents', [])), [filter, setFilter] = useState<Filter>(() => prefs.get('filter', { type: 'all' })), here = useRef(false), [aim, setAim] = useState(TV), was = useRef(false), [digits, setDigits] = useState('');
+  const [id, setId] = useState(() => [asked, ...recents, ...favorites].find((x) => x && lineup.byId.has(x)) ?? lineup.channels[0].id), ch = lineup.byId.get(id) ?? lineup.channels[0], [full, setFull] = useState(false), [options, setOptions] = useState(false), [info, setInfo] = useState<{ c: Channel; p?: ShowRow } | null>(null), [spot, setSpot] = useState<{ c: Channel; p?: ShowRow } | null>(null), [panel, setPanel] = useState(false), [scrub, setScrub] = useState(false), wake = useAwake(options || panel || scrub || s.status === 'paused', 4500), air = useAir(p, epg, s.item?.id === ch.id ? ch.guide : 0);
+  useBackground(player);
+  const list = useMemo(() => filterChannels(lineup, filter, favorites, recents, false), [lineup, filter, favorites, filter.type === 'recent' ? recents : null]), favs = useMemo(() => new Set(favorites), [favorites]), recorded = useMemo(() => new Set(recs?.recordings.filter((r) => r.state !== 'failed').map((r) => `${r.channelId}:${r.start}`)), [recs]);
+  const tune = (c: Channel) => { if (c.id === p.state.item?.id && p.state.status !== 'error') { setFull(true); return; } setId(c.id); void p.open({ kind: 'channel', id: c.id }); setRecents((r) => { const n = [c.id, ...r.filter((x) => x !== c.id)].slice(0, 30); prefs.set('recents', n); return n; }); wake.poke(); };
+  const latest = useRef(tune); latest.current = tune;
+  const onPlay = useCallback((c: Channel) => latest.current(c), []), onInfo = useCallback((c: Channel, x?: ShowRow) => setInfo({ c, p: x }), []), onCell = useCallback((c: Channel, x?: ShowRow) => { setAim(false); setSpot({ c, p: x }); }, []);
+  // The stream runs only while this tab is on screen: providers often allow one at a time.
+  useFocusEffect(useCallback(() => { here.current = true; void p.open({ kind: 'channel', id: idNow.current }); return () => { here.current = false; setFull(false); void p.close(); }; }, []));
+  const idNow = useRef(id); idNow.current = id;
+  useEffect(() => { const c = asked && lineup.byId.get(asked); if (c && c.id !== id) { if (here.current) tune(c); else setId(c.id); } }, [asked]);
+  useEffect(() => () => player.engine.release(), []);
+  // The guide takes the remote back when full screen ends.
+  useEffect(() => { if (!TV) return; if (full) { was.current = true; setAim(false); return; } setPanel(false); if (!was.current) return; was.current = false; const t = setTimeout(() => setAim(true), 80); return () => clearTimeout(t); }, [full]);
+  useKeepAwake();
+  const zap = (d: number) => { const l = list.some((c) => c.id === id) ? list : lineup.channels, at = l.findIndex((c) => c.id === id); tune(l[(at + d + l.length) % l.length]); };
+  useEffect(() => { nav.setOptions({ tabBarStyle: full ? { display: 'none' } : undefined, sceneStyle: { backgroundColor: 'transparent', paddingTop: TV && !full ? 62 : 0 } }); }, [full]);
+  useSideways(full);
+  useEffect(() => { if (!full) return; wake.poke(); const b = BackHandler.addEventListener('hardwareBackPress', () => { if (panel) { setPanel(false); wake.rest(); } else setFull(false); return true; }); return () => b.remove(); }, [full, panel]);
+  useEffect(() => { if (!digits) return; const t = setTimeout(() => { const c = lineup.channels.find((x) => x.num === Number(digits)); setDigits(''); if (c) { tune(c); setFull(true); } }, 1600); return () => clearTimeout(t); }, [digits]);
+  useRemote((k) => { if (!here.current || options || info) return; if (/^\d$/.test(k)) setDigits((d) => (d + k).slice(-4)); else if (k === 'channelUp') zap(-1); else if (k === 'channelDown') zap(1); else if (!full) return; else if (k === 'fastForward' || k === 'rewind') { p.skip(k === 'rewind' ? -10 : 30); wake.poke(); } else if (['playPause', 'play', 'pause'].includes(k)) wake.poke(); else if (panel) return; else if (k === 'up') zap(-1); else if (k === 'down') zap(1); else if (k === 'left' || k === 'right') { p.skip(k === 'left' ? -10 : 30); wake.poke(); } });
+  const wide = !TV && width > height, stage = TV ? 196 : wide ? Math.min(height * 0.45, 330) : (width * 9) / 16, box = full ? StyleSheet.absoluteFill : TV || wide ? { position: 'absolute' as const, left: PAD, top: 2, width: (stage * 16) / 9, height: stage } : { position: 'absolute' as const, left: 0, top: 0, width, height: stage };
+  const chips: [Filter, string][] = [[{ type: 'all' }, 'All'], ...(favorites.length ? [[{ type: 'favorites' }, 'Favorites'] as [Filter, string]] : []), ...(recents.length ? [[{ type: 'recent' }, 'Recent'] as [Filter, string]] : []), ...(lineup.groups.length > 1 ? lineup.groups.map((g) => [{ type: 'group', group: g.name }, g.name] as [Filter, string]) : [])], isF = (f: Filter) => f.type === filter.type && (f.type !== 'group' || (filter.type === 'group' && filter.group === f.group));
+  const shownFor = TV && spot ? spot : { c: ch, p: undefined };
+  return <View style={{ flex: 1 }}>
+    {!full && <View style={{ height: stage + (TV ? 4 : 0), paddingLeft: TV || wide ? PAD + (stage * 16) / 9 + 24 : 0, paddingRight: PAD }}>{(TV || wide) && <Air c={shownFor.c} show={shownFor.p} epg={epg} />}</View>}
+    {!full && !TV && !wide && <Air c={ch} epg={epg} small favorite={favs.has(ch.id)} more={() => setInfo({ c: ch, p: epg.at(ch.guide, nowS()) })} />}
+    <View style={[{ flex: 1 }, full && { display: 'none' }]}>
+      <TVFocusGuideView autoFocus style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 3, paddingHorizontal: 3 }}>{chips.map(([f, n]) => <Chip key={n} label={n} on={isF(f)} onPress={() => { setFilter(f); prefs.set('filter', f); }} />)}</ScrollView><Btn quiet icon="record" label={TV || wide ? 'Recordings' : undefined} accessibilityLabel="Recordings" onPress={() => router.push('/recordings')} style={{ height: 34 }} /></TVFocusGuideView>
+      {list.length ? <Guide key={filter.type === 'group' ? filter.group : filter.type} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
+    </View>
+    <View style={[box, { backgroundColor: '#000', overflow: 'hidden' }]}>
+      <Screen player={player} /><Captions player={player} raised={full && wake.awake} size={full ? 22 : 13} /><State player={player} />
+      {full ? <>{TV ? !panel && <Tap first style={StyleSheet.absoluteFill} accessibilityLabel="Show controls" onPress={() => { if (s.status === 'error') p.toggle(); else setPanel(true); }} /> : <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Show or hide controls" onPress={() => (wake.awake ? wake.rest() : wake.poke())} />}
+        <StatusBar hidden />{!TV && <NavigationBar hidden />}{wake.awake && s.status !== 'error' && <Banner c={ch} epg={epg} air={air} player={player} panel={panel} hold={setScrub} recorded={recorded} zap={zap} poke={wake.poke} options={() => setOptions(true)} exit={() => setFull(false)} safe={safe} />}</>
+        : !TV && <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Full screen" onPress={() => setFull(true)}><View style={{ position: 'absolute', right: 8, bottom: 8, width: 36, height: 36, borderRadius: 99, backgroundColor: '#0a0f1c88', alignItems: 'center', justifyContent: 'center' }}><Icon n="full" size={19} /></View></Pressable>}
+      {!full && !!air?.behind && <View style={{ position: 'absolute', left: 8, bottom: 8 }}><LiveTag behind={air.behind} go={() => p.goLive()} /></View>}
+    </View>
+    {!!digits && <View pointerEvents="none" style={{ position: 'absolute', right: 48, top: 24, backgroundColor: C.raise, borderRadius: 14, paddingHorizontal: 20, paddingVertical: 12 }}><T w={800} s={34}>{digits}</T><T soft s={14}>{lineup.channels.find((x) => x.num === Number(digits))?.name ?? 'No such channel'}</T></View>}
+    <Options player={player} open={options} onClose={() => setOptions(false)} />
+    {info && <Showing {...info} replay={air && info.p && info.c.id === id && info.p[1] < air.edge && info.p[2] > air.from + 30 ? () => { const at = Math.max(info.p![1], air.from); setInfo(null); p.seek(p.moment(at)); setFull(true); } : undefined} whole={!!air && !!info.p && info.p[1] >= air.from} favorite={favs.has(info.c.id)} recorded={!!info.p && recorded.has(`${info.c.id}:${info.p[1]}`)} onClose={() => setInfo(null)} watch={() => { setInfo(null); tune(info.c); }} />}
+  </View>;
+}
+/** Channel, programme and progress next to the picture. */
+function Air({ c, show, epg, small, favorite, more }: { c: Channel; show?: ShowRow; epg: Epg; small?: boolean; favorite?: boolean; more?: () => void }) {
+  useSyncExternalStore(epg.subscribe, epg.snapshot); useTick(20_000); const act = useAct(), n = nowS(), p = show ?? epg.at(c.guide, n), full = useProgramme(useDebounced(small ? undefined : p?.[0], 250)), on = p && p[1] <= n && p[2] > n;
+  useEffect(() => { void epg.load(c.guide, n, n + 6 * 3600); }, [c.id]);
+  const line = p ? <View style={[st.row, { gap: 11 }]}><T w={500} s={13.5} soft>{on ? '' : `${day(p[1])}, `}{time(p[1])} to {time(p[2])}</T>{on && <><Bar at={(n - p[1]) / (p[2] - p[1])} style={{ width: small ? 70 : 100 }} /><T w={500} s={13.5} soft>{span(p[2] - n)} left</T></>}</View> : <T s={13.5} soft>{c.guide ? 'Nothing is listed right now.' : 'This channel has no schedule.'}</T>;
+  if (small) return <View style={[st.row, { paddingHorizontal: PAD, paddingTop: 12, gap: 10 }]}><View style={{ flex: 1, gap: 4 }}><T w={700} s={18} numberOfLines={1}>{p?.[3] ?? c.name}</T>{line}</View><Btn icon="heart" on={favorite} accessibilityLabel={favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={() => attempt(act.favorite(c.id, !favorite))} /><Btn icon="more" accessibilityLabel="More" onPress={more} /></View>;
+  return <View style={{ flex: 1, gap: 6 }}><View style={[st.row, { gap: 11 }]}><Logo id={c.id} name={c.name} has={c.logo} w={56} /><View><T w={600} s={14.5}>{c.name}</T><T soft s={12.5}>Channel {c.num}</T></View></View><T w={800} s={27} numberOfLines={2} style={{ marginTop: 4 }}>{p?.[3] ?? c.name}</T>{line}<T soft s={13.5} numberOfLines={3}>{[p?.[4], full?.desc].filter(Boolean).join('. ')}</T></View>;
+}
+/** Says whether this is live, and is the way back when it is not. */
+function LiveTag({ behind, go, onFocus }: { behind: number; go?: () => void; onFocus?: () => void }) {
+  const C = useC();
+  if (behind && go) return <Btn label="Go to live" icon="next" onPress={go} onFocus={onFocus} />;
+  return <View style={[st.row, { gap: 7, height: TV ? 38 : 42 }]}><View style={{ width: 8, height: 8, borderRadius: 9, backgroundColor: behind ? C.soft : C.live }} /><T w={600} s={14}>{behind ? `${clock(behind)} behind live` : 'Live'}</T></View>;
+}
+function Banner({ c, epg, air, player, panel, hold, recorded, zap, poke, options, exit, safe }: { c: Channel; epg: Epg; air: AirData | null; player: Player; panel: boolean; hold: (h: boolean) => void; recorded: Set<string>; zap: (d: number) => void; poke: () => void; options: () => void; exit: () => void; safe: { left: number; right: number; bottom: number; top: number } }) {
+  const p = player.playback, s = usePlayback(p), act = useAct(), show = air?.here ?? epg.at(c.guide, nowS()), side = TV ? 48 : 20, playing = s.status === 'playing' || s.status === 'loading', behind = air?.behind ?? 0, q = !TV;
+  const over = air?.restart != null && <Btn quiet={q} icon="replay" label="Start over" onPress={() => { p.seek(p.moment(air.restart!)); poke(); }} />, record = show && show[2] > nowS() && !recorded.has(`${c.id}:${show[1]}`) && <Btn quiet={q} icon="record" label="Record" onPress={() => attempt(act.record(c.id, show[0], false), `Recording ${show[3]}`)} />, more = <Btn quiet={q} icon="sliders" label={TV ? 'Options' : undefined} accessibilityLabel="Playback options" onPress={options} />;
+  return <View pointerEvents="box-none" style={StyleSheet.absoluteFill}><LinearGradient pointerEvents="none" colors={['#0a0f1c00', '#0a0f1cf2']} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: panel || q ? 270 : 230 }} />
+    {q && <Tap onPress={exit} hitSlop={10} accessibilityLabel="Leave full screen" style={{ position: 'absolute', left: safe.left + 16, top: safe.top + 14 }}><Icon n="left" size={26} /></Tap>}
+    {q && s.status !== 'loading' && s.seeking === null && <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 44, bottom: 60 }]}><Big n="back10" label="Back 10 seconds" go={() => { p.skip(-10); poke(); }} /><Big n={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} size={44} go={() => { p.toggle(); poke(); }} /><Big n="forward30" label="Forward 30 seconds" dim={!behind} go={() => { p.skip(30); poke(); }} /></View>}
+    <View style={{ position: 'absolute', left: safe.left + side, right: safe.right + side, bottom: TV ? 30 : safe.bottom + 10, gap: TV ? 12 : 4 }}>
+      <View style={[st.row, { gap: 16 }]}><Logo id={c.id} name={c.name} has={c.logo} w={TV ? 88 : 62} /><View style={{ flex: 1, gap: 2 }}><T w={600} s={14} soft numberOfLines={1}>{c.num}  {c.name}{show ? `  ·  ${time(show[1])} to ${time(show[2])}` : ''}</T><T w={800} s={TV ? 28 : 21} numberOfLines={1}>{show?.[3] ?? 'Live'}</T></View>
+        {q && <><Btn quiet icon="up" accessibilityLabel="Previous channel" onPress={() => zap(-1)} /><Btn quiet icon="down" accessibilityLabel="Next channel" onPress={() => zap(1)} /></>}
+        {TV && s.status === 'paused' && !panel && <T w={600} s={14}>Paused</T>}{(TV || !behind) && <LiveTag behind={behind} />}</View>
+      {air && <AirTrack player={player} air={air} hold={hold} />}
+      {(q || panel) && <TVFocusGuideView autoFocus style={[st.row, { gap: 8 }]}>{TV && <Btn first icon={playing ? 'pause' : 'play'} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => p.toggle()} style={{ width: 44 }} />}{behind > 0 && <LiveTag behind={behind} go={() => { p.goLive(); poke(); }} />}{over}{q && behind > 0 && <T w={600} s={13.5} soft>{clock(behind)} behind live</T>}<View style={{ flex: 1 }} />{record}{more}</TVFocusGuideView>}
+    </View></View>;
+}
+function Showing({ c, p, replay, whole, favorite, recorded, onClose, watch }: { c: Channel; p?: ShowRow; replay?: () => void; whole: boolean; favorite: boolean; recorded: boolean; onClose: () => void; watch: () => void }) {
+  const act = useAct(), full = useProgramme(p?.[0]), past = !p || p[2] < nowS(), rec = (all: boolean) => { onClose(); attempt(act.record(c.id, p![0], all), all ? `Every showing of ${p![3]} will be recorded` : p![1] <= nowS() ? `Recording ${p![3]}` : `${p![3]} will be recorded`); };
+  return <Sheet title={p?.[3] ?? c.name} onClose={onClose}><View style={{ paddingHorizontal: 12, paddingBottom: 10, gap: 8 }}><T soft s={14}>{p ? `${c.name} · ${day(p[1])}, ${time(p[1])} to ${time(p[2])}` : `Channel ${c.num}`}</T>{(p?.[4] || full?.desc) && <T s={14.5} numberOfLines={7}>{[p?.[4], full?.desc].filter(Boolean).join('. ')}</T>}</View>
+    {replay && <Line first icon="replay" label={whole ? 'Watch from the start' : 'Watch what is kept'} onPress={replay} />}<Line first={!replay} icon="play" label={`Watch ${c.name}`} onPress={watch} /><Line icon="heart" label={favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={() => { onClose(); attempt(act.favorite(c.id, !favorite)); }} />
+    {!past && (recorded ? <Line icon="record" label="Already being recorded" hint="Manage it under Recordings" onPress={() => { onClose(); router.push('/recordings'); }} /> : <><Line icon="record" label="Record this" onPress={() => rec(false)} /><Line icon="record" label="Record every showing" onPress={() => rec(true)} /></>)}</Sheet>;
+}

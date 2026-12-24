@@ -1,0 +1,152 @@
+//! Artwork: fetched or grabbed once, kept on disk, resized on request.
+use std::{path::{Path, PathBuf}, sync::LazyLock};
+
+use axum::{extract::{Query, State}, http::header, response::{IntoResponse, Response}};
+use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, imageops::FilterType};
+use serde::Deserialize;
+use tokio::sync::Semaphore;
+
+use crate::{app::{App, E, R, S, sha}, auth::User};
+
+static WORK: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(6));
+static FRAMES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
+const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/"];
+const WIDTHS: &[u32] = &[96, 200, 400, 780, 1280, 1920];
+const MAX_BYTES: usize = 25_000_000;
+
+fn slot(app: &App, src: &str) -> PathBuf { app.cfg.data.join("images").join(&sha(src)[..32]) }
+
+pub async fn download(app: &App, url: &str) -> anyhow::Result<Vec<u8>> {
+    let mut r = app.http.get(url).timeout(std::time::Duration::from_secs(30)).send().await?.error_for_status()?;
+    let mut out = Vec::new();
+    while let Some(c) = r.chunk().await? { if out.len() + c.len() > MAX_BYTES { anyhow::bail!("image is too large"); } out.extend_from_slice(&c); }
+    Ok(out)
+}
+async fn write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let tmp = path.with_extension(crate::app::random_id(6));
+    tokio::fs::write(&tmp, bytes).await?;
+    tokio::fs::rename(&tmp, path).await?;
+    Ok(())
+}
+/// Copies local artwork in and returns its reference. The reference changes when the file does.
+pub async fn keep(app: &App, path: &Path) -> Option<String> {
+    let m = tokio::fs::metadata(path).await.ok()?;
+    let src = format!("art:{}", &sha(format!("{}|{:?}|{}", path.display(), m.modified().ok()?, m.len()))[..32]);
+    let to = slot(app, &src);
+    if !to.exists() { let b = tokio::fs::read(path).await.ok()?; write(&to, &b).await.ok()?; }
+    Some(src)
+}
+
+/// The original for a reference: `https://…` from a metadata provider, `art:` local artwork, `frame:` a still from a file, `rec:` a still from a recording.
+async fn original(app: &App, src: &str) -> R<PathBuf> {
+    let path = slot(app, src);
+    if path.exists() { return Ok(path); }
+    if HOSTS.iter().any(|h| src.starts_with(h)) {
+        let b = download(app, src).await.map_err(|_| E::not_found())?;
+        write(&path, &b).await?;
+        return Ok(path);
+    }
+    let (file, duration): (String, f64) = if let Some(id) = src.strip_prefix("frame:").and_then(|i| i.parse::<i64>().ok()) {
+        sqlx::query_as("SELECT path, duration FROM files WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?
+    } else if let Some(id) = src.strip_prefix("rec:").and_then(|i| i.parse::<i64>().ok()) {
+        sqlx::query_as("SELECT path, duration FROM recordings WHERE id = ? AND path IS NOT NULL").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?
+    } else { return Err(E::not_found()); };
+    let _p = FRAMES.acquire().await?;
+    if path.exists() { return Ok(path); }
+    let tmp = path.with_extension("jpg");
+    // `thumbnail` picks the most typical of 60 frames, which avoids fades and black.
+    let ok = tokio::process::Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-ss", &format!("{:.1}", duration * 0.22), "-i", &file, "-map", "0:v:0", "-vf", "thumbnail=60,scale=1280:-2", "-frames:v", "1", "-q:v", "4", "-y"]).arg(&tmp).kill_on_drop(true).status().await?.success();
+    if !ok || !tmp.exists() { return Err(E::not_found()); }
+    tokio::fs::rename(&tmp, &path).await?;
+    Ok(path)
+}
+
+#[derive(Deserialize)]
+pub struct Ask { s: String, #[serde(default)] w: Option<u32> }
+pub async fn get(State(app): S, _: User, Query(q): Query<Ask>) -> R<Response> {
+    let want = q.w.unwrap_or(400);
+    let w = *WIDTHS.iter().find(|w| **w >= want).unwrap_or(&1920);
+    let base = slot(&app, &q.s);
+    let (jpg, png) = (base.with_extension(format!("{w}.jpg")), base.with_extension(format!("{w}.png")));
+    for (p, t) in [(&jpg, "image/jpeg"), (&png, "image/png")] { if let Ok(b) = tokio::fs::read(p).await { return Ok(send(b, t)); } }
+    let path = original(&app, &q.s).await?;
+    let _p = WORK.acquire().await?;
+    let (bytes, alpha) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<u8>, bool)> {
+        let img = open(&path)?;
+        let img = if img.width() > w { img.resize(w, u32::MAX, if w > 780 { FilterType::Triangle } else { FilterType::CatmullRom }) } else { img };
+        encode(&img)
+    }).await??;
+    write(if alpha { &png } else { &jpg }, &bytes).await?;
+    Ok(send(bytes, if alpha { "image/png" } else { "image/jpeg" }))
+}
+pub fn send(b: Vec<u8>, mime: &'static str) -> Response { ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=2592000, immutable")], b).into_response() }
+fn open(p: &Path) -> anyhow::Result<DynamicImage> {
+    let mut r = ImageReader::open(p)?.with_guessed_format()?;
+    let mut l = image::Limits::default(); l.max_image_width = Some(12000); l.max_image_height = Some(12000); r.limits(l);
+    Ok(r.decode()?)
+}
+fn encode(img: &DynamicImage) -> anyhow::Result<(Vec<u8>, bool)> {
+    let alpha = img.color().has_alpha() && img.pixels().any(|p| p.2[3] < 250);
+    let mut out = std::io::Cursor::new(Vec::new());
+    if alpha { img.to_rgba8().write_to(&mut out, ImageFormat::Png)?; }
+    else { image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 84).encode_image(&img.to_rgb8())?; }
+    Ok((out.into_inner(), alpha))
+}
+
+/// The hue (0-359, OKLab) a picture leans towards. Every client tints the page with it.
+pub async fn hue(app: &App, src: &str) -> Option<i64> {
+    let path = original(app, src).await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let img = open(&path).ok()?.thumbnail(64, 64).to_rgb8();
+        // Votes per 15 degree bucket, weighted by colourfulness, so one strong colour beats a grey average.
+        let mut votes = [(0f32, 0f32, 0f32); 24];
+        for p in img.pixels() {
+            let (l, a, b) = oklab(p.0);
+            let c = a.hypot(b);
+            if l < 0.12 || c < 0.02 { continue; }
+            let h = b.atan2(a).to_degrees().rem_euclid(360.0);
+            let v = &mut votes[(h / 15.0) as usize % 24];
+            v.0 += c; v.1 += a; v.2 += b;
+        }
+        let (i, total) = (0..24).map(|i| (i, votes[(i + 23) % 24].0 + votes[i].0 + votes[(i + 1) % 24].0)).max_by(|a, b| a.1.total_cmp(&b.1))?;
+        if total < 1.0 { return None; }
+        let (a, b) = [(i + 23) % 24, i, (i + 1) % 24].iter().fold((0.0, 0.0), |s, k| (s.0 + votes[*k].1, s.1 + votes[*k].2));
+        Some(b.atan2(a).to_degrees().rem_euclid(360.0).round() as i64 % 360)
+    }).await.ok()?
+}
+fn oklab(p: [u8; 3]) -> (f32, f32, f32) {
+    let f = |c: u8| { let c = c as f32 / 255.0; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } };
+    let (r, g, b) = (f(p[0]), f(p[1]), f(p[2]));
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    (0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s, 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s, 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s)
+}
+
+/// Channel logos vary wildly, and dark ones vanish on a dark page. Every client gets the same ready-made 248x160 tile.
+pub async fn logo_tile(app: &App, url: &str) -> R<Vec<u8>> {
+    let path = slot(app, &format!("logo:{url}")).with_extension("png");
+    if let Ok(b) = tokio::fs::read(&path).await { return if b.is_empty() { Err(E::not_found()) } else { Ok(b) }; }
+    let made = async {
+        let _p = WORK.acquire().await?;
+        let b = download(app, url).await?;
+        tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+            let mut r = ImageReader::new(std::io::Cursor::new(b)).with_guessed_format()?;
+            let mut l = image::Limits::default(); l.max_image_width = Some(6000); l.max_image_height = Some(6000); r.limits(l);
+            let img = r.decode()?.resize(212, 124, FilterType::CatmullRom).to_rgba8();
+            let (mut lum, mut a) = (0f32, 0f32);
+            for p in img.pixels() { let w = p[3] as f32; a += w; lum += (p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11) * w; }
+            let dark = a / (255.0 * (img.width() * img.height()) as f32) < 0.92 && lum / a.max(1.0) < 72.0;
+            let mut tile = image::RgbaImage::from_pixel(248, 160, image::Rgba(if dark { [229, 233, 241, 255] } else { [255, 255, 255, 15] }));
+            let (x, y) = ((248 - img.width()) / 2, (160 - img.height()) / 2);
+            image::imageops::overlay(&mut tile, &img, x as i64, y as i64);
+            let mut out = std::io::Cursor::new(Vec::new());
+            tile.write_to(&mut out, ImageFormat::Png)?;
+            Ok(out.into_inner())
+        }).await?
+    }.await;
+    // A failed logo is remembered as an empty file, so a dead host is not asked again on every scroll.
+    let bytes = made.unwrap_or_default();
+    write(&path, &bytes).await?;
+    if bytes.is_empty() { Err(E::not_found()) } else { Ok(bytes) }
+}

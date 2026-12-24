@@ -1,0 +1,131 @@
+use std::{net::IpAddr, path::PathBuf, sync::{Arc, RwLock}, time::{SystemTime, UNIX_EPOCH}};
+
+use axum::{Json, http::StatusCode, response::{IntoResponse, Response}};
+use rand::Rng;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::SqlitePool;
+
+pub type Db = SqlitePool;
+pub type R<T> = Result<T, E>;
+pub type S = axum::extract::State<Arc<App>>;
+
+/// An error the client can show to a person.
+pub struct E(pub StatusCode, pub String);
+impl E {
+    pub fn bad(m: impl Into<String>) -> Self { E(StatusCode::BAD_REQUEST, m.into()) }
+    pub fn not_found() -> Self { E(StatusCode::NOT_FOUND, "That is not here any more.".into()) }
+    pub fn denied(m: impl Into<String>) -> Self { E(StatusCode::FORBIDDEN, m.into()) }
+}
+impl IntoResponse for E {
+    fn into_response(self) -> Response { (self.0, Json(serde_json::json!({ "error": self.1 }))).into_response() }
+}
+impl<T: Into<anyhow::Error>> From<T> for E {
+    fn from(e: T) -> Self {
+        let e = e.into();
+        tracing::error!("{e:#}");
+        E(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong on the server. Its log has the details.".into())
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub id: String,
+    pub name: String,
+    pub language: String,
+    pub tmdb_key: String,
+    /// Remote access is off until an admin turns it on.
+    pub remote: bool,
+    pub upnp: bool,
+    /// Domain name for the certificate. Empty means "use the public IP address".
+    pub host: String,
+    pub duckdns_token: String,
+    pub external_port: u16,
+    /// Set when a reverse proxy or tunnel is already in place.
+    pub public_url: String,
+    pub remote_kbps: u32,
+    pub hardware: String,
+    pub record_dir: String,
+    pub pad_before: i64,
+    pub pad_after: i64,
+    /// Minutes of live TV kept for rewinding.
+    pub timeshift: i64,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            id: random_id(12), name: "Mako".into(), language: "en-US".into(), tmdb_key: String::new(), remote: false, upnp: true, host: String::new(),
+            duckdns_token: String::new(), external_port: 443, public_url: String::new(), remote_kbps: 8000, hardware: "auto".into(),
+            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90,
+        }
+    }
+}
+
+pub struct Config { pub data: PathBuf, pub port: u16, pub tls_port: u16, pub ffmpeg: String, pub ffprobe: String }
+
+pub struct App {
+    pub db: Db,
+    pub cfg: Config,
+    pub http: reqwest::Client,
+    settings: RwLock<Settings>,
+    pub auth: crate::auth::Guards,
+    pub tasks: crate::library::Tasks,
+    pub plays: crate::stream::Plays,
+    pub remote: crate::remote::Remote,
+    pub live: crate::live::Live,
+    pub tuners: crate::tuner::Tuners,
+}
+
+impl App {
+    pub async fn new(cfg: Config) -> anyhow::Result<Arc<App>> {
+        for d in ["images", "cache", "subs", "tls", "recordings"] { std::fs::create_dir_all(cfg.data.join(d))?; }
+        // Leftovers from a previous run are useless: every stream is per-process.
+        let _ = std::fs::remove_dir_all(cfg.data.join("cache"));
+        std::fs::create_dir_all(cfg.data.join("cache"))?;
+        let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(cfg.data.join("mako.db")).create_if_missing(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal).synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
+            .busy_timeout(std::time::Duration::from_secs(20)).foreign_keys(true);
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(12).connect_with(opts).await?;
+        sqlx::raw_sql(include_str!("schema.sql")).execute(&db).await?;
+        for (table, column, kind) in [("sources", "streams", "INTEGER NOT NULL DEFAULT 0"), ("sources", "streams_set", "INTEGER")] {
+            let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?").bind(table).bind(column).fetch_one(&db).await?;
+            if there == 0 { sqlx::raw_sql(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}")).execute(&db).await?; }
+        }
+        let saved: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'settings'").fetch_optional(&db).await?;
+        let settings: Settings = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
+        let plays = crate::stream::Plays::default();
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default() });
+        app.save_settings(settings).await?;
+        Ok(app)
+    }
+    pub fn settings(&self) -> Settings { self.settings.read().unwrap().clone() }
+    pub async fn save_settings(&self, s: Settings) -> anyhow::Result<()> {
+        sqlx::query("INSERT INTO settings VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(serde_json::to_string(&s)?).execute(&self.db).await?;
+        *self.settings.write().unwrap() = s;
+        Ok(())
+    }
+    pub fn record_dir(&self) -> PathBuf {
+        let d = self.settings().record_dir;
+        if d.is_empty() { self.cfg.data.join("recordings") } else { PathBuf::from(d) }
+    }
+}
+
+pub fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64 }
+
+/// Letters and digits only, from the operating system's random source.
+pub fn random_id(len: usize) -> String {
+    const A: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut r = rand::rng();
+    (0..len).map(|_| A[r.random_range(0..A.len())] as char).collect()
+}
+pub fn sha(s: impl AsRef<[u8]>) -> String { Sha256::digest(s).iter().map(|b| format!("{b:02x}")).collect() }
+
+/// True for devices on the home network. IPv6 neighbours with global addresses count as remote, which only costs convenience.
+pub fn is_private(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
+        IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
+    }
+}

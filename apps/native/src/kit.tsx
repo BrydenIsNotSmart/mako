@@ -1,0 +1,94 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TVFocusGuideView, useWindowDimensions, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
+import { Image, type ImageProps } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Path, Rect } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { avatar, colors, icons, initials, mark, posterColors, useApi, type Card, type Colors, type IconName } from '@mako/core';
+
+export const TV = Platform.isTV;
+/** Screens keep this distance from the edge. Many TVs still cut off the outermost few percent. */
+export const PAD = TV ? 40 : 16;
+export const R = 10;
+const Palette = createContext<Colors>(colors());
+export const useC = () => useContext(Palette);
+export const Tint = ({ hue, children }: { hue: number | null; children: ReactNode }) => { const c = useMemo(() => colors(hue), [hue]); return <Palette.Provider value={c}>{children}</Palette.Provider>; };
+
+type Weight = 400 | 500 | 600 | 700 | 800 | 'wide';
+export function T({ w = 400, s = 15, c, soft, center, style, ...p }: TextProps & { w?: Weight; s?: number; c?: string; soft?: boolean; center?: boolean }) {
+  const C = useC();
+  return <Text maxFontSizeMultiplier={1.3} style={[{ fontFamily: w === 'wide' ? 'Archivo-Wide' : `Archivo-${w}`, fontSize: s, lineHeight: Math.round(s * (s > 24 ? 1.12 : 1.35)), color: c ?? (soft ? C.soft : C.text), letterSpacing: s > 24 ? -s * 0.022 : 0, includeFontPadding: false }, center && { textAlign: 'center' }, style as StyleProp<TextStyle>]} {...p} />;
+}
+export const Icon = ({ n, size = 20, color }: { n: IconName; size?: number; color?: string }) => { const C = useC(), c = color ?? C.text; return <Svg width={size} height={size} viewBox="0 0 24 24">{icons[n].map((p, i) => ('fill' in p && p.fill ? <Path key={i} d={p.d} fill={c} /> : <Path key={i} d={p.d} stroke={c} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" fill="none" />))}</Svg>; };
+export const Mark = ({ size = 28 }: { size?: number }) => <Svg width={size} height={size} viewBox="0 0 32 32"><Rect width={32} height={32} rx={8} fill={mark.tile} />{mark.shapes.map((s) => <Path key={s.d} d={s.d} fill={s.color} />)}</Svg>;
+export const Brand = () => <View style={st.row}><Mark /><T w="wide" s={19} style={{ marginLeft: 10 }}>Mako</T></View>;
+
+/** The remote's focus ring. Outlines ignore the corner radius on Android, so this is a border around the outside. */
+export const Halo = ({ r = R }: { r?: number }) => { const C = useC(); return <View pointerEvents="none" style={{ position: 'absolute', left: -5, top: -5, right: -5, bottom: -5, borderWidth: 3, borderColor: C.text, borderRadius: r > 90 ? 999 : r + 5 }} />; };
+export interface TapProps extends Omit<PressableProps, 'style' | 'children' | 'ref'> { style?: StyleProp<ViewStyle>; lit?: StyleProp<ViewStyle>; ring?: boolean; grow?: number; first?: boolean; ref?: Ref<any>; children?: ReactNode | ((focused: boolean) => ReactNode) }
+/** Anything you can press. On a TV it also shows clearly when the remote is on it. */
+export function Tap({ ref, style, lit, ring, grow = 1, first, children, onFocus, onBlur, ...p }: TapProps) {
+  const [f, set] = useState(false), C = useC();
+  return <Pressable ref={ref} hasTVPreferredFocus={first} accessibilityRole="button" onFocus={(e) => { set(true); onFocus?.(e); }} onBlur={(e) => { set(false); onBlur?.(e); }} {...p}
+    style={({ pressed }) => [style, f && TV && lit, f && TV && grow !== 1 && { transform: [{ scale: grow }] }, pressed && !TV && { opacity: 0.7 }]}>{typeof children === 'function' ? children(f && TV) : children}{f && TV && ring && <Halo r={Number(StyleSheet.flatten(style)?.borderRadius ?? R)} />}</Pressable>;
+}
+export interface BtnProps extends Omit<TapProps, 'children' | 'lit' | 'style'> { icon?: IconName; label?: string; main?: boolean; quiet?: boolean; on?: boolean; busy?: boolean; big?: boolean; style?: StyleProp<ViewStyle> }
+/** The white pill is the main action on a phone. On a TV, white means "the remote is here". */
+export function Btn({ ref, icon, label, main, quiet, on, busy, big, style, disabled, ...p }: BtnProps) {
+  const C = useC(), h = big ? 48 : TV ? 38 : 42;
+  return <Tap ref={ref} disabled={disabled || busy} accessibilityLabel={label} accessibilityState={{ selected: on, disabled: !!disabled }} lit={{ backgroundColor: C.text }} {...p} style={[st.row, { height: h, borderRadius: 99, justifyContent: 'center', gap: 8, paddingHorizontal: label ? 18 : 0, minWidth: h, backgroundColor: main && !TV ? C.text : main ? C.glassUp : quiet ? 'transparent' : C.glass, opacity: disabled ? 0.5 : 1 }, style]}>
+    {(f) => { const ink = f || (main && !TV) ? C.bg : quiet ? C.soft : C.text; return <>{busy ? <ActivityIndicator size="small" color={ink} /> : icon && <Icon n={icon} size={18} color={on ? C.live : ink} />}{label && <T w={600} s={14.5} c={ink} numberOfLines={1}>{label}</T>}</>; }}
+  </Tap>;
+}
+export const Chip = ({ label, on, ...p }: { label: string; on: boolean } & Omit<TapProps, 'children' | 'style'>) => { const C = useC(); return <Tap accessibilityState={{ selected: on }} lit={{ backgroundColor: C.text }} {...p} style={{ height: 34, paddingHorizontal: 14, borderRadius: 99, justifyContent: 'center', backgroundColor: on ? (TV ? C.glassUp : C.text) : 'transparent' }}>{(f) => <T w={600} s={14} c={f || (on && !TV) ? C.bg : on ? C.text : C.soft}>{label}</T>}</Tap>; };
+export const Bar = ({ at, style, color }: { at: number; style?: StyleProp<ViewStyle>; color?: string }) => { const C = useC(); return <View style={[{ height: 4, borderRadius: 9, backgroundColor: '#ffffff3a', overflow: 'hidden' }, style]}><View style={{ height: 4, borderRadius: 9, width: `${Math.max(0, Math.min(1, at)) * 100}%`, backgroundColor: color ?? C.text }} /></View>; };
+export const Avatar = ({ name, hue, size = 34 }: { name: string; hue: number; size?: number }) => { const a = avatar(hue); return <View style={{ width: size, height: size, borderRadius: size > 60 ? size * 0.27 : 99, backgroundColor: a.back, alignItems: 'center', justifyContent: 'center' }}><T w={700} s={size * 0.38} c={a.ink}>{initials(name)}</T></View>; };
+/** The round buttons in the middle of the picture on a phone. */
+export const Big = ({ n, label, go, size = 34, dim }: { n: 'back10' | 'forward30' | 'play' | 'pause'; label: string; go: () => void; size?: number; dim?: boolean }) => <Tap onPress={go} disabled={dim} hitSlop={14} accessibilityLabel={label} style={{ width: size + 26, height: size + 26, borderRadius: 99, backgroundColor: '#0a0f1c66', alignItems: 'center', justifyContent: 'center', opacity: dim ? 0.35 : 1 }}><Icon n={n} size={size} /></Tap>;
+export const Spin = ({ size = 'large' }: { size?: 'small' | 'large' }) => <ActivityIndicator size={size} color="#fff" />;
+export function Middle({ title, text, children, busy }: { title?: string; text?: string; children?: ReactNode; busy?: boolean }) { return <View style={st.middle}>{busy && <Late><Spin /></Late>}{title && <T w={700} s={24} center>{title}</T>}{text && <T soft center style={{ maxWidth: 420 }}>{text}</T>}{children}</View>; }
+/** Quick loads should not flash a spinner. */
+export function Late({ children, ms = 300 }: { children: ReactNode; ms?: number }) { const [on, set] = useState(false); useEffect(() => { const t = setTimeout(() => set(true), ms); return () => clearTimeout(t); }, []); return on ? <>{children}</> : null; }
+export const Failed = ({ error, retry }: { error: Error; retry: () => void }) => <Middle title="That did not load" text={error.message}><Btn label="Try again" main first onPress={retry} /></Middle>;
+
+export function Pic({ src, w, ...p }: { src: string; w: number } & Omit<ImageProps, 'source' | 'src'>) { const api = useApi(), uri = src.startsWith('logo:') ? api.logo(src.slice(5)) : api.image(src, w); return <Image source={{ uri, headers: api.headers, cacheKey: `${w}:${src}` }} contentFit="cover" transition={180} recyclingKey={src} {...p} />; }
+/** Artwork with a typographic stand-in underneath, so a missing poster still looks designed. */
+export function Art({ title, src, wide, width, children, radius = R }: { title: string; src: string | null; wide?: boolean; width: number; children?: ReactNode; radius?: number }) {
+  const p = posterColors(title), C = useC(), long = Math.max(...title.split(/\s+/).map((x) => x.length)), size = width * (wide ? 0.09 : Math.min(17, 108 / Math.max(long, 6), 60 / Math.sqrt(title.length)) / 100), bare = !src || (src.startsWith('frame:') && !wide);
+  return <View style={{ width, height: wide ? width * 0.5625 : width * 1.5, borderRadius: radius, overflow: 'hidden', backgroundColor: C.raise }}>
+    {bare ? <LinearGradient colors={[p.from, p.to]} style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end', padding: width * 0.09 }]}><T w="wide" s={size} c={p.ink} style={{ letterSpacing: -size * 0.03, lineHeight: size * 1.02 }}>{title}</T></LinearGradient> : <Pic src={src!} w={wide ? 480 : 400} style={StyleSheet.absoluteFill} />}
+    {children}
+  </View>;
+}
+export function PosterMarks({ c }: { c: Card }) {
+  const C = useC();
+  return <>{c.watched ? <View style={[st.badge, { backgroundColor: '#0d1424d8' }]}><Icon n="check" size={14} /></View> : c.kind === 'show' && c.left > 0 ? <View style={[st.badge, { backgroundColor: C.text }]}><T w={700} s={12} c={C.bg}>{c.left}</T></View> : null}{c.progress ? <Bar at={c.progress} style={st.under} /> : null}</>;
+}
+export function Logo({ id, name, has, w = 54 }: { id: string; name: string; has: boolean; w?: number }) { const [bad, set] = useState(false), C = useC(); return <View style={{ width: w, height: w * 0.645, borderRadius: 7, overflow: 'hidden', backgroundColor: C.glass, alignItems: 'center', justifyContent: 'center' }}>{has && !bad ? <Pic src={`logo:${id}`} w={248} style={StyleSheet.absoluteFill} onError={() => set(true)} transition={0} /> : <T w={700} s={w * 0.24} soft>{initials(name)}</T>}</View>; }
+
+export function Input({ ref, label, style, ...p }: Omit<TextInputProps, 'ref'> & { label?: string; ref?: Ref<any> }) {
+  const C = useC(), [f, set] = useState(false);
+  return <View style={{ gap: 6, alignSelf: 'stretch' }}>{label && <T w={600} s={14}>{label}</T>}<TextInput ref={ref} placeholderTextColor={C.soft} selectionColor={C.text} accessibilityLabel={label} onFocus={() => set(true)} onBlur={() => set(false)} {...p} style={[{ height: 46, borderRadius: R, paddingHorizontal: 14, backgroundColor: '#ffffff16', color: C.text, fontFamily: 'Archivo-400', fontSize: 16, borderWidth: 2, borderColor: f ? C.text : 'transparent' }, style]} /></View>;
+}
+/** A panel over the screen: from below on a phone, from the side on a TV. */
+export function Sheet({ title, onClose, children, open = true }: { title?: string; onClose: () => void; children: ReactNode; open?: boolean }) {
+  const C = useC(), safe = useSafeAreaInsets(), { height, width } = useWindowDimensions(), side = TV || width > height;
+  return <Modal visible={open} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent supportedOrientations={['portrait', 'landscape']}>
+    <Pressable focusable={false} isTVSelectable={false} style={{ flex: 1, backgroundColor: '#060a14a8', justifyContent: 'flex-end', alignItems: side ? 'flex-end' : 'stretch' }} onPress={onClose}>
+      <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={[{ backgroundColor: C.raise, overflow: 'hidden' }, side ? { width: 340, height, borderTopLeftRadius: 18, borderBottomLeftRadius: 18, paddingVertical: TV ? 24 : safe.top } : { borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: height * 0.8, paddingBottom: safe.bottom + 8 }]}>
+        <Pressable focusable={false} isTVSelectable={false} style={side ? { flex: 1 } : { flexShrink: 1 }}>{title && <T w={700} s={20} style={{ paddingHorizontal: 22, paddingTop: 20, paddingBottom: 8 }}>{title}</T>}<ScrollView contentContainerStyle={{ padding: 12, gap: 2 }}>{children}</ScrollView></Pressable>
+      </TVFocusGuideView>
+    </Pressable>
+  </Modal>;
+}
+export function Line({ icon, label, hint, on, ...p }: { icon?: IconName; label: string; hint?: string; on?: boolean } & Omit<TapProps, 'children' | 'style'>) { const C = useC(); return <Tap lit={{ backgroundColor: C.text }} accessibilityState={{ selected: on }} {...p} style={[st.row, { minHeight: 46, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, gap: 13 }]}>{(f) => <>{icon && <Icon n={icon} size={20} color={f ? C.bg : C.soft} />}<View style={{ flex: 1 }}><T w={on ? 700 : 500} s={15.5} c={f ? C.bg : C.text}>{label}</T>{hint && <T s={13} c={f ? C.lift : C.soft}>{hint}</T>}</View>{on && <Icon n="check" size={18} color={f ? C.bg : C.text} />}</>}</Tap>; }
+export const Group = ({ title }: { title: string }) => <T w={600} s={13} soft style={{ paddingHorizontal: 12, paddingTop: 14, paddingBottom: 4 }}>{title}</T>;
+
+let show: ((t: string) => void) | null = null;
+export const toast = (t: string) => show?.(t);
+export const attempt = (p: Promise<unknown>, ok?: string) => void p.then(() => ok && toast(ok), (e: Error) => toast(e.message));
+export function Toasts() { const [t, set] = useState(''), C = useC(), safe = useSafeAreaInsets(), timer = useRef<ReturnType<typeof setTimeout>>(undefined); useEffect(() => { show = (x) => { set(x); clearTimeout(timer.current); timer.current = setTimeout(() => set(''), 3500); }; return () => { show = null; }; }, []); return t ? <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: safe.bottom + (TV ? 28 : 76), alignItems: 'center' }}><View style={{ backgroundColor: C.text, borderRadius: 12, paddingHorizontal: 18, paddingVertical: 12, maxWidth: 460 }} accessibilityLiveRegion="polite"><T w={600} s={14.5} c={C.bg}>{t}</T></View></View> : null; }
+export const st = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center' }, middle: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 24 },
+  badge: { position: 'absolute', top: 6, right: 6, minWidth: 23, height: 23, borderRadius: 99, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' }, under: { position: 'absolute', left: 8, right: 8, bottom: 8, backgroundColor: '#00000088' },
+});

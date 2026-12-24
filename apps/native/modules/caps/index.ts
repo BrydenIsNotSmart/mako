@@ -1,0 +1,10 @@
+import { requireOptionalNativeModule } from 'expo';
+import { Platform } from 'react-native';
+import type { Caps } from '@mako/core';
+
+const native = requireOptionalNativeModule<{ get(): Omit<Caps, 'containers'> }>('MakoCaps');
+/** Apple devices all decode the same short list, so only Android has to be asked. */
+export function deviceCaps(): Caps {
+  if (native) { try { return { containers: ['mp4', 'm4v', 'mov', 'mkv', 'webm', 'ts'], ...native.get() }; } catch { /* fall through to what everything plays */ } }
+  return Platform.OS === 'ios' ? { containers: ['mp4', 'm4v', 'mov'], video: ['h264', 'hevc'], audio: ['aac', 'mp3', 'ac3', 'eac3', 'flac'], hdr: true, surround: true } : { containers: ['mp4'], video: ['h264'], audio: ['aac'], hdr: false, surround: false };
+}

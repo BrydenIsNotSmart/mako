@@ -1,0 +1,74 @@
+import { useEffect, useRef, useState } from 'react';
+import { AppState, PanResponder, StyleSheet, useTVEventHandler, View, type StyleProp, type ViewStyle } from 'react-native';
+import * as Orientation from 'expo-screen-orientation';
+import { VideoView } from 'expo-video';
+import { audioLabel, clock, QUALITIES, RATES, subLabel, time, usePlayback, type Air } from '@mako/core';
+import type { Player } from './engine.ts';
+import { Btn, Group, Late, Line, Sheet, Spin, T, TV, useC } from './kit.tsx';
+
+export function Screen({ player, style, pip }: { player: Player; style?: StyleProp<ViewStyle>; pip?: boolean }) {
+  const e = player.engine, [covered, set] = useState(e.covered); useEffect(() => { e.onCover = () => set(e.covered); e.onCover(); return () => { e.onCover = undefined; }; }, [e]);
+  return <><VideoView player={player.engine.player} nativeControls={false} contentFit="contain" allowsPictureInPicture={pip} startsPictureInPictureAutomatically={pip} focusable={false} style={[StyleSheet.absoluteFill, style]} />{covered && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />}</>;
+}
+export function Captions({ player, raised, size = 20 }: { player: Player; raised: boolean; size?: number }) {
+  usePlayback(player.playback);
+  return <>{[false, true].map((top) => { const l = player.playback.captions.filter((c) => c.top === top); return l.length > 0 && <View key={String(top)} pointerEvents="none" style={[{ position: 'absolute', left: '7%', right: '7%', alignItems: 'center', gap: 3 }, top ? { top: raised ? 80 : 24 } : { bottom: raised ? 130 : 26 }]}>{l.flatMap((c) => c.lines.map((x, i) => <View key={`${c.start}${i}`} style={{ backgroundColor: '#0a0f1cc8', borderRadius: 5, paddingHorizontal: 9, paddingVertical: 1 }}><T w={600} s={size} center style={x.italic && { fontStyle: 'italic' }}>{x.text}</T></View>))}</View>; })}</>;
+}
+export function State({ player, first, children }: { player: Player; first?: boolean; children?: React.ReactNode }) {
+  const s = usePlayback(player.playback);
+  if (s.status === 'error') return <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 }]}><T w={700} s={17} center>{s.error}</T><View style={{ flexDirection: 'row', gap: 9 }}><Btn main first={first} label="Try again" onPress={() => player.playback.toggle()} />{children}</View></View>;
+  return s.status === 'loading' || s.seeking !== null ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}><Late key={s.seeking === null ? 'l' : 's'}><Spin /></Late></View> : null;
+}
+export function Subtitles({ player, open, onClose }: { player: Player; open: boolean; onClose: () => void }) {
+  const p = player.playback, s = usePlayback(p), pick = (id: string | null) => { onClose(); void p.setSubtitle(id); };
+  return <Sheet open={open} title="Subtitles" onClose={onClose}><Line label="Off" on={!s.subtitle} first={!s.subtitle} onPress={() => pick(null)} />{s.session?.subs.map((x, i) => <Line key={x.id} label={subLabel(x, i)} on={s.subtitle === x.id} first={s.subtitle === x.id} onPress={() => pick(x.id)} />)}</Sheet>;
+}
+export function Options({ player, open, onClose }: { player: Player; open: boolean; onClose: () => void }) {
+  const p = player.playback, s = usePlayback(p), x = s.session, how = x?.mode === 'direct' ? 'Playing the original file' : x?.mode === 'remux' ? 'Playing the original video' : 'Converted for this device';
+  return <Sheet open={open} title="Playback" onClose={onClose}>
+    {x && x.audio.length > 1 && <><Group title="Audio" />{x.audio.map((a) => <Line key={a.index} label={audioLabel(a)} on={a.index === (x.audioIndex ?? 0)} onPress={() => { onClose(); p.setAudio(a.index); }} />)}</>}
+    <Group title="Quality" />{QUALITIES.filter((q) => !q.value || !x?.height || q.value < x.height || q.value === s.quality).map((q) => <Line key={q.value} label={q.label + (!q.value && x?.height ? ` (${x.height}p)` : '')} hint={!q.value ? how : undefined} on={s.quality === q.value} onPress={() => { onClose(); p.setQuality(q.value); }} />)}
+    {!x?.live && <><Group title="Speed" />{RATES.map((r) => <Line key={r} label={r === 1 ? 'Normal' : `${r}×`} on={s.rate === r} onPress={() => { onClose(); p.setRate(r); }} />)}</>}
+  </Sheet>;
+}
+/** Remote keys. Android reports a press when the key is let go, and a held key once as "longRight" and again on release, so holding repeats here. */
+export function useRemote(run: (key: string) => void) {
+  const f = useRef(run), held = useRef<ReturnType<typeof setInterval>>(undefined), stop = () => clearInterval(held.current); f.current = run;
+  useEffect(() => stop, []);
+  const [on] = useState(() => (e: { eventType: string; eventKeyAction?: number }) => {
+    const long = /^long(Left|Right|Up|Down|Rewind|FastForward|ChannelUp|ChannelDown)$/.exec(e.eventType); stop();
+    if (!long) { if (e.eventKeyAction !== 0 && !e.eventType.startsWith('long')) f.current(e.eventType); return; }
+    if (e.eventKeyAction === 1) return; const key = long[1][0].toLowerCase() + long[1].slice(1); f.current(key); held.current = setInterval(() => f.current(key), 320);
+  });
+  useTVEventHandler(on);
+}
+export function useAwake(hold: boolean, ms: number) {
+  const [awake, set] = useState(true), t = useRef<ReturnType<typeof setTimeout>>(undefined), poke = () => { set(true); clearTimeout(t.current); if (!hold) t.current = setTimeout(() => set(false), ms); };
+  useEffect(() => { if (hold) { clearTimeout(t.current); set(true); } else poke(); return () => clearTimeout(t.current); }, [hold]);
+  return { awake: awake || hold, poke, rest: () => { clearTimeout(t.current); set(false); } };
+}
+/** A live channel's timeline: what aired, how much of it is still here, where live is and where you are. Phones can drag it; on a TV the arrow keys move along it. */
+export function AirTrack({ player, air, hold }: { player: Player; air: Air; hold: (h: boolean) => void }) {
+  const p = player.playback, C = useC(), [drag, setDrag] = useState<number | null>(null), w = useRef(1), x0 = useRef(0), now = useRef({ p, air }); now.current = { p, air };
+  const len = air.end - air.start, pct = (t: number) => Math.min(100, Math.max(0, ((t - air.start) / len) * 100)), at = drag ?? air.position, wide = (a: number, b: number) => `${Math.max(0, pct(b) - pct(a))}%` as const, left = (t: number) => `${pct(t)}%` as const;
+  const [pan] = useState(() => { const spot = (x: number) => { const a = now.current.air; return Math.min(a.edge, Math.max(a.from, a.start + Math.min(1, Math.max(0, x / w.current)) * (a.end - a.start))); }; return PanResponder.create({ onStartShouldSetPanResponder: () => !TV, onMoveShouldSetPanResponder: () => !TV, onPanResponderTerminationRequest: () => false, onPanResponderGrant: (e) => { x0.current = e.nativeEvent.locationX; hold(true); setDrag(spot(x0.current)); }, onPanResponderMove: (_, g) => setDrag(spot(x0.current + g.dx)), onPanResponderRelease: (_, g) => { const { p } = now.current; p.seek(p.moment(spot(x0.current + g.dx))); setDrag(null); hold(false); }, onPanResponderTerminate: () => { setDrag(null); hold(false); } }); });
+  const h = TV ? 7 : 6, show = drag !== null ? air.shows.find((s) => drag >= s[1] && drag < s[2])?.[3] : undefined;
+  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13 }}><T w={600} s={13} soft>{time(air.start)}</T>
+    <View {...pan.panHandlers} onLayout={(e) => { w.current = e.nativeEvent.layout.width; }} accessibilityRole="adjustable" accessibilityLabel="Position on the channel" accessibilityValue={{ text: air.behind ? `${time(at)}, ${clock(air.behind)} behind live` : 'Live' }} style={{ flex: 1, height: TV ? 26 : 40, justifyContent: 'center' }}>
+      <View pointerEvents="none" style={{ height: h, borderRadius: 9, backgroundColor: '#ffffff2b', overflow: 'hidden' }}><View style={{ position: 'absolute', height: h, left: left(air.from), width: wide(air.from, air.edge), backgroundColor: '#ffffff55' }} /><View style={{ position: 'absolute', height: h, left: left(air.from), width: wide(air.from, at), backgroundColor: C.text }} />{air.shows.filter((s) => s[1] > air.start && s[1] < air.end).map((s) => <View key={s[0]} style={{ position: 'absolute', left: left(s[1]), width: 3, height: h, backgroundColor: C.bg }} />)}</View>
+      <View pointerEvents="none" style={{ position: 'absolute', left: left(air.edge), marginLeft: -1.5, width: 3, height: 17, borderRadius: 3, backgroundColor: C.live }} />
+      <View pointerEvents="none" style={{ position: 'absolute', left: left(at), marginLeft: -8, width: 16, height: 16, borderRadius: 99, backgroundColor: '#fff' }} />
+      {(air.behind > 0 || drag !== null) && <View pointerEvents="none" style={{ position: 'absolute', left: left(at), marginLeft: -90, width: 180, alignItems: 'center', bottom: TV ? 26 : 36 }}><View style={{ backgroundColor: C.text, borderRadius: 7, paddingHorizontal: 9, paddingVertical: 2 }}><T w={700} s={13} c={C.bg} numberOfLines={1}>{show ? `${show} · ` : ''}{time(at)}</T></View></View>}
+    </View><T w={600} s={13} soft>{time(air.end)}</T></View>;
+}
+/** Turns a phone sideways while `on`, and back to how it was held afterwards: simply unlocking can leave it sideways. */
+export function useSideways(on: boolean) {
+  useEffect(() => {
+    if (TV || !on) return;
+    const before = Orientation.getOrientationAsync().catch(() => Orientation.Orientation.PORTRAIT_UP), quiet = () => {};
+    void before.then(() => Orientation.lockAsync(Orientation.OrientationLock.LANDSCAPE)).catch(quiet);
+    return () => { void before.then(async (o) => { const wide = o === Orientation.Orientation.LANDSCAPE_LEFT || o === Orientation.Orientation.LANDSCAPE_RIGHT; if (!wide) { await Orientation.lockAsync(Orientation.OrientationLock.PORTRAIT_UP); await new Promise((r) => setTimeout(r, 600)); } await Orientation.unlockAsync(); }).catch(quiet); };
+  }, [on]);
+}
+/** Leaving the app pauses. Coming back carries on, on a live channel as far as its buffer allows. */
+export function useBackground(player: Player) { useEffect(() => { const s = AppState.addEventListener('change', (x) => { const p = player.playback; if (x === 'background') p.pause(); else if (x === 'active' && p.state.session?.live) p.play(); }); return () => s.remove(); }, [player]); }

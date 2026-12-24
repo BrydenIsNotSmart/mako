@@ -1,0 +1,10 @@
+packages:
+  - packages/*
+  - apps/*
+nodeLinker: hoisted
+allowBuilds:
+  esbuild: true
+overrides:
+  react: 19.3.0
+  react-dom: 19.3.0
+  react-native: npm:react-native-tvos@0.88.2-0

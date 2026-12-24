@@ -1,0 +1,322 @@
+use std::{collections::HashMap, net::{IpAddr, SocketAddr}, sync::{Arc, LazyLock, Mutex}};
+
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::{SaltString, rand_core::OsRng}};
+use axum::{Json, extract::{ConnectInfo, FromRequestParts, Path, State}, http::{HeaderMap, StatusCode, header, request::Parts}, response::{IntoResponse, Response}};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::FromRow;
+
+use crate::app::{App, E, R, S, is_private, now, random_id, sha};
+
+#[derive(FromRow, Clone, Debug)]
+pub struct User { pub id: i64, pub name: String, pub admin: bool, pub hue: i64, pub max_age: Option<i64>, pub live: bool, pub libraries: Option<String>, #[sqlx(default)] pub session: i64 }
+impl User {
+    pub fn json(&self) -> Value {
+        json!({ "id": self.id, "name": self.name, "admin": self.admin, "hue": self.hue, "maxAge": self.max_age, "live": self.live, "libraries": self.libs() })
+    }
+    fn libs(&self) -> Option<Vec<i64>> { self.libraries.as_deref().and_then(|s| serde_json::from_str(s).ok()) }
+    /// SQL that keeps a query on table alias `t` to titles this person may see. Built from integers only.
+    pub fn sees(&self) -> String {
+        if self.admin { return "1".into(); }
+        let mut w = String::from("1");
+        if self.libraries.is_some() {
+            let ids = self.libs().unwrap_or_default().iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+            w += &format!(" AND t.library_id IN ({ids})");
+        }
+        // Unrated titles stay hidden from age-limited people: better to miss one than to show the wrong one.
+        if let Some(a) = self.max_age { w += &format!(" AND t.age IS NOT NULL AND t.age <= {a}"); }
+        w
+    }
+    pub fn live(&self) -> R<()> { if self.live || self.admin { Ok(()) } else { Err(E::denied("Live TV is turned off for your account.")) } }
+}
+const COLS: &str = "u.id, u.name, u.admin, u.hue, u.max_age, u.live, u.libraries";
+
+/// Whoever is signed in; extracting `Admin` also requires the admin role.
+pub struct Admin(#[allow(dead_code)] pub User);
+/// Where a request came from.
+#[derive(Clone, Copy)]
+pub struct Origin { pub ip: IpAddr, pub local: bool, pub secure: bool }
+
+#[derive(Clone, Copy)]
+pub struct Secure;
+
+impl<X: Send + Sync> FromRequestParts<X> for Origin {
+    type Rejection = E;
+    async fn from_request_parts(p: &mut Parts, _: &X) -> R<Self> {
+        let peer = p.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip()).unwrap_or(IpAddr::from([0, 0, 0, 0])).to_canonical();
+        let h = &p.headers;
+        // Behind a proxy everyone looks local, so any sign of forwarding means "remote".
+        let forwarded = ["x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip"].iter().any(|k| h.contains_key(*k));
+        let ip = h.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next_back()).and_then(|v| v.trim().parse().ok()).filter(|_| is_private(peer)).unwrap_or(peer);
+        let secure = p.extensions.get::<Secure>().is_some() || h.get("x-forwarded-proto").is_some_and(|v| v == "https");
+        Ok(Origin { ip, local: is_private(peer) && !forwarded, secure })
+    }
+}
+fn token(h: &HeaderMap) -> Option<String> {
+    if let Some(t) = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) { return Some(t.to_string()); }
+    h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|c| c.trim().strip_prefix("mako=").map(str::to_string))
+}
+impl FromRequestParts<Arc<App>> for User {
+    type Rejection = E;
+    async fn from_request_parts(p: &mut Parts, app: &Arc<App>) -> R<Self> {
+        let no = || E(StatusCode::UNAUTHORIZED, "Sign in to continue.".into());
+        let hash = sha(token(&p.headers).ok_or_else(no)?);
+        let u: User = sqlx::query_as(&format!("SELECT {COLS}, s.id AS session FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?")).bind(hash).fetch_optional(&app.db).await?.ok_or_else(no)?;
+        let t = now();
+        if app.auth.touch(u.session, t) {
+            let ip = Origin::from_request_parts(p, app).await?.ip.to_string();
+            sqlx::query("UPDATE sessions SET seen = ?, ip = ? WHERE id = ?").bind(t).bind(ip).bind(u.session).execute(&app.db).await?;
+        }
+        Ok(u)
+    }
+}
+impl FromRequestParts<Arc<App>> for Admin {
+    type Rejection = E;
+    async fn from_request_parts(p: &mut Parts, app: &Arc<App>) -> R<Self> {
+        let u = User::from_request_parts(p, app).await?;
+        if u.admin { Ok(Admin(u)) } else { Err(E::denied("Only the server's owner can do that.")) }
+    }
+}
+
+struct Link { code: String, device: String, platform: String, expires: i64, user: Option<i64>, tries: u32 }
+#[derive(Default)]
+pub struct Guards { fails: Mutex<HashMap<String, (u32, i64)>>, seen: Mutex<HashMap<i64, i64>>, links: Mutex<HashMap<String, Link>>, setup: tokio::sync::Mutex<()> }
+impl Guards {
+    fn touch(&self, id: i64, t: i64) -> bool {
+        let mut m = self.seen.lock().unwrap();
+        if m.get(&id).is_some_and(|l| t - l < 60) { return false; }
+        m.insert(id, t); true
+    }
+    /// Five free tries, then a wait that doubles up to fifteen minutes.
+    fn check(&self, key: &str) -> R<()> {
+        let m = self.fails.lock().unwrap();
+        match m.get(key) { Some((_, until)) if *until > now() => Err(E(StatusCode::TOO_MANY_REQUESTS, format!("Too many tries. Wait {} seconds and try again.", until - now()))), _ => Ok(()) }
+    }
+    fn fail(&self, key: &str) {
+        let mut m = self.fails.lock().unwrap();
+        let t = now();
+        if m.len() > 10_000 { m.retain(|_, (_, u)| *u > t); }
+        let e = m.entry(key.to_string()).or_insert((0, 0));
+        e.0 += 1;
+        if e.0 >= 5 { e.1 = t + (15i64 << (e.0 - 5).min(6)).min(900); }
+    }
+    fn clear(&self, key: &str) { self.fails.lock().unwrap().remove(key); }
+}
+
+async fn hash_password(p: String) -> R<String> {
+    if p.chars().count() < 6 { return Err(E::bad("Use a password of at least 6 characters.")); }
+    Ok(tokio::task::spawn_blocking(move || Argon2::default().hash_password(p.as_bytes(), &SaltString::generate(&mut OsRng)).map(|h| h.to_string()).map_err(|e| anyhow::anyhow!("{e}"))).await??)
+}
+static DUMMY: LazyLock<String> = LazyLock::new(|| Argon2::default().hash_password(b"nobody", &SaltString::generate(&mut OsRng)).unwrap().to_string());
+async fn verify(p: String, hash: Option<String>) -> R<bool> {
+    // An unknown name costs the same time as a wrong password.
+    Ok(tokio::task::spawn_blocking(move || {
+        let known = hash.is_some();
+        let h = hash.unwrap_or_else(|| DUMMY.clone());
+        PasswordHash::new(&h).is_ok_and(|h| Argon2::default().verify_password(p.as_bytes(), &h).is_ok()) && known
+    }).await?)
+}
+fn valid_name(n: &str) -> R<String> {
+    let n = n.trim();
+    if n.is_empty() || n.chars().count() > 32 { return Err(E::bad("Enter a name of up to 32 characters.")); }
+    Ok(n.to_string())
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Device { pub device: String, pub platform: String }
+
+async fn sign_in(app: &App, user: i64, d: &Device, from: Origin) -> R<Response> {
+    let token = random_id(43);
+    let short = |s: &str, or: &str| { let s: String = s.trim().chars().take(60).collect(); if s.is_empty() { or.to_string() } else { s } };
+    sqlx::query("INSERT INTO sessions (token, user_id, device, platform, ip, created, seen) VALUES (?,?,?,?,?,?,?)").bind(sha(&token)).bind(user)
+        .bind(short(&d.device, "Browser")).bind(short(&d.platform, "web")).bind(from.ip.to_string()).bind(now()).bind(now()).execute(&app.db).await?;
+    let u: User = sqlx::query_as(&format!("SELECT {COLS} FROM users u WHERE id = ?")).bind(user).fetch_one(&app.db).await?;
+    let cookie = format!("mako={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000{}", if from.secure { "; Secure" } else { "" });
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "token": token, "user": u.json() }))).into_response())
+}
+
+pub async fn server(State(app): S, from: Origin) -> R<Json<Value>> {
+    let s = app.settings();
+    let users: Vec<(String, i64)> = sqlx::query_as("SELECT name, hue FROM users ORDER BY id").fetch_all(&app.db).await?;
+    let setup = users.is_empty();
+    // Names are only offered to devices at home. From outside you have to know yours.
+    let names: Vec<Value> = if from.local { users.iter().map(|(n, h)| json!({ "name": n, "hue": h })).collect() } else { vec![] };
+    Ok(Json(json!({ "app": "mako", "id": s.id, "name": s.name, "version": env!("CARGO_PKG_VERSION"), "setup": setup, "users": names, "local": from.local })))
+}
+
+#[derive(Deserialize)]
+pub struct Setup { name: String, password: String, #[serde(default)] server: String, #[serde(flatten)] device: Device }
+pub async fn setup(State(app): S, from: Origin, Json(b): Json<Setup>) -> R<Response> {
+    if !from.local { return Err(E::denied("Finish setup from a device on the same network as the server.")); }
+    let _one = app.auth.setup.lock().await;
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(&app.db).await?;
+    if n > 0 { return Err(E::bad("This server is already set up. Sign in instead.")); }
+    let (name, hash) = (valid_name(&b.name)?, hash_password(b.password).await?);
+    let id = sqlx::query("INSERT INTO users (name, hash, admin, hue, created) VALUES (?,?,1,246,?)").bind(name).bind(hash).bind(now()).execute(&app.db).await?.last_insert_rowid();
+    if !b.server.trim().is_empty() { let mut s = app.settings(); s.name = b.server.trim().chars().take(40).collect(); app.save_settings(s).await?; }
+    sign_in(&app, id, &b.device, from).await
+}
+
+#[derive(Deserialize)]
+pub struct Login { name: String, password: String, #[serde(flatten)] device: Device }
+pub async fn login(State(app): S, from: Origin, Json(b): Json<Login>) -> R<Response> {
+    let keys = [format!("ip:{}", from.ip), format!("name:{}:{}", b.name.trim().to_lowercase(), from.ip)];
+    for k in &keys { app.auth.check(k)?; }
+    let row: Option<(i64, String)> = sqlx::query_as("SELECT id, hash FROM users WHERE name = ?").bind(b.name.trim()).fetch_optional(&app.db).await?;
+    let (id, hash) = row.unzip();
+    if !verify(b.password, hash).await? { for k in &keys { app.auth.fail(k); } return Err(E(StatusCode::UNAUTHORIZED, "That name and password do not match.".into())); }
+    for k in &keys { app.auth.clear(k); }
+    sign_in(&app, id.unwrap(), &b.device, from).await
+}
+pub async fn logout(State(app): S, u: User) -> R<Response> {
+    sqlx::query("DELETE FROM sessions WHERE id = ?").bind(u.session).execute(&app.db).await?;
+    Ok(([(header::SET_COOKIE, "mako=; Path=/; Max-Age=0")], Json(json!({}))).into_response())
+}
+pub async fn me(State(app): S, u: User, from: Origin) -> R<Json<Value>> {
+    let mut v = u.json();
+    v["addresses"] = json!(app.remote.addresses(&app));
+    v["local"] = json!(from.local);
+    v["hasLive"] = json!(sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM channels)").fetch_one(&app.db).await? == 1);
+    Ok(Json(v))
+}
+#[derive(Deserialize)]
+pub struct EditMe { name: Option<String>, hue: Option<i64>, password: Option<String>, current: Option<String> }
+pub async fn edit_me(State(app): S, u: User, from: Origin, Json(b): Json<EditMe>) -> R<Json<Value>> {
+    if let Some(h) = b.hue { sqlx::query("UPDATE users SET hue = ? WHERE id = ?").bind(h.rem_euclid(360)).bind(u.id).execute(&app.db).await?; }
+    if let Some(n) = b.name { rename(&app, u.id, &n).await?; }
+    if let Some(p) = b.password {
+        let key = format!("pw:{}:{}", u.id, from.ip);
+        app.auth.check(&key)?;
+        let hash: String = sqlx::query_scalar("SELECT hash FROM users WHERE id = ?").bind(u.id).fetch_one(&app.db).await?;
+        if !verify(b.current.unwrap_or_default(), Some(hash)).await? { app.auth.fail(&key); return Err(E::bad("Your current password is not right.")); }
+        set_password(&app, u.id, p, u.session).await?;
+    }
+    Ok(Json(json!({})))
+}
+async fn rename(app: &App, id: i64, n: &str) -> R<()> {
+    let n = valid_name(n)?;
+    sqlx::query("UPDATE users SET name = ? WHERE id = ?").bind(n).bind(id).execute(&app.db).await.map_err(taken)?;
+    Ok(())
+}
+async fn set_password(app: &App, id: i64, p: String, keep: i64) -> R<()> {
+    sqlx::query("UPDATE users SET hash = ? WHERE id = ?").bind(hash_password(p).await?).bind(id).execute(&app.db).await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(id).bind(keep).execute(&app.db).await?;
+    Ok(())
+}
+fn taken(e: sqlx::Error) -> E { if e.as_database_error().is_some_and(|d| d.is_unique_violation()) { E::bad("Someone here already uses that name.") } else { e.into() } }
+
+#[derive(FromRow, Serialize)]
+struct Dev { id: i64, device: String, platform: String, ip: String, seen: i64, created: i64 }
+pub async fn devices(State(app): S, u: User) -> R<Json<Value>> {
+    let d: Vec<Dev> = sqlx::query_as("SELECT id, device, platform, ip, seen, created FROM sessions WHERE user_id = ? ORDER BY seen DESC").bind(u.id).fetch_all(&app.db).await?;
+    Ok(Json(json!({ "current": u.session, "devices": d })))
+}
+pub async fn drop_device(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>> {
+    sqlx::query("DELETE FROM sessions WHERE id = ? AND user_id = ?").bind(id).bind(u.id).execute(&app.db).await?;
+    Ok(Json(json!({})))
+}
+
+/* ---------- Linking a TV: it shows a code, a signed-in phone approves it ---------- */
+
+pub async fn link_start(State(app): S, from: Origin, Json(d): Json<Device>) -> R<Json<Value>> {
+    let mut m = app.auth.links.lock().unwrap();
+    let t = now();
+    m.retain(|_, l| l.expires > t);
+    if m.len() > 200 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many devices are waiting. Try again in a few minutes.".into())); }
+    let _ = from;
+    let code = loop { let c = format!("{:06}", rand::random_range(0..1_000_000)); if !m.values().any(|l| l.code == c) { break c; } };
+    let secret = random_id(40);
+    m.insert(secret.clone(), Link { code: code.clone(), device: d.device, platform: d.platform, expires: t + 600, user: None, tries: 0 });
+    Ok(Json(json!({ "code": code, "secret": secret, "expires": t + 600 })))
+}
+#[derive(Deserialize)]
+pub struct Secret { secret: String }
+pub async fn link_poll(State(app): S, from: Origin, Json(b): Json<Secret>) -> R<Response> {
+    let done = {
+        let mut m = app.auth.links.lock().unwrap();
+        match m.get(&b.secret) {
+            None => return Err(E(StatusCode::GONE, "That code has expired.".into())),
+            Some(l) if l.expires < now() => { m.remove(&b.secret); return Err(E(StatusCode::GONE, "That code has expired.".into())); }
+            Some(l) if l.user.is_none() => return Ok(Json(json!({ "pending": true })).into_response()),
+            _ => m.remove(&b.secret).unwrap(),
+        }
+    };
+    sign_in(&app, done.user.unwrap(), &Device { device: done.device, platform: done.platform }, from).await
+}
+#[derive(Deserialize)]
+pub struct Code { code: String }
+pub async fn link_approve(State(app): S, u: User, Json(b): Json<Code>) -> R<Json<Value>> {
+    let key = format!("link:{}", u.id);
+    app.auth.check(&key)?;
+    let code: String = b.code.chars().filter(char::is_ascii_digit).collect();
+    let mut m = app.auth.links.lock().unwrap();
+    let hit = m.values_mut().find(|l| l.code == code && l.expires > now() && l.user.is_none());
+    match hit {
+        Some(l) => { l.tries += 1; l.user = Some(u.id); Ok(Json(json!({ "device": l.device }))) }
+        None => { drop(m); app.auth.fail(&key); Err(E::bad("No device is waiting with that code. Check the numbers on the TV.")) }
+    }
+}
+
+/* ---------- Family: invites and accounts ---------- */
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Access { max_age: Option<i64>, #[serde(default = "yes")] live: bool, libraries: Option<Vec<i64>> }
+fn yes() -> bool { true }
+pub async fn invite(State(app): S, _: Admin, Json(a): Json<Access>) -> R<Json<Value>> {
+    let code = random_id(16);
+    sqlx::query("DELETE FROM invites WHERE expires < ?").bind(now()).execute(&app.db).await?;
+    sqlx::query("INSERT INTO invites VALUES (?,?,?,?,?,?)").bind(&code).bind(now()).bind(now() + 7 * 86400).bind(a.max_age).bind(a.live).bind(a.libraries.map(|l| json!(l).to_string())).execute(&app.db).await?;
+    Ok(Json(json!({ "code": code, "addresses": app.remote.addresses(&app) })))
+}
+pub async fn invites(State(app): S, _: Admin) -> R<Json<Value>> {
+    let v: Vec<(String, i64, Option<i64>)> = sqlx::query_as("SELECT code, expires, max_age FROM invites WHERE expires > ? ORDER BY created DESC").bind(now()).fetch_all(&app.db).await?;
+    Ok(Json(json!(v.iter().map(|(c, e, a)| json!({ "code": c, "expires": e, "maxAge": a })).collect::<Vec<_>>())))
+}
+pub async fn drop_invite(State(app): S, _: Admin, Path(code): Path<String>) -> R<Json<Value>> {
+    sqlx::query("DELETE FROM invites WHERE code = ?").bind(code).execute(&app.db).await?;
+    Ok(Json(json!({})))
+}
+#[derive(FromRow)]
+struct Invite { max_age: Option<i64>, live: bool, libraries: Option<String> }
+async fn find_invite(app: &App, code: &str) -> R<Invite> {
+    sqlx::query_as("SELECT max_age, live, libraries FROM invites WHERE code = ? AND expires > ?").bind(code).bind(now()).fetch_optional(&app.db).await?
+        .ok_or_else(|| E(StatusCode::GONE, "This invite has been used or has expired. Ask for a new one.".into()))
+}
+pub async fn see_invite(State(app): S, Path(code): Path<String>) -> R<Json<Value>> { find_invite(&app, &code).await?; Ok(Json(json!({ "server": app.settings().name }))) }
+pub async fn accept_invite(State(app): S, from: Origin, Path(code): Path<String>, Json(b): Json<Login>) -> R<Response> {
+    let i = find_invite(&app, &code).await?;
+    let (name, hash) = (valid_name(&b.name)?, hash_password(b.password).await?);
+    let mut tx = app.db.begin().await?;
+    // Deleting first makes the invite single use even if two people race for it.
+    if sqlx::query("DELETE FROM invites WHERE code = ?").bind(&code).execute(&mut *tx).await?.rows_affected() == 0 { return Err(E(StatusCode::GONE, "This invite has already been used.".into())); }
+    let hue = rand::random_range(0..12) * 30;
+    let id = sqlx::query("INSERT INTO users (name, hash, hue, max_age, live, libraries, created) VALUES (?,?,?,?,?,?,?)").bind(name).bind(hash).bind(hue).bind(i.max_age).bind(i.live).bind(i.libraries).bind(now())
+        .execute(&mut *tx).await.map_err(taken)?.last_insert_rowid();
+    tx.commit().await?;
+    sign_in(&app, id, &b.device, from).await
+}
+pub async fn users(State(app): S, _: Admin) -> R<Json<Value>> {
+    let u: Vec<User> = sqlx::query_as(&format!("SELECT {COLS} FROM users u ORDER BY id")).fetch_all(&app.db).await?;
+    let seen: HashMap<i64, i64> = sqlx::query_as("SELECT user_id, MAX(seen) FROM sessions GROUP BY user_id").fetch_all(&app.db).await?.into_iter().collect();
+    Ok(Json(json!(u.iter().map(|u| { let mut v = u.json(); v["seen"] = json!(seen.get(&u.id)); v }).collect::<Vec<_>>())))
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditUser { name: Option<String>, password: Option<String>, admin: Option<bool>, access: Option<Access> }
+pub async fn edit_user(State(app): S, a: Admin, Path(id): Path<i64>, Json(b): Json<EditUser>) -> R<Json<Value>> {
+    if let Some(n) = b.name { rename(&app, id, &n).await?; }
+    if let Some(p) = b.password { set_password(&app, id, p, a.0.session).await?; }
+    if let Some(x) = b.admin {
+        if id == a.0.id && !x { return Err(E::bad("You cannot remove your own owner role.")); }
+        sqlx::query("UPDATE users SET admin = ? WHERE id = ?").bind(x).bind(id).execute(&app.db).await?;
+    }
+    if let Some(x) = b.access { sqlx::query("UPDATE users SET max_age = ?, live = ?, libraries = ? WHERE id = ?").bind(x.max_age).bind(x.live).bind(x.libraries.map(|l| json!(l).to_string())).bind(id).execute(&app.db).await?; }
+    Ok(Json(json!({})))
+}
+pub async fn drop_user(State(app): S, a: Admin, Path(id): Path<i64>) -> R<Json<Value>> {
+    if id == a.0.id { return Err(E::bad("You cannot remove your own account.")); }
+    sqlx::query("DELETE FROM users WHERE id = ?").bind(id).execute(&app.db).await?;
+    Ok(Json(json!({})))
+}
