@@ -8,3 +8,5 @@ apps/native/ios/
 *.log
 *.tsbuildinfo
 release/
+/media/
+.env

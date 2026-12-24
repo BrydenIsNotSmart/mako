@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/target
+.git
+docs
+release
+apps/native/android
+apps/native/ios
+apps/native/src
+apps/native/assets
+.env
+media

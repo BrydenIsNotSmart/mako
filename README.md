@@ -17,6 +17,21 @@ A media server for your home: movies, TV shows and live TV with a guide, recordi
 
 ## Run it
 
+### With Docker
+
+```sh
+git clone https://github.com/BrydenIsNotSmart/mako.git && cd mako
+MEDIA=/path/to/your/media docker compose up -d   # open http://localhost:8470
+```
+
+The first start builds the image, which takes a few minutes. In the setup, choose folders under `/media`. Accounts, artwork, recordings and temporary video live in the `mako` volume. To keep `MEDIA` for next time, put it in a file called `.env`. Update with `git pull && docker compose up -d --build`.
+
+- **Files that cannot be read:** set `user:` in [compose.yaml](compose.yaml) to the owner of your media.
+- **Converting on the graphics card (AMD, Intel):** uncomment the `devices` and `group_add` lines there.
+- **Networking:** the container uses the host's network. Apps find the server that way, and it is how Mako opens the router's port and tells people at home from people away. With a port mapping instead, visitors from outside can look like they are at home, so do not use one together with remote access. That applies to Docker Desktop on Windows and Mac too; run Mako directly there.
+
+### Without Docker
+
 You need [Rust](https://rustup.rs) 1.90, Node 24 with pnpm, and `ffmpeg` with `ffprobe` on the path.
 
 ```sh
@@ -29,7 +44,7 @@ The first person to open it from the home network creates the owner account. Aft
 
 Movies and shows are named the usual way: `Movies/Sintel (2010)/Sintel (2010).mkv`, `Shows/The Bear/Season 1/The Bear S01E03.mkv`. Shows get artwork from TVmaze without any setup. Movie posters and descriptions need a free [TMDB](https://www.themoviedb.org/settings/api) key, added under Settings.
 
-### As a service
+#### As a service
 
 ```ini
 # /etc/systemd/system/mako.service

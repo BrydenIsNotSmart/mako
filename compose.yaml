@@ -1,0 +1,22 @@
+services:
+  mako:
+    build: .
+    image: mako
+    container_name: mako
+    restart: unless-stopped
+    init: true
+    # Lets phones and TVs find the server, lets it open the router's port, and lets it tell home from away.
+    network_mode: host
+    # Whoever owns your media. `id -u` and `id -g` tell you.
+    user: "1000:1000"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+    volumes:
+      - mako:/data
+      # Change the left side to where your movies and shows are.
+      - ${MEDIA:-./media}:/media:ro
+    # Uncomment to convert video on AMD or Intel graphics. The number is the group of /dev/dri/renderD128: `stat -c %g /dev/dri/renderD128`.
+    # devices: ["/dev/dri:/dev/dri"]
+    # group_add: ["989"]
+volumes:
+  mako:
