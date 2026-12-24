@@ -56,7 +56,7 @@ export interface Tuned { channel: string; name: string; viewers: number; recordi
 export interface Step { state: '' | 'ok' | 'working' | 'manual' | 'problem'; detail: string }
 export interface RemoteStatus { state: 'off' | 'working' | 'ready' | 'problem' | ''; url: string | null; ip: string | null; router: Step; certificate: Step }
 export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string }
-export interface Settings { name: string; language: string; tmdb: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; tlsPort: number; addresses: Addresses }
+export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; tlsPort: number; addresses: Addresses }
 export interface Device { id: number; device: string; platform: string; ip: string; seen: number; created: number }
 export interface Match { provider: string; id: string; title: string; year: number | null; overview: string; poster: string | null }
 export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null }

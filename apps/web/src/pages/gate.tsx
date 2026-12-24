@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ApiError, plural, useAct, useApi, useLibraries, useMe, useSend, useSources, type ServerInfo } from '@mako/core';
+import { ApiError, plural, useAct, useApi, useLibraries, useMe, useSend, useSettings, useSources, type ServerInfo } from '@mako/core';
 import { Avatar, Bar, Brand, Empty, Field, I, Loading, prefs, Problem } from '../ui.tsx';
 import { LibraryForm, SourceForm, TmdbForm } from './forms.tsx';
 
@@ -34,16 +34,18 @@ export function Join() {
 
 /** First run: an account, then folders, then the optional extras. Every step after the first can wait. */
 export function Setup({ server, done }: { server: ServerInfo; done: () => void }) {
-  const [step, setStep] = useState(server.setup ? 0 : prefs.get('setup', 0)), { fresh } = useAct(), me = useMe();
+  const [step, setStep] = useState(server.setup ? 0 : prefs.get('setup', 0)), { fresh } = useAct(), me = useMe(), conf = useSettings();
   const to = (n: number) => { prefs.set('setup', n > 3 ? 0 : n); if (n > 3) void fresh('server', 'me', 'home').then(done); else setStep(n); };
   useEffect(() => { if (!server.setup && me.error instanceof ApiError && me.error.status === 401) to(4); }, [me.error]);
   return <Frame><div className="steps" role="img" aria-label={`Step ${step + 1} of 4`}>{[0, 1, 2, 3].map((i) => <i key={i} className={i <= step ? 'on' : ''} />)}</div>
-    {step === 0 ? <Owner server={server} next={() => to(1)} /> : step === 1 ? <Folders next={() => to(2)} /> : step === 2 ? <><h1>Posters and details</h1><p className="lead">TV shows are looked up without any setup. For movies, Mako needs a free key from TMDB.</p><div className="box"><TmdbForm label="Save and continue" done={() => to(3)} /><button className="btn quiet" onClick={() => to(3)}>Not now</button></div></> : <Tv next={() => to(4)} />}
+    {step === 0 ? <Owner server={server} next={() => to(1)} /> : step === 1 ? <Folders next={() => to(2)} /> : step === 2 ? conf.data?.tmdb ? <Skip next={() => to(3)} /> : <><h1>Posters and details</h1><p className="lead">TV shows are looked up without any setup. For movies, Mako needs a free key from TMDB.</p><div className="box"><TmdbForm label="Save and continue" done={() => to(3)} /><button className="btn quiet" onClick={() => to(3)}>Not now</button></div></> : <Tv next={() => to(4)} />}
   </Frame>;
 }
+/** Mako came with a key for movie details, so there is nothing to ask. */
+function Skip({ next }: { next: () => void }) { useEffect(next, []); return null; }
 function Owner({ server, next }: { server: ServerInfo; next: () => void }) {
   const api = useApi(), { fresh } = useAct(), [f, setF] = useState({ name: '', pass: '', server: 'Mako' }), on = (k: keyof typeof f) => ({ value: f[k], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value }) });
-  const go = useSend(() => api.setup(f.name, f.pass, f.server), async () => { next(); await fresh('server', 'me'); });
+  const go = useSend(() => api.setup(f.name, f.pass, f.server), async () => { next(); await fresh('server', 'me', 'settings'); });
   if (!server.local) return <><h1>Finish setup at home</h1><p className="lead">For safety, the first account can only be made from the same network as the server.</p></>;
   return <><h1>Set up your server</h1><p className="lead">Make the owner account. It lives only on this computer, and nothing is sent anywhere else.</p>
     <form onSubmit={(e) => { e.preventDefault(); go.send(); }}><Field label="Your name" autoComplete="username" autoFocus required maxLength={30} {...on('name')} /><Field label="Password" type="password" autoComplete="new-password" required minLength={8} hint="At least 8 characters. There is no reset by email, so keep it somewhere safe." {...on('pass')} /><Field label="Name of this server" required maxLength={40} hint="Your family sees this when they sign in." {...on('server')} />{go.error && <p className="err" role="alert">{go.error}</p>}<button className="btn main" disabled={go.busy}>{go.busy ? 'Creating' : 'Continue'}</button></form></>;

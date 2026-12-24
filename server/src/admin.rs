@@ -12,7 +12,7 @@ pub async fn status(State(app): S, _: Admin) -> R<Json<Value>> {
 }
 pub async fn settings(State(app): S, _: Admin) -> R<Json<Value>> {
     let s = app.settings();
-    Ok(Json(json!({ "name": s.name, "language": s.language, "tmdb": !s.tmdb_key.is_empty(), "remote": s.remote, "upnp": s.upnp, "host": s.host, "duckdns": !s.duckdns_token.is_empty(), "externalPort": s.external_port, "publicUrl": s.public_url, "remoteKbps": s.remote_kbps,
+    Ok(Json(json!({ "name": s.name, "language": s.language, "tmdb": !app.tmdb_key().is_empty(), "tmdbOwn": !s.tmdb_key.is_empty(), "remote": s.remote, "upnp": s.upnp, "host": s.host, "duckdns": !s.duckdns_token.is_empty(), "externalPort": s.external_port, "publicUrl": s.public_url, "remoteKbps": s.remote_kbps,
         "hardware": s.hardware, "recordDir": app.record_dir(), "padBefore": s.pad_before, "padAfter": s.pad_after, "timeshift": s.timeshift, "tlsPort": app.cfg.tls_port, "addresses": app.remote.addresses(&app) })))
 }
 #[derive(Deserialize)]

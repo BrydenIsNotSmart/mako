@@ -77,12 +77,21 @@ pub struct App {
     pub tuners: crate::tuner::Tuners,
 }
 
+/// Mako's own TMDB key, so nobody who runs a server has to get one. Empty until the project has a key.
+const TMDB_KEY: &str = "";
+
 impl App {
+    /// The owner's key if there is one, else the one Mako came with.
+    pub fn tmdb_key(&self) -> String {
+        let own = self.settings().tmdb_key; if !own.is_empty() { return own; }
+        std::env::var("MAKO_TMDB_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).unwrap_or_else(|| TMDB_KEY.into())
+    }
     pub async fn new(cfg: Config) -> anyhow::Result<Arc<App>> {
-        for d in ["images", "cache", "subs", "tls", "recordings"] { std::fs::create_dir_all(cfg.data.join(d))?; }
+        for d in ["images", "gpu", "cache", "subs", "tls", "recordings"] { std::fs::create_dir_all(cfg.data.join(d))?; }
         // Leftovers from a previous run are useless: every stream is per-process.
         let _ = std::fs::remove_dir_all(cfg.data.join("cache"));
         std::fs::create_dir_all(cfg.data.join("cache"))?;
+        crate::stream::tables(&cfg.data.join("cache"))?;
         let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(cfg.data.join("mako.db")).create_if_missing(true)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal).synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
             .busy_timeout(std::time::Duration::from_secs(20)).foreign_keys(true);

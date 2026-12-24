@@ -73,18 +73,18 @@ fn best(c: Vec<Candidate>, title: &str, year: Option<i64>) -> Option<Candidate> 
 fn tmdb_base() -> String { std::env::var("MAKO_TMDB_URL").unwrap_or_else(|_| "https://api.themoviedb.org/3".into()) }
 fn tvmaze_base() -> String { std::env::var("MAKO_TVMAZE_URL").unwrap_or_else(|_| "https://api.tvmaze.com".into()) }
 async fn tmdb(app: &App, path: &str, q: &[(&str, &str)]) -> anyhow::Result<Value> {
-    let st = app.settings();
+    let (st, key) = (app.settings(), app.tmdb_key());
     let mut q = q.to_vec();
     q.push(("language", &st.language));
     // Long keys are v4 read tokens, short ones v3 keys. Both are shown on the same TMDB page.
-    if st.tmdb_key.len() > 40 { get(app, &format!("{}{path}", tmdb_base()), Some(&st.tmdb_key), &q).await }
-    else { q.push(("api_key", &st.tmdb_key)); get(app, &format!("{}{path}", tmdb_base()), None, &q).await }
+    if key.len() > 40 { get(app, &format!("{}{path}", tmdb_base()), Some(&key), &q).await }
+    else { q.push(("api_key", &key)); get(app, &format!("{}{path}", tmdb_base()), None, &q).await }
 }
 pub async fn check_tmdb(app: &App) -> anyhow::Result<()> { tmdb(app, "/configuration", &[]).await.map(|_| ()) }
 fn pic(size: &str, v: &Value) -> Option<String> { s(v).map(|p| format!("https://image.tmdb.org/t/p/{size}{p}")) }
 
 pub async fn search(app: &App, kind: &str, title: &str, year_: Option<i64>) -> anyhow::Result<Vec<Candidate>> {
-    if !app.settings().tmdb_key.is_empty() {
+    if !app.tmdb_key().is_empty() {
         let (path, tk, dk) = if kind == "movie" { ("/search/movie", "title", "release_date") } else { ("/search/tv", "name", "first_air_date") };
         let y = year_.map(|y| y.to_string());
         let mut out = vec![];
@@ -109,7 +109,7 @@ pub async fn search(app: &App, kind: &str, title: &str, year_: Option<i64>) -> a
 }
 
 pub async fn find(app: &App, kind: &str, title: &str, year: Option<i64>, hint: Option<&str>, seasons: &[i64]) -> anyhow::Result<Option<Meta>> {
-    let keyed = !app.settings().tmdb_key.is_empty();
+    let keyed = !app.tmdb_key().is_empty();
     if let Some((p, id)) = hint.and_then(|h| h.split_once(':')) && id.chars().all(|c| c.is_ascii_digit()) {
         match p { "tmdb" if keyed => return fetch(app, kind, "tmdb", id, seasons).await.map(Some), "tvmaze" if kind == "show" => return fetch(app, kind, "tvmaze", id, seasons).await.map(Some), _ => {} }
     }

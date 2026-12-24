@@ -28,6 +28,7 @@ The first start builds the image, which takes a few minutes. In the setup, choos
 
 - **Files that cannot be read:** set `user:` in [compose.yaml](compose.yaml) to the owner of your media.
 - **Converting on the graphics card (AMD, Intel):** uncomment the `devices` and `group_add` lines there.
+- **Converting on the graphics card (NVIDIA):** install the [container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then uncomment `runtime: nvidia` and the two `NVIDIA_` lines.
 - **Networking:** the container uses the host's network. Apps find the server that way, and it is how Mako opens the router's port and tells people at home from people away. With a port mapping instead, visitors from outside can look like they are at home, so do not use one together with remote access. That applies to Docker Desktop on Windows and Mac too; run Mako directly there.
 
 ### Without Docker
@@ -42,7 +43,7 @@ pnpm build                    # web app, then the server with the web app inside
 
 The first person to open it from the home network creates the owner account. After that, Settings covers libraries, live TV, family and remote access.
 
-Movies and shows are named the usual way: `Movies/Sintel (2010)/Sintel (2010).mkv`, `Shows/The Bear/Season 1/The Bear S01E03.mkv`. Shows get artwork from TVmaze without any setup. Movie posters and descriptions need a free [TMDB](https://www.themoviedb.org/settings/api) key, added under Settings.
+Movies and shows are named the usual way: `Movies/Sintel (2010)/Sintel (2010).mkv`, `Shows/The Bear/Season 1/The Bear S01E03.mkv`. Shows get artwork from TVmaze without any setup. Movie posters and descriptions come from [TMDB](https://www.themoviedb.org/settings/api). Until Mako has a key of its own, that takes a free one, added under Settings or as `MAKO_TMDB_KEY`.
 
 #### As a service
 

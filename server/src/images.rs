@@ -54,8 +54,9 @@ async fn original(app: &App, src: &str) -> R<PathBuf> {
     let _p = FRAMES.acquire().await?;
     if path.exists() { return Ok(path); }
     let tmp = path.with_extension("jpg");
-    // `thumbnail` picks the most typical of 60 frames, which avoids fades and black.
-    let ok = tokio::process::Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-ss", &format!("{:.1}", duration * 0.22), "-i", &file, "-map", "0:v:0", "-vf", "thumbnail=60,scale=1280:-2", "-frames:v", "1", "-q:v", "4", "-y"]).arg(&tmp).kill_on_drop(true).status().await?.success();
+    // `thumbnail` picks the most typical of a few frames, which avoids fades and black. Only keyframes are read, and they are
+    // shrunk first: whole 4K frames take gigabytes, and a server may have a hundred films to do.
+    let ok = tokio::process::Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin"]).args(crate::probe::quick(std::path::Path::new(&file)).await).args(["-threads", "2", "-skip_frame", "nokey", "-ss", &format!("{:.1}", duration * 0.22), "-i", &file, "-map", "0:v:0", "-vf", "scale=1280:-2,thumbnail=8", "-frames:v", "1", "-q:v", "4", "-y"]).arg(&tmp).kill_on_drop(true).status().await?.success();
     if !ok || !tmp.exists() { return Err(E::not_found()); }
     tokio::fs::rename(&tmp, &path).await?;
     Ok(path)

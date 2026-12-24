@@ -71,8 +71,13 @@ impl Segs {
     }
 }
 
+/// Which table turns the colours into ones every screen shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Hdr { No, Pq, Hlg }
+impl Hdr { fn of(v: &crate::probe::Video) -> Hdr { if !v.hdr { Hdr::No } else if v.hlg { Hdr::Hlg } else { Hdr::Pq } } }
 #[derive(Clone)]
-enum Vid { Copy { tag: Option<&'static str> }, Encode { w: i64, h: i64, kbps: i64, hdr: bool, deint: bool, burn: Option<usize> } }
+enum Vid { Copy { tag: Option<&'static str> }, Encode { w: i64, h: i64, kbps: i64, hdr: Hdr, deint: bool, /// The subtitle to draw in, and how wide the film was before scaling
+    burn: Option<(usize, i64)> } }
 #[derive(Clone)]
 struct Job { input: Vec<String>, src: String, seek: Option<(f64, bool)>, video: Vid, audio: Option<usize>, copy_audio: bool, surround: bool, live: bool }
 
@@ -89,6 +94,27 @@ impl Plays {
     }
     pub fn watching(&self, channel: &str) -> usize { self.map.lock().unwrap().values().filter(|p| p.kind == "channel" && p.item == channel).count() }
 }
+
+/// Working out HDR colours for every pixel is far too slow for 4K, so it happens once, for a table ffmpeg looks them up in.
+/// Bright scenes are rolled off (Hable) from 1000 nits, the most that nearly all films use.
+fn table(hlg: bool) -> String {
+    use std::fmt::Write;
+    const N: usize = 33; const PEAK: f64 = 10.0;
+    let pq = |e: f64| { let p = e.powf(32.0 / 2523.0); ((p - 0.8359375).max(0.0) / (18.8515625 - 18.6875 * p)).powf(16384.0 / 2610.0) * 100.0 };
+    let film = |x: f64| (x * (x * 0.15 + 0.05) + 0.004) / (x * (x * 0.15 + 0.5) + 0.06) - 0.02 / 0.3;
+    let scene = |e: f64| if e <= 0.5 { e * e / 3.0 } else { (((e - 0.55991073) / 0.17883277).exp() + 0.28466892) / 12.0 };
+    let mut out = format!("LUT_3D_SIZE {N}\n");
+    for i in 0..N * N * N {
+        let e = [i % N, i / N % N, i / N / N].map(|x| x as f64 / (N - 1) as f64);
+        let [r, g, b] = if hlg { let l = e.map(scene); let y = (0.2627 * l[0] + 0.678 * l[1] + 0.0593 * l[2]).powf(0.2); l.map(|x| x * y * PEAK) } else { e.map(pq) };
+        let c = [1.6605 * r - 0.5876 * g - 0.0728 * b, -0.1246 * r + 1.1329 * g - 0.0083 * b, -0.0182 * r - 0.1006 * g + 1.1187 * b];
+        let top = c.iter().fold(1e-6f64, |a, x| a.max(*x)); let k = film(top.min(PEAK)) / film(PEAK) / top;
+        let [r, g, b] = c.map(|x| (x * k).clamp(0.0, 1.0).powf(1.0 / 2.4));
+        let _ = writeln!(out, "{r:.5} {g:.5} {b:.5}");
+    }
+    out
+}
+pub fn tables(cache: &Path) -> std::io::Result<()> { std::fs::write(cache.join("pq.cube"), table(false))?; std::fs::write(cache.join("hlg.cube"), table(true)) }
 
 /// Tries each encoder on a tiny clip; a driver that is listed but broken does not count.
 pub async fn detect(app: &App) {
@@ -116,11 +142,14 @@ fn encoder(hw: &Hw) -> &'static str { match hw { Hw::Off => "libx264", Hw::Vaapi
 fn args(j: &Job, hw: &Hw, dir: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "warning", "-nostdin"].map(String::from).into();
     macro_rules! push { ($($x:expr),* $(,)?) => {{ $( a.push($x.to_string()); )* }} }
-    let gpu_decode = matches!(&j.video, Vid::Encode { hdr: false, deint: false, burn: None, .. });
+    let gpu_decode = matches!(&j.video, Vid::Encode { deint: false, burn: None, .. });
+    // The NVIDIA path only pays off for HDR, which has more to shrink.
+    let tone = matches!(j.video, Vid::Encode { hdr: Hdr::Pq | Hdr::Hlg, deint: false, .. });
     if let Vid::Encode { .. } = j.video {
         match hw {
-            Hw::Vaapi(d) if gpu_decode => push!("-init_hw_device", format!("vaapi=gpu:{d}"), "-filter_hw_device", "gpu", "-hwaccel", "vaapi", "-hwaccel_device", "gpu", "-hwaccel_output_format", "vaapi"),
+            Hw::Vaapi(d) if gpu_decode || tone => push!("-init_hw_device", format!("vaapi=gpu:{d}"), "-filter_hw_device", "gpu", "-hwaccel", "vaapi", "-hwaccel_device", "gpu", "-hwaccel_output_format", "vaapi"),
             Hw::Vaapi(d) => push!("-vaapi_device", d),
+            Hw::Nvenc if tone => push!("-init_hw_device", "cuda=gpu", "-filter_hw_device", "gpu", "-hwaccel", "cuda", "-hwaccel_device", "gpu", "-hwaccel_output_format", "cuda"),
             Hw::Nvenc => push!("-hwaccel", "cuda"),
             Hw::VideoToolbox => push!("-hwaccel", "videotoolbox"),
             _ => {}
@@ -136,15 +165,21 @@ fn args(j: &Job, hw: &Hw, dir: &Path) -> Vec<String> {
             let mut f: Vec<String> = vec![];
             if *deint { f.push("yadif=deint=interlaced".into()); }
             let vaapi = matches!(hw, Hw::Vaapi(_));
-            if vaapi && gpu_decode { f.push(format!("format=nv12|vaapi,hwupload,scale_vaapi=w={w}:h={h}:format=nv12")); }
+            if vaapi && gpu_decode && !tone { f.push(format!("format=nv12|vaapi,hwupload,scale_vaapi=w={w}:h={h}:format=nv12")); }
             else {
-                f.push(format!("scale={w}:{h}"));
-                if *hdr { f.push("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv".into()); }
+                if tone && vaapi { f.push(format!("format=p010le|vaapi,hwupload,scale_vaapi=w={w}:h={h}:format=p010,hwdownload,format=p010le")); }
+                else if tone && *hw == Hw::Nvenc { f.push(format!("format=p010le|cuda,hwupload,scale_cuda={w}:{h}:format=p010le,hwdownload,format=p010le")); }
+                else { f.push(format!("scale={w}:{h}")); }
+                if *hdr != Hdr::No { f.push(format!("scale=in_color_matrix=bt2020:in_range=tv,format=gbrp10le,lut3d=file={}:interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv", if *hdr == Hdr::Hlg { "hlg.cube" } else { "pq.cube" })); }
                 f.push(if vaapi { "format=nv12,hwupload".into() } else if matches!(hw, Hw::Qsv) { "format=nv12".into() } else { "format=yuv420p".to_string() });
             }
             match burn {
                 // Discs draw subtitles for the full frame; lining up the bottoms keeps them visible on cropped films.
-                Some(s) => push!("-filter_complex", format!("[0:v:0][0:s:{s}]overlay=(W-w)/2:H-h:eof_action=pass,{}[v]", f.join(",")), "-map", "[v]"),
+                // 4K discs still draw them at 1080p, so they are stretched to the film's width, unless the film was cropped at the sides.
+                Some((s, from)) => {
+                    let upload = if vaapi { f.pop() } else { None };
+                    push!("-filter_complex", format!("[0:v:0]{}[film];[0:s:{s}]scale=w='if(gt(iw,{from}),iw*{w}/{from},{w})':h=-2[text];[film][text]overlay=(W-w)/2:H-h:eof_action=pass{}[v]", f.join(","), upload.map(|u| format!(",{u}")).unwrap_or_default()), "-map", "[v]")
+                }
                 None => push!("-map", "0:v:0", "-vf", f.join(",")),
             }
             push!("-c:v", encoder(hw));
@@ -187,7 +222,7 @@ impl Stream {
         let a = args(&self.job, hw, &self.dir);
         tracing::debug!("ffmpeg {}", a.join(" "));
         let feed = self.live.as_ref().and_then(|l| Some(l.hold.lock().unwrap().as_ref()?.tuner.reader(l.from)));
-        let mut child = Command::new(&app.cfg.ffmpeg).args(a).stdin(if feed.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null()).stderr(log).kill_on_drop(true).spawn()?;
+        let mut child = Command::new(&app.cfg.ffmpeg).args(a).current_dir(app.cfg.data.join("cache")).env("CUDA_CACHE_PATH", app.cfg.data.join("gpu")).stdin(if feed.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null()).stderr(log).kill_on_drop(true).spawn()?;
         if let (Some(r), Some(i)) = (feed, child.stdin.take()) { tokio::spawn(self.clone().feed(r, i)); }
         *self.child.lock().await = Some(child);
         Ok(())
@@ -371,7 +406,7 @@ fn decide(p: &Probe, ext: &str, a: &Ask, limit: i64) -> Way {
 /// Copied video can only start on a keyframe. This asks ffmpeg which one it picks for the same seek,
 /// because its choice differs between containers and a wrong guess puts subtitles out of step.
 async fn copy_start(app: &App, path: &Path, p: &Probe, t: f64) -> f64 {
-    let out = Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-noaccurate_seek", "-ss", &format!("{t:.3}"), "-i"]).arg(path).args(["-map", "0:v:0", "-c", "copy", "-copyts", "-frames:v", "1", "-f", "framecrc", "-"]).stdin(Stdio::null()).kill_on_drop(true).output();
+    let out = Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin"]).args(crate::probe::quick(path).await).args(["-noaccurate_seek", "-ss", &format!("{t:.3}"), "-i"]).arg(path).args(["-map", "0:v:0", "-c", "copy", "-copyts", "-frames:v", "1", "-f", "framecrc", "-"]).stdin(Stdio::null()).kill_on_drop(true).output();
     let Ok(Ok(o)) = tokio::time::timeout(Duration::from_secs(15), out).await else { return t };
     first_pts(&String::from_utf8_lossy(&o.stdout)).map(|k| (k - p.start).max(0.0)).unwrap_or(t)
 }
@@ -430,7 +465,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let way = decide(&p, &ext, &a, limit);
     let audio = if p.audio.is_empty() { None } else { Some(a.audio.unwrap_or_else(|| p.audio.iter().position(|x| x.default).unwrap_or(0)).min(p.audio.len() - 1)) };
     let codec = audio.map(|i| p.audio[i].codec.as_str()).unwrap_or("");
-    let mut job = Job { input: vec!["-protocol_whitelist".into(), "file".into()], src: path.to_string_lossy().into_owned(), seek: None, video: Vid::Copy { tag: (v.codec == "hevc").then_some("hvc1") }, audio, copy_audio: matches!(codec, "aac" | "eac3" | "ac3") && has(&a.caps.audio, codec), surround: a.caps.surround, live: false };
+    let mut job = Job { input: ["-protocol_whitelist", "file"].iter().chain(crate::probe::quick(&path).await).map(|x| x.to_string()).collect(), src: path.to_string_lossy().into_owned(), seek: None, video: Vid::Copy { tag: (v.codec == "hevc").then_some("hvc1") }, audio, copy_audio: matches!(codec, "aac" | "eac3" | "ac3") && has(&a.caps.audio, codec), surround: a.caps.surround, live: false };
     let (mode, offset) = match way {
         Way::Direct => ("direct", 0.0),
         Way::Remux => {
@@ -443,7 +478,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
             if limit > 0 && kbps > limit { kbps = limit.max(500); h = if kbps < 1200 { 480 } else if kbps < 3500 { h.min(720) } else { h }; }
             if p.kbps > 0 { kbps = kbps.min((p.kbps * 2).max(2500)); }
             let (w, h) = fit(&v, h);
-            job.video = Vid::Encode { w, h, kbps, hdr: v.hdr, deint: v.interlaced, burn: a.burn.filter(|b| *b < p.subs.len()) };
+            job.video = Vid::Encode { w, h, kbps, hdr: Hdr::of(&v), deint: v.interlaced, burn: a.burn.filter(|b| *b < p.subs.len()).map(|b| (b, v.width)) };
             if start > 0.0 { job.seek = Some((start, true)); }
             ("transcode", start)
         }
@@ -479,7 +514,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
         let (mut h, mut k) = tier(a.quality);
         if limit > 0 && k > limit { k = limit.max(500); h = if k < 1200 { 480 } else if k < 3500 { h.min(720) } else { h }; }
         let (w, h) = fit(&v, h);
-        Vid::Encode { w, h, kbps: k, hdr: v.hdr, deint: v.interlaced, burn: None }
+        Vid::Encode { w, h, kbps: k, hdr: Hdr::of(&v), deint: v.interlaced, burn: None }
     };
     let audio = if probe.audio.is_empty() { None } else { Some(a.audio.or_else(|| probe.audio.iter().position(|x| !a.lang.is_empty() && x.lang == a.lang)).unwrap_or(0).min(probe.audio.len() - 1)) };
     let surround = a.caps.surround && audio.is_some_and(|i| probe.audio[i].channels > 2);
@@ -561,7 +596,7 @@ async fn subtitle(app: &App, p: &Play, name: &str) -> R<Response> {
         // Old subtitle files are often Windows-1252 rather than UTF-8.
         if which.starts_with('x') && std::str::from_utf8(&tokio::fs::read(&src).await?).is_err() { c.args(["-sub_charenc", "CP1252"]); }
         let tmp = out.with_extension(random_id(6));
-        c.arg("-i").arg(&src).args(["-map", &map, "-f", "webvtt", "-y"]).arg(&tmp).stdin(Stdio::null()).kill_on_drop(true);
+        c.args(crate::probe::quick(&src).await).arg("-i").arg(&src).args(["-map", &map, "-f", "webvtt", "-y"]).arg(&tmp).stdin(Stdio::null()).kill_on_drop(true);
         if !c.status().await?.success() { return Err(E(StatusCode::UNPROCESSABLE_ENTITY, "These subtitles could not be read.".into())); }
         tokio::fs::rename(&tmp, &out).await?;
     }
@@ -610,6 +645,15 @@ mod tests {
         g.collect("#EXT-X-ENDLIST\n"); assert!(!g.covers(1_800_000_005.0) && g.playlist(None).ends_with("ENDLIST\n"));
     }
     #[test] fn reads_start() { assert_eq!(first_pts("#software: x\n#tb 0: 1/24000\n#media_type 0: video\n0,  2301000, 2304000, 1000, 5, 0x1\n"), Some(96.0)); }
+    #[test] fn tables_go_from_black_to_white() {
+        for t in [table(false), table(true)] {
+            let v: Vec<Vec<f64>> = t.lines().skip(1).map(|l| l.split(' ').map(|x| x.parse().unwrap()).collect()).collect();
+            assert_eq!(v.len(), 33 * 33 * 33); assert!(v[0].iter().all(|x| *x < 0.02)); assert!(v.last().unwrap().iter().all(|x| *x > 0.99));
+            // Greys stay grey and get brighter all the way.
+            let grey: Vec<&Vec<f64>> = (0..33).map(|i| &v[i * (1 + 33 + 33 * 33)]).collect();
+            assert!(grey.iter().all(|g| (g[0] - g[2]).abs() < 0.01) && grey.windows(2).all(|w| w[1][1] >= w[0][1]));
+        }
+    }
     #[test] fn sizes() {
         assert_eq!(fit(&Video { width: 3840, height: 1600, ..Default::default() }, 1080), (1920, 800));
         assert_eq!(fit(&Video { width: 640, height: 480, ..Default::default() }, 1080), (640, 480));

@@ -183,6 +183,8 @@ pub async fn describe(app: &App, id: i64, pick: Option<(String, String)>) -> any
 
 pub async fn watch(app: Arc<App>) {
     use notify::Watcher;
+    // Movies that were left without details get another try, because Mako may have come with a key since.
+    if !app.tmdb_key().is_empty() { let _ = sqlx::query("UPDATE titles SET state = 'new' WHERE state = 'local' AND kind = 'movie' AND provider IS NULL").execute(&app.db).await; }
     loop {
         let libs: Vec<Library> = sqlx::query_as("SELECT * FROM libraries").fetch_all(&app.db).await.unwrap_or_default();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<PathBuf>();
@@ -267,7 +269,7 @@ pub async fn browse(State(_): S, _: Admin, Query(q): Query<Dir>) -> R<Json<Value
 pub struct Find { #[serde(default)] q: String, year: Option<i64> }
 pub async fn matches(State(app): S, _: Admin, P(id): P<i64>, Query(q): Query<Find>) -> R<Json<Value>> {
     let (kind, title, year): (String, String, Option<i64>) = sqlx::query_as("SELECT kind, title, year FROM titles WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-    if kind == "movie" && app.settings().tmdb_key.is_empty() { return Err(E::bad("Add a TMDB key under Settings to look up movies.")); }
+    if kind == "movie" && app.tmdb_key().is_empty() { return Err(E::bad("Add a TMDB key under Settings to look up movies.")); }
     let (t, y) = if q.q.trim().is_empty() { (title, year) } else { (q.q, q.year) };
     let c = meta::search(&app, &kind, &t, y).await.map_err(|e| E::bad(format!("The lookup failed: {e:#}.")))?;
     Ok(Json(json!(c.iter().map(|c| c.json()).collect::<Vec<_>>())))

@@ -2,11 +2,12 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::process::Command;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
-pub struct Video { pub codec: String, pub width: i64, pub height: i64, pub bits: i64, pub hdr: bool, pub interlaced: bool, pub fps: f64, pub level: i64, pub profile: String }
+pub struct Video { pub codec: String, pub width: i64, pub height: i64, pub bits: i64, pub hdr: bool, pub hlg: bool, pub interlaced: bool, pub fps: f64, pub level: i64, pub profile: String }
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Audio { pub codec: String, pub channels: i64, pub lang: String, pub title: String, pub default: bool }
@@ -25,8 +26,35 @@ pub fn is_text_sub(codec: &str) -> bool { matches!(codec, "subrip" | "srt" | "as
 
 pub async fn file(ffprobe: &str, path: &Path) -> anyhow::Result<Probe> {
     let mut c = Command::new(ffprobe);
-    c.args(["-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", "-i"]).arg(path);
-    run(c, 60).await
+    c.args(["-v", "error"]).args(quick(path).await);
+    c.args(["-show_format", "-show_streams", "-show_chapters", "-of", "json", "-i"]).arg(path);
+    // A busy hard drive can need a while for a file in thousands of parts.
+    run(c, 180).await
+}
+/// ffmpeg visits every block of an MP4 before it opens it, which takes many seconds when a download left thousands of them.
+/// That is only needed when the index is at the end or in fragments, so files with one index in front skip it.
+pub async fn quick(path: &Path) -> &'static [&'static str] {
+    if !path.extension().is_some_and(|e| ["mp4", "m4v", "mov"].iter().any(|x| e.eq_ignore_ascii_case(x))) { return &[]; }
+    if index_in_front(path).await.unwrap_or(false) { &["-fflags", "+ignidx"] } else { &[] }
+}
+async fn index_in_front(path: &Path) -> std::io::Result<bool> {
+    let mut f = tokio::fs::File::open(path).await?;
+    let (mut at, mut inside, mut found) = (0u64, 0u64, false);
+    for _ in 0..64 {
+        // The blocks inside `moov` are looked at too: `mvex` announces fragments.
+        if inside != 0 && at >= inside { inside = 0; found = true; }
+        f.seek(std::io::SeekFrom::Start(at)).await?;
+        let mut h = [0u8; 16]; f.read_exact(&mut h).await?;
+        let size = match u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as u64 { 1 => u64::from_be_bytes(h[8..].try_into().unwrap()), n => n };
+        match &h[4..8] {
+            b"moov" if size > 8 => { inside = at + size; at += 8; continue; }
+            b"mvex" | b"moof" | b"sidx" => return Ok(false),
+            b"mdat" => return Ok(found),
+            _ if size < 8 => return Ok(false),
+            _ => at += size,
+        }
+    }
+    Ok(false)
 }
 /// Network streams only ever get network protocols, so a playlist cannot point ffmpeg at local files.
 pub const NET: &str = "http,https,tcp,tls,crypto,udp,rtp,rtsp,hls,data";
@@ -57,7 +85,7 @@ fn read(v: &Value) -> Probe {
                 p.video = Some(Video {
                     codec, width: st["width"].as_i64().unwrap_or(0), height: st["height"].as_i64().unwrap_or(0),
                     bits: if pix.contains("10") { 10 } else if pix.contains("12") { 12 } else { 8 },
-                    hdr: matches!(st["color_transfer"].as_str(), Some("smpte2084" | "arib-std-b67")),
+                    hdr: matches!(st["color_transfer"].as_str(), Some("smpte2084" | "arib-std-b67")), hlg: st["color_transfer"] == "arib-std-b67",
                     interlaced: matches!(st["field_order"].as_str(), Some("tt" | "bb" | "tb" | "bt")), fps, level: st["level"].as_i64().unwrap_or(0), profile: s(&st["profile"]),
                 });
             }
@@ -68,4 +96,21 @@ fn read(v: &Value) -> Probe {
     }
     for c in v["chapters"].as_array().into_iter().flatten() { p.chapters.push(Chapter { start: num(&c["start_time"]), end: num(&c["end_time"]), title: s(&c["tags"]["title"]) }); }
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn block(name: &[u8; 4], body: &[u8]) -> Vec<u8> { [&(body.len() as u32 + 8).to_be_bytes()[..], name, body].concat() }
+    #[tokio::test]
+    async fn finds_the_index() {
+        let dir = std::env::temp_dir().join(format!("mako-{}", crate::app::random_id(8))); std::fs::create_dir_all(&dir).unwrap();
+        let (head, data) = (block(b"ftyp", b"isomiso2avc1mp41"), block(b"mdat", &[0; 64]));
+        let (whole, parts) = (block(b"moov", &block(b"mvhd", &[0; 100])), block(b"moov", &[block(b"mvhd", &[0; 100]), block(b"mvex", &[0; 24])].concat()));
+        for (name, bytes, want) in [("a.mp4", [head.clone(), whole.clone(), data.clone()].concat(), true), ("b.mp4", [head.clone(), data.clone(), whole.clone()].concat(), false), ("c.mp4", [head.clone(), parts, data.clone()].concat(), false), ("d.mp4", vec![0; 40], false), ("e.mkv", [head, whole, data].concat(), false)] {
+            let p = dir.join(name); std::fs::write(&p, bytes).unwrap();
+            assert_eq!(!quick(&p).await.is_empty(), want, "{name}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
