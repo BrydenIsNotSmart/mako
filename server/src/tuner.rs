@@ -17,6 +17,10 @@ const LINGER: Duration = Duration::from_secs(60);
 /// Rewinding must never fill the disk the library lives on.
 const KEEP_FREE: u64 = 2 << 30;
 const PACKET: usize = 188;
+/// The least, the most, and until a channel is known the usual time a player starts behind the newest moment.
+const CUSHION: (f64, f64, f64) = (8.0, 30.0, 24.0);
+/// How long a channel's silences are remembered.
+const RECENT: f64 = 300.0;
 
 /* ---------- Reading the transport stream ---------- */
 
@@ -72,10 +76,30 @@ pub struct Mark { pub t: f64, n: u64, at: u64 }
 struct Chunk { n: u64, len: u64 }
 #[derive(Default)]
 struct Tape { chunks: VecDeque<Chunk>, /// Every place a reader can start
-    marks: VecDeque<Mark>, edge: f64, head: Vec<u8>, dead: Option<String> }
+    marks: VecDeque<Mark>, edge: f64, head: Vec<u8>, dead: Option<String>,
+    /// How far the edge fell behind the clock before more came in: the worst of each ten seconds
+    lags: VecDeque<(f64, f64)>, since: Option<f64> }
 impl Tape {
     fn from(&self) -> f64 { self.marks.front().map(|m| m.t).unwrap_or(self.edge) }
     fn find(&self, t: f64) -> Option<Mark> { let i = self.marks.partition_point(|m| m.t <= t); self.marks.get(i.saturating_sub(1)).copied() }
+    /// More has come in, up to `edge`.
+    fn reach(&mut self, edge: f64, now: f64) {
+        if edge <= self.edge { return; }
+        // Many providers begin with a rush of twenty seconds, which says nothing about the silences to come.
+        if now - *self.since.get_or_insert(now) >= 5.0 {
+            let lag = now - self.edge;
+            match self.lags.back_mut() { Some(l) if now - l.0 < 10.0 => l.1 = l.1.max(lag), _ => self.lags.push_back((now, lag)) }
+            while self.lags.front().is_some_and(|l| now - l.0 > RECENT) { self.lags.pop_front(); }
+        }
+        self.edge = edge;
+    }
+    /// How far behind the edge a player should start. Internet channels often come in lumps with ten seconds of silence in between,
+    /// so right after a lump there has to be enough left for the longest silence, and right before one, less.
+    fn cushion(&self, now: f64) -> f64 {
+        let Some(since) = self.since else { return CUSHION.0 };
+        let need = self.lags.iter().map(|l| l.1).fold(f64::MIN, f64::max) - (now - self.edge) + 5.0;
+        need.max(if now - since < 60.0 { CUSHION.2 } else { CUSHION.0 }).min(CUSHION.1)
+    }
     fn drop_first(&mut self) -> Option<u64> { let c = self.chunks.pop_front()?; while self.marks.front().is_some_and(|m| m.n <= c.n) { self.marks.pop_front(); } Some(c.n) }
 }
 
@@ -104,6 +128,8 @@ pub fn clock() -> f64 { std::time::SystemTime::now().duration_since(std::time::U
 
 impl Tuner {
     pub fn window(&self) -> Window { let t = self.tape.lock().unwrap(); Window { from: t.from(), edge: t.edge, now: clock() } }
+    /// The newest moment a player can start at and keep playing.
+    pub fn live(&self) -> f64 { let t = self.tape.lock().unwrap(); (t.edge - t.cushion(clock())).max(t.from()) }
     pub fn edge(&self) -> f64 { self.tape.lock().unwrap().edge }
     pub fn dead(&self) -> Option<String> { self.tape.lock().unwrap().dead.clone() }
     pub fn mark(&self, t: f64) -> Option<Mark> { self.tape.lock().unwrap().find(t) }
@@ -320,7 +346,7 @@ impl Writer {
             let mut t = self.tuner.tape.lock().unwrap();
             if let Some(c) = t.chunks.back_mut() { c.len = self.len; }
             t.marks.extend(self.marks.drain(..));
-            if let Some(e) = self.edge.take() { t.edge = t.edge.max(e); }
+            if let Some(e) = self.edge.take() { t.reach(e, clock()); }
             t.head = self.ts.head();
         }
         self.tuner.news.send_modify(|n| *n += 1);
@@ -482,6 +508,21 @@ mod tests {
         assert!(times.windows(2).all(|x| x[1] - x[0] == 3600), "the clock has a seam");
         let sound = got.chunks(PACKET).filter(|p| p[1] & 0x1f == 1 && p[2] == 1).count();
         assert!((sound as i64 - want.len() as i64).abs() < 4, "{sound}");
+    }
+    #[test] fn leaves_room_for_silences() {
+        // Arrives all the time, like an antenna: a little is enough once that is known.
+        let mut t = Tape::default();
+        for s in 0..600 { t.reach(1000.0 + s as f64 * 0.5, 1000.0 + s as f64 * 0.5); if s == 20 { assert_eq!(t.cushion(1010.0), CUSHION.2); } }
+        assert_eq!(t.cushion(1299.5), CUSHION.0);
+        // Twenty seconds at once, then twelve more every twelve seconds. Whenever somebody joins, they never run out.
+        let mut t = Tape::default(); let edge = |now: f64| 1020.0 + ((now - 1000.0) / 12.0).floor() * 12.0;
+        for s in 0..3000 { let now = 1000.0 + s as f64 * 0.1; t.reach(edge(now), now);
+            if s > 700 { let at = t.edge - t.cushion(now); assert!((0..600).all(|w| { let w = w as f64 * 0.1; at + w < edge(now + w) - 4.0 }), "joined at {now}"); assert!(t.edge - at < 20.0); } }
+        // An outage does not push anyone further back than the most.
+        t.reach(1400.0, 1500.0); assert_eq!(t.cushion(1500.0), CUSHION.1);
+        // And it is forgotten.
+        for s in 0..700 { let now = 1500.0 + s as f64 * 0.5; t.reach(now - 100.0, now); }
+        assert_eq!(t.cushion(1849.5), CUSHION.0);
     }
     #[tokio::test] async fn rewinds_and_forgets() {
         let t = tuner(); let mut w = Writer::new(t.clone());

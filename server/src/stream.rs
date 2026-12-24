@@ -18,8 +18,6 @@ const LIVE_SEG: f64 = 2.0;
 const LIVE_AHEAD: f64 = 120.0;
 /// What a live stream keeps behind the person furthest back. Anything older is still in the tuner's buffer.
 const LIVE_BEHIND: f64 = 600.0;
-/// Starting a little behind the edge means there is video to show at once and a cushion for hiccups.
-const CUSHION: f64 = 8.0;
 /// A Roku that finds a long list starts near its end. It gets this many pieces at first, and the rest once it is playing.
 const FEW: usize = 4;
 
@@ -583,7 +581,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let surround = a.caps.surround && audio.is_some_and(|i| probe.audio[i].channels > 2);
     let key = format!("{id}|{}|{audio:?}|{surround}|{}", if a.caps.ts { "ts" } else { "mp4" }, match &video { Vid::Copy { .. } => "copy".into(), Vid::Encode { h, kbps, .. } => format!("{h}-{kbps}") });
     let w = t.window();
-    let live = (w.edge - CUSHION).max(w.from);
+    let live = t.live();
     let at = a.start.map(|s| s.clamp(w.from, live)).unwrap_or(live);
     let pid = random_id(24);
     let mode = if copy { "remux" } else { "transcode" };
