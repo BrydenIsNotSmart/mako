@@ -4,8 +4,14 @@ sub later(name as string, wait as integer, f as string)
     t = m.timers[name]
     if t = invalid
         t = CreateObject("roSGNode", "Timer")
-        t.observeField("fire", f)
+        t.addField("runs", "string", false)
         m.timers[name] = t
+    end if
+    ' The same name may run something else than last time.
+    if t.runs <> f
+        t.unobserveField("fire")
+        t.observeField("fire", f)
+        t.runs = f
     end if
     t.control = "stop"
     t.duration = wait / 1000

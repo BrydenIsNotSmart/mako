@@ -125,7 +125,7 @@ pnpm check        # types and tests
 ## Not there yet
 
 - iOS: the code is shared, but it has never been built or run.
-- Roku: the app has only run in a simulator so far, never on a real Roku.
+- Roku: mostly tested in a simulator, and on one TCL Roku TV so far.
 - Preview pictures while scrubbing, downloads for offline viewing, music and photos.
 - Teletext and DVB subtitles on live channels.
 - NVIDIA, Intel Quick Sync and Apple encoders are chosen automatically if they pass a test clip, but only VAAPI and the processor have been used for real.

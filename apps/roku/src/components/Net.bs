@@ -34,6 +34,9 @@ function pick(yes as boolean, a as dynamic, b as dynamic) as dynamic
 end function
 
 sub start(req as object)
+    ' A real Roku reports "req" again whenever something in that request changes, its answer included.
+    if req = invalid or req.begun then return
+    req.begun = true
     f = req.getFields()
     x = CreateObject("roUrlTransfer")
     x.setPort(m.port)

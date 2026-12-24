@@ -55,6 +55,7 @@ sub showCode()
     startCode()
 end sub
 sub startCode()
+    if m.mode <> "code" or m.gone = true then return
     api("POST", "/link/start", { "device": deviceName(), "platform": "tv" }, onCode)
 end sub
 sub onCode(res as object, ctx as dynamic)

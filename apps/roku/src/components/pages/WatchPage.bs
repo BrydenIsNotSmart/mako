@@ -295,6 +295,7 @@ function onKey(k as string, times as integer) as boolean
         return true
     end if
     if k = "OK" or k = "hold"
+        id = ""
         if m.on = "skip"
             p.callFunc("seekTo", m.skipTo)
         else if m.on = "row" and m.awake

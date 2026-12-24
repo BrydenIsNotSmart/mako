@@ -29,7 +29,7 @@ impl Hw { pub fn label(&self) -> &'static str { match self { Hw::Off => "Process
 #[derive(Default)]
 pub struct Plays { map: Mutex<HashMap<String, Arc<Play>>>, hw: Mutex<Option<Hw>> }
 pub struct Play {
-    pub id: String, user: i64, name: String, device_local: bool, pub kind: String, item: String, item_id: i64, label: String, art: Option<String>, mode: &'static str,
+    pub id: String, user: i64, session: i64, name: String, device_local: bool, pub kind: String, item: String, item_id: i64, label: String, art: Option<String>, mode: &'static str,
     source: Option<Source>, stream: Option<Arc<Stream>>, duration: f64, started: i64, state: Mutex<Seen>, /// The last piece this player asked for
     seg: AtomicUsize, /// When the playlist was first asked for
     opened: OnceLock<Instant>,
@@ -450,8 +450,10 @@ fn markers(p: &Probe) -> Vec<Value> {
 fn describe_audio(p: &Probe) -> Vec<Value> { p.audio.iter().enumerate().map(|(i, a)| json!({ "index": i, "lang": a.lang, "title": a.title, "codec": a.codec, "channels": a.channels, "default": a.default })).collect() }
 
 pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) -> R<Json<Value>> {
-    // One person on one device plays one thing; a dozen per account is already a bug or abuse.
-    if app.plays.all().iter().filter(|p| p.user == u.id).count() > 12 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many streams are open on this account.".into())); }
+    // One device plays one thing. One that keeps starting more loses its own oldest, and does not lock out the rest of the account.
+    let mine = { let mut v: Vec<_> = app.plays.all().into_iter().filter(|p| p.user == u.id && p.session == u.session).collect(); v.sort_by_key(|p| p.started); v };
+    for p in mine.iter().take(mine.len().saturating_sub(3)) { end(&app, &p.id).await; }
+    if app.plays.all().iter().filter(|p| p.user == u.id).count() > 40 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many streams are open on this account.".into())); }
     let limit = if from.local { 0 } else { app.settings().remote_kbps as i64 };
     if a.kind == "channel" { return play_channel(&app, u, from, a, limit).await; }
     let id = a.id.as_i64().ok_or_else(|| E::bad("Unknown item."))?;
@@ -515,7 +517,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
         "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers(&p), "chapters": p.chapters, "height": v.height,
     });
     let _ = file_id;
-    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new() }));
+    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new() }));
     Ok(Json(res))
 }
 
@@ -544,7 +546,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let at = a.start.map(|s| s.clamp(w.from, live)).unwrap_or(live);
     let pid = random_id(24);
     let mode = if copy { "remux" } else { "transcode" };
-    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new() };
+    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new() };
     if !app.plays.join(&key, at, make) {
         let mark = t.mark(at).ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
         let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, video, audio, copy_audio: false, surround, live: true, ts: a.caps.ts }, Some((key, hold, mark))).await?;

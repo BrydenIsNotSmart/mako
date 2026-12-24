@@ -51,7 +51,7 @@ writeFileSync(`${out}/manifest`, readFileSync(`${here}/src/manifest`, 'utf8').re
 
 const require = createRequire(import.meta.url), check = process.argv.includes('--check');
 const bsc = path.join(path.dirname(require.resolve('brighterscript/package.json')), 'dist/cli.js');
-try { execFileSync(process.execPath, [bsc, '--project', `${here}/bsconfig.json`, '--cwd', here, ...(check ? ['--noemit'] : [])], { stdio: 'inherit' }); } catch { process.exit(1); }
+try { execFileSync(process.execPath, [bsc, '--project', `${here}/bsconfig.json`, '--cwd', here], { stdio: 'inherit' }); execFileSync(process.execPath, [`${here}/lint.mjs`], { stdio: 'inherit' }); } catch { process.exit(1); }
 if (!check) {
   const deploy = require('roku-deploy'), release = `${here}/../../release`, zip = `${release}/mako-roku.zip`;
   mkdirSync(release, { recursive: true }); await deploy.zipFolder(`${here}/build/out`, zip); console.log(`Packed ${path.resolve(zip)}`);

@@ -10,7 +10,6 @@ sub init()
     image(m.art, "home-foot", 0, 0, 640, 360, m.C.bg)
     image(m.art, "fade-up", 0, 0, 640, 90, m.C.bg).opacity = 0.65
     m.fade = m.top.createChild("ParallelAnimation")
-    m.fade.duration = 0.3
     m.title = text(m.top, { s: 34, w: "800", x: 40, y: 70, width: 500, lines: 2 })
     m.line = text(m.top, { s: 14, w: "500", c: m.C.soft, x: 40, y: 0, width: 500 })
     m.about = text(m.top, { s: 14, c: m.C.soft, x: 40, y: 0, width: 500, lines: 3 })

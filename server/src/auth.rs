@@ -78,7 +78,7 @@ impl FromRequestParts<Arc<App>> for Admin {
     }
 }
 
-struct Link { code: String, device: String, platform: String, expires: i64, user: Option<i64>, tries: u32 }
+struct Link { ip: IpAddr, code: String, device: String, platform: String, expires: i64, user: Option<i64>, tries: u32 }
 #[derive(Default)]
 pub struct Guards { fails: Mutex<HashMap<String, (u32, i64)>>, seen: Mutex<HashMap<i64, i64>>, links: Mutex<HashMap<String, Link>>, setup: tokio::sync::Mutex<()> }
 impl Guards {
@@ -223,11 +223,15 @@ pub async fn link_start(State(app): S, from: Origin, Json(d): Json<Device>) -> R
     let mut m = app.auth.links.lock().unwrap();
     let t = now();
     m.retain(|_, l| l.expires > t);
-    if m.len() > 200 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many devices are waiting. Try again in a few minutes.".into())); }
-    let _ = from;
+    // A device that keeps asking only loses its own oldest codes, and never keeps others from signing in.
+    while m.values().filter(|l| l.ip == from.ip && l.user.is_none()).count() >= 20 {
+        let Some(old) = m.iter().filter(|(_, l)| l.ip == from.ip && l.user.is_none()).min_by_key(|(_, l)| l.expires).map(|(k, _)| k.clone()) else { break };
+        m.remove(&old);
+    }
+    if m.len() > 1000 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many devices are waiting. Try again in a few minutes.".into())); }
     let code = loop { let c = format!("{:06}", rand::random_range(0..1_000_000)); if !m.values().any(|l| l.code == c) { break c; } };
     let secret = random_id(40);
-    m.insert(secret.clone(), Link { code: code.clone(), device: d.device, platform: d.platform, expires: t + 600, user: None, tries: 0 });
+    m.insert(secret.clone(), Link { ip: from.ip, code: code.clone(), device: d.device, platform: d.platform, expires: t + 600, user: None, tries: 0 });
     Ok(Json(json!({ "code": code, "secret": secret, "expires": t + 600 })))
 }
 #[derive(Deserialize)]

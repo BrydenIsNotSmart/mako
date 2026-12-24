@@ -7,6 +7,7 @@
     <field id="token" type="string" />
     <field id="timeout" type="integer" />
     <field id="as" type="string" />
+    <field id="begun" type="boolean" value="false" />
     <field id="res" type="assocarray" alwaysNotify="true" />
   </interface>
 </component>
