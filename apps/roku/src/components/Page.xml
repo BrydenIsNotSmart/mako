@@ -6,5 +6,7 @@
     <function name="enter" />
     <function name="leave" />
     <function name="onSheet" />
+    <function name="remote" />
+    <function name="order" />
   </interface>
 </component>

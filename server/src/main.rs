@@ -1,4 +1,4 @@
-mod admin; mod app; mod auth; mod catalog; mod dvr; mod images; mod library; mod live; mod meta; mod parse; mod probe; mod remote; mod stream; mod tuner;
+mod admin; mod app; mod auth; mod catalog; mod control; mod dvr; mod images; mod insight; mod library; mod live; mod meta; mod parse; mod probe; mod remote; mod stream; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -21,19 +21,21 @@ async fn web(uri: Uri) -> Response {
 fn router(app: Arc<app::App>) -> Router {
     let api = Router::new()
         .route("/server", get(auth::server)).route("/setup", post(auth::setup)).route("/login", post(auth::login)).route("/logout", post(auth::logout))
-        .route("/me", get(auth::me).patch(auth::edit_me)).route("/devices", get(auth::devices)).route("/devices/{id}", delete(auth::drop_device))
+        .route("/me", get(auth::me).patch(auth::edit_me)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
+        .route("/tv/listen", post(control::listen)).route("/tv/state", post(control::report)).route("/tvs", get(control::list)).route("/tvs/{id}", get(control::watch).post(control::order)).route("/announce", post(control::announce))
         .route("/link/start", post(auth::link_start)).route("/link/poll", post(auth::link_poll)).route("/link/approve", post(auth::link_approve))
         .route("/invites", get(auth::invites).post(auth::invite)).route("/invites/{code}", delete(auth::drop_invite)).route("/invite/{code}", get(auth::see_invite).post(auth::accept_invite))
         .route("/users", get(auth::users)).route("/users/{id}", patch(auth::edit_user).delete(auth::drop_user))
         .route("/libraries", get(library::list).post(library::create)).route("/libraries/{id}", patch(library::edit).delete(library::remove)).route("/libraries/{id}/scan", post(library::rescan)).route("/folders", get(library::browse))
         .route("/home", get(catalog::home)).route("/titles", get(catalog::titles)).route("/titles/{id}", get(catalog::title)).route("/titles/{id}/list", post(catalog::set_listed))
         .route("/titles/{id}/matches", get(library::matches).post(library::set_match)).route("/watched", post(catalog::set_watched)).route("/search", get(catalog::search)).route("/image", get(images::get))
-        .route("/play", post(stream::play)).route("/play/{id}", post(stream::ping).delete(stream::stop)).route("/streams", get(stream::active))
+        .route("/play", post(stream::play)).route("/play/{id}", post(stream::ping).delete(stream::stop)).route("/streams", get(stream::active)).route("/streams/{id}/end", post(stream::end_for))
         .route("/live", get(live::lineup)).route("/live/epg", get(live::epg)).route("/live/now", get(live::on_now)).route("/live/programmes/{id}", get(live::programme))
         .route("/live/channels/{id}/favorite", post(live::set_favorite)).route("/live/channels/{id}/logo", get(live::logo))
         .route("/live/sources", get(live::sources).post(live::add_source)).route("/live/sources/{id}", patch(live::edit_source).delete(live::drop_source)).route("/live/sources/{id}/refresh", post(live::refresh_source))
         .route("/recordings", get(dvr::list).post(dvr::add)).route("/recordings/{id}", delete(dvr::remove)).route("/rules/{id}", delete(dvr::drop_rule))
         .route("/status", get(admin::status)).route("/settings", get(admin::settings).patch(admin::edit)).route("/remote/retry", post(remote::retry))
+        .route("/health", get(insight::health)).route("/storage", get(insight::storage)).route("/stats", get(insight::stats)).route("/history", get(insight::history).delete(insight::clear)).route("/log", get(insight::log)).route("/backup", get(insight::backup)).route("/restart", post(insight::restart))
         .layer(DefaultBodyLimit::max(64 << 20));
     let csp = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
     let h = |n, v: &'static str| SetResponseHeaderLayer::if_not_present(n, HeaderValue::from_static(v));
@@ -46,7 +48,10 @@ fn router(app: Arc<app::App>) -> Router {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_env("MAKO_LOG").unwrap_or_else(|_| "info,mdns_sd=off".into())).with_target(false).init();
+    {
+        use tracing_subscriber::prelude::*;
+        tracing_subscriber::registry().with(tracing_subscriber::EnvFilter::try_from_env("MAKO_LOG").unwrap_or_else(|_| "info,mdns_sd=off".into())).with(tracing_subscriber::fmt::layer().with_target(false)).with(insight::Keep).init();
+    }
     rustls::crypto::aws_lc_rs::default_provider().install_default().expect("first TLS provider");
     let env = |k: &str, or: &str| std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| or.into());
     let home = std::env::var("XDG_DATA_HOME").map(PathBuf::from).or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".local/share"))).unwrap_or_else(|_| ".".into()).join("mako");
@@ -57,15 +62,20 @@ async fn main() -> anyhow::Result<()> {
     let l = tokio::net::TcpListener::bind(("0.0.0.0", app.cfg.port)).await?;
     tracing::info!("Mako is on http://localhost:{}{}", app.cfg.port, remote::lan_ip().map(|i| format!(" and http://{i}:{}", app.cfg.port)).unwrap_or_default());
     { let a = app.clone(); tokio::spawn(async move { stream::detect(&a).await }); }
-    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(remote::run(app.clone()));
+    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(remote::run(app.clone()));
     tokio::spawn(remote::serve_tls(app.clone(), r.clone()));
     let _mdns = remote::announce(&app);
     let quit = async {
         #[cfg(unix)] { let mut t = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap(); tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = t.recv() => {} } }
         #[cfg(not(unix))] { let _ = tokio::signal::ctrl_c().await; }
     };
-    tokio::select! { e = async { axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await } => e?, _ = quit => {} }
+    let mut again = false;
+    tokio::select! { e = async { axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await } => e?, _ = quit => {}, _ = app.again.notified() => again = true }
     stream::end_all(&app).await;
     remote::unmap(&app).await;
+    // The same process starts over, so whatever looks after it (Docker, systemd) sees nothing unusual.
+    // After an update the old file is gone, which Linux says by adding to its name; the new one is in its place.
+    #[cfg(unix)] if again { use std::os::unix::process::CommandExt; let me = std::env::current_exe()?.to_string_lossy().trim_end_matches(" (deleted)").to_string(); return Err(std::process::Command::new(me).args(std::env::args_os().skip(1)).exec().into()); }
+    let _ = again;
     Ok(())
 }

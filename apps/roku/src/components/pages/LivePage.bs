@@ -626,6 +626,14 @@ sub skip(k as string, times as integer)
     poke()
 end sub
 
+sub order(what as string, by as integer)
+    if what = "stop" then go("Home")
+    if what = "zap" and m.ch <> invalid
+        zap(-by)
+        if not m.full then choose(true)
+    end if
+end sub
+
 ' ---- The remote ----
 
 sub light()

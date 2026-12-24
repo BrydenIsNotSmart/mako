@@ -5,6 +5,7 @@ import { Tabs } from 'expo-router/js-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TVFocusGuideView } from 'react-native';
 import { useMe, type IconName } from '@mako/core';
+import { TvBar } from '../../remote.tsx';
 import { Avatar, Brand, Icon, PAD, st, T, Tap, TV, useC } from '../../kit.tsx';
 
 const NAMES: Record<string, [IconName, string]> = { index: ['home', 'Home'], movies: ['film', 'Movies'], shows: ['shows', 'TV shows'], live: ['guide', 'Live TV'] };
@@ -13,7 +14,7 @@ export default function Layout() {
   return <Tabs backBehavior="initialRoute" screenOptions={{ headerShown: false, lazy: true, tabBarPosition: TV ? 'top' : 'bottom', animation: 'none', sceneStyle: { backgroundColor: 'transparent', paddingTop: TV ? 62 : 0 } }} tabBar={(p) => {
     const active = p.state.routes[p.state.index], style = p.descriptors[active.key].options.tabBarStyle as { display?: string } | undefined; if (style?.display === 'none') return null;
     const items = p.state.routes.filter((r) => NAMES[r.name] && (r.name !== 'live' || me.hasLive && (me.live || me.admin))), go = (r: (typeof items)[number]) => { if (!p.emitter.emit({ type: 'tabPress', target: r.key, canPreventDefault: true }).defaultPrevented) p.navigateToTab(r.key); };
-    return TV ? <TopBar items={items.map((r) => ({ key: r.key, name: NAMES[r.name][1], on: r.key === active.key, own: r.name === 'live', go: () => go(r) }))} /> : <BottomBar items={items.map((r) => ({ key: r.key, icon: NAMES[r.name][0], name: NAMES[r.name][1], on: r.key === active.key, go: () => go(r) }))} />;
+    return TV ? <TopBar items={items.map((r) => ({ key: r.key, name: NAMES[r.name][1], on: r.key === active.key, own: r.name === 'live', go: () => go(r) }))} /> : <><TvBar /><BottomBar items={items.map((r) => ({ key: r.key, icon: NAMES[r.name][0], name: NAMES[r.name][1], on: r.key === active.key, go: () => go(r) }))} /></>;
   }}>{Object.keys(NAMES).map((n) => <Tabs.Screen key={n} name={n} />)}</Tabs>;
 }
 interface Item { key: string; name: string; on: boolean; /** The screen takes the remote itself. */ own?: boolean; go: () => void }

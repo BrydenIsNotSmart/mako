@@ -52,3 +52,7 @@ function onKeyEvent(k as string, press as boolean) as boolean
     end if
     return k = "up"
 end function
+' A press that comes from a phone.
+function remote(k as string) as boolean
+    return onKeyEvent(k, true)
+end function

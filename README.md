@@ -7,6 +7,7 @@ A media server for your home: movies, TV shows and live TV with a guide, recordi
 | | |
 | --- | --- |
 | ![Home](docs/home.png) | ![Live TV on Android TV](docs/tv.png) |
+| ![The owner's dashboard: who is watching, channels that are open, and the server's health](docs/dashboard.png) | <img src="docs/remote.png" alt="The phone as the remote of a TV" width="300"> |
 
 | Part | What it is |
 | --- | --- |
@@ -14,7 +15,7 @@ A media server for your home: movies, TV shows and live TV with a guide, recordi
 | `apps/web/` | Web app (React, Vite) |
 | `apps/native/` | One app for Android phones, tablets and Android TV (React Native, Expo) |
 | `apps/roku/` | Roku app, with the look of the Android TV app (BrighterScript, SceneGraph) |
-| `packages/core/` | Shared by both: API, playback rules, live TV timeline, colours, icons |
+| `packages/core/` | Shared by all of them: API, playback rules, live TV timeline, colours, icons |
 
 ## Run it
 
@@ -79,6 +80,24 @@ Settings, Live TV takes an M3U playlist (address or file), an Xtream login, or a
 **Limits.** Xtream and HDHomeRun say how many channels can be open at once, and playlists can be given a number by hand. When all are in use, Mako says which channels are on so you can join one.
 
 **Recordings** of a programme that is already on include the part that is still in the buffer.
+
+## The phone as the remote
+
+Every person can control the TVs that are signed in with their account, from the Android app: the remote icon at the top. Play, pause, stop, jump, change channel, subtitles and sound, an arrow pad, and typing into the TV's search. "Play on TV" on a movie or an episode starts it there. Volume works on Android TV; a Roku does not let apps change it.
+
+It goes through the server, so nothing has to be paired and the phone does not need to be on the same Wi-Fi. The TV has to have Mako open. At home, the family can also use each other's TVs. The owner can turn that off under Settings, General. People with an age limit only ever see their own.
+
+## For the owner
+
+Settings opens on a dashboard: who is watching what, on which device, how it is sent and why it is converted, with buttons to pause it, send a message or stop it. Below that are the open channels and the server's network, processor and memory.
+
+- **Activity:** hours watched per day, by person, title, device and hour of the week, and the full history.
+- **Family:** per person: libraries by age, live TV, recording, use away from home, how many streams at once, and pausing an account.
+- **Devices:** everything that is signed in, with names you can change and a way to sign it out.
+- **Playback:** limits for streams and conversions at the same time.
+- **Log, backup and restart** from the browser.
+
+The history stays on your server.
 
 ## Away from home
 

@@ -17,12 +17,12 @@ function api(method as string, path as string, body as dynamic, done as dynamic,
     if left(path, 4) = "http" then f.url = path else f.url = g.global.base + "/api" + path
     if o.plain <> true then f.token = g.global.token
     for each k in o
-        if k <> "plain" then f[k] = o[k]
+        if k <> "plain" and k <> "over" then f[k] = o[k]
     end for
     r.setFields(f)
     g.asks[r.id] = { done: done, ctx: ctx, req: r }
     r.observeFieldScoped("res", "onAnswer")
-    g.global.net.req = r
+    if o.over <> invalid then o.over.req = r else g.global.net.req = r
     return r
 end function
 sub onAnswer(event as object)

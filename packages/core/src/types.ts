@@ -1,7 +1,7 @@
 export type Kind = 'movie' | 'show';
 export type PlayKind = 'movie' | 'episode' | 'channel' | 'recording';
 
-export interface User { id: number; name: string; admin: boolean; hue: number; maxAge: number | null; live: boolean; libraries: number[] | null; seen?: number | null }
+export interface User { id: number; name: string; admin: boolean; hue: number; maxAge: number | null; live: boolean; libraries: number[] | null; /** Works away from home */ remote: boolean; record: boolean; /** Devices at once, 0 is any number */ streams: number; paused: boolean; seen?: number | null }
 export interface Me extends User { addresses: Addresses; local: boolean; hasLive: boolean }
 export interface Addresses { lan: string | null; remote: string | null }
 export interface ServerInfo { app: 'mako'; id: string; name: string; version: string; /** Nobody has made the owner account yet. */ setup: boolean; local: boolean; users: { name: string; hue: number }[] }
@@ -41,7 +41,7 @@ export interface Marker { kind: 'intro' | 'recap' | 'credits'; start: number; en
 /** What is buffered of a live channel, on its own timeline, and the server's clock at `edge`. */
 export interface AirWindow { from: number; edge: number; now: number }
 export interface PlaySession {
-  id: string; mode: 'direct' | 'remux' | 'transcode'; url: string; hls: boolean; live?: boolean; window?: AirWindow; offset: number; start: number; duration: number; title: string; subtitle: string; titleId?: number | null;
+  id: string; mode: 'direct' | 'remux' | 'transcode'; url: string; hls: boolean; live?: boolean; window?: AirWindow; offset: number; start: number; duration: number; title: string; subtitle: string; titleId?: number | null; art?: string | null;
   audio: AudioTrack[]; audioIndex: number | null; subs: SubTrack[]; markers: Marker[]; chapters: { start: number; end: number; title: string }[]; height: number;
   next?: { id: number; season: number; number: number; name: string; still: string } | null;
 }
@@ -51,12 +51,24 @@ export interface Library { id: number; name: string; kind: Kind; paths: string[]
 export interface Folder { path: string; parent: string | null; dirs: string[] }
 export interface Source { id: number; kind: 'playlist' | 'guide' | 'xtream' | 'hdhomerun'; name: string; host: string; shift: number; parent: number | null; count: number; error: string | null; refreshed: number | null; busy: number | null; /** Channels open at once: what the source allows, what the owner said, and what is in use. 0 is unknown. */ streams: number; streamsSet: number | null; used: number }
 export interface Sources { matched: number; channels: number; sources: Source[] }
-export interface Stream { id: string; user: string; kind: PlayKind; item: string; label: string; art: string | null; mode: PlaySession['mode']; local: boolean; position: number; duration: number; paused: boolean; started: number; behind: number | null }
+export interface Stream { id: string; user: string; kind: PlayKind; item: string; label: string; art: string | null; mode: PlaySession['mode']; local: boolean; position: number; duration: number; paused: boolean; started: number; behind: number | null; session: number; device: string; platform: string; hue: number; /** What made converting necessary */ why: string; kbps: number; height: number | null; /** A TV that messages can be sent to */ on: boolean }
 export interface Tuned { channel: string; name: string; viewers: number; recording: boolean; buffered: number }
 export interface Step { state: '' | 'ok' | 'working' | 'manual' | 'problem'; detail: string }
 export interface RemoteStatus { state: 'off' | 'working' | 'ready' | 'problem' | ''; url: string | null; ip: string | null; router: Step; certificate: Step }
-export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string }
-export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; tlsPort: number; addresses: Addresses }
+export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string; started: number }
+export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; shareTvs: boolean; showNames: boolean; maxStreams: number; maxConverts: number; keepDays: number; guideHours: number; tlsPort: number; addresses: Addresses }
 export interface Device { id: number; device: string; platform: string; ip: string; seen: number; created: number }
 export interface Match { provider: string; id: string; title: string; year: number | null; overview: string; poster: string | null }
-export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null }
+export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; streams: number }
+export interface SignedIn extends Device { user: string; hue: number; current: boolean; on: boolean }
+export interface Health { every: number; past: { t: number; cpu: number; mem: number; kbps: number }[]; memory: number | null; cores: number; started: number; known: boolean }
+export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: Kind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number }
+export interface Sum { secs: number; plays: number; people: number; converted: number; away: number; bytes: number }
+export interface Stats {
+  from: number; days: number; since: number | null; total: Sum; before: Sum; /** Day, kind, seconds */ byDay: [string, PlayKind, number][]; /** Weekday (0 is Sunday), hour, seconds */ hours: [number, number, number][];
+  titles: { kind: PlayKind; title: string; titleId: number | null; art: string | null; secs: number; plays: number; people: number }[]; channels: { id: string; title: string; secs: number; plays: number; people: number }[];
+  people: { id: number; name: string; hue: number; secs: number; plays: number; last: number }[]; devices: { name: string; platform: string; secs: number; plays: number }[];
+}
+export interface Watch { id: number; user: string; hue: number; kind: PlayKind; title: string; sub: string; titleId: number | null; device: string; platform: string; local: boolean; mode: PlaySession['mode']; started: number; ended: number; secs: number; duration: number; bytes: number }
+export interface History { total: number; items: Watch[] }
+export interface LogLine { t: number; level: 'info' | 'warn' | 'error'; text: string }

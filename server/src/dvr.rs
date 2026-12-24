@@ -44,8 +44,19 @@ pub async fn run(app: Arc<App>) {
                 let _ = q.execute(&app.db).await;
             }));
         }
+        if s.keep_days > 0 {
+            let old: Vec<(i64, Option<String>)> = sqlx::query_as("SELECT id, path FROM recordings WHERE state = 'done' AND stop < ? LIMIT 20").bind(t - s.keep_days * 86400).fetch_all(&app.db).await.unwrap_or_default();
+            for (id, path) in old {
+                tracing::info!("recording {id} is older than {} days and was removed", s.keep_days);
+                erase(&app, path).await; let _ = sqlx::query("DELETE FROM recordings WHERE id = ?").bind(id).execute(&app.db).await;
+            }
+        }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
+}
+/// Only files Mako itself wrote into the recordings folder are ever deleted.
+async fn erase(app: &App, path: Option<String>) {
+    if let Some(p) = path.map(PathBuf::from) && p.starts_with(app.record_dir()) { let _ = tokio::fs::remove_file(&p).await; if let Some(d) = p.parent() { let _ = tokio::fs::remove_dir(d).await; } }
 }
 /// Only a clear answer ends a recording: a database that is busy for a moment does not.
 async fn stopped(app: &App, id: i64) -> bool { sqlx::query_scalar::<_, String>("SELECT state FROM recordings WHERE id = ?").bind(id).fetch_optional(&app.db).await.is_ok_and(|s| s.as_deref() != Some("recording")) }
@@ -129,7 +140,7 @@ pub async fn list(State(app): S, u: User) -> R<Json<Value>> {
 #[derive(Deserialize)]
 pub struct New { channel: String, programme: i64, #[serde(default)] series: bool }
 pub async fn add(State(app): S, u: User, Json(b): Json<New>) -> R<Json<Value>> {
-    u.live()?;
+    u.may_record()?;
     let c = live::channel(&app, &b.channel).await?;
     let p: (String, String, String, String, i64, i64) = sqlx::query_as("SELECT title, sub, descr, genre, start, stop FROM programmes WHERE id = ? AND ch = ?").bind(b.programme).bind(c.guide).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
     if p.5 <= now() { return Err(E::bad("That has already finished.")); }
@@ -147,8 +158,7 @@ pub async fn remove(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value
     if r.state == "recording" { sqlx::query("UPDATE recordings SET state = 'saving' WHERE id = ?").bind(id).execute(&app.db).await?; return Ok(Json(json!({ "stopped": true }))); }
     // Kept as a marker, or the series rule would schedule it again.
     if r.state == "scheduled" && r.rule_id.is_some() { sqlx::query("UPDATE recordings SET state = 'skipped' WHERE id = ?").bind(id).execute(&app.db).await?; return Ok(Json(json!({}))); }
-    // Only files Mako itself wrote into the recordings folder are ever deleted.
-    if let Some(p) = r.path.map(PathBuf::from) && p.starts_with(app.record_dir()) { let _ = tokio::fs::remove_file(&p).await; if let Some(d) = p.parent() { let _ = tokio::fs::remove_dir(d).await; } }
+    erase(&app, r.path).await;
     sqlx::query("DELETE FROM recordings WHERE id = ?").bind(id).execute(&app.db).await?;
     Ok(Json(json!({})))
 }

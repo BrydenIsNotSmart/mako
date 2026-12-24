@@ -4,5 +4,6 @@
     <field id="me" type="assocarray" onChange="draw" />
     <field id="current" type="string" onChange="onCurrent" />
     <field id="picked" type="string" alwaysNotify="true" />
+    <function name="remote" />
   </interface>
 </component>

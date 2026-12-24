@@ -1,0 +1,200 @@
+' A phone as the remote: the Roku version of TvLink in packages/core/src/tvs.ts. Belongs to the scene.
+' One request to the server stays open; what a phone asks for comes back as its answer.
+
+sub linkStart()
+    linkStop()
+    m.link = { run: m.linkRun, after: invalid, pause: 1000, said: "", at: 0, position: 0.0, moving: false, epoch: nowS(), clock: CreateObject("roTimespan") }
+    m.global.player.observeFieldScoped("tick", "onLinkTick")
+    ' The open request has a thread to itself, so nothing else ever waits for it.
+    if m.line = invalid
+        m.line = CreateObject("roSGNode", "Net")
+        m.line.observeField("ready", "listen")
+        m.line.control = "RUN"
+    else
+        listen()
+    end if
+    tell(true)
+end sub
+sub linkStop()
+    if m.linkRun = invalid then m.linkRun = 0
+    m.linkRun += 1
+    if m.link = invalid then return
+    m.global.player.unobserveFieldScoped("tick")
+    forget(m.link.req)
+    never("listen")
+    never("tell")
+    never("still")
+    m.link = invalid
+end sub
+sub listen()
+    if m.link = invalid or not m.line.ready then return
+    b = {}
+    if m.link.after <> invalid then b["after"] = m.link.after
+    m.link.req = api("POST", "/tv/listen", b, onOrders, m.link.run, { timeout: 40000, as: "moments", over: m.line })
+end sub
+sub onOrders(res as object, turn as integer)
+    if m.link = invalid or m.link.run <> turn then return
+    if not res.ok
+        if res.status = 401 then return
+        later("listen", m.link.pause, "listen")
+        m.link.pause = smaller(m.link.pause * 2, 15000)
+        return
+    end if
+    m.link.pause = 1000
+    m.link.after = res.data.after
+    listen()
+    for each o in res.data.orders
+        obey(o)
+    end for
+end sub
+
+sub obey(o as object)
+    p = m.global.player
+    page = invalid
+    if m.stack.count() > 0 then page = m.stack.peek()
+    if page = invalid then return
+    what = o["do"]
+    if what = "key" then touch(o.key)
+    if what = "open"
+        if o.kind = "channel"
+            showPage("Live", { ch: o.id.toStr() })
+        else
+            showPage("Watch", { kind: o.kind, id: o.id.toStr(), from: o.from, replace: page.name = "Watch" })
+        end if
+    end if
+    if what = "search"
+        if page.name = "Search"
+            closeSheet(true)
+            page.args = { q: o.text }
+            page.callFunc("enter")
+        else
+            showPage("Search", { q: o.text })
+        end if
+    end if
+    if what = "say" then say(o.text, 8)
+    if what = "stop" or what = "next" or what = "zap" then page.callFunc("order", what, pick(o.by = invalid, 0, o.by))
+    if p.session = invalid and p.status <> "error" then return
+    live = p.session <> invalid and p.session.live = true
+    if what = "play" then p.callFunc("play")
+    if what = "pause" then p.callFunc("pause")
+    if what = "toggle" then p.callFunc("toggle")
+    if what = "skip" then p.callFunc("skip", o.by)
+    if what = "live" and live then p.callFunc("goLive")
+    if what = "seek"
+        at = o.to * 1.0
+        if live
+            at = o.to - p.base - p.skew
+            if o.to_f <> invalid then at += o.to_f
+        end if
+        p.callFunc("seekTo", at)
+    end if
+    if what = "sub" then p.callFunc("setSubtitle", pick(o.id = invalid, "", o.id), true)
+    if what = "audio" then p.callFunc("setAudio", o.id)
+end sub
+' A press goes the way it would from the real remote: panel, tabs, screen, and then the app.
+sub touch(k as string)
+    if m.top.dialog <> invalid
+        if k = "back" then m.top.dialog.close = true
+        return
+    end if
+    if k = "home"
+        if m.stack.peek().name <> "Home" then showPage("Home") else closeSheet(true)
+        return
+    end if
+    if k = "ok" then k = "OK"
+    onTabs = false
+    if m.sheet <> invalid
+        m.sheet.callFunc("remote", k)
+        return
+    else if m.tabs.isInFocusChain()
+        onTabs = true
+        if m.tabs.callFunc("remote", k) = true then return
+    else if m.stack.peek().callFunc("remote", k) = true
+        return
+    end if
+    if k = "down" and onTabs then m.stack.peek().setFocus(true)
+    ' From a phone, "back" does not close the app.
+    if k = "back" and (m.stack.count() > 1 or m.stack[0].name <> "Home") then goBack()
+end sub
+
+' ---- What the TV is doing ----
+
+sub onLinkTick()
+    if m.link = invalid then return
+    l = m.link
+    p = m.global.player
+    ' Time passing is no news: the phone moves the clock on by itself.
+    ahead = 0
+    if l.moving then ahead = (l.clock.totalMilliseconds() - l.at) / 1000
+    if brief() = l.said and abs(l.position + ahead - whereOf(p)) < 2 then return
+    if l.soon = true then return
+    l.soon = true
+    later("tell", 150, "onTell")
+end sub
+sub onTell()
+    if m.link = invalid then return
+    m.link.soon = false
+    tell(false)
+end sub
+sub onStill()
+    tell(true)
+end sub
+' On a channel the base moves with each stream; the time of day does not.
+function whereOf(p as object) as float
+    if p.kind = "channel" then return (p.base - m.link.epoch) + p.position + p.skew
+    return p.position
+end function
+function brief() as string
+    p = m.global.player
+    page = ""
+    if m.stack.count() > 0 then page = m.stack.peek().name
+    k = page + "|" + p.status + "|" + p.kind + "|" + p.itemId + "|" + p.error + "|" + p.subtitle
+    if p.seeking >= 0 then k += "|seeking"
+    if p.session <> invalid
+        k += "|" + p.session.id
+        if p.session.live = true and p.behind < 6 then k += "|live"
+    end if
+    return k
+end function
+sub tell(anyway as boolean)
+    if m.link = invalid then return
+    l = m.link
+    p = m.global.player
+    l.said = brief()
+    l.at = l.clock.totalMilliseconds()
+    l.position = whereOf(p)
+    l.moving = p.status = "playing" and p.seeking < 0
+    page = ""
+    if m.stack.count() > 0 then page = m.stack.peek().name
+    b = { "page": page, "can": { "keys": true, "volume": false }, "play": playNow(p, page) }
+    api("POST", "/tv/state", b, onTold, l.run)
+    later("still", 15000, "onStill")
+end sub
+sub onTold(res as object, turn as integer)
+    if m.link <> invalid and m.link.run = turn and not res.ok then m.link.said = ""
+end sub
+function playNow(p as object, page as string) as dynamic
+    if p.status = "idle" or p.itemId = "" then return invalid
+    o = { "kind": p.kind, "id": p.itemId, "titleId": invalid, "title": "", "sub": "", "art": invalid, "status": p.status, "error": p.error, "position": p.position, "duration": p.duration, "live": invalid, "audio": [], "audioIndex": invalid, "subs": [], "subtitle": invalid, "next": false }
+    if p.seeking >= 0 then o["status"] = "loading"
+    if p.subtitle <> "" then o["subtitle"] = p.subtitle
+    s = p.session
+    if s = invalid then return o
+    o["titleId"] = s.titleId
+    o["title"] = s.title
+    if some(s.subtitle) then o["sub"] = s.subtitle
+    o["art"] = s.art
+    if s.live = true
+        o["position"] = 0
+        o["live"] = { "from": p.base + int(p.from + p.skew), "edge": p.base + int(p.edge + p.skew), "at": p.base + int(p.position + p.skew), "behind": p.behind }
+    end if
+    for each a in s.audio
+        o["audio"].push([a.index, audioLabel(a)])
+    end for
+    o["audioIndex"] = s.audioIndex
+    for i = 0 to s.subs.count() - 1
+        o["subs"].push([s.subs[i].id, subLabel(s.subs[i], i)])
+    end for
+    o["next"] = page = "Watch" and s.next <> invalid
+    return o
+end function

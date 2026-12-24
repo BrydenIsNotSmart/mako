@@ -13,13 +13,13 @@ export class Api {
 
   get headers(): Record<string, string> { return this.token ? { Authorization: `Bearer ${this.token}` } : {}; }
 
-  async call<T>(method: string, path: string, body?: unknown, timeout = 60_000): Promise<T> {
-    const stop = new AbortController(); const timer = setTimeout(() => stop.abort(), timeout);
+  async call<T>(method: string, path: string, body?: unknown, timeout = 60_000, end?: AbortSignal): Promise<T> {
+    const stop = new AbortController(); const timer = setTimeout(() => stop.abort(), timeout), quit = () => stop.abort(); end?.addEventListener('abort', quit); if (end?.aborted) quit();
     let r: Response;
     try {
       r = await fetch(`${this.base}/api${path}`, { method, signal: stop.signal, headers: { ...this.headers, ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
     } catch { throw new ApiError('The server cannot be reached. Check that it is on and that you are connected.', 0); }
-    finally { clearTimeout(timer); }
+    finally { clearTimeout(timer); end?.removeEventListener('abort', quit); }
     const j = await r.json().catch(() => null);
     if (!r.ok) {
       if (r.status === 401 && path !== '/login') this.onSignedOut?.();

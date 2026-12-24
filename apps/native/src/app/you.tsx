@@ -12,6 +12,7 @@ export default function You() {
   return <ScrollView {...STEPS} contentContainerStyle={{ paddingTop: safe.top + (TV ? 36 : 12), paddingBottom: safe.bottom + 30, paddingHorizontal: PAD - 12, alignSelf: 'center', width: '100%', maxWidth: 620 }}>
     <View style={[st.row, { gap: 14, paddingHorizontal: 12, marginBottom: 10 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<Avatar name={me.name} hue={me.hue} size={52} /><View style={{ flex: 1 }}><T w={800} s={24}>{me.name}</T><T soft s={14}>{s.name} · {api.base.startsWith('https') ? 'Away from home' : 'At home'}</T></View></View>
     <Line first icon="heart" label="My list" onPress={() => router.push('/list')} />
+    {!TV && <Line icon="remote" label="TV remote" hint="Use this phone to control a TV that has Mako open" onPress={() => router.push('/remote')} />}
     {!TV && <Line icon="tv" label="Sign in a TV" hint="Enter the code the TV shows" onPress={() => setSheet('link')} />}
     <Group title="On this device" />
     <Line icon="next" label="Play the next episode automatically" hint={auto ? 'On' : 'Off'} onPress={() => { prefs.set('autoplay', !auto); setAuto(!auto); }} />

@@ -3,5 +3,6 @@
   <interface>
     <field id="spec" type="assocarray" onChange="draw" />
     <field id="answer" type="string" alwaysNotify="true" />
+    <function name="remote" />
   </interface>
 </component>

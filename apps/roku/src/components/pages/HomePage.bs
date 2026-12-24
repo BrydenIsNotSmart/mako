@@ -39,6 +39,7 @@ end sub
 sub onHome(res as object, ctx as dynamic)
     if not res.ok
         if m.rails.count() = 0
+            m.top.getScene().callFunc("opened")
             middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
         end if
         return
@@ -66,6 +67,7 @@ sub show()
     end for
     if h.rows.count() < 3 and m.now.count() > 0 then rows.push({ id: "now", title: "On now", kind: "now", items: m.now })
     clearMiddle()
+    m.top.getScene().callFunc("opened")
     if rows.count() = 0
         admin = m.global.me.admin = true
         middle({ title: pick(admin, "Your server is ready", "Nothing to watch yet"), text: pick(admin, "Add a folder of movies or shows in the web app, and they will appear here.", "The owner of this server has not added anything yet.") })

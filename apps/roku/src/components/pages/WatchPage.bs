@@ -200,6 +200,11 @@ sub playNext()
     if s <> invalid and s.next <> invalid then go("Watch", { kind: "episode", id: s.next.id, replace: true })
 end sub
 
+sub order(what as string, by as integer)
+    if what = "stop" then goBack()
+    if what = "next" then playNext()
+end sub
+
 ' ---- The remote ----
 
 sub poke()

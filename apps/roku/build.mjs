@@ -22,9 +22,12 @@ const svg = (w, h, body) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}
 
 /* Everything is white: the app colours it with blendColor. Sizes are for a 1920 wide screen. */
 for (const [name, paths] of Object.entries(icons)) draw(`icons/${name}`, `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 24 24">${paths.map((p) => (p.fill ? `<path d="${p.d}" fill="#fff"/>` : `<path d="${p.d}" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`)).join('')}</svg>`);
-const logo = (x, y, s, tile = true) => `<g transform="translate(${x} ${y}) scale(${s / 32})">${tile ? `<rect width="32" height="32" rx="8" fill="${mark.tile}"/>` : ''}${mark.shapes.map((p) => `<path d="${p.d}" fill="${p.color}"/>`).join('')}</g>`;
+/** The mark in a square of side s. Without its fin it is the first moment of the opening animation. */
+const logo = (x, y, s, fin = true) => { const [a, b, w] = mark.box.split(' ').map(Number); return `<g transform="translate(${x} ${y}) scale(${s / w}) translate(${-a} ${-b})"><path d="${fin ? mark.glyph : mark.play}" fill-rule="evenodd" fill="${mark.white}"/><path d="${mark.water}" fill="${mark.blue}"/></g>`; };
 draw('spinner', svg(80, 80, '<circle cx="40" cy="40" r="34" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="7"/><path d="M40 6a34 34 0 0 1 34 34" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/>'));
 draw('mark', svg(112, 112, logo(0, 0, 112)));
+// The opening animation moves these over each other: the fin is the colour of the page, and the water hides it until it rises.
+for (const [n, d, c] of [['play', mark.play, mark.white], ['fin', mark.fin, '#0f1626'], ['water', mark.water, mark.blue]]) draw(`intro-${n}`, `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="${mark.box}"><path d="${d}" fill="${c}"/></svg>`);
 
 /** Rounded shapes stretch from their middle pixel. The black dots on the edge say so (a "9-patch"). */
 const patch = (file, r, body) => { const n = 2 * r + 2, e = n + 2, mid = r + 1, dot = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#000"/>`; draw(`${file}.9`, svg(e, e, `<g transform="translate(1 1)">${body(n)}</g><g shape-rendering="crispEdges">${dot(mid, 0, 2, 1)}${dot(0, mid, 1, 2)}${dot(1, e - 1, n, 1)}${dot(e - 1, 1, 1, n)}</g>`)); };
@@ -41,8 +44,8 @@ fade('title-side', 692, 8, [[0, 1], [0.324, 0.85], [0.72, 0]], across); fade('ti
 
 /* The app's tile on the Roku home screen, and the picture while it starts. */
 const page = '#0f1626', name = (x, y, s, anchor = 'start') => `<text x="${x}" y="${y}" font-family="Archivo" font-size="${s}" font-weight="800" fill="#f4f6fb" text-anchor="${anchor}">Mako</text>`;
-for (const [file, w, h] of [['tile-fhd', 540, 405], ['tile-hd', 290, 218]]) { const m = h * 0.36; draw(file, svg(w, h, `<rect width="${w}" height="${h}" fill="${page}"/>${logo((w - m) / 2, h * 0.16, m)}${name(w / 2, h * 0.8, h * 0.17, 'middle')}`), true); }
-for (const [file, w, h] of [['splash-fhd', 1920, 1080], ['splash-hd', 1280, 720]]) { const m = h * 0.17; draw(file, svg(w, h, `<rect width="${w}" height="${h}" fill="${page}"/>${logo((w - m) / 2, (h - m) / 2, m)}`)); }
+for (const [file, w, h] of [['tile-fhd', 540, 405], ['tile-hd', 290, 218]]) { const m = h * 0.4; draw(file, svg(w, h, `<rect width="${w}" height="${h}" fill="${page}"/>${logo((w - m) / 2, h * 0.13, m)}${name(w / 2, h * 0.8, h * 0.17, 'middle')}`), true); }
+for (const [file, w, h] of [['splash-fhd', 1920, 1080], ['splash-hd', 1280, 720]]) { const m = h * 200 / 1080; draw(file, svg(w, h, `<rect width="${w}" height="${h}" fill="${page}"/>${logo((w - m) / 2, (h - m) / 2, m, false)}`)); }
 
 const bs = (v) => (v === null ? 'invalid' : Array.isArray(v) ? `[${v.map(bs).join(', ')}]` : typeof v === 'object' ? `{ ${Object.entries(v).map(([k, x]) => `"${k}": ${bs(x)}`).join(', ')} }` : typeof v === 'string' ? `"${v}"` : String(v));
 writeFileSync(`${out}/components/lib/tokens.bs`, `' Made by build.mjs from packages/core. Do not edit.\nfunction tokens() as object\n    return { hue: ${HUE}, palette: ${bs(palette)}, genre: ${bs(GENRE)} }\nend function\nfunction languages() as object\n    return ${bs(LANG)}\nend function\nfunction appVersion() as string\n    return "${version}"\nend function\n`);

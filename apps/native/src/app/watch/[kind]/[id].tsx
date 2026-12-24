@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { clock, episodeCode, useAct, useApi, usePlayback, type PlayKind } from '@mako/core';
 import { createPlayer, type Player } from '../../../engine.ts';
 import { Art, Big, Btn, Icon, st, T, Tap, TV, useC } from '../../../kit.tsx';
+import { onStage } from '../../../link.tsx';
 import { Captions, Options, Screen, State, stride, Subtitles, useAwake, useBackground, useRemote, useSideways } from '../../../player.tsx';
 import { prefs } from '../../../store.ts';
 
@@ -22,6 +23,8 @@ export default function Watch() {
   const next = x?.next, left = p.upNext, offer = !!next && left !== null && !stay, playNext = () => next && router.replace(`/watch/episode/${next.id}`), auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && marker.kind !== 'credits' ? marker : null;
   useEffect(() => { if (s.status === 'ended' && offer && auto) playNext(); else if (s.status === 'ended' && !offer) router.back(); }, [s.status]);
   useEffect(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => { if (TV && wake.awake && s.status === 'playing' && !offer) { wake.rest(); return true; } return false; }); return () => b.remove(); });
+  const forward = useRef(playNext); forward.current = playNext;
+  useEffect(() => onStage({ playback: p, stop: () => router.back(), next: () => forward.current() }), []);
   const hidden = !wake.awake && !offer && !skip, [onBar, setOnBar] = useState(false);
   useRemote((k, n) => {
     if (!TV || menu) return;

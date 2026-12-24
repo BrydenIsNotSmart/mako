@@ -34,6 +34,13 @@ sub init()
     note("")
     typed()
 end sub
+sub enter()
+    ' Typed on a phone.
+    if m.top.args.q = invalid then return
+    m.words = left(m.top.args.q, 40)
+    m.top.args = {}
+    typed()
+end sub
 sub note(t as string)
     if t = "" then t = pick(m.global.me.hasLive = true, "Movies, shows, channels, what is on", "Movies, shows, people")
     m.page.removeChildrenIndex(m.page.getChildCount(), 0)

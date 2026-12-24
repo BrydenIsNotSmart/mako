@@ -4,12 +4,12 @@ import type { ExpoConfig } from 'expo/config';
 const config: ExpoConfig = {
   name: 'Mako', slug: 'mako', version: '0.1.0', scheme: 'mako', orientation: 'default', userInterfaceStyle: 'dark', backgroundColor: '#0f1626',
   icon: './assets/icon.png',
-  android: { package: 'app.mako.client', versionCode: 1, adaptiveIcon: { foregroundImage: './assets/icon-front.png', backgroundColor: '#f4f6fb' }, blockedPermissions: ['android.permission.RECORD_AUDIO', 'android.permission.SYSTEM_ALERT_WINDOW'] },
+  android: { package: 'app.mako.client', versionCode: 1, adaptiveIcon: { foregroundImage: './assets/icon-front.png', backgroundColor: '#101b36' }, blockedPermissions: ['android.permission.RECORD_AUDIO', 'android.permission.SYSTEM_ALERT_WINDOW'] },
   ios: { bundleIdentifier: 'app.mako.client', supportsTablet: true, infoPlist: { NSLocalNetworkUsageDescription: 'Mako looks for your media server on your home network.', NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }, UIBackgroundModes: ['audio'] } },
   plugins: [
     'expo-router', 'expo-secure-store', 'expo-image', 'expo-video',
     ['expo-font', { fonts: [400, 500, 600, 700, 800].map((w) => `./assets/fonts/Archivo-${w}.ttf`).concat('./assets/fonts/Archivo-Wide.ttf') }],
-    ['expo-splash-screen', { image: './assets/icon-front.png', imageWidth: 180, backgroundColor: '#0f1626' }],
+    ['expo-splash-screen', { image: './assets/splash.png', imageWidth: 130, backgroundColor: '#0f1626' }],
     // Servers at home speak plain HTTP on the local network. Away from home the address is always HTTPS.
     ['expo-build-properties', { android: { usesCleartextTraffic: true, minSdkVersion: 26 } }],
     ['@react-native-tvos/config-tv', { androidTVRequired: false, androidTVBanner: './assets/banner.png' }],

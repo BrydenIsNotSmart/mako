@@ -3,6 +3,7 @@ import { FlatList, TVFocusGuideView, View } from 'react-native';
 import { router } from 'expo-router';
 import { episodeCode, nowS, span, useMe, type Card, type OnNow } from '@mako/core';
 import { Art, Avatar, Bar, Brand, Halo, Icon, Logo, PAD, PosterMarks, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
+import { useMyTvs } from './remote.tsx';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { genreHex } from '@mako/core';
 
@@ -30,6 +31,6 @@ export function Rail<X>({ title, data, width, render, id, more }: { title: strin
   </TVFocusGuideView>;
 }
 export function Header({ title }: { title?: string }) {
-  const safe = useSafeAreaInsets(), me = useMe().data!; if (TV) return null;
-  return <View style={[st.row, { paddingTop: safe.top + 8, paddingBottom: 8, paddingHorizontal: PAD, gap: 14 }]}>{title ? <T w={800} s={28}>{title}</T> : <Brand />}<View style={{ flex: 1 }} /><Tap hitSlop={8} onPress={() => router.push('/search')} accessibilityLabel="Search"><Icon n="search" size={24} /></Tap><Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`}><Avatar name={me.name} hue={me.hue} /></Tap></View>;
+  const safe = useSafeAreaInsets(), me = useMe().data!, tvs = useMyTvs(); if (TV) return null;
+  return <View style={[st.row, { paddingTop: safe.top + 8, paddingBottom: 8, paddingHorizontal: PAD, gap: 14 }]}>{title ? <T w={800} s={28}>{title}</T> : <Brand />}<View style={{ flex: 1 }} />{tvs.length > 0 && <Tap hitSlop={8} onPress={() => router.push('/remote')} accessibilityLabel="TV remote"><Icon n="remote" size={24} /></Tap>}<Tap hitSlop={8} onPress={() => router.push('/search')} accessibilityLabel="Search"><Icon n="search" size={24} /></Tap><Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`}><Avatar name={me.name} hue={me.hue} /></Tap></View>;
 }

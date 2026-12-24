@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { avatar, calm, HUE, icons, initials, mark, posterColors, useApi, type Card, type IconName } from '@mako/core';
 
 export const I = ({ n }: { n: IconName }) => <svg className="i" viewBox="0 0 24 24" aria-hidden="true">{icons[n].map((p, i) => <path key={i} d={p.d} className={'fill' in p ? 'f' : undefined} />)}</svg>;
-export const Mark = () => <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill={mark.tile} />{mark.shapes.map((s) => <path key={s.d} d={s.d} fill={s.color} />)}</svg>;
+export const Mark = () => <svg viewBox={mark.box} aria-hidden="true"><path d={mark.glyph} fillRule="evenodd" fill={mark.white} /><path d={mark.water} fill={mark.blue} /></svg>;
 export const Brand = () => <Link className="brand" to="/" aria-label="Mako home"><Mark />Mako</Link>;
 export const Spinner = ({ s }: { s?: boolean }) => <div className={s ? 'spin s' : 'spin'} role="status" aria-label="Loading" />;
 export const Loading = () => { const [on, set] = useState(false); useEffect(() => { const t = setTimeout(() => set(true), 250); return () => clearTimeout(t); }, []); return <div className="center">{on && <Spinner />}</div>; };

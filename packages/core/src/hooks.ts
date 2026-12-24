@@ -3,14 +3,14 @@ import { keepPreviousData, QueryClient, useInfiniteQuery, useMutation, useQuery,
 import { ApiError, query, type Api } from './api.ts';
 import { airline, lineup, type Air, type Epg } from './live.ts';
 import type { Playback } from './playback.ts';
-import type { Device, Home, Kind, Library, LineupData, Match, Me, OnNow, Page, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
+import type { Device, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Match, Me, OnNow, Page, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 const Ctx = createContext<Api | null>(null);
 export const ApiProvider = Ctx.Provider;
 export function useApi(): Api { const a = useContext(Ctx); if (!a) throw new Error('No server'); return a; }
 
-const useGet = <T,>(key: readonly unknown[], path: string | null, o: { poll?: number; keep?: boolean; stale?: number; calm?: boolean } = {}) => { const api = useApi(); return useQuery<T, Error>({ queryKey: [api.key, ...key], queryFn: () => api.get<T>(path!), enabled: path !== null, refetchInterval: o.poll, placeholderData: o.keep ? keepPreviousData : undefined, retryOnMount: !o.calm, ...(o.stale !== undefined && { staleTime: o.stale }) }); };
+export const useGet = <T,>(key: readonly unknown[], path: string | null, o: { poll?: number; keep?: boolean; stale?: number; calm?: boolean } = {}) => { const api = useApi(); return useQuery<T, Error>({ queryKey: [api.key, ...key], queryFn: () => api.get<T>(path!), enabled: path !== null, refetchInterval: o.poll, placeholderData: o.keep ? keepPreviousData : undefined, retryOnMount: !o.calm, ...(o.stale !== undefined && { staleTime: o.stale }) }); };
 export const useServer = () => useGet<ServerInfo>(['server'], '/server');
 /** Being signed out is an answer, not a failure to try again each time a screen asks. */
 export const useMe = () => useGet<Me>(['me'], '/me', { calm: true });
@@ -25,6 +25,12 @@ export const useSettings = () => useGet<Settings>(['settings'], '/settings', { s
 export const useUsers = () => useGet<User[]>(['users'], '/users', { stale: 0 });
 export const useInvites = () => useGet<{ code: string; expires: number; maxAge: number | null }[]>(['invites'], '/invites', { stale: 0 });
 export const useDevices = () => useGet<{ current: number; devices: Device[] }>(['devices'], '/devices', { stale: 0 });
+export const useSessions = (poll?: number) => useGet<SignedIn[]>(['sessions'], '/sessions', { poll, stale: 0 });
+export const useHealth = (poll = 5_000) => useGet<Health>(['health'], '/health', { poll, stale: 0 });
+export const useStorage = () => useGet<Storage>(['storage'], '/storage', { stale: 60_000 });
+export const useStats = (days: number, user: number) => useGet<Stats>(['stats', days, user], `/stats${query({ days, user: user || undefined })}`, { keep: true, stale: 10_000 });
+export const useHistory = (user: number, offset: number) => useGet<History>(['history', user, offset], `/history${query({ user: user || undefined, offset: offset || undefined })}`, { keep: true, stale: 5_000 });
+export const useLog = (poll?: number) => useGet<LogLine[]>(['log'], '/log', { poll, stale: 0 });
 export const useMatches = (id: number, q: string | null) => useGet<Match[]>(['matches', id, q], q === null ? null : `/titles/${id}/matches${query({ q })}`);
 export function useSearch(q: string) { const s = useDebounced(q.trim(), 180); return useGet<SearchResult>(['search', s], s ? `/search${query({ q: s })}` : null, { keep: true }); }
 

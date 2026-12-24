@@ -20,7 +20,7 @@ export const icons = {
   guide: s('M4 6h5M12 6h8M4 12h9M16 12h4M4 18h3M10 18h10'),
   heart: s('M12 20s-7.500-4.600-7.500-10.200A4.300 4.300 0 0 1 12 7.300a4.300 4.300 0 0 1 7.500 2.500C19.500 15.400 12 20 12 20z'),
   search: s(circle(11, 11, 6.5), 'm16 16 4.500 4.500'),
-  close: s('m6 6 12 12M18 6 6 18'), check: s('m5 12.500 4.500 4.500L19 7.500'), plus: s('M12 5v14M5 12h14'),
+  close: s('m6 6 12 12M18 6 6 18'), check: s('m5 12.500 4.500 4.500L19 7.500'), plus: s('M12 5v14M5 12h14'), minus: s('M5 12h14'),
   bell: s('M6 16.500V11a6 6 0 1 1 12 0v5.500l1.500 1.500h-15zM10 20.500h4'),
   swap: s('M4 9h14l-4-4M20 15H6l4 4'), expand: s('M4 4h16M12 20V9M7.500 13 12 8.500 16.500 13'),
   tv: s(box(3, 7, 18, 12, 2.5), 'm8 3 4 4 4-4'),
@@ -35,6 +35,7 @@ export const icons = {
   folder: s('M3.500 7.500A2 2 0 0 1 5.500 5.500h4l2 2.500h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z'),
   globe: s(circle(12, 12, 8.5), 'M3.500 12h17M12 3.500c2.500 2.500 3.600 5.300 3.600 8.500s-1.100 6-3.600 8.500M12 3.500C9.500 6 8.400 8.800 8.400 12s1.100 6 3.600 8.500'),
   chart: s('M4 20h16M7 16v-4M12 16V6M17 16V9'), user: s(circle(12, 8.5, 4), 'M4.500 20c0-4 3.200-6.500 7.500-6.500s7.500 2.500 7.500 6.500'),
+  remote: s(box(7.5, 2.5, 9, 19, 3), 'M11 17h2', circle(12, 8.5, 2.2)), monitor: s(box(3, 4.5, 18, 12, 2.5), 'M12 16.500V20M8 20h8'), send: s('M20.500 3.500 3.500 10.500l6.500 3 3 6.500z', 'M20.500 3.500 10 13.500'), stop: s(box(6, 6, 12, 12, 2)), save: s('M12 4v11M7.500 11 12 15.500 16.500 11M4.500 19.500h15'), list: s('M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01'), power: s('M12 3.500v8', 'M7 6.500a7.500 7.500 0 1 0 10 0'),
   phone: s(box(7, 3, 10, 18, 2.5), 'M11 18h2'), link: s('M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1-1'),
   copy: s(box(8.5, 8.5, 11.5, 11.5, 2.5), 'M15.500 8.500V6.500a2.500 2.500 0 0 0-2.500-2.500H6.500A2.500 2.500 0 0 0 4 6.500V13a2.500 2.500 0 0 0 2.500 2.500h2'),
   more: f(circle(5.5, 12, 1.6), circle(12, 12, 1.6), circle(18.5, 12, 1.6)), next: [{ d: 'M5 5.200v13.600a.7.7 0 0 0 1.100.6L16 12.600a.7.7 0 0 0 0-1.200L6.100 4.600a.7.7 0 0 0-1.100.6z', fill: true }, { d: 'M19 5v14' }] as Icon,
@@ -42,11 +43,16 @@ export const icons = {
 } satisfies Record<string, Icon>;
 export type IconName = keyof typeof icons;
 
-/** The Mako mark: a dorsal fin cutting the now line of a guide. */
+/**
+ * The Mako mark: a play button with a dorsal fin cut out of it, cruising through the water at its foot.
+ * On a 64 unit grid. `glyph` and `water` draw it anywhere; `play`, `fin` and `water` stacked, the fin in
+ * the colour of what is behind, let the fin move in the opening animation without any clipping.
+ */
+const play = 'M12 16.970A7 7 0 0 1 22.430 10.870L49.150 25.900A7 7 0 0 1 49.150 38.100L22.430 53.130A7 7 0 0 1 12 47.030z';
+const fin = 'M15.300 45.500C17.600 34.800 23 25.800 34.300 22.600c1.100-.3 1.800.9 1 1.700C31.200 28.800 30.300 37 34 45.500z';
+const water = 'M12 41.600C15.870 41.600 16.730 44 20.600 44C24.470 44 25.330 41.600 29.200 41.600C33.070 41.600 33.930 44 37.800 44C38.140 44 38.460 43.980 38.760 43.950L22.430 53.130A7 7 0 0 1 12 47.030z';
 export const mark = {
-  tile: '#f4f6fb',
-  shapes: [
-    { d: 'M7 21.500C11.500 20 14.200 13.500 20.500 7.200c.5-.5 1.300-.1 1.200.6-.8 5 .3 9.700 3.300 13.700z', color: '#1a2338' },
-    { d: box(6, 23.2, 6, 2.6, 1.3), color: '#4d7fd6' }, { d: box(13.4, 23.2, 7.6, 2.6, 1.3), color: '#ff5a4e' }, { d: box(22.4, 23.2, 3.6, 2.6, 1.3), color: '#2f9e78' },
-  ],
+  /** The part of the grid the mark fills, for when there is no tile around it. */
+  box: '9.3 9 46 46', play, fin, water, glyph: play + fin,
+  tile: '#101b36', white: '#f4f6fb', blue: '#3f86f2',
 };

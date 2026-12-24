@@ -18,7 +18,7 @@ export class NativeEngine implements Engine {
         if (!this.src) return;
         if (status === 'error') { this.src = null; on.failed(/\b(404|410)\b/.test(error?.message ?? '')); return; }
         if (status === 'loading') { on.waiting(); return; }
-        if (status === 'readyToPlay') { if (!this.placed) { this.placed = true; if (!this.src.live && Math.abs(p.currentTime - this.src.start) > 0.75) p.currentTime = this.src.start; if (this.want) p.play(); } if (p.playing) on.playing(); }
+        if (status === 'readyToPlay') { if (!this.placed) { this.placed = true; if (!this.src.live && Math.abs(p.currentTime - this.src.start) > 0.75) p.currentTime = this.src.start; if (this.want) p.play(); } if (p.playing) on.playing(); else if (!this.want && Math.abs(p.currentTime - this.src.start) < 3) { this.cover(false); on.paused(); } }
       }),
       // Also hears about pauses from outside: the remote's play key, headphones, a phone call.
       p.addListener('playingChange', ({ isPlaying }) => { if (!this.src) return; if (isPlaying) { this.want = true; on.playing(); } else if (!this.want) on.paused(); else setTimeout(() => { if (this.src && this.want && this.moved && !p.playing && p.status === 'readyToPlay') { this.want = false; on.paused(); } }, 200); }),
@@ -27,6 +27,7 @@ export class NativeEngine implements Engine {
         if (!this.src || !this.placed) return;
         if (p.playing) this.moved = true;
         if (this.covered && (this.src.live || t.currentTime >= this.src.start - 3)) this.cover(false);
+        if (this.covered) return; // still on its way there
         if (this.src.live) {
           // The playlist is dated, so the player knows which moment it is showing. Its window starts at zero and ends at the newest piece.
           if (!t.currentLiveTimestamp) return;

@@ -10,7 +10,7 @@ sub work()
     m.clock = CreateObject("roTimespan")
     m.top.ready = true
     while true
-        msg = wait(pick(m.live.count() > 0, 250, 0), port)
+        msg = wait(patience(), port)
         kind = type(msg)
         if kind = "roSGNodeEvent"
             start(msg.getData())
@@ -28,9 +28,15 @@ sub work()
         end for
     end while
 end sub
-function pick(yes as boolean, a as dynamic, b as dynamic) as dynamic
-    if yes then return a
-    return b
+' Until the first request has waited long enough; without any, for as long as it takes.
+function patience() as integer
+    least = 0
+    for each id in m.live
+        left_ = m.live[id].limit - m.clock.totalMilliseconds()
+        if left_ < 50 then left_ = 50
+        if least = 0 or left_ < least then least = left_
+    end for
+    return least
 end function
 
 sub start(req as object)
@@ -89,7 +95,7 @@ end sub
 ' Moments on a channel are seconds since 1970 with decimals, more digits than a Roku number keeps.
 ' 1798127257.703 becomes 1798127257 and, next to it, "…_f": 0.703
 function split(body as string) as string
-    r = CreateObject("roRegex", chr(34) + "(from|edge|now|start)" + chr(34) + ":(\d{9,})(\.\d+)?", "g")
+    r = CreateObject("roRegex", chr(34) + "(from|edge|now|start|to)" + chr(34) + ":(\d{9,})(\.\d+)?", "g")
     return r.replaceAll(body, chr(34) + "\1" + chr(34) + ":\2," + chr(34) + "\1_f" + chr(34) + ":0\3")
 end function
 

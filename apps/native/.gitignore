@@ -1,6 +1,7 @@
-android/
-ios/
+/android/
+/ios/
 .expo/
 node_modules/
 dist/
 *.apk
+modules/*/android/build/

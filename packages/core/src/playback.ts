@@ -102,7 +102,8 @@ export class Playback implements EngineEvents {
   }
   private seekable = 0; private first = 0;
   playing() { this.started = true; clearTimeout(this.guard); this.set({ status: 'playing' }); }
-  paused() { if (this.state.status === 'playing') { this.set({ status: 'paused' }); void this.ping(); } }
+  /** Also when a jump made while paused has arrived. */
+  paused() { const { status } = this.state; if (status === 'loading' && !this.want) { this.started = true; clearTimeout(this.guard); } else if (status !== 'playing') return; this.set({ status: 'paused' }); void this.ping(); }
   waiting() { if (this.state.status === 'playing') this.set({ status: 'loading' }); }
   ended() {
     // A live stream only ends when the channel dropped out or this place in it was forgotten; both have a way on.

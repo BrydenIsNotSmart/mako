@@ -11,6 +11,8 @@ import { clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useA
 import { createPlayer, type Player } from '../../engine.ts';
 import { Guide } from '../../guide.tsx';
 import { attempt, Bar, Big, Btn, Chip, Failed, Icon, Line, Logo, Middle, PAD, Sheet, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
+import { onStage } from '../../link.tsx';
+import { useOnTv } from '../../remote.tsx';
 import { AirTrack, Captions, Options, Screen, State, stride, useAwake, useBackground, useRemote, useSideways } from '../../player.tsx';
 import { prefs } from '../../store.ts';
 
@@ -31,8 +33,8 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const latest = useRef(tune); latest.current = tune;
   const onPlay = useCallback((c: Channel) => latest.current(c), []), onInfo = useCallback((c: Channel, x?: ShowRow) => setInfo({ c, p: x }), []), onCell = useCallback((c: Channel, x?: ShowRow) => { setAim(false); spot.current({ c, p: x }); }, []);
   // The stream runs only while this tab is on screen: providers often allow one at a time.
-  useFocusEffect(useCallback(() => { here.current = true; if (TV) setAim(true); void p.open({ kind: 'channel', id: idNow.current }); return () => { here.current = false; setFull(false); void p.close(); }; }, []));
-  const idNow = useRef(id); idNow.current = id;
+  useFocusEffect(useCallback(() => { here.current = true; if (TV) setAim(true); void p.open({ kind: 'channel', id: idNow.current }); const off = onStage({ playback: p, stop: () => router.dismissTo('/'), zap: (by) => zapNow.current(by > 0 ? -1 : 1) }); return () => { off(); here.current = false; setFull(false); void p.close(); }; }, []));
+  const zapNow = useRef<(d: number) => void>(() => {}), idNow = useRef(id); idNow.current = id;
   // Asked for from Home or search. Forgotten once done, so the same channel can be asked for again.
   useEffect(() => { const c = asked && lineup.byId.get(asked); if (!c) return; if (c.id !== id) { if (here.current) tune(c); else { setId(c.id); idNow.current = c.id; } } if (TV) setFull(true); nav.setParams({ ch: undefined } as never); }, [asked]);
   useEffect(() => () => player.engine.release(), []);
@@ -40,6 +42,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   useEffect(() => { if (!TV) return; if (full) { was.current = true; setAim(false); setHeld(true); return; } setHeld(false); if (!was.current) return; was.current = false; const t = setTimeout(() => setAim(true), 80); return () => clearTimeout(t); }, [full]);
   useKeepAwake();
   const zap = (d: number) => { const l = list.some((c) => c.id === id) ? list : lineup.channels, at = l.findIndex((c) => c.id === id); tune(l[(at + d + l.length) % l.length], false); };
+  zapNow.current = zap;
   const skip = (k: string, n: number) => { const by = stride(k, n), { from, position, seeking, behind } = p.state; wake.poke(); if (by < 0 && (seeking ?? position) <= from + 3) setNote('This is as far back as it goes'); else if (by > 0 && behind < 6) setNote('You are watching live'); else { setNote(''); p.skip(by); } };
   useEffect(() => { nav.setOptions({ tabBarStyle: full ? { display: 'none' } : undefined, sceneStyle: { backgroundColor: 'transparent', paddingTop: TV && !full ? 62 : 0 } }); }, [full]);
   useSideways(full);
@@ -108,8 +111,8 @@ function Banner({ c, epg, air, player, using, note, onBar, hold, recorded, zap, 
     </View></View>;
 }
 function Showing({ c, p, replay, whole, favorite, recorded, onClose, watch }: { c: Channel; p?: ShowRow; replay?: () => void; whole: boolean; favorite: boolean; recorded: boolean; onClose: () => void; watch: () => void }) {
-  const act = useAct(), full = useProgramme(p?.[0]), past = !p || p[2] < nowS(), rec = (all: boolean) => { onClose(); attempt(act.record(c.id, p![0], all), all ? `Every showing of ${p![3]} will be recorded` : p![1] <= nowS() ? `Recording ${p![3]}` : `${p![3]} will be recorded`); };
+  const tv = useOnTv(), act = useAct(), full = useProgramme(p?.[0]), past = !p || p[2] < nowS(), rec = (all: boolean) => { onClose(); attempt(act.record(c.id, p![0], all), all ? `Every showing of ${p![3]} will be recorded` : p![1] <= nowS() ? `Recording ${p![3]}` : `${p![3]} will be recorded`); };
   return <Sheet title={p?.[3] ?? c.name} onClose={onClose}><View style={{ paddingHorizontal: 12, paddingBottom: 10, gap: 8 }}><T soft s={14}>{p ? `${c.name} · ${day(p[1])}, ${time(p[1])} to ${time(p[2])}` : `Channel ${c.num}`}</T>{(p?.[4] || full?.desc) && <T s={14.5} numberOfLines={7}>{[p?.[4], full?.desc].filter(Boolean).join('. ')}</T>}</View>
-    {replay && <Line first icon="replay" label={whole ? 'Watch from the start' : 'Watch what is kept'} onPress={replay} />}<Line first={!replay} icon="play" label={`Watch ${c.name}`} onPress={watch} /><Line icon="heart" label={favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={() => { onClose(); attempt(act.favorite(c.id, !favorite)); }} />
+    {replay && <Line first icon="replay" label={whole ? 'Watch from the start' : 'Watch what is kept'} onPress={replay} />}<Line first={!replay} icon="play" label={`Watch ${c.name}`} onPress={watch} />{tv.tvs.map((t) => <Line key={t.id} icon="tv" label={`Watch on ${t.name}`} onPress={() => { onClose(); tv.open(t, { kind: 'channel', id: c.id }); }} />)}<Line icon="heart" label={favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={() => { onClose(); attempt(act.favorite(c.id, !favorite)); }} />
     {!past && (recorded ? <Line icon="record" label="Already being recorded" hint="Manage it under Recordings" onPress={() => { onClose(); router.push('/recordings'); }} /> : <><Line icon="record" label="Record this" onPress={() => rec(false)} /><Line icon="record" label="Record every showing" onPress={() => rec(true)} /></>)}</Sheet>;
 }

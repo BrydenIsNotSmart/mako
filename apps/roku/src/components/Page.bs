@@ -15,6 +15,9 @@ sub leave()
 end sub
 sub onSheet(id as string)
 end sub
+' What a phone asks for that only this screen can do: "stop", "next" or "zap".
+sub order(what as string, by as integer)
+end sub
 ' The remote came to this screen, or left it for the tabs or a panel.
 sub onLit(on as boolean)
 end sub

@@ -8,16 +8,16 @@ pub async fn status(State(app): S, _: Admin) -> R<Json<Value>> {
     let libs: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM libraries").fetch_all(&app.db).await?;
     let tasks: Vec<Value> = libs.into_iter().filter_map(|(id, n)| app.tasks.get(id).filter(|t| t.running).map(|t| json!({ "library": n, "task": t }))).collect();
     let (movies, shows, episodes, users): (i64, i64, i64, i64) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM titles WHERE kind = 'movie'), (SELECT COUNT(*) FROM titles WHERE kind = 'show'), (SELECT COUNT(*) FROM episodes), (SELECT COUNT(*) FROM users)").fetch_one(&app.db).await?;
-    Ok(Json(json!({ "streams": stream::active_list(&app), "tuners": crate::tuner::list(&app).await, "tasks": tasks, "remote": app.remote.status(), "encoder": app.plays.hw().label(), "disk": stream::disk(&app.cfg.data), "movies": movies, "shows": shows, "episodes": episodes, "users": users, "version": env!("CARGO_PKG_VERSION") })))
+    Ok(Json(json!({ "streams": stream::active_list(&app), "tuners": crate::tuner::list(&app).await, "tasks": tasks, "remote": app.remote.status(), "encoder": app.plays.hw().label(), "disk": stream::disk(&app.cfg.data), "movies": movies, "shows": shows, "episodes": episodes, "users": users, "started": app.started, "version": env!("CARGO_PKG_VERSION") })))
 }
 pub async fn settings(State(app): S, _: Admin) -> R<Json<Value>> {
     let s = app.settings();
     Ok(Json(json!({ "name": s.name, "language": s.language, "tmdb": !app.tmdb_key().is_empty(), "tmdbOwn": !s.tmdb_key.is_empty(), "remote": s.remote, "upnp": s.upnp, "host": s.host, "duckdns": !s.duckdns_token.is_empty(), "externalPort": s.external_port, "publicUrl": s.public_url, "remoteKbps": s.remote_kbps,
-        "hardware": s.hardware, "recordDir": app.record_dir(), "padBefore": s.pad_before, "padAfter": s.pad_after, "timeshift": s.timeshift, "tlsPort": app.cfg.tls_port, "addresses": app.remote.addresses(&app) })))
+        "hardware": s.hardware, "recordDir": app.record_dir(), "padBefore": s.pad_before, "padAfter": s.pad_after, "timeshift": s.timeshift, "shareTvs": s.share_tvs, "showNames": s.show_names, "maxStreams": s.max_streams, "maxConverts": s.max_converts, "keepDays": s.keep_days, "guideHours": s.guide_hours, "tlsPort": app.cfg.tls_port, "addresses": app.remote.addresses(&app) })))
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Edit { name: Option<String>, language: Option<String>, tmdb_key: Option<String>, remote: Option<bool>, upnp: Option<bool>, host: Option<String>, duckdns_token: Option<String>, external_port: Option<u16>, public_url: Option<String>, remote_kbps: Option<u32>, hardware: Option<String>, record_dir: Option<String>, pad_before: Option<i64>, pad_after: Option<i64>, timeshift: Option<i64> }
+pub struct Edit { name: Option<String>, language: Option<String>, tmdb_key: Option<String>, remote: Option<bool>, upnp: Option<bool>, host: Option<String>, duckdns_token: Option<String>, external_port: Option<u16>, public_url: Option<String>, remote_kbps: Option<u32>, hardware: Option<String>, record_dir: Option<String>, pad_before: Option<i64>, pad_after: Option<i64>, timeshift: Option<i64>, share_tvs: Option<bool>, show_names: Option<bool>, max_streams: Option<i64>, max_converts: Option<i64>, keep_days: Option<i64>, guide_hours: Option<i64> }
 pub async fn edit(State(app): S, _: Admin, Json(b): Json<Edit>) -> R<Json<Value>> {
     let old = app.settings(); let mut s = old.clone();
     if let Some(n) = b.name { let n: String = n.trim().chars().take(40).collect(); if n.is_empty() { return Err(E::bad("Enter a name for the server.")); } s.name = n; }
@@ -38,6 +38,12 @@ pub async fn edit(State(app): S, _: Admin, Json(b): Json<Edit>) -> R<Json<Value>
     if let Some(x) = b.pad_before { s.pad_before = x.clamp(0, 3600); }
     if let Some(x) = b.pad_after { s.pad_after = x.clamp(0, 7200); }
     if let Some(x) = b.timeshift { s.timeshift = x.clamp(5, 720); }
+    if let Some(x) = b.share_tvs { s.share_tvs = x; }
+    if let Some(x) = b.show_names { s.show_names = x; }
+    if let Some(x) = b.max_streams { s.max_streams = x.clamp(0, 1000); }
+    if let Some(x) = b.max_converts { s.max_converts = x.clamp(0, 1000); }
+    if let Some(x) = b.keep_days { s.keep_days = x.clamp(0, 3650); }
+    if let Some(x) = b.guide_hours { s.guide_hours = x.clamp(1, 168); }
     let keyed = b.tmdb_key.is_some();
     if let Some(k) = b.tmdb_key { s.tmdb_key = k.trim().into(); }
     app.save_settings(s.clone()).await?;

@@ -70,3 +70,10 @@ CREATE TABLE IF NOT EXISTS recordings (
   channel_id TEXT NOT NULL, channel TEXT NOT NULL, title TEXT NOT NULL, sub TEXT NOT NULL, descr TEXT NOT NULL, genre TEXT NOT NULL,
   start INTEGER NOT NULL, stop INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'scheduled', error TEXT,
   path TEXT, duration REAL NOT NULL DEFAULT 0, probe TEXT, thumb TEXT, UNIQUE (channel_id, start));
+-- What people watched, one row per sitting. Only the owner sees it.
+CREATE TABLE IF NOT EXISTS watches (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, item TEXT NOT NULL, title_id INTEGER,
+  title TEXT NOT NULL, sub TEXT NOT NULL, art TEXT, device TEXT NOT NULL, platform TEXT NOT NULL, local INTEGER NOT NULL, mode TEXT NOT NULL,
+  duration REAL NOT NULL DEFAULT 0, started INTEGER NOT NULL, ended INTEGER NOT NULL, secs REAL NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS watches_started ON watches(started);
+CREATE INDEX IF NOT EXISTS watches_user ON watches(user_id, ended);

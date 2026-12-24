@@ -7,3 +7,4 @@ export * from './subtitles.ts';
 export * from './live.ts';
 export * from './playback.ts';
 export * from './hooks.ts';
+export * from './tvs.ts';

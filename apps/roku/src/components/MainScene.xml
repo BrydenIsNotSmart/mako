@@ -3,6 +3,7 @@
   <interface>
     <field id="leave" type="boolean" alwaysNotify="true" />
     <function name="showPage" />
+    <function name="opened" />
     <function name="goBack" />
     <function name="say" />
     <function name="openSheet" />

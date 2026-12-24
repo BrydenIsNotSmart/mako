@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TVFocusGuideView, useWindowDimensions, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { Image, type ImageProps } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import Svg, { Path, Rect } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { avatar, colors, icons, initials, mark, posterColors, useApi, type Card, type Colors, type IconName } from '@mako/core';
 
@@ -22,7 +22,7 @@ export function T({ w = 400, s = 15, c, soft, center, style, ...p }: TextProps &
   return <Text maxFontSizeMultiplier={1.3} style={[{ fontFamily: w === 'wide' ? 'Archivo-Wide' : `Archivo-${w}`, fontSize: s, lineHeight: Math.round(s * (s > 24 ? 1.12 : 1.35)), color: c ?? (soft ? C.soft : C.text), letterSpacing: s > 24 ? -s * 0.022 : 0, includeFontPadding: false }, center && { textAlign: 'center' }, style as StyleProp<TextStyle>]} {...p} />;
 }
 export const Icon = ({ n, size = 20, color }: { n: IconName; size?: number; color?: string }) => { const C = useC(), c = color ?? C.text; return <Svg width={size} height={size} viewBox="0 0 24 24">{icons[n].map((p, i) => ('fill' in p && p.fill ? <Path key={i} d={p.d} fill={c} /> : <Path key={i} d={p.d} stroke={c} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" fill="none" />))}</Svg>; };
-export const Mark = ({ size = 28 }: { size?: number }) => <Svg width={size} height={size} viewBox="0 0 32 32"><Rect width={32} height={32} rx={8} fill={mark.tile} />{mark.shapes.map((s) => <Path key={s.d} d={s.d} fill={s.color} />)}</Svg>;
+export const Mark = ({ size = 28 }: { size?: number }) => <Svg width={size} height={size} viewBox={mark.box}><Path d={mark.glyph} fillRule="evenodd" fill={mark.white} /><Path d={mark.water} fill={mark.blue} /></Svg>;
 export const Brand = () => <View style={st.row}><Mark /><T w="wide" s={19} style={{ marginLeft: 10 }}>Mako</T></View>;
 
 /** The remote's focus ring. Outlines ignore the corner radius on Android, so this is a border around the outside. */
@@ -86,10 +86,10 @@ export function Sheet({ title, onClose, children, open = true }: { title?: strin
 export function Line({ icon, label, hint, on, ...p }: { icon?: IconName; label: string; hint?: string; on?: boolean } & Omit<TapProps, 'children' | 'style'>) { const C = useC(); return <Tap scrollSnapAlign="center" lit={{ backgroundColor: C.text }} accessibilityState={{ selected: on }} {...p} style={[st.row, { minHeight: 46, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, gap: 13 }]}>{(f) => <>{icon && <Icon n={icon} size={20} color={f ? C.bg : C.soft} />}<View style={{ flex: 1 }}><T w={on ? 700 : 500} s={15.5} c={f ? C.bg : C.text}>{label}</T>{hint && <T s={13} c={f ? C.lift : C.soft}>{hint}</T>}</View>{on && <Icon n="check" size={18} color={f ? C.bg : C.text} />}</>}</Tap>; }
 export const Group = ({ title }: { title: string }) => <T w={600} s={13} soft style={{ paddingHorizontal: 12, paddingTop: 14, paddingBottom: 4 }}>{title}</T>;
 
-let show: ((t: string) => void) | null = null;
-export const toast = (t: string) => show?.(t);
+let show: ((t: string, ms?: number) => void) | null = null;
+export const toast = (t: string, ms?: number) => show?.(t, ms);
 export const attempt = (p: Promise<unknown>, ok?: string) => void p.then(() => ok && toast(ok), (e: Error) => toast(e.message));
-export function Toasts() { const [t, set] = useState(''), C = useC(), safe = useSafeAreaInsets(), timer = useRef<ReturnType<typeof setTimeout>>(undefined); useEffect(() => { show = (x) => { set(x); clearTimeout(timer.current); timer.current = setTimeout(() => set(''), 3500); }; return () => { show = null; }; }, []); return t ? <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: safe.bottom + (TV ? 28 : 76), alignItems: 'center' }}><View style={{ backgroundColor: C.text, borderRadius: 12, paddingHorizontal: 18, paddingVertical: 12, maxWidth: 460 }} accessibilityLiveRegion="polite"><T w={600} s={14.5} c={C.bg}>{t}</T></View></View> : null; }
+export function Toasts() { const [t, set] = useState(''), C = useC(), safe = useSafeAreaInsets(), timer = useRef<ReturnType<typeof setTimeout>>(undefined); useEffect(() => { show = (x, ms = 3500) => { set(x); clearTimeout(timer.current); timer.current = setTimeout(() => set(''), ms); }; return () => { show = null; }; }, []); return t ? <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: safe.bottom + (TV ? 28 : 84), alignItems: 'center' }}><View style={{ backgroundColor: C.text, borderRadius: 12, paddingHorizontal: 18, paddingVertical: 12, maxWidth: 460 }} accessibilityLiveRegion="polite"><T w={600} s={14.5} c={C.bg}>{t}</T></View></View> : null; }
 export const st = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' }, middle: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 24 },
   badge: { position: 'absolute', top: 6, right: 6, minWidth: 23, height: 23, borderRadius: 99, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' }, under: { position: 'absolute', left: 8, right: 8, bottom: 8, backgroundColor: '#00000088' },

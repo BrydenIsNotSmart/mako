@@ -1,0 +1,87 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/timers.bs"
+
+' Opening the app: the fin comes up through the play button. It lies over the first loading, and swims until that is done.
+' It starts from the splash screen's picture (build.mjs), in the same place and size, so nothing jumps.
+sub init()
+    size = 100
+    unit = size * 2 / 46
+    paper = "0x0f1626ff"
+    m.all = group(m.top)
+    m.all.id = "all"
+    rect(m.all, 0, 0, 960, 540, paper)
+    m.logo = group(m.all, (960 - size) / 2, (540 - size) / 2)
+    m.logo.id = "logo"
+    image(m.logo, "intro-play", 0, 0, size, size)
+    m.fin = group(m.logo)
+    m.fin.id = "fin"
+    m.fin.translation = [-9 * unit, 24 * unit]
+    swim = group(m.fin)
+    swim.id = "swim"
+    image(swim, "intro-fin", 0, 0, size, size)
+    image(m.logo, "intro-water", 0, 0, size, size)
+    m.word = text(m.all, { t: "Mako", s: 36, w: "Wide", y: 270 + size / 2 - 6, width: 960, align: "center" })
+    m.word.id = "word"
+    m.word.opacity = 0
+
+    at = m.logo.translation
+    rise = []
+    path = []
+    for i = 0 to 12
+        t = i / 12
+        rise.push(t)
+        ' Goes a little too far, then settles.
+        u = t - 1
+        left_ = 1 - (1 + 2.5 * u * u * u + 1.5 * u * u)
+        path.push([-9 * unit * left_, 24 * unit * left_])
+    end for
+    move("fin.translation", rise, path, 0.9, 0.25, "linear")
+    move("logo.translation", [0, 1], [at, [at[0], at[1] - 52]], 0.55, 0.85, "outCubic")
+    move("word.opacity", [0, 1], [0.0, 1.0], 0.5, 0.95, "linear")
+    keys = []
+    path = []
+    for i = 0 to 16
+        t = i / 16
+        keys.push(t)
+        path.push([2.2 * unit * sin(t * 6.28318), 1.1 * unit * sin(t * 6.28318)])
+    end for
+    move("swim.translation", keys, path, 3, 1.15, "linear", true)
+    m.isReady = false
+    m.seen = false
+    later("least", 2300, "onSeen")
+    later("most", 9000, "onLate")
+end sub
+sub move(field as string, keys as object, values as object, long as float, wait as float, ease as string, again = false as boolean)
+    a = m.top.createChild("Animation")
+    a.duration = long
+    a.delay = wait
+    a.easeFunction = ease
+    a.repeat = again
+    i = a.createChild(pick(type(values[0]) = "roArray", "Vector2DFieldInterpolator", "FloatFieldInterpolator"))
+    i.key = keys
+    i.keyValue = values
+    i.fieldToInterp = field
+    a.control = "start"
+end sub
+' There is something to look at underneath.
+sub ready()
+    m.isReady = true
+    if m.seen then away()
+end sub
+sub onSeen()
+    m.seen = true
+    if m.isReady then away()
+end sub
+sub onLate()
+    away()
+end sub
+sub away()
+    if m.going = true then return
+    m.going = true
+    never("most")
+    move("all.opacity", [0, 1], [1.0, 0.0], 0.35, 0, "linear")
+    later("gone", 400, "onGone")
+end sub
+sub onGone()
+    m.top.done = true
+end sub

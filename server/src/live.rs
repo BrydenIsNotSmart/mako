@@ -13,7 +13,6 @@ use crate::{app::{App, E, R, S, now, random_id, sha}, auth::{Admin, User}, image
 const UA: &str = "VLC/3.0.21 LibVLC/3.0.21";
 const PAST: i64 = 6 * 3600;
 const AHEAD: i64 = 9 * 86400;
-const EVERY: i64 = 12 * 3600;
 
 /// One import at a time: they are heavy, and there is a single database writer.
 #[derive(Default)]
@@ -355,7 +354,7 @@ async fn link(app: &App) -> anyhow::Result<()> {
 
 pub async fn keep_fresh(app: Arc<App>) {
     loop {
-        let due: Vec<i64> = sqlx::query_scalar("SELECT id FROM sources WHERE url NOT LIKE 'file:%' AND (refreshed IS NULL OR refreshed < ?) ORDER BY parent IS NOT NULL, id").bind(now() - EVERY).fetch_all(&app.db).await.unwrap_or_default();
+        let due: Vec<i64> = sqlx::query_scalar("SELECT id FROM sources WHERE url NOT LIKE 'file:%' AND (refreshed IS NULL OR refreshed < ?) ORDER BY parent IS NOT NULL, id").bind(now() - app.settings().guide_hours.clamp(1, 168) * 3600).fetch_all(&app.db).await.unwrap_or_default();
         for id in due { refresh(&app, id).await; }
         let _ = sqlx::query("DELETE FROM programmes WHERE stop < ?").bind(now() - 24 * 3600).execute(&app.db).await;
         tokio::time::sleep(Duration::from_secs(900)).await;

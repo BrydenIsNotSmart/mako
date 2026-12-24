@@ -38,6 +38,12 @@ function onKeyEvent(k as string, down as boolean) as boolean
     end if
     return used
 end function
+' A press that comes from a phone.
+function remote(k as string) as boolean
+    used = onKeyEvent(k, true)
+    onKeyEvent(k, false)
+    return used
+end function
 sub rest()
     m.held = invalid
     if m.repeater <> invalid then m.repeater.control = "stop"

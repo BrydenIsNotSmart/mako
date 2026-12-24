@@ -4,6 +4,7 @@ import type { Api } from '../src/api.ts';
 import { airline } from '../src/live.ts';
 import { clock, facts, span } from '../src/format.ts';
 import { Playback, type Engine } from '../src/playback.ts';
+import { TvLink } from '../src/tvs.ts';
 import { cuesAt, parseVtt } from '../src/subtitles.ts';
 import { hex } from '../src/theme.ts';
 
@@ -69,4 +70,20 @@ test('live: the bar covers the shows that can still be watched', () => {
   const a = at(2500); assert.deepEqual([a.start, a.end, a.here![3], a.live![3], a.restart, a.behind], [0, 5400, 'B', 'C', 1800, 1500]);
   assert.equal(at(1200).restart, 1000, 'only as far as the buffer goes'); assert.equal(at(3999, 1).behind, 0); assert.equal(at(3610, 390, 3600).restart, null);
   const none = airline({ position: 3990, from: 3900, edge: 4000, behind: 0 }, (t) => t, () => []); assert.deepEqual([none.start, none.end, none.here], [3900, 5700, undefined]);
+});
+test('jumping while paused stays paused, also when it needs a new stream', async () => {
+  const { p, plays } = rig({ mode: 'remux', hls: true, offset: 0 }); await p.open({ kind: 'movie', id: 1 }, 0); p.playing(); p.time(5, 20, 30); p.pause();
+  p.skip(300); await wait(400); assert.equal(plays[1].start, 305); assert.equal(p.state.status, 'loading'); p.paused(); assert.equal(p.state.status, 'paused'); await p.close();
+});
+test('a TV does what a phone asks, once, and reports what matters', async () => {
+  const { p } = rig({ title: 'Heat' }), sent: any[] = [], did: string[] = []; let give: ((v: unknown) => void) | undefined, asked: any;
+  const api = { call: (_m: string, _p: string, b: unknown) => { asked = b; return new Promise((r) => { give = r; }); }, post: async (_p: string, b: unknown) => { sent.push(b); return {}; } };
+  const link = new TvLink(api as never, { can: { keys: true, volume: true }, page: () => '/', open: (o) => did.push(`open ${o.id}`), key: (k) => did.push(k), volume() {}, search() {}, say() {} });
+  link.start(); assert.equal(sent.at(-1).play, null);
+  await p.open({ kind: 'movie', id: 1 }, 50); const off = link.enter({ playback: p, stop: () => did.push('stop') }); p.playing(); p.time(50, 60, 60); await wait(200);
+  assert.deepEqual([sent.at(-1).play.title, sent.at(-1).play.status, sent.at(-1).play.next], ['Heat', 'playing', false]);
+  const n = sent.length; p.time(50.2, 60, 60); await wait(200); assert.equal(sent.length, n, 'time passing is not news');
+  give!({ after: 7, orders: [{ do: 'key', key: 'up' }, { do: 'pause' }, { do: 'stop' }, { do: 'open', kind: 'movie', id: 3 }] }); await wait(200);
+  assert.deepEqual(did, ['up', 'stop', 'open 3']); assert.equal(p.state.status, 'paused'); assert.deepEqual(asked, { after: 7 }); assert.equal(sent.at(-1).play.status, 'paused');
+  off(); await wait(200); assert.equal(sent.at(-1).play, null); link.stop(); await p.close();
 });

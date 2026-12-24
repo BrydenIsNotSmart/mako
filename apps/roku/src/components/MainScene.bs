@@ -1,5 +1,7 @@
 import "pkg:/components/lib/ui.bs"
 import "pkg:/components/lib/net.bs"
+import "pkg:/components/lib/timers.bs"
+import "pkg:/components/lib/link.bs"
 
 ' Holds the screens, the tabs on top, the panel at the side and the player underneath.
 sub init()
@@ -34,6 +36,9 @@ sub init()
     m.noteTimer.duration = 3.5
     m.noteTimer.observeField("fire", "onNoteEnd")
 
+    m.intro = m.top.createChild("Intro")
+    m.intro.observeField("done", "onIntro")
+
     m.stack = []
     m.kept = {}
     m.global.observeField("signedOut", "onSignedOut")
@@ -44,6 +49,14 @@ end sub
 sub onReady()
     findServer()
 end sub
+' The first screen has something to show, so the opening can go.
+sub opened()
+    if m.intro <> invalid then m.intro.callFunc("ready")
+end sub
+sub onIntro()
+    m.top.removeChild(m.intro)
+    m.intro = invalid
+end sub
 
 ' ---- Which server ----
 
@@ -53,6 +66,7 @@ sub setToken(t as string)
 end sub
 ' Remembers one server and every address it answers on, and uses whichever works from here.
 sub findServer()
+    linkStop()
     s = savedServer()
     if s = invalid
         reset("Connect")
@@ -106,6 +120,7 @@ sub onMe(res as object, ctx as dynamic)
     saveServer(s)
     m.tabs.me = res.data
     reset("Home")
+    linkStart()
 end sub
 function inList(list as object, x as string) as boolean
     for each y in list
@@ -140,6 +155,7 @@ sub signOut()
 end sub
 sub onSignedOut()
     if m.global.token = "" then return
+    linkStop()
     s = savedServer()
     if s <> invalid
         s.token = invalid
@@ -150,6 +166,7 @@ sub onSignedOut()
     reset("SignIn")
 end sub
 sub forgetServer()
+    linkStop()
     saveServer(invalid)
     setToken("")
     m.global.server = {}
@@ -172,6 +189,7 @@ sub reset(name as string)
     m.kept = {}
     m.pages.removeChildrenIndex(m.pages.getChildCount(), 0)
     showPage(name, {})
+    if name <> "Wait" and name <> "Home" then opened()
 end sub
 function make(name as string, args as object) as object
     kind = name
@@ -224,6 +242,7 @@ sub enter(p as object, onTabs = false as boolean)
     p.callFunc("enter")
     ' The remote stays on the tab that was pressed, except on Live TV, which takes it.
     if onTabs and p.name <> "Live" then m.tabs.setFocus(true) else p.setFocus(true)
+    onLinkTick()
 end sub
 sub goBack()
     if m.stack.count() > 1
@@ -288,13 +307,14 @@ sub closeSheet(refocus as boolean)
     m.sheet = invalid
     if refocus and m.sheetFor <> invalid then m.sheetFor.setFocus(true)
 end sub
-sub say(t as string)
+sub say(t as string, long = 3.5 as float)
     m.noteText.text = t
     w = smaller(widthOf(m.noteText) + 36, 880)
     resize(m.noteBack, w, 44)
     place(m.note, (960 - w) / 2, 540 - 28 - 44)
     m.note.visible = true
     m.noteTimer.control = "stop"
+    m.noteTimer.duration = long
     m.noteTimer.control = "start"
 end sub
 sub onNoteEnd()

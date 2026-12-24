@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, Platform } from 'react-native';
 import * as Device from 'expo-device';
-import { QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClientProvider } from '@tanstack/react-query';
 import { Api, ApiProvider, newQueryClient, type Addresses, type ServerInfo } from '@mako/core';
 import { ask, type Found } from './find.ts';
 import { saved, type Saved } from './store.ts';
@@ -25,6 +25,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (hit) use(hit, s.token); else setWhere((w) => (w === 'in' ? 'in' : 'lost'));
   }, []);
   useEffect(() => { void find(); }, []);
+  // Nothing has to be kept up to date behind a locked screen.
+  useEffect(() => { const s = AppState.addEventListener('change', (x) => focusManager.setFocused(x === 'active')); return () => s.remove(); }, []);
   // Leaving the house or coming home changes which address works.
   useEffect(() => { const s = AppState.addEventListener('change', (x) => { if (x === 'active' && keep.current?.token) void find(); }); return () => s.remove(); }, []);
   const value = useMemo<Session>(() => ({

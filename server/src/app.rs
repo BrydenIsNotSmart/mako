@@ -51,13 +51,23 @@ pub struct Settings {
     pub pad_after: i64,
     /// Minutes of live TV kept for rewinding.
     pub timeshift: i64,
+    /// Everyone at home may use their phone as the remote for every TV, not only for their own.
+    pub share_tvs: bool,
+    /// Offers the names of the people here when signing in at home.
+    pub show_names: bool,
+    /// Limits for the whole server. 0 is none.
+    pub max_streams: i64,
+    pub max_converts: i64,
+    /// Days a finished recording is kept. 0 is forever.
+    pub keep_days: i64,
+    pub guide_hours: i64,
 }
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             id: random_id(12), name: "Mako".into(), language: "en-US".into(), tmdb_key: String::new(), remote: false, upnp: true, host: String::new(),
             duckdns_token: String::new(), external_port: 443, public_url: String::new(), remote_kbps: 8000, hardware: "auto".into(),
-            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90,
+            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, guide_hours: 12,
         }
     }
 }
@@ -75,6 +85,11 @@ pub struct App {
     pub remote: crate::remote::Remote,
     pub live: crate::live::Live,
     pub tuners: crate::tuner::Tuners,
+    pub controls: crate::control::Controls,
+    pub health: crate::insight::Health,
+    pub started: i64,
+    /// Rings when the owner asks for a restart.
+    pub again: tokio::sync::Notify,
 }
 
 /// Mako's own TMDB key, so nobody who runs a server has to get one. Empty until the project has a key.
@@ -97,7 +112,11 @@ impl App {
             .busy_timeout(std::time::Duration::from_secs(20)).foreign_keys(true);
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(12).connect_with(opts).await?;
         sqlx::raw_sql(include_str!("schema.sql")).execute(&db).await?;
-        for (table, column, kind) in [("sources", "streams", "INTEGER NOT NULL DEFAULT 0"), ("sources", "streams_set", "INTEGER")] {
+        for (table, column, kind) in [
+            ("sources", "streams", "INTEGER NOT NULL DEFAULT 0"), ("sources", "streams_set", "INTEGER"),
+            ("users", "remote", "INTEGER NOT NULL DEFAULT 1"), ("users", "record", "INTEGER NOT NULL DEFAULT 1"), ("users", "streams", "INTEGER NOT NULL DEFAULT 0"), ("users", "paused", "INTEGER NOT NULL DEFAULT 0"),
+            ("invites", "remote", "INTEGER NOT NULL DEFAULT 1"), ("invites", "record", "INTEGER NOT NULL DEFAULT 1"), ("invites", "streams", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
             let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?").bind(table).bind(column).fetch_one(&db).await?;
             if there == 0 { sqlx::raw_sql(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}")).execute(&db).await?; }
         }
@@ -105,7 +124,7 @@ impl App {
         let settings: Settings = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
         let plays = crate::stream::Plays::default();
-        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default() });
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), health: Default::default(), started: now(), again: Default::default() });
         app.save_settings(settings).await?;
         Ok(app)
     }

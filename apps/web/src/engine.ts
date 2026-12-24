@@ -23,6 +23,7 @@ export class WebEngine implements Engine {
     const report = () => { if (v.readyState < 1 || !v.currentSrc) return; if (this.live) { this.air(); return; } const b = v.buffered, s = v.seekable; on.time(v.currentTime, b.length ? b.end(b.length - 1) : 0, s.length ? s.end(s.length - 1) : 0); };
     v.onplaying = () => { on.playing(); clearInterval(this.clock); this.clock = setInterval(report, 200); };
     v.onpause = () => { clearInterval(this.clock); if (!v.ended && v.currentSrc) on.paused(); };
+    v.oncanplay = () => { if (v.paused && v.currentSrc) on.paused(); };
     v.onwaiting = () => on.waiting(); v.onended = () => { clearInterval(this.clock); on.ended(); }; v.onseeked = report; v.onprogress = report;
     v.onerror = () => { if (!this.hls && v.getAttribute('src')) on.failed(v.error?.code === MediaError.MEDIA_ERR_NETWORK); };
     v.onvolumechange = () => { if (!this.blocked) { prefs.set('volume', v.volume); prefs.set('muted', v.muted); } };

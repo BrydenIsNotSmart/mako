@@ -1,15 +1,16 @@
 //! Playback. A client says what it can decode and gets the cheapest thing that works:
 //! the file itself, a repackaged copy, or a transcode. The last two are HLS made by ffmpeg.
-use std::{collections::{HashMap, VecDeque}, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex, OnceLock, atomic::{AtomicUsize, Ordering::Relaxed}}, time::{Duration, Instant}};
+use std::{collections::{HashMap, VecDeque}, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex, OnceLock, atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed}}, time::{Duration, Instant}};
 
 use axum::{Json, body::Body, extract::{Path as P, Request, State}, http::{StatusCode, header}, response::{IntoResponse, Response}};
 use serde::{Deserialize, Serialize};
+use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::{io::AsyncWriteExt, process::{Child, ChildStdin, Command}};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-use crate::{app::{App, E, R, S, now, random_id, sha}, auth::{Admin, Origin, User}, catalog, probe::{Probe, Video}, tuner::{self, Hold, Mark, Reader, Why}};
+use crate::{app::{App, E, R, S, now, random_id, sha}, auth::{Admin, Origin, User}, catalog, insight, probe::{Probe, Video}, tuner::{self, Hold, Mark, Reader, Why}};
 
 const SEG: f64 = 3.0;
 const LIVE_SEG: f64 = 2.0;
@@ -27,12 +28,19 @@ pub enum Hw { Off, Vaapi(String), Nvenc, Qsv, VideoToolbox }
 impl Hw { pub fn label(&self) -> &'static str { match self { Hw::Off => "Processor only", Hw::Vaapi(_) => "VAAPI", Hw::Nvenc => "NVIDIA NVENC", Hw::Qsv => "Intel Quick Sync", Hw::VideoToolbox => "VideoToolbox" } } }
 
 #[derive(Default)]
-pub struct Plays { map: Mutex<HashMap<String, Arc<Play>>>, hw: Mutex<Option<Hw>> }
+pub struct Plays { map: Mutex<HashMap<String, Arc<Play>>>, hw: Mutex<Option<Hw>>, /// Devices whose stream the owner stopped, until when and why: players try again by themselves
+    halted: Mutex<HashMap<i64, (i64, String)>> }
 pub struct Play {
     pub id: String, user: i64, session: i64, name: String, device_local: bool, pub kind: String, item: String, item_id: i64, label: String, art: Option<String>, mode: &'static str,
     source: Option<Source>, stream: Option<Arc<Stream>>, duration: f64, started: i64, state: Mutex<Seen>, /// The last piece this player asked for
     seg: AtomicUsize, /// When the playlist was first asked for
-    opened: OnceLock<Instant>,
+    opened: OnceLock<Instant>, note: Note,
+}
+/// For the owner: on what, why it is converted, and what goes into the history.
+struct Note { device: String, platform: String, hue: i64, title: String, sub: String, title_id: Option<i64>, why: &'static str, bytes: AtomicU64, before: AtomicU64, kbps: AtomicU64, log: tokio::sync::Mutex<Log> }
+struct Log { row: Option<(i64, f64, i64)>, secs: f64, last: Instant }
+impl Note {
+    fn new(u: &User, title: &str, sub: &str, title_id: Option<i64>, why: &'static str) -> Note { Note { device: u.device.clone(), platform: u.platform.clone(), hue: u.hue, title: title.into(), sub: sub.into(), title_id, why, bytes: Default::default(), before: Default::default(), kbps: Default::default(), log: tokio::sync::Mutex::new(Log { row: None, secs: 0.0, last: Instant::now() }) } }
 }
 #[derive(Clone)]
 struct Source { path: PathBuf, probe: Probe, sides: Vec<Side> }
@@ -360,6 +368,8 @@ async fn end(app: &App, id: &str) {
     };
     last.stop().await;
 }
+/// Everything one person has open, on every device.
+pub async fn end_person(app: &App, user: i64) { for p in app.plays.all() { if p.user == user { end(app, &p.id).await; } } }
 pub async fn end_all(app: &App) { for p in app.plays.all() { end(app, &p.id).await; } tuner::stop_all(app).await; }
 
 /* ---------- Subtitles that sit next to the file ---------- */
@@ -449,7 +459,34 @@ fn markers(p: &Probe) -> Vec<Value> {
 }
 fn describe_audio(p: &Probe) -> Vec<Value> { p.audio.iter().enumerate().map(|(i, a)| json!({ "index": i, "lang": a.lang, "title": a.title, "codec": a.codec, "channels": a.channels, "default": a.default })).collect() }
 
+/// What made converting necessary, in words for the owner.
+fn reason(v: &Video, a: &Ask, limit: i64, kbps: i64) -> &'static str {
+    if a.burn.is_some() { "Its subtitles are drawn into the picture" }
+    else if a.quality > 0 && v.height > a.quality + a.quality / 8 { "A lower quality was picked" }
+    else if limit > 0 && kbps > limit { "The speed limit away from home" }
+    else if v.hdr && !a.caps.hdr { "The device cannot show HDR" }
+    else if v.interlaced { "The channel is interlaced" }
+    else if !has(&a.caps.video, &v.codec) || v.bits > 8 { "The device cannot play this kind of video" }
+    else { "Playing the original failed" }
+}
+/// The limits the owner set. This device's own streams do not count: they are about to end.
+fn room(app: &App, u: &User) -> R<()> {
+    let s = app.settings(); let full = |m: String| Err(E(StatusCode::TOO_MANY_REQUESTS, m));
+    { let mut h = app.plays.halted.lock().unwrap(); h.retain(|_, (t, _)| *t > now()); if let Some((_, m)) = h.get(&u.session) { return Err(E::denied(m.clone())); } }
+    let mut mine = std::collections::HashSet::new(); let mut all = std::collections::HashSet::new();
+    for p in app.plays.all() { if p.session == u.session { continue; } all.insert(p.session); if p.user == u.id { mine.insert(p.session); } }
+    if !u.admin && u.streams > 0 && mine.len() as i64 >= u.streams { return full(if u.streams == 1 { "You are already watching on another device.".into() } else { format!("You are already watching on {} devices.", mine.len()) }); }
+    if !u.admin && s.max_streams > 0 && all.len() as i64 >= s.max_streams { return full("The server is busy: as many people are watching as its owner allows. Try again later.".into()); }
+    Ok(())
+}
+fn room_to_convert(app: &App, u: &User) -> R<()> {
+    let max = app.settings().max_converts;
+    if !u.admin && max > 0 && app.plays.all().iter().filter(|p| p.mode == "transcode" && p.session != u.session).count() as i64 >= max { return Err(E(StatusCode::TOO_MANY_REQUESTS, "The server is already converting as many videos as its owner allows. Try again later, or pick Original quality.".into())); }
+    Ok(())
+}
+
 pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) -> R<Json<Value>> {
+    room(&app, &u)?;
     // One device plays one thing. One that keeps starting more loses its own oldest, and does not lock out the rest of the account.
     let mine = { let mut v: Vec<_> = app.plays.all().into_iter().filter(|p| p.user == u.id && p.session == u.session).collect(); v.sort_by_key(|p| p.started); v };
     for p in mine.iter().take(mine.len().saturating_sub(3)) { end(&app, &p.id).await; }
@@ -485,6 +522,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     if a.audio.is_none() && !a.lang.is_empty() { a.audio = p.audio.iter().position(|x| x.lang == a.lang && x.default).or_else(|| p.audio.iter().position(|x| x.lang == a.lang)); }
     let way = decide(&p, &ext, &a, limit);
+    let why = if way == Way::Transcode { room_to_convert(&app, &u)?; reason(&v, &a, limit, p.kbps) } else { "" };
     let audio = if p.audio.is_empty() { None } else { Some(a.audio.unwrap_or_else(|| p.audio.iter().position(|x| x.default).unwrap_or(0)).min(p.audio.len() - 1)) };
     let codec = audio.map(|i| p.audio[i].codec.as_str()).unwrap_or("");
     let mut job = Job { input: ["-protocol_whitelist", "file"].iter().chain(crate::probe::quick(&path).await).map(|x| x.to_string()).collect(), src: path.to_string_lossy().into_owned(), seek: None, video: Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1") }, audio, copy_audio: matches!(codec, "aac" | "eac3" | "ac3") && has(&a.caps.audio, codec), surround: a.caps.surround, live: false, ts: a.caps.ts };
@@ -513,11 +551,12 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let full = if sub.is_empty() { label.clone() } else { format!("{label} · {sub}") };
     let res = json!({
         "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/{}", if mode == "direct" { format!("file.{ext}") } else { "index.m3u8".into() }), "hls": mode != "direct",
-        "offset": offset, "start": start, "duration": p.duration, "title": label, "subtitle": sub, "titleId": title_id, "next": next,
+        "offset": offset, "start": start, "duration": p.duration, "title": label, "subtitle": sub, "titleId": title_id, "art": art, "next": next,
         "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers(&p), "chapters": p.chapters, "height": v.height,
     });
     let _ = file_id;
-    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new() }));
+    let note = Note::new(&u, &label, &sub, title_id, why);
+    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), note }));
     Ok(Json(res))
 }
 
@@ -532,6 +571,8 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let probe = match c.codecs.as_deref().and_then(|c| serde_json::from_str::<Probe>(c).ok()).filter(|_| a.mode.is_empty()) { Some(p) => p, None => t.probe(app).await? };
     let v = probe.video.clone().ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
     let copy = has(&a.caps.video, &v.codec) && !v.interlaced && !(v.codec == "h264" && v.bits > 8) && (!v.hdr || a.caps.hdr) && a.mode != "transcode" && limit == 0 && (a.quality == 0 || v.height <= a.quality + a.quality / 8);
+    if !copy { room_to_convert(app, &u)?; }
+    let why = if copy { "" } else { reason(&v, &a, limit, i64::MAX) };
     let video = if copy { Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1") } } else {
         let (mut h, mut k) = tier(a.quality);
         if limit > 0 && k > limit { k = limit.max(500); h = if k < 1200 { 480 } else if k < 3500 { h.min(720) } else { h }; }
@@ -546,13 +587,13 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let at = a.start.map(|s| s.clamp(w.from, live)).unwrap_or(live);
     let pid = random_id(24);
     let mode = if copy { "remux" } else { "transcode" };
-    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new() };
+    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new(), note: Note::new(&u, &c.name, "", None, why) };
     if !app.plays.join(&key, at, make) {
         let mark = t.mark(at).ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
         let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, video, audio, copy_audio: false, surround, live: true, ts: a.caps.ts }, Some((key, hold, mark))).await?;
         app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(make(s, 0)));
     }
-    Ok(Json(json!({ "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/index.m3u8?at={at:.3}"), "hls": true, "live": true, "window": t.window(), "offset": 0, "start": at, "duration": 0, "title": c.name, "subtitle": "", "audio": describe_audio(&probe), "audioIndex": audio, "subs": [], "markers": [], "chapters": [], "height": v.height })))
+    Ok(Json(json!({ "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/index.m3u8?at={at:.3}"), "hls": true, "live": true, "window": t.window(), "offset": 0, "start": at, "duration": 0, "title": c.name, "subtitle": "", "art": format!("logo:{id}"), "audio": describe_audio(&probe), "audioIndex": audio, "subs": [], "markers": [], "chapters": [], "height": v.height })))
 }
 
 #[derive(Deserialize)]
@@ -560,9 +601,36 @@ pub struct Ping { position: f64, #[serde(default)] paused: bool }
 pub async fn ping(State(app): S, u: User, P(id): P<String>, Json(b): Json<Ping>) -> R<Json<Value>> {
     let p = app.plays.get(&id)?;
     if p.user != u.id { return Err(E::not_found()); }
+    record(&app, &p, !b.paused && !p.state.lock().unwrap().paused).await;
     { let mut s = p.state.lock().unwrap(); *s = Seen { at: now(), position: b.position, paused: b.paused }; }
     if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { return Ok(Json(json!({ "window": l.hold.lock().unwrap().as_ref().map(|h| h.tuner.window()) }))); }
     if p.kind == "movie" || p.kind == "episode" { catalog::save_progress(&app, u.id, &p.kind, p.item_id, b.position, p.duration).await?; }
+    Ok(Json(json!({})))
+}
+/// Adds the time since the last word from the player to the history.
+async fn record(app: &App, p: &Play, watching: bool) {
+    let n = &p.note; let mut l = n.log.lock().await;
+    let gap = l.last.elapsed().as_secs_f64().min(25.0); l.last = Instant::now();
+    if watching { l.secs += gap; }
+    // Looking into something for a moment is not watching it.
+    if !watching || l.secs < 20.0 { return; }
+    let r = async {
+        if l.row.is_none() { l.row = Some(insight::begin(app, insight::Sitting { user: p.user, kind: &p.kind, item: &p.item, title_id: n.title_id, title: &n.title, sub: &n.sub, art: p.art.as_deref(), device: &n.device, platform: &n.platform, local: p.device_local, mode: p.mode, duration: p.duration }, l.secs).await?); }
+        let (id, secs, bytes) = l.row.unwrap();
+        insight::carry_on(app, id, secs + l.secs, bytes + n.bytes.load(Relaxed) as i64, p.mode).await
+    }.await;
+    if let Err(e) = r { tracing::warn!("history: {e:#}"); }
+}
+/// How fast each stream goes, smoothed: pieces are fetched in bursts.
+pub fn rates(app: &App, secs: u64) { for p in app.plays.all() { let n = &p.note; let b = n.bytes.load(Relaxed); let now = (b - n.before.swap(b, Relaxed)) * 8 / 1000 / secs; let was = n.kbps.load(Relaxed); n.kbps.store(if was == 0 { now } else { (was * 3 + now) / 4 }, Relaxed); } }
+#[derive(Deserialize)]
+pub struct Bye { #[serde(default)] message: String }
+/// The owner stops someone's stream. It stays stopped for a minute, or the player would simply start it again.
+pub async fn end_for(State(app): S, _: Admin, P(id): P<String>, Json(b): Json<Bye>) -> R<Json<Value>> {
+    let p = app.plays.get(&id)?;
+    let m: String = b.message.trim().chars().take(200).collect();
+    app.plays.halted.lock().unwrap().insert(p.session, (now() + 60, if m.is_empty() { "The owner of this server stopped this stream.".into() } else { m }));
+    for x in app.plays.all() { if x.session == p.session { end(&app, &x.id).await; } }
     Ok(Json(json!({})))
 }
 pub async fn stop(State(app): S, u: User, P(id): P<String>) -> R<Json<Value>> {
@@ -573,14 +641,18 @@ pub async fn active(State(app): S, _: Admin) -> R<Json<Value>> { Ok(Json(json!(a
 pub fn active_list(app: &App) -> Vec<Value> {
     let mut v = app.plays.all();
     v.sort_by_key(|p| p.started);
-    v.iter().map(|p| { let s = p.state.lock().unwrap(); let behind = p.stream.as_ref().and_then(|s| s.live.as_ref()).and_then(|l| Some((l.hold.lock().unwrap().as_ref()?.tuner.edge() - s.position).max(0.0))); json!({ "behind": behind, "id": p.id, "user": p.name, "kind": p.kind, "item": p.item, "label": p.label, "art": p.art, "mode": p.mode, "local": p.device_local, "position": s.position, "duration": p.duration, "paused": s.paused, "started": p.started }) }).collect()
+    v.iter().map(|p| { let s = p.state.lock().unwrap(); let behind = p.stream.as_ref().and_then(|s| s.live.as_ref()).and_then(|l| Some((l.hold.lock().unwrap().as_ref()?.tuner.edge() - s.position).max(0.0))); json!({ "behind": behind, "session": p.session, "device": p.note.device, "platform": p.note.platform, "hue": p.note.hue, "why": p.note.why, "kbps": p.note.kbps.load(Relaxed), "on": app.controls.on(p.session), "height": p.source.as_ref().and_then(|s| s.probe.video.as_ref()).map(|v| v.height), "id": p.id, "user": p.name, "kind": p.kind, "item": p.item, "label": p.label, "art": p.art, "mode": p.mode, "local": p.device_local, "position": s.position, "duration": p.duration, "paused": s.paused, "started": p.started }) }).collect()
 }
 
 /// The random play id is the key here: players fetch these without cookies or headers.
 pub async fn file(State(app): S, P((id, name)): P<(String, String)>, req: Request) -> R<Response> {
     let p = app.plays.get(&id)?;
     p.state.lock().unwrap().at = now();
-    if let Some(n) = name.strip_prefix("sub/") { return subtitle(&app, &p, n).await; }
+    let r = piece(&app, &p, &name, req).await?;
+    Ok(r.map(|b| Body::from_stream(b.into_data_stream().inspect(move |d| if let Ok(d) = d { p.note.bytes.fetch_add(d.len() as u64, Relaxed); app.health.sent.fetch_add(d.len() as u64, Relaxed); }))))
+}
+async fn piece(app: &App, p: &Play, name: &str, req: Request) -> R<Response> {
+    if let Some(n) = name.strip_prefix("sub/") { return subtitle(app, p, n).await; }
     if name.starts_with("file.") {
         let s = p.source.as_ref().filter(|_| p.mode == "direct").ok_or_else(E::not_found)?;
         let mut r = ServeFile::new(&s.path).oneshot(req).await?.map(Body::new);
@@ -589,7 +661,7 @@ pub async fn file(State(app): S, P((id, name)): P<(String, String)>, req: Reques
     }
     let s = p.stream.as_ref().ok_or_else(E::not_found)?;
     if name == "index.m3u8" {
-        let mut t = s.ready(&app).await?;
+        let mut t = s.ready(app).await?;
         let few = s.job.ts && p.opened.get_or_init(Instant::now).elapsed() < Duration::from_millis(2500);
         if let Some(l) = &s.live { t = l.segs.lock().unwrap().playlist(req.uri().query().and_then(|q| q.strip_prefix("at=")).and_then(|t| t.parse().ok()), s.job.ts, few); }
         else if few { t = head(&t); }
@@ -599,7 +671,7 @@ pub async fn file(State(app): S, P((id, name)): P<(String, String)>, req: Reques
     let stem = name.strip_suffix(".m4s").or(name.strip_suffix(".mp4")).or(name.strip_suffix(".ts")).ok_or_else(E::not_found)?;
     if !stem.bytes().all(|b| b.is_ascii_alphanumeric()) { return Err(E::not_found()); }
     if let Ok(n) = stem.parse::<usize>() { p.seg.store(n, Relaxed); let mut r = s.run.lock().unwrap(); r.asked = if s.live.is_some() { r.asked.max(n) } else { n }; }
-    let path = s.dir.join(&name);
+    let path = s.dir.join(name);
     for _ in 0..if s.live.is_some() { 1 } else { 100 } { if path.exists() { break; } tokio::time::sleep(Duration::from_millis(100)).await; }
     Ok(ServeFile::new_with_mime(path, &if name.ends_with(".ts") { "video/mp2t" } else { "video/mp4" }.parse()?).oneshot(req).await?.map(Body::new))
 }
@@ -631,7 +703,7 @@ async fn subtitle(app: &App, p: &Play, name: &str) -> R<Response> {
 }
 
 #[derive(Serialize)]
-pub struct Disk { pub free: u64, total: u64 }
+pub struct Disk { pub free: u64, pub total: u64 }
 #[cfg(unix)]
 pub fn disk(p: &Path) -> Option<Disk> {
     use std::os::unix::ffi::OsStrExt;

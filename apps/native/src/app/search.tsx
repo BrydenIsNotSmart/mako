@@ -1,17 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { day, episodeCode, nowS, time, useMe, useSearch } from '@mako/core';
 import { Poster, POSTER, Rail } from '../cards.tsx';
 import { Art, Icon, Input, Logo, PAD, Spin, st, STEPS, T, Tap, TV, useC } from '../kit.tsx';
 
 export default function Search() {
-  const [q, setQ] = useState(''), r = useSearch(q), d = q.trim() ? r.data : undefined, me = useMe().data!, safe = useSafeAreaInsets(), C = useC(), live = (id: string) => router.dismissTo({ pathname: '/live', params: { ch: id } });
+  const { q: asked } = useLocalSearchParams<{ q?: string }>(), [q, setQ] = useState(asked ?? ''), r = useSearch(q), d = q.trim() ? r.data : undefined, me = useMe().data!, safe = useSafeAreaInsets(), C = useC(), live = (id: string) => router.dismissTo({ pathname: '/live', params: { ch: id } });
+  useEffect(() => { if (asked !== undefined) setQ(asked); }, [asked]); // typed on a phone
   const row = (key: string, art: React.ReactNode, name: string, more: string, go: () => void) => <Tap key={key} scrollSnapAlign="center" onPress={go} lit={{ backgroundColor: C.glassUp }} style={[st.row, { gap: 14, padding: 8, marginHorizontal: PAD - 8, borderRadius: 12 }]}>{art}<View style={{ flex: 1 }}><T w={600} numberOfLines={1}>{name}</T><T soft s={13} numberOfLines={1}>{more}</T></View></Tap>;
   const head = (t: string) => <T w={700} s={17} style={{ paddingHorizontal: PAD, marginTop: 18, marginBottom: 4 }}>{t}</T>;
   return <View style={{ flex: 1, paddingTop: safe.top + (TV ? 24 : 8) }}>
-    <View style={[st.row, { paddingHorizontal: PAD, gap: 12 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<View style={{ flex: 1 }}><Input autoFocus value={q} onChangeText={setQ} placeholder={me.hasLive ? 'Movies, shows, channels, what is on' : 'Movies, shows, people'} accessibilityLabel="Search" returnKeyType="search" autoCorrect={false} style={TV ? { height: 52, fontSize: 19 } : undefined} /></View>{r.isFetching && <Spin size="small" />}</View>
+    <View style={[st.row, { paddingHorizontal: PAD, gap: 12 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<View style={{ flex: 1 }}><Input autoFocus={asked === undefined} value={q} onChangeText={setQ} placeholder={me.hasLive ? 'Movies, shows, channels, what is on' : 'Movies, shows, people'} accessibilityLabel="Search" returnKeyType="search" autoCorrect={false} style={TV ? { height: 52, fontSize: 19 } : undefined} /></View>{r.isFetching && <Spin size="small" />}</View>
     <ScrollView {...STEPS} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: safe.bottom + 40 }}>
       {d && <>{d.titles.length > 0 && <Rail title="Movies and shows" data={d.titles} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} />}
         {d.channels.length > 0 && <>{head('Channels')}{d.channels.map((c) => row(c.id, <Logo id={c.id} name={c.name} has={c.logo} />, c.name, `Channel ${c.num}`, () => live(c.id)))}</>}
