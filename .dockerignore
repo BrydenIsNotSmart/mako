@@ -10,3 +10,5 @@ apps/native/src
 apps/native/assets
 .env
 media
+apps/roku/src
+apps/roku/build

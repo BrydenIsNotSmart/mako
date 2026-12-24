@@ -1,0 +1,382 @@
+import "pkg:/components/lib/cards.bs"
+import "pkg:/components/lib/epg.bs"
+
+' The same guide as everywhere: rows are channels, time runs sideways, colour is the genre, white is what you are watching.
+' A channel is [id, number, name, quality, group, genre, guide, has a logo].
+' Six rows of cells exist, and take turns being a channel. Everything sideways hangs in one group, so sliding moves one thing.
+
+function along(s as dynamic) as float
+    return s * 0.09
+end function
+sub guideInit(parent as object, y as integer)
+    g = { y: y, list: [], row: 0, top: 0, t: 0, x: 0, lit: false, rows: [], ticks: [], now: 0, t0: 0, current: "", favs: {}, recorded: {} }
+    m.g = g
+    g.root = group(parent, 0, y)
+    g.day = text(g.root, { s: 13, w: "600", x: 40, h: 28, width: 170 })
+    head = group(g.root, 226, 0)
+    head.clippingRect = [0, 0, 1468, 56]
+    g.head = group(head)
+    g.times = group(g.head)
+    g.pill = group(g.head)
+    g.pillBack = slab(g.pill, 0, 2, 60, 23, 11.5, m.C.live)
+    g.pillText = text(g.pill, { s: 12.5, w: "700", c: m.C.onLive, x: 9, y: 2, h: 23 })
+    names = group(g.root, 0, 28)
+    g.high = 540 - y - 28
+    names.clippingRect = [0, 0, 452, g.high * 2]
+    g.names = names
+    cells = group(g.root, 226, 28)
+    cells.clippingRect = [0, 0, 1468, g.high * 2]
+    g.cells = group(cells)
+    for i = 0 to 5
+        r = { ix: -1, side: group(names, 40, 0), line: group(g.cells), cells: {}, spare: [], white: false }
+        r.ring = add(r.side, "Poster", { uri: "pkg:/images/ring18.9.png", translation: [-6, 0], width: 112, height: 78, blendColor: m.C.text, visible: false })
+        r.logo = new Logo(r.side, 0, 9, 50, m.C.bg)
+        r.name = text(r.side, { s: 12.5, w: "600", x: 59, width: 119, lines: 2 })
+        r.num = text(r.side, { s: 11.5, c: m.C.soft, x: 59 })
+        r.heart = icon(r.side, "heart", 0, 0, 10, m.C.live)
+        g.rows.push(r)
+    end for
+    g.red = rect(g.cells, 0, 0, 2, g.high, m.C.live)
+    g.cursor = group(g.cells)
+    g.cursor.visible = false
+    g.inner = add(g.cursor, "Poster", { uri: "pkg:/images/ring14.9.png", translation: [5, 5], blendColor: m.C.bg })
+    g.outer = add(g.cursor, "Poster", { uri: "pkg:/images/ring14.9.png", blendColor: m.C.text })
+    g.slideHead = new Slide(m.top, g.head)
+    g.slideCells = new Slide(m.top, g.cells)
+end sub
+' Another set of channels, or back from full screen: starts at one channel, now.
+sub guideSet(list as object, row as integer)
+    g = m.g
+    g.list = list
+    g.row = clamp(row, 0, larger(0, list.count() - 1))
+    g.x = 0
+    g.span = [0, 0]
+    guideClock()
+    g.t = g.now
+    for each r in g.rows
+        r.ix = -1
+    end for
+    g.slideHead.go(0, 0, true)
+    g.slideCells.go(0, 0, true)
+    guideDraw()
+end sub
+sub guideClock()
+    g = m.g
+    g.now = nowS()
+    t0 = (g.now \ 1800) * 1800
+    if t0 <> g.t0
+        g.t0 = t0
+        for each r in g.rows
+            r.ix = -1
+        end for
+        g.tickSpan = invalid
+    end if
+    at = along(g.now - t0)
+    place(g.red, at, 0)
+    g.pillText.text = timeOf(g.now)
+    w = widthOf(g.pillText) + 18
+    g.pillBack.width = w * 2
+    place(g.pill, larger(0, at - w / 2), 0)
+end sub
+' Every so often, and when something about the list changed.
+sub guideRefresh()
+    guideClock()
+    guideDraw()
+end sub
+sub guideDraw()
+    g = m.g
+    n = g.list.count()
+    g.top = clamp(g.row - 1, 0, larger(0, n - int(g.high / 50)))
+    ' Rows already on screen only move. One that comes in takes the place of one that went out.
+    free = []
+    have = {}
+    for each r in g.rows
+        if r.ix >= g.top and r.ix < smaller(g.top + 6, n) then have[r.ix.toStr()] = true else free.push(r)
+    end for
+    for i = g.top to smaller(g.top + 5, n - 1)
+        if have[i.toStr()] = invalid
+            r = free.pop()
+            r.ix = i
+            guideName(r)
+        end if
+    end for
+    for each r in free
+        r.ix = -1
+        r.side.visible = false
+        r.line.visible = false
+    end for
+    guideTicks()
+    for each r in g.rows
+        if r.ix >= 0
+            y = (r.ix - g.top) * 50
+            r.side.visible = true
+            r.line.visible = true
+            place(r.side, 40, y)
+            place(r.line, 0, y)
+            guideCells(r)
+        end if
+    end for
+    ' The next channels down and up are asked for before anyone gets there.
+    for i = larger(0, g.top - 5) to smaller(g.top + 12, n - 1)
+        c = g.list[i]
+        lack = showsBetween(c[6], g.span[0], g.span[1]).missing
+        if lack.count() > 0 then wantShows(c[6], lack)
+    end for
+    guideCursor()
+end sub
+sub guideName(r as object)
+    c = m.g.list[r.ix]
+    r.logo.set(c[0], c[2], c[7] = 1)
+    r.name.text = c[2]
+    t = c[1].toStr()
+    if some(c[3]) then t += " " + c[3]
+    r.num.text = t
+    h = heightOf(r.name)
+    y = (50 - h - 16) / 2
+    place(r.name, 59, y)
+    place(r.num, 59, y + h + 2)
+    place(r.heart, 59 + widthOf(r.num) + 4, y + h + 3.5)
+    r.want = ""
+end sub
+' How much of the timeline is worth drawing: what is seen, and what is slid over.
+sub guideSpan(from as dynamic, until as dynamic)
+    g = m.g
+    a = larger(0, smaller(from, until) - 40)
+    b = larger(from, until) + 734 + 300
+    g.span = [g.t0 + int(a / 0.09), g.t0 + int(b / 0.09)]
+end sub
+sub guideTicks()
+    g = m.g
+    if g.span = invalid or g.span[1] <= g.t0 or g.tickSpan = invalid then guideSpan(g.x, g.x)
+    k = g.span[0].toStr() + ":" + g.span[1].toStr()
+    if g.tickSpan <> k
+        g.tickSpan = k
+        i = 0
+        for t = (g.span[0] \ 1800) * 1800 to g.span[1] step 1800
+            if g.ticks.count() <= i then g.ticks.push(text(g.times, { s: 12.5, w: "600", c: m.C.soft, h: 28 }))
+            g.ticks[i].text = timeOf(t)
+            g.ticks[i].visible = true
+            place(g.ticks[i], along(t - g.t0) + 10, 0)
+            i++
+        end for
+        while i < g.ticks.count()
+            g.ticks[i].visible = false
+            i++
+        end while
+    end if
+    shown = g.t0 + int(g.x / 0.09) + 600
+    label = "Today"
+    if dayNumber(shown) <> dayNumber(g.now) then label = left(weekday(shown), 3) + ", " + shortDate(shown)
+    g.day.text = label
+end sub
+' The pieces of one row: shows, and the stretches with nothing listed.
+function guidePieces(c as object) as object
+    g = m.g
+    got = showsBetween(c[6], g.span[0], g.span[1])
+    out = []
+    cur = g.t0
+    if g.span[0] > cur then cur = g.span[0]
+    for each p in got.list
+        a = larger(p[1], g.t0)
+        if a < cur and out.count() > 0 then a = cur
+        if p[2] > a
+            if a - cur >= 240 then out.push({ k: "g" + cur.toStr(), a: cur, b: a, p: invalid })
+            out.push({ k: p[0].toStr(), a: a, b: p[2], p: p })
+            cur = p[2]
+        end if
+    end for
+    if g.span[1] - cur >= 240 then out.push({ k: "g" + cur.toStr(), a: cur, b: g.span[1], p: invalid })
+    return { list: out, waiting: got.missing.count() > 0 }
+end function
+sub guideCells(r as object)
+    g = m.g
+    c = g.list[r.ix]
+    on = c[0] = g.current
+    if r.ring.visible <> on
+        r.ring.visible = on
+        place(r.ring, -3, 6)
+    end if
+    r.heart.visible = g.favs[c[0]] = true
+    pieces = guidePieces(c)
+    r.pieces = pieces.list
+    keep = {}
+    for each s in pieces.list
+        keep[s.k] = true
+    end for
+    for each k in r.cells.keys()
+        if keep[k] = invalid
+            r.cells[k].root.visible = false
+            r.cells[k].sig = ""
+            r.spare.push(r.cells[k])
+            r.cells.delete(k)
+        end if
+    end for
+    for each s in pieces.list
+        cell = r.cells[s.k]
+        if cell = invalid
+            cell = r.spare.pop()
+            if cell = invalid
+                cell = { root: group(r.line, 0, 1.5), sig: "" }
+                cell.back = slab(cell.root, 0, 0, 20, 47, 7, "0xffffffff")
+                cell.name = text(cell.root, { s: 13.5, w: "600", x: 10, y: 6, width: 10 })
+                cell.more = text(cell.root, { s: 12, x: 10, y: 25, width: 10 })
+            end if
+            r.cells[s.k] = cell
+        end if
+        guideCell(cell, s, c, on, pieces.waiting)
+    end for
+end sub
+sub guideCell(cell as object, s as object, c as object, on as boolean, waiting as boolean)
+    g = m.g
+    x = along(s.a - g.t0)
+    w = along(s.b - s.a) - 3
+    p = s.p
+    airing = p <> invalid and p[1] <= g.now and p[2] > g.now
+    white = on and airing
+    s.x = x
+    s.w = w
+    s.airing = airing
+    s.white = white
+    tuck = 0
+    if x < g.x then tuck = larger(0, smaller(g.x - x, w - 44))
+    more = ""
+    if p <> invalid
+        if airing then more = span(p[2] - g.now) + " left" else more = timeOf(p[1])
+        if w > 190 and some(p[4]) then more += " · " + p[4]
+    end if
+    rec = p <> invalid and g.recorded[c[0] + ":" + p[1].toStr()] = true
+    sig = s.k + "|" + x.toStr() + "|" + w.toStr() + "|" + tuck.toStr() + "|" + more + "|" + white.toStr() + "|" + rec.toStr() + "|" + waiting.toStr()
+    if cell.sig = sig then return
+    cell.sig = sig
+    cell.root.visible = w >= 3
+    if w < 3 then return
+    place(cell.root, x, 1.5)
+    cell.back.width = larger(28, w * 2)
+    if p <> invalid
+        k = p[5]
+        if not some(k) then k = c[5]
+        cell.back.blendColor = pick(white, m.C.text, genreColor(k))
+    else
+        cell.back.blendColor = "0xffffff09"
+    end if
+    room = w - 18 - tuck
+    show = w > 34
+    cell.name.visible = show
+    cell.more.visible = show and p <> invalid
+    if cell.dot <> invalid then cell.dot.visible = rec
+    if not show then return
+    if p <> invalid
+        shift = 0
+        if rec
+            if cell.dot = invalid then cell.dot = slab(cell.root, 0, 0, 7, 7, 3.5, m.C.live)
+            place(cell.dot, 10 + tuck, 12)
+            cell.dot.visible = true
+            shift = 12
+        end if
+        cell.name.setFields({ text: p[3], width: larger(1, room - shift) * 2, color: pick(white, m.C.bg, m.C.text), font: font(pick(airing, "700", "600"), 13.5) })
+        cell.name.translation = [(10 + tuck + shift) * 2, 15]
+        cell.more.setFields({ text: more, width: larger(1, room) * 2, color: pick(white, m.C.lift, "0xffffffc4") })
+        cell.more.translation = [(10 + tuck) * 2, 51]
+    else
+        t = ""
+        if not waiting then t = pick(c[6] > 0, "Nothing listed", "No schedule")
+        cell.name.setFields({ text: t, width: larger(1, room) * 2, color: m.C.soft, font: font("400", 12.5) })
+        cell.name.translation = [(10 + tuck) * 2, 33]
+    end if
+end sub
+
+' ---- Where the remote is ----
+
+function guideRow() as dynamic
+    for each r in m.g.rows
+        if r.ix = m.g.row then return r
+    end for
+    return invalid
+end function
+' The piece the remote is on: the one at the time it stands at.
+function guideSpot() as dynamic
+    r = guideRow()
+    if r = invalid or r.pieces = invalid then return invalid
+    best = invalid
+    for each s in r.pieces
+        if s.a <= m.g.t then best = s
+    end for
+    if best = invalid and r.pieces.count() > 0 then best = r.pieces[0]
+    return best
+end function
+sub guideCursor()
+    g = m.g
+    s = invalid
+    if g.lit and g.list.count() > 0 then s = guideSpot()
+    g.cursor.visible = s <> invalid and s.w >= 3
+    if not g.cursor.visible then return
+    place(g.cursor, s.x, (g.row - g.top) * 50 + 1.5)
+    w = larger(28, s.w * 2)
+    g.outer.setFields({ width: w, height: 94 })
+    g.inner.visible = s.white and w > 50
+    g.inner.setFields({ width: w - 10, height: 84 })
+end sub
+sub guideFocus(on as boolean)
+    m.g.lit = on
+    guideCursor()
+end sub
+' True when it moved. Up and down stay at the same time of day.
+function guideMove(k as string) as boolean
+    g = m.g
+    if k = "up" or k = "down"
+        n = g.row + pick(k = "up", -1, 1)
+        if n < 0 or n >= g.list.count() then return false
+        g.row = n
+        guideDraw()
+        return true
+    end if
+    r = guideRow()
+    s = guideSpot()
+    if s = invalid then return false
+    ix = 0
+    for i = 0 to r.pieces.count() - 1
+        if r.pieces[i].k = s.k then ix = i
+    end for
+    if k = "left"
+        if ix = 0
+            ' More to the left than is drawn, or the very beginning.
+            if s.a <= g.t0 then return false
+            g.t = s.a - 1
+        else
+            s = r.pieces[ix - 1]
+            g.t = clamp(g.now, s.a, s.b - 1)
+            if s.p = invalid then g.t = clamp(s.b - 1800, s.a, s.b - 1)
+        end if
+    else
+        if g.x > 0.09 * 7 * 86400 then return false
+        if ix >= r.pieces.count() - 1
+            if s.p <> invalid then return false
+            g.t += 3600
+            s = { a: g.t, b: g.t + 3600, x: along(g.t - g.t0), w: along(3600) }
+        else
+            s = r.pieces[ix + 1]
+            g.t = s.a
+        end if
+    end if
+    ' Slides only as far as needed to see it.
+    at = g.x
+    x = along(larger(g.t, s.a) - g.t0)
+    if s.a < g.t and s.p <> invalid then x = s.x
+    if x < at
+        goal = x
+    else if x + smaller(s.w, 170) > at + 734
+        goal = larger(0, x - 220)
+    else
+        goal = at
+    end if
+    if goal <> at
+        guideSpan(at, goal)
+        g.x = goal
+        guideDraw()
+        g.slideHead.go(-goal, 0)
+        g.slideCells.go(-goal, 0)
+    else
+        guideCursor()
+    end if
+    return true
+end function

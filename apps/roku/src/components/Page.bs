@@ -1,0 +1,112 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/cards.bs"
+import "pkg:/components/lib/net.bs"
+import "pkg:/components/lib/keys.bs"
+
+' What every screen has. A screen replaces the functions it needs.
+sub init()
+    m.top.focusable = true
+    m.C = colors()
+    m.top.observeField("focusedChild", "onFocusMoved")
+end sub
+sub enter()
+end sub
+sub leave()
+end sub
+sub onSheet(id as string)
+end sub
+' The remote came to this screen, or left it for the tabs or a panel.
+sub onLit(on as boolean)
+end sub
+sub onFocusMoved()
+    on = m.top.isInFocusChain()
+    if m.isLit = on then return
+    m.isLit = on
+    if not on then rest()
+    onLit(on)
+end sub
+function onKey(k as string, times as integer) as boolean
+    return false
+end function
+
+' ---- Waiting and failing ----
+
+' A message in the middle of the screen, with buttons.
+sub middle(o as object)
+    clearMiddle()
+    m.mid = group(m.top)
+    y = 230
+    if o.title <> invalid
+        text(m.mid, { t: o.title, s: 24, w: "700", x: 80, y: y, width: 800, align: "center" })
+        y += 46
+    end if
+    if o.text <> invalid
+        l = text(m.mid, { t: o.text, c: m.C.soft, x: 250, y: y, width: 460, align: "center", lines: 5 })
+        y += heightOf(l) + 18
+    end if
+    if o.buttons <> invalid
+        m.midRow = new Strip(m.mid, 0, y, 900)
+        m.midRow.set(o.buttons)
+        place(m.midRow.root, (960 - m.midRow.span + 8) / 2, y)
+        m.midRow.focus(m.top.isInFocusChain())
+    end if
+end sub
+sub clearMiddle()
+    stopSpin()
+    if m.mid <> invalid then m.top.removeChild(m.mid)
+    m.mid = invalid
+    m.midRow = invalid
+end sub
+' Quick loads should not flash a spinner.
+sub spin()
+    later("spin", 300, "onSpin")
+end sub
+sub onSpin()
+    if m.spinner <> invalid then return
+    m.spinner = spinnerAt(m.top, 480, 270)
+end sub
+sub stopSpin()
+    never("spin")
+    if m.spinner <> invalid then m.top.removeChild(m.spinner)
+    m.spinner = invalid
+end sub
+function spinnerAt(parent as object, x as dynamic, y as dynamic, s = 40 as integer) as object
+    b = add(parent, "BusySpinner", { translation: [(x - s / 2) * 2, (y - s / 2) * 2], uri: "pkg:/images/spinner.png", control: "start" })
+    b.poster.width = s * 2
+    b.poster.height = s * 2
+    return b
+end function
+
+' ---- Typing ----
+
+' Roku's own keyboard, which also takes voice and the phone app. done gets the text.
+sub askFor(o as object, done as dynamic)
+    c = m.C
+    d = CreateObject("roSGNode", "StandardKeyboardDialog")
+    p = CreateObject("roSGNode", "RSGPalette")
+    p.colors = { DialogBackgroundColor: c.raise, DialogItemColor: c.text, DialogTextColor: c.text, DialogFocusColor: c.text, DialogFocusItemColor: c.bg, DialogSecondaryTextColor: c.soft, DialogSecondaryItemColor: c.line, DialogInputFieldColor: "0xffffff22", DialogKeyboardColor: "0xffffff14", DialogFootprintColor: c.glassUp }
+    d.palette = p
+    d.title = o.title
+    if o.text <> invalid then d.message = [o.text]
+    d.buttons = ["OK", "Cancel"]
+    if o.secret = true then d.textEditBox.secureMode = true
+    if o.start <> invalid then d.text = o.start
+    d.observeField("buttonSelected", "onTypedButton")
+    d.observeField("wasClosed", "onTypedClosed")
+    m.typing = { d: d, done: done }
+    m.top.getScene().dialog = d
+end sub
+sub onTypedButton()
+    t = m.typing
+    if t = invalid then return
+    ok = t.d.buttonSelected = 0
+    words = t.d.text
+    done = t.done
+    m.typing = invalid
+    t.d.close = true
+    m.top.setFocus(true)
+    if ok then done(words)
+end sub
+sub onTypedClosed()
+    m.typing = invalid
+end sub

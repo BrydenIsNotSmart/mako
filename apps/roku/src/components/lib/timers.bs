@@ -1,0 +1,16 @@
+' Runs f after a while. Asking again for the same name starts the wait over.
+sub later(name as string, wait as integer, f as string)
+    if m.timers = invalid then m.timers = {}
+    t = m.timers[name]
+    if t = invalid
+        t = CreateObject("roSGNode", "Timer")
+        t.observeField("fire", f)
+        m.timers[name] = t
+    end if
+    t.control = "stop"
+    t.duration = wait / 1000
+    t.control = "start"
+end sub
+sub never(name as string)
+    if m.timers <> invalid and m.timers[name] <> invalid then m.timers[name].control = "stop"
+end sub

@@ -1,0 +1,214 @@
+import "pkg:/components/lib/tokens.bs"
+
+function nowS() as integer
+    g = GetGlobalAA()
+    if g.clockDate = invalid then g.clockDate = CreateObject("roDateTime")
+    g.clockDate.mark()
+    return g.clockDate.asSeconds()
+end function
+' Seconds to add to get local time.
+function zone() as integer
+    g = GetGlobalAA()
+    if g.zoneOffset = invalid
+        g.zoneOffset = -60 * CreateObject("roDateTime").getTimeZoneOffset()
+        g.clock24 = CreateObject("roDeviceInfo").getClockFormat() = "24h"
+    end if
+    return g.zoneOffset
+end function
+function two(n as integer) as string
+    if n < 10 then return "0" + n.toStr()
+    return n.toStr()
+end function
+function timeOf(s as integer) as string
+    l = s + zone()
+    minutes = (l \ 60) mod 1440
+    h = minutes \ 60
+    n = two(minutes mod 60)
+    if GetGlobalAA().clock24 = true then return h.toStr() + ":" + n
+    half = " AM"
+    if h >= 12 then half = " PM"
+    h = h mod 12
+    if h = 0 then h = 12
+    return h.toStr() + ":" + n + half
+end function
+function dayNumber(s as integer) as integer
+    return (s + zone()) \ 86400
+end function
+function shortDate(s as integer, year = false as boolean) as string
+    d = CreateObject("roDateTime")
+    d.fromSeconds(s + zone())
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    t = months[d.getMonth() - 1] + " " + d.getDayOfMonth().toStr()
+    if year then t += ", " + d.getYear().toStr()
+    return t
+end function
+function weekday(s as integer) as string
+    return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][(dayNumber(s) + 4) mod 7]
+end function
+function dayOf(s as integer) as string
+    d = dayNumber(s) - dayNumber(nowS())
+    if d = 0 then return "Today"
+    if d = 1 then return "Tomorrow"
+    if d = -1 then return "Yesterday"
+    return weekday(s) + ", " + shortDate(s)
+end function
+' "2024-03-08" to "Mar 8, 2024"
+function dateOf(iso as dynamic) as string
+    if iso = invalid or len(iso) < 10 then return ""
+    d = CreateObject("roDateTime")
+    d.fromISO8601String(left(iso, 10) + "T12:00:00Z")
+    return shortDate(d.asSeconds() - zone(), true)
+end function
+' "48 min", "2 h 6 min"
+function span(sec as dynamic) as string
+    n = cint(sec / 60)
+    if n < 1 then n = 1
+    if n < 60 then return n.toStr() + " min"
+    t = (n \ 60).toStr() + " h"
+    if n mod 60 > 0 then t += " " + (n mod 60).toStr() + " min"
+    return t
+end function
+' "1:04:09"
+function clockOf(sec as dynamic) as string
+    s = int(sec)
+    if s < 0 then s = 0
+    h = s \ 3600
+    n = (s \ 60) mod 60
+    if h > 0 then return h.toStr() + ":" + two(n) + ":" + two(s mod 60)
+    return n.toStr() + ":" + two(s mod 60)
+end function
+function bytesOf(n as dynamic) as string
+    units = ["B", "KB", "MB", "GB", "TB"]
+    i = 0
+    x = n * 1.0#
+    while x >= 1000 and i < 4
+        x = x / 1000
+        i++
+    end while
+    if x < 10 and i > 2 then return oneDecimal(x) + " " + units[i]
+    return cint(x).toStr() + " " + units[i]
+end function
+function oneDecimal(x as dynamic) as string
+    n = cint(x * 10)
+    return (n \ 10).toStr() + "." + (n mod 10).toStr()
+end function
+function episodeCode(e as object) as string
+    if e.season = 0 then return "Special " + e.number.toStr()
+    return "S" + e.season.toStr() + " E" + e.number.toStr()
+end function
+function seasonName(n as integer) as string
+    if n = 0 then return "Specials"
+    if n > 1900 then return n.toStr()
+    return "Season " + n.toStr()
+end function
+function facts(t as object) as object
+    out = []
+    if some(t.year) then out.push(t.year.toStr())
+    if t.kind = "movie" and some(t.runtime) then out.push(span(t.runtime * 60))
+    if t.kind = "show" and t.episodes <> invalid
+        seasons = {}
+        for each e in t.episodes
+            if e.season > 0 then seasons[e.season.toStr()] = true
+        end for
+        n = seasons.count()
+        if n = 1 then out.push("1 season") else if n > 1 then out.push(n.toStr() + " seasons")
+    end if
+    if some(t.certificate) then out.push(t.certificate)
+    if t.genres <> invalid and t.genres.count() > 0
+        g = t.genres[0]
+        if t.genres.count() > 1 then g += ", " + t.genres[1]
+        out.push(g)
+    end if
+    return out
+end function
+function qualityOf(f as object) as object
+    if f = invalid or f.video = invalid then return []
+    w = f.video.width
+    out = ["SD"]
+    if w > 2600 then out = ["4K"] else if w > 1800 then out = ["1080p"] else if w > 1200 then out = ["720p"]
+    if f.video.hdr = true then out.push("HDR")
+    most = 0
+    for each a in f.audio
+        if a.channels > most then most = a.channels
+    end for
+    if most > 6 then out.push("7.1") else if most > 2 then out.push("5.1")
+    return out
+end function
+function languageOf(code as dynamic) as string
+    if not some(code) then return ""
+    g = GetGlobalAA()
+    if g.langs = invalid then g.langs = languages()
+    n = g.langs[lcase(code)]
+    if n <> invalid then return n
+    return ucase(code)
+end function
+function audioLabel(a as object) as string
+    l = languageOf(a.lang)
+    extra = ""
+    low = lcase(a.title)
+    if a.title <> "" and instr(1, low, "stereo") = 0 and left(low, 8) <> "surround" and instr(1, low, "5.1") = 0 and instr(1, low, "7.1") = 0 then extra = a.title
+    ch = "Mono"
+    if a.channels > 6 then ch = "7.1" else if a.channels > 2 then ch = "5.1" else if a.channels = 2 then ch = "Stereo"
+    name = l
+    if name = "" then name = extra
+    if name = "" then name = "Track " + (a.index + 1).toStr()
+    t = name + " · " + ch
+    if l <> "" and extra <> "" then t += " · " + extra
+    return t
+end function
+function subLabel(s as object, i as integer) as string
+    l = languageOf(s.lang)
+    out = l
+    if out = "" then out = s.title
+    if out = "" then out = "Track " + (i + 1).toStr()
+    if s.forced = true then out += " · Forced"
+    if l <> "" and s.title <> "" and lcase(s.title) <> lcase(l) then out += " · " + s.title
+    return out
+end function
+function initialsOf(name as dynamic) as string
+    if not some(name) then return "?"
+    out = ""
+    words = CreateObject("roRegex", "[\s\-_.,&/()]+", "").split(name)
+    for each w in words
+        if len(w) > 0 and len(out) < 2 then out += ucase(left(w, 1))
+    end for
+    if out = "" then return "?"
+    return out
+end function
+function joined(list as object, by = " · " as string) as string
+    out = ""
+    for each x in list
+        if some(x)
+            if out <> "" then out += by
+            out += x
+        end if
+    end for
+    return out
+end function
+' Neither missing, empty, zero nor false.
+function some(x as dynamic) as boolean
+    if x = invalid then return false
+    t = type(x)
+    if t = "roString" or t = "String" then return x <> ""
+    if t = "roBoolean" or t = "Boolean" then return x
+    if t = "roArray" then return x.count() > 0
+    if t = "roAssociativeArray" or t = "roSGNode" then return true
+    return x <> 0
+end function
+function pick(yes as boolean, a as dynamic, b as dynamic) as dynamic
+    if yes then return a
+    return b
+end function
+function clamp(x as dynamic, a as dynamic, b as dynamic) as dynamic
+    if x < a then return a
+    if x > b then return b
+    return x
+end function
+function larger(a as dynamic, b as dynamic) as dynamic
+    if a > b then return a
+    return b
+end function
+function smaller(a as dynamic, b as dynamic) as dynamic
+    if a < b then return a
+    return b
+end function

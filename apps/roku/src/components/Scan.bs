@@ -1,0 +1,61 @@
+' Asks every address on the home network. There is no central service that knows where servers are.
+sub init()
+    m.top.functionName = "work"
+end sub
+
+sub work()
+    port = CreateObject("roMessagePort")
+    ips = CreateObject("roDeviceInfo").getIPAddrs()
+    list = []
+    for each k in ips
+        p = ips[k].split(".")
+        if p.count() = 4 and p[0] <> "127" and p[0] <> "0" then addNet(list, p)
+        ' Lets a computer that runs both be found in a simulator.
+        if p.count() = 4 and p[0] = "127" then list.push(ips[k])
+    end for
+    clock = CreateObject("roTimespan")
+    live = {}
+    seen = {}
+    n = 0
+    while n < list.count() or live.count() > 0
+        while n < list.count() and live.count() < 32
+            x = CreateObject("roUrlTransfer")
+            x.setPort(port)
+            base = "http://" + list[n] + ":8470"
+            x.setUrl(base + "/api/server")
+            n++
+            if x.asyncGetToString() then live[x.getIdentity().toStr()] = { x: x, base: base, limit: clock.totalMilliseconds() + 1500 }
+        end while
+        msg = wait(100, port)
+        if type(msg) = "roUrlEvent" and msg.getInt() = 1
+            id = msg.getSourceIdentity().toStr()
+            a = live[id]
+            live.delete(id)
+            if a <> invalid and msg.getResponseCode() = 200
+                info = ParseJson(msg.getString(), "i")
+                if type(info) = "roAssociativeArray" and info.app = "mako" and seen[info.id] = invalid
+                    seen[info.id] = true
+                    m.top.found = { base: a.base, info: info }
+                end if
+            end if
+        end if
+        t = clock.totalMilliseconds()
+        for each id in live.keys()
+            if t > live[id].limit
+                live[id].x.asyncCancel()
+                live.delete(id)
+            end if
+        end for
+    end while
+    m.top.finished = true
+end sub
+' The addresses closest to this one first: that is where home servers usually are.
+sub addNet(list as object, p as object)
+    own = val(p[3], 10)
+    net = p[0] + "." + p[1] + "." + p[2] + "."
+    for d = 1 to 254
+        for each n in [own - d, own + d]
+            if n > 0 and n < 255 then list.push(net + n.toStr())
+        end for
+    end for
+end sub

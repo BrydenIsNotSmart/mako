@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="Scan" extends="Task">
+  <interface>
+    <field id="found" type="assocarray" alwaysNotify="true" />
+    <field id="finished" type="boolean" alwaysNotify="true" />
+  </interface>
+</component>

@@ -1,0 +1,445 @@
+import "pkg:/components/lib/ui.bs"
+
+' Moves a group to a place quickly, from wherever it is now.
+class Slide
+    n as object
+    anim as object
+    interp as object
+    function new(host as object, n as object)
+        g = GetGlobalAA()
+        if g.slides = invalid then g.slides = 0
+        g.slides += 1
+        n.id = "slide" + g.slides.toStr()
+        m.n = n
+        m.anim = host.createChild("Animation")
+        m.anim.duration = 0.16
+        m.anim.easeFunction = "outCubic"
+        m.interp = m.anim.createChild("Vector2DFieldInterpolator")
+        m.interp.key = [0, 1]
+        m.interp.fieldToInterp = n.id + ".translation"
+    end function
+    sub go(x as dynamic, y as dynamic, now = false as boolean)
+        m.anim.control = "stop"
+        target = [x * 2, y * 2]
+        if now
+            m.n.translation = target
+        else
+            m.interp.keyValue = [m.n.translation, target]
+            m.anim.control = "start"
+        end if
+    end sub
+end class
+
+class PosterCard
+    root as object
+    art as object
+    name as object
+    year as object
+    ring as object
+    item as object
+    function new(parent as object, w = 112 as dynamic)
+        m.root = group(parent)
+        m.art = new Art(m.root, w, false)
+        m.root.scaleRotateCenter = [w, m.art.h]
+        m.name = text(m.root, { s: 13, w: "600", y: m.art.h + 8, width: w })
+        m.year = text(m.root, { s: 12.5, c: colors().soft, y: m.art.h + 25.5, width: w })
+        m.ring = halo(m.root, w, m.art.h)
+    end function
+    sub set(c as object)
+        m.item = c
+        m.art.set(c.title, c.poster)
+        left = 0
+        if c.kind = "show" and c.left <> invalid then left = c.left
+        m.art.mark(c.watched = true, left)
+        m.art.progress(c.progress)
+        m.name.text = c.title
+        if c.year <> invalid then m.year.text = c.year.toStr() else m.year.text = ""
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.06, 1.06], [1, 1])
+    end sub
+end class
+
+class GoingCard
+    root as object
+    art as object
+    name as object
+    more as object
+    ring as object
+    item as object
+    function new(parent as object, w = 216 as dynamic)
+        m.root = group(parent)
+        m.art = new Art(m.root, w, true)
+        m.root.scaleRotateCenter = [w, m.art.h]
+        m.name = text(m.root, { s: 14, w: "600", y: m.art.h + 8, width: w })
+        m.more = text(m.root, { s: 12.5, c: colors().soft, y: m.art.h + 27, width: w })
+        m.ring = halo(m.root, w, m.art.h)
+    end function
+    sub set(c as object)
+        m.item = c
+        src = c.backdrop
+        t = ""
+        if c.episode <> invalid
+            if c.episode.still <> invalid then src = c.episode.still
+            t = episodeCode(c.episode) + " · " + c.episode.name
+        else if some(c.runtime) and some(c.progress)
+            t = span(c.runtime * 60 * (1 - c.progress)) + " left"
+        else if c.year <> invalid
+            t = c.year.toStr()
+        end if
+        m.art.set(c.title, src)
+        m.art.progress(c.progress)
+        m.name.text = c.title
+        m.more.text = t
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.05, 1.05], [1, 1])
+    end sub
+end class
+
+class NowCard
+    root as object
+    back as object
+    logo as object
+    channel as object
+    name as object
+    more as object
+    bar as object
+    ring as object
+    item as object
+    function new(parent as object, w = 216 as dynamic)
+        h = 134
+        m.root = group(parent)
+        m.root.scaleRotateCenter = [w, h]
+        m.back = slab(m.root, 0, 0, w, h, 12, colors().raise)
+        m.logo = new Logo(m.root, 12, 12, 44, colors().raise)
+        m.channel = text(m.root, { s: 13, w: "600", x: 65, y: 12, h: 28, width: w - 77 })
+        m.name = text(m.root, { s: 15, w: "700", x: 12, y: 48, width: w - 24, lines: 2 })
+        m.more = text(m.root, { s: 12.5, c: "0xffffffcc", x: 12, y: 95, width: w - 24 })
+        m.bar = new Bar(m.root, 12, 119, w - 24)
+        m.ring = halo(m.root, w, h, 12)
+    end function
+    sub set(c as object)
+        m.item = c
+        m.back.blendColor = genreColor(c.genre)
+        m.logo.paper(genreColor(c.genre))
+        m.logo.set(c.id, c.name, c.logo)
+        m.channel.text = c.name
+        p = c.programme
+        m.bar.root.visible = p <> invalid
+        m.more.visible = p <> invalid
+        m.name.text = "Live"
+        if p = invalid then return
+        n = nowS()
+        m.name.text = p.title
+        m.more.text = span(p.stop - n) + " left"
+        m.bar.set((n - p.start) / (p.stop - p.start))
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.04, 1.04], [1, 1])
+    end sub
+end class
+function newCard(kind as string, parent as object, w as dynamic) as object
+    if kind = "going" then return new GoingCard(parent, w)
+    if kind = "now" then return new NowCard(parent, w)
+    return new PosterCard(parent, w)
+end function
+
+' A sideways row. The card with the remote slides to the left edge, and the row remembers where you were.
+' Only the cards near the screen exist: moving one step fills one card again.
+class Rail
+    root as object
+    kind as string
+    items as object
+    h as float
+    w as float
+    inner as object
+    slots as object
+    shown as object
+    ix as integer
+    lit as boolean
+    slide as object
+    host as object
+    title as string
+    y as float
+    paper as string
+    start as float
+    function new(host as object, parent as object, kind as string, title as string, items as object, y = 0 as dynamic)
+        m.host = host
+        m.kind = kind
+        m.items = items
+        m.title = title
+        m.w = pick(kind = "poster", 112, 216)
+        m.h = pick(kind = "poster", 262, pick(kind = "going", 217, 186))
+        m.root = group(parent, 0, y)
+        m.y = y
+        m.ix = 0
+        m.lit = false
+        m.slots = []
+        m.shown = []
+        m.paper = ""
+        m.start = 40
+    end function
+    ' Rows further down wait with drawing until they are close.
+    sub build()
+        if m.inner <> invalid then return
+        text(m.root, { t: m.title, s: 16, w: "700", x: m.start, y: 10 })
+        m.inner = group(m.root, m.start, 42)
+        m.slide = new Slide(m.host, m.inner)
+        n = smaller(m.items.count(), int(960 / (m.w + 14)) + 3)
+        for i = 0 to n - 1
+            c = newCard(m.kind, m.inner, m.w)
+            if m.paper <> "" and c.art <> invalid then c.art.paper(m.paper)
+            m.slots.push(c)
+            m.shown.push(-1)
+        end for
+        m.fill()
+    end sub
+    sub fill()
+        n = m.slots.count()
+        first = larger(0, smaller(m.ix - 1, m.items.count() - n))
+        for i = first to first + n - 1
+            s = i mod n
+            if m.shown[s] <> i
+                m.shown[s] = i
+                c = m.slots[s]
+                c.set(m.items[i])
+                place(c.root, i * (m.w + 14), 0)
+                c.focus(false)
+            end if
+        end for
+    end sub
+    function item() as dynamic
+        return m.items[m.ix]
+    end function
+    sub focus(on as boolean)
+        m.build()
+        m.lit = on
+        m.slots[m.ix mod m.slots.count()].focus(on)
+    end sub
+    function step(d as integer) as boolean
+        n = m.ix + d
+        if n < 0 or n >= m.items.count() then return false
+        m.slots[m.ix mod m.slots.count()].focus(false)
+        m.ix = n
+        m.fill()
+        m.slots[n mod m.slots.count()].focus(m.lit)
+        m.slide.go(m.start - n * (m.w + 14), 42)
+        return true
+    end function
+    ' New contents, for example after watching something. Stays on the same thing if it is still there.
+    sub update(items as object)
+        was = invalid
+        if m.items.count() > 0 then was = m.items[m.ix].id
+        m.items = items
+        if m.inner = invalid then return
+        ix = smaller(m.ix, items.count() - 1)
+        for i = 0 to items.count() - 1
+            if was <> invalid and sameId(items[i].id, was) then ix = i
+        end for
+        m.ix = ix
+        need = smaller(items.count(), int(960 / (m.w + 14)) + 3)
+        while m.slots.count() < need
+            m.slots.push(newCard(m.kind, m.inner, m.w))
+        end while
+        while m.slots.count() > need
+            c = m.slots.pop()
+            m.inner.removeChild(c.root)
+        end while
+        m.shown = []
+        for i = 1 to need
+            m.shown.push(-1)
+        end for
+        m.fill()
+        m.slots[m.ix mod need].focus(m.lit)
+        m.slide.go(m.start - m.ix * (m.w + 14), 42, true)
+    end sub
+end class
+function sameId(a as dynamic, b as dynamic) as boolean
+    if type(a) = "String" or type(a) = "roString" then return a = b
+    if type(b) = "String" or type(b) = "roString" then return false
+    return a = b
+end function
+
+' Posters in rows of seven. The row with the remote is brought to the top.
+class Grid
+    root as object
+    inner as object
+    items as object
+    slots as object
+    shown as object
+    ix as integer
+    lit as boolean
+    slide as object
+    w as float
+    h as float
+    top as integer
+    total as integer
+    function new(host as object, parent as object, y as dynamic)
+        m.root = group(parent, 0, y)
+        m.root.clippingRect = [0, 0, 1920, 1080 - y * 2]
+        m.inner = group(m.root, 40, 10)
+        m.slide = new Slide(host, m.inner)
+        m.w = 113
+        m.h = 113 * 1.5 + 42.5 + 18
+        m.items = []
+        m.slots = []
+        m.shown = []
+        m.ix = 0
+        m.top = 0
+        m.lit = false
+    end function
+    sub set(items as object, keep = false as boolean)
+        m.items = items
+        if not keep
+            m.ix = 0
+            m.top = 0
+        end if
+        m.ix = clamp(m.ix, 0, larger(0, items.count() - 1))
+        m.top = m.ix \ 7
+        need = smaller(28, items.count())
+        while m.slots.count() < need
+            m.slots.push(new PosterCard(m.inner, m.w))
+        end while
+        m.shown = []
+        for i = 0 to m.slots.count() - 1
+            m.shown.push(-1)
+            m.slots[i].root.visible = false
+            m.slots[i].focus(false)
+        end for
+        m.fill()
+        m.slide.go(40, 10 - m.top * m.h, true)
+        if m.items.count() > 0 then m.slots[m.ix mod m.slots.count()].focus(m.lit)
+    end sub
+    ' More of the same list arrived.
+    sub grow(items as object)
+        m.items = items
+        m.fill()
+    end sub
+    sub fill()
+        n = m.slots.count()
+        if n = 0 then return
+        first = larger(0, m.top - 1) * 7
+        for i = first to smaller(first + n, m.items.count()) - 1
+            s = i mod n
+            if m.shown[s] <> i
+                m.shown[s] = i
+                c = m.slots[s]
+                c.set(m.items[i])
+                place(c.root, (i mod 7) * (m.w + 14), (i \ 7) * m.h)
+                c.root.visible = true
+                c.focus(false)
+            end if
+        end for
+    end sub
+    function item() as dynamic
+        return m.items[m.ix]
+    end function
+    sub focus(on as boolean)
+        m.lit = on
+        if m.items.count() > 0 then m.slots[m.ix mod m.slots.count()].focus(on)
+    end sub
+    function go(k as string) as boolean
+        n = m.ix
+        if k = "left" and n mod 7 > 0 then n--
+        if k = "right" and n mod 7 < 6 and n < m.items.count() - 1 then n++
+        if k = "up"
+            if n < 7 then return false
+            n -= 7
+        end if
+        if k = "down" and n \ 7 < (m.items.count() - 1) \ 7 then n = smaller(n + 7, m.items.count() - 1)
+        if n = m.ix then return true
+        m.slots[m.ix mod m.slots.count()].focus(false)
+        m.ix = n
+        moved = m.top <> n \ 7
+        m.top = n \ 7
+        if moved then m.fill()
+        m.slots[n mod m.slots.count()].focus(m.lit)
+        if moved then m.slide.go(40, 10 - m.top * m.h)
+        return true
+    end function
+end class
+
+' Wide rows under each other: episodes, search results, recordings. Only those near the remote are drawn.
+' filler(row, item) fills row.root and may set row.art.
+class Lines
+    root as object
+    items as object
+    filler as dynamic
+    drawn as object
+    ix as integer
+    lit as boolean
+    rowH as float
+    w as float
+    bg as string
+    function new(parent as object, x as dynamic, y as dynamic, w as dynamic, rowH as dynamic, filler as dynamic, bg = "" as string)
+        m.root = group(parent, x, y)
+        m.w = w
+        m.rowH = rowH
+        m.filler = filler
+        m.items = []
+        m.drawn = {}
+        m.ix = 0
+        m.lit = false
+        m.bg = bg
+        if bg = "" then m.bg = colors().bg
+    end function
+    sub set(items as object)
+        m.items = items
+        m.root.removeChildrenIndex(m.root.getChildCount(), 0)
+        m.drawn = {}
+        m.ix = clamp(m.ix, 0, larger(0, items.count() - 1))
+        m.near()
+    end sub
+    sub near()
+        a = larger(0, m.ix - 5)
+        b = smaller(m.items.count() - 1, m.ix + 6)
+        for each k in m.drawn.keys()
+            n = val(k, 10)
+            if n < a - 2 or n > b + 2
+                m.root.removeChild(m.drawn[k].root)
+                m.drawn.delete(k)
+            end if
+        end for
+        for i = a to b
+            k = i.toStr()
+            if m.drawn[k] = invalid
+                r = { root: group(m.root, 0, i * m.rowH), w: m.w, h: m.rowH }
+                r.plate = slab(r.root, 0, 0, m.w, m.rowH, 14, "0x00000000")
+                f = m.filler
+                f(r, m.items[i])
+                m.drawn[k] = r
+                m.paint(i)
+            end if
+        end for
+    end sub
+    sub paint(i as integer)
+        r = m.drawn[i.toStr()]
+        if r = invalid then return
+        alpha = 0
+        if r.marked = true then alpha = 13
+        if m.lit and i = m.ix then alpha = 43
+        r.plate.blendColor = "0xffffff" + hex2(alpha)
+        if r.art <> invalid then r.art.paper(lighter(m.bg, alpha))
+    end sub
+    sub focus(on as boolean)
+        m.lit = on
+        m.paint(m.ix)
+    end sub
+    function move(d as integer) as boolean
+        n = m.ix + d
+        if n < 0 or n >= m.items.count() then return false
+        was = m.ix
+        m.ix = n
+        m.near()
+        m.paint(was)
+        m.paint(n)
+        return true
+    end function
+    function item() as dynamic
+        return m.items[m.ix]
+    end function
+end class

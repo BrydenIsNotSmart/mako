@@ -1,0 +1,85 @@
+import "pkg:/components/lib/timers.bs"
+
+' Every page and panel handles the remote the same way: onKey(key, times) says whether it used the press.
+' A held arrow repeats, faster than the remote would; OK held down is "hold", and so is the * button.
+
+function onKeyEvent(k as string, down as boolean) as boolean
+    if not down
+        rest()
+        if k = "OK" and m.okDown = true
+            m.okDown = false
+            m.holder.control = "stop"
+            if m.top.isInFocusChain() then onKey("OK", 0)
+            return true
+        end if
+        return false
+    end if
+    if m.repeater = invalid
+        m.repeater = CreateObject("roSGNode", "Timer")
+        m.repeater.repeat = true
+        m.repeater.observeField("fire", "onRepeat")
+        m.holder = CreateObject("roSGNode", "Timer")
+        m.holder.duration = 0.55
+        m.holder.observeField("fire", "onHold")
+    end if
+    rest()
+    if k = "OK"
+        m.okDown = true
+        m.holder.control = "start"
+        return true
+    end if
+    if k = "options" then return onKey("hold", 0)
+    used = onKey(k, 0)
+    if used and (k = "left" or k = "right" or k = "up" or k = "down" or k = "rewind" or k = "fastforward") and m.top.isInFocusChain()
+        m.held = k
+        m.times = 0
+        m.repeater.duration = 0.4
+        m.repeater.control = "start"
+    end if
+    return used
+end function
+sub rest()
+    m.held = invalid
+    if m.repeater <> invalid then m.repeater.control = "stop"
+end sub
+sub onRepeat()
+    if m.held = invalid or not m.top.isInFocusChain()
+        rest()
+        return
+    end if
+    if m.times = 0
+        ' The first wait is longer, so a press is not taken for holding.
+        m.repeater.control = "stop"
+        m.repeater.duration = pace()
+        m.repeater.control = "start"
+    end if
+    m.times += 1
+    if not onKey(m.held, m.times) then rest()
+end sub
+' Moving along a video needs less hurry than moving through a list.
+function pace() as float
+    if m.slow = true then return 0.32
+    return 0.11
+end function
+sub onHold()
+    m.okDown = false
+    if m.top.isInFocusChain() then onKey("hold", 0)
+end sub
+
+' Short ways to the rest of the app
+sub go(page as string, args = {} as object)
+    m.top.getScene().callFunc("showPage", page, args)
+end sub
+sub goBack()
+    m.top.getScene().callFunc("goBack")
+end sub
+sub toast(t as string)
+    m.top.getScene().callFunc("say", t)
+end sub
+' Opens a panel at the side. The answer comes to onSheet(id), with "" when it was closed.
+sub sheet(o as object)
+    m.top.getScene().callFunc("openSheet", m.top, o)
+end sub
+sub toTabs()
+    m.top.getScene().callFunc("focusTabs")
+end sub

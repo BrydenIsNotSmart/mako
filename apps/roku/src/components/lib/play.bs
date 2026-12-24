@@ -1,0 +1,71 @@
+import "pkg:/components/lib/ui.bs"
+
+' What the players on every screen share: the panels, and how far an arrow moves.
+
+function stride(k as string, times as integer) as integer
+    by = pick(k = "left" or k = "rewind" or k = "replay", -10, 30)
+    if times > 18 then return by * 12
+    if times > 10 then return by * 6
+    if times > 4 then return by * 3
+    return by
+end function
+function subtitleSheet() as object
+    p = m.global.player
+    items = [{ id: "sub:", label: "Off", on: p.subtitle = "" }]
+    s = p.session
+    if s <> invalid
+        for i = 0 to s.subs.count() - 1
+            x = s.subs[i]
+            items.push({ id: "sub:" + x.id, label: subLabel(x, i), on: p.subtitle = x.id })
+        end for
+    end if
+    return { title: "Subtitles", items: items, first: "sub:" + p.subtitle }
+end function
+function qualities() as object
+    return [{ value: 0, label: "Original" }, { value: 1080, label: "1080p" }, { value: 720, label: "720p" }, { value: 480, label: "480p" }]
+end function
+function optionSheet() as object
+    p = m.global.player
+    s = p.session
+    items = []
+    high = 0
+    how = "Converted for this device"
+    if s <> invalid
+        high = s.height
+        if s.mode = "direct" then how = "Playing the original file"
+        if s.mode = "remux" then how = "Playing the original video"
+        if s.audio.count() > 1
+            items.push({ group: "Audio" })
+            at = 0
+            if s.audioIndex <> invalid then at = s.audioIndex
+            for each a in s.audio
+                items.push({ id: "audio:" + a.index.toStr(), label: audioLabel(a), on: a.index = at })
+            end for
+        end if
+    end if
+    items.push({ group: "Quality" })
+    for each q in qualities()
+        if q.value = 0
+            t = q.label
+            if high > 0 then t += " (" + high.toStr() + "p)"
+            items.push({ id: "quality:0", label: t, hint: how, on: p.quality = 0 })
+        else if high = 0 or q.value < high or q.value = p.quality
+            items.push({ id: "quality:" + q.value.toStr(), label: q.label, on: q.value = p.quality })
+        end if
+    end for
+    return { title: "Playback", items: items }
+end function
+' True when the answer was one of the above.
+function playerAnswer(id as string) as boolean
+    p = m.global.player
+    if left(id, 4) = "sub:"
+        p.callFunc("setSubtitle", mid(id, 5), true)
+    else if left(id, 6) = "audio:"
+        p.callFunc("setAudio", val(mid(id, 7), 10))
+    else if left(id, 8) = "quality:"
+        p.callFunc("setQuality", val(mid(id, 9), 10))
+    else
+        return false
+    end if
+    return true
+end function

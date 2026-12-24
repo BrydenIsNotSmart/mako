@@ -10,3 +10,4 @@ apps/native/ios/
 release/
 /media/
 .env
+apps/roku/build/

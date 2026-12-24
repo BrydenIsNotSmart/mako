@@ -1,0 +1,580 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/net.bs"
+import "pkg:/components/lib/timers.bs"
+import "pkg:/components/lib/device.bs"
+
+' Everything about watching that is not drawing it: the Roku version of packages/core/src/playback.ts.
+' On a channel, position, from and edge are seconds after `base`, a moment as the server counts it:
+' whole moments have more digits than a Roku number keeps. `base + position + skew` is the time of day.
+sub init()
+    m.video = m.top.createChild("Video")
+    m.video.enableUI = false
+    m.video.notificationInterval = 0.25
+    m.video.observeField("state", "onState")
+    m.video.observeField("position", "onPosition")
+    m.black = rect(m.top, 0, 0, 960, 540, "0x000000ff")
+    m.words = group(m.top)
+    m.caps = invalid
+    m.run = 0
+    m.leaving = 0
+    m.waiting = invalid
+    m.live = false
+    m.clock = CreateObject("roTimespan")
+    m.top.quality = 0
+    m.cues = []
+    m.shown = ""
+    setBox(0, 0, 960, 540)
+    idle()
+    m.top.visible = false
+end sub
+sub idle()
+    t = m.top
+    t.status = "idle"
+    t.error = ""
+    t.session = invalid
+    t.position = 0
+    t.duration = 0
+    t.seeking = -1
+    t.buffered = 0
+    t.from = 0
+    t.edge = 0
+    t.behind = 0
+    t.subtitle = ""
+    t.audio = -1
+end sub
+sub changed()
+    m.top.tick = (m.top.tick + 1) mod 100000
+end sub
+' Where the picture goes.
+sub setBox(x as dynamic, y as dynamic, w as dynamic, h as dynamic)
+    m.box = [x, y, w, h]
+    place(m.video, x, y)
+    resize(m.video, w, h)
+    place(m.black, x, y)
+    resize(m.black, w, h)
+    m.shown = ""
+    drawCaptions()
+end sub
+function ms() as integer
+    return m.clock.totalMilliseconds()
+end function
+
+' ---- Starting and stopping ----
+
+' start: seconds, or invalid to resume where this person stopped
+sub open(kind as string, id as string, start = invalid as dynamic)
+    letGo()
+    m.run += 1
+    never("seek")
+    m.cues = []
+    idle()
+    m.top.quality = pref("quality", 0)
+    m.mode = ""
+    m.burn = invalid
+    m.track = invalid
+    m.retries = 0
+    m.want = true
+    m.live = kind = "channel"
+    m.top.kind = kind
+    m.top.itemId = id
+    m.top.visible = true
+    if start = invalid then begin(invalid) else begin({ at: start })
+end sub
+' where: invalid for live or the saved place, else { at: seconds }
+sub begin(where as dynamic)
+    letGo()
+    m.run += 1
+    never("seek")
+    m.target = invalid
+    if m.top.itemId = "" then return
+    m.started = false
+    m.black.visible = true
+    halt()
+    m.top.status = "loading"
+    m.top.error = ""
+    m.top.session = invalid
+    changed()
+    c = { run: m.run, where: where }
+    ' The old stream goes first: some TV providers allow only one connection.
+    if m.leaving > 0 then m.waiting = c else askPlay(c)
+end sub
+' Tells the server where this stopped and that the stream is not needed any more.
+sub letGo()
+    s = m.top.session
+    if s = invalid then return
+    m.leaving += 1
+    api("POST", "/play/" + s.id, report(), onReported, s.id, { as: "moments" })
+    m.top.session = invalid
+end sub
+sub onReported(res as object, id as string)
+    api("DELETE", "/play/" + id, invalid, onLetGo)
+end sub
+sub onLetGo(res as object, ctx as dynamic)
+    m.leaving -= 1
+    c = m.waiting
+    if m.leaving > 0 or c = invalid then return
+    m.waiting = invalid
+    askPlay(c)
+end sub
+sub halt()
+    if m.video.state <> "none" and m.video.state <> "stopped" then m.video.control = "stop"
+end sub
+sub askPlay(c as object)
+    if c.run <> m.run then return
+    if m.caps = invalid then m.caps = deviceCaps()
+    b = { "kind": m.top.kind, "caps": m.caps, "mode": m.mode, "lang": pref("audio", ""), "quality": m.top.quality }
+    if m.top.kind = "channel" then b["id"] = m.top.itemId else b["id"] = val(m.top.itemId, 10)
+    if m.track <> invalid then b["audio"] = m.track
+    if m.burn <> invalid then b["burn"] = m.burn
+    if c.where <> invalid then b["start"] = "@at"
+    body = FormatJson(b)
+    if c.where <> invalid then body = body.replace(chr(34) + "@at" + chr(34), moment(c.where.at))
+    api("POST", "/play", body, onPlay, c, { as: "moments" })
+end sub
+' A place on the timeline as the server counts it.
+function moment(t as float) as string
+    whole = int(t)
+    part = int((t - whole) * 1000)
+    if m.top.kind = "channel" then whole = m.top.base + whole
+    s = part.toStr()
+    while len(s) < 3
+        s = "0" + s
+    end while
+    return whole.toStr() + "." + s
+end function
+sub onPlay(res as object, c as object)
+    if c.run <> m.run
+        if res.ok then api("DELETE", "/play/" + res.data.id, invalid, invalid)
+        return
+    end if
+    if not res.ok
+        m.top.status = "error"
+        m.top.error = res.error
+        m.top.seeking = -1
+        changed()
+        return
+    end if
+    s = res.data
+    t = m.top
+    t.session = s
+    t.seeking = -1
+    t.behind = 0
+    m.live = s.live = true
+    m.offset = s.offset * 1.0
+    m.hls = s.hls = true
+    m.settle = false
+    if m.live
+        if c.where = invalid or t.base = 0 then t.base = s.window.from
+        m.settle = c.where = invalid
+        m.startAt = rel(s, "start")
+        m.behindLive = 10.0
+        m.zero = invalid
+        t.position = m.startAt
+        heard(s.window)
+        t.duration = 0
+        later("tick", 1000, "onTick")
+    else
+        m.startAt = s.start * 1.0
+        t.position = m.startAt
+        t.duration = s.duration
+    end if
+    m.since = t.position
+    startVideo(s)
+    later("ping", 10000, "onPing")
+    later("guard", 45000, "onGuard")
+    if m.burn = invalid and m.cues.count() = 0 then autoSubtitle(s)
+    changed()
+end sub
+' seconds after `base`, from a whole number and its decimals
+function rel(o as object, k as string) as float
+    f = 0.0
+    if o[k + "_f"] <> invalid then f = o[k + "_f"]
+    return (o[k] - m.top.base) + f
+end function
+sub startVideo(s as object)
+    content = CreateObject("roSGNode", "ContentNode")
+    url = m.global.base + s.url
+    content.url = url
+    content.title = s.title
+    if lcase(left(url, 6)) = "https:" then content.HttpCertificatesFile = "common:/certs/ca-bundle.crt"
+    if m.hls
+        content.streamFormat = "hls"
+        content.live = m.live
+        if not m.live and m.startAt - m.offset > 1 then content.playStart = m.startAt - m.offset
+    else
+        content.streamFormat = pick(right(lcase(s.url), 4) = ".mkv", "mkv", "mp4")
+        if m.startAt > 1 then content.playStart = m.startAt
+    end if
+    m.content = content
+    ' A player that is still stopping would take the new video down with it.
+    if m.video.state = "stopping" then return
+    playContent()
+end sub
+sub playContent()
+    m.video.content = m.content
+    m.content = invalid
+    m.video.control = "play"
+end sub
+sub shut()
+    letGo()
+    m.run += 1
+    m.waiting = invalid
+    for each n in ["tick", "ping", "guard", "seek"]
+        never(n)
+    end for
+    m.content = invalid
+    halt()
+    m.cues = []
+    m.top.itemId = ""
+    idle()
+    drawCaptions()
+    m.top.visible = false
+    changed()
+end sub
+function report() as string
+    ' Until the first picture, the position is only a plan.
+    at = "0"
+    if m.started = true or m.live then at = moment(m.top.position)
+    return "{" + chr(34) + "position" + chr(34) + ":" + at + "," + chr(34) + "paused" + chr(34) + ":" + pick(m.top.status = "paused", "true", "false") + "}"
+end function
+sub ping()
+    s = m.top.session
+    if s <> invalid then api("POST", "/play/" + s.id, report(), onPinged, s.id, { as: "moments" })
+end sub
+sub onPinged(res as object, id as string)
+    s = m.top.session
+    if res.ok and s <> invalid and s.id = id and type(res.data) = "roAssociativeArray" and res.data.window <> invalid then heard(res.data.window)
+end sub
+sub onPing()
+    ping()
+    later("ping", 10000, "onPing")
+end sub
+sub onGuard()
+    if m.started <> true and m.top.status = "loading" then failed(false)
+end sub
+
+' ---- A channel's timeline ----
+
+sub heard(w as object)
+    m.win = { from: rel(w, "from"), edge: rel(w, "edge"), at: ms() }
+    m.top.skew = rel(w, "now") - m.win.edge
+    onTick()
+end sub
+' The newest moment the server has, right now.
+function newest() as float
+    return m.win.edge + (ms() - m.win.at) / 1000
+end function
+sub onTick()
+    if m.top.session = invalid or not m.live then return
+    t = m.top
+    t.from = m.win.from
+    t.edge = larger(newest() - m.behindLive, m.win.from)
+    at = t.position
+    if t.seeking >= 0 then at = t.seeking
+    t.behind = larger(0, t.edge - at)
+    changed()
+    later("tick", 1000, "onTick")
+end sub
+
+' ---- What the video reports ----
+
+sub onState()
+    s = m.video.state
+    if s = "stopped"
+        if m.content <> invalid then playContent()
+        return
+    end if
+    if m.top.session = invalid then return
+    if s = "playing"
+        m.started = true
+        never("guard")
+        m.black.visible = false
+        m.top.status = "playing"
+        if not m.want then m.video.control = "pause"
+        changed()
+    else if s = "paused"
+        if m.top.status = "playing"
+            m.top.status = "paused"
+            ping()
+            changed()
+        end if
+    else if s = "buffering"
+        if m.top.status = "playing" then m.top.status = "loading"
+        changed()
+    else if s = "finished"
+        ' A channel only ends when it dropped out, or when this place in it was forgotten. Both have a way on.
+        if m.live
+            failed(true)
+            return
+        end if
+        m.top.status = "ended"
+        m.top.position = m.top.duration
+        ping()
+        changed()
+    else if s = "error"
+        why = ""
+        if m.video.errorMsg <> invalid then why = m.video.errorMsg
+        if m.video.errorStr <> invalid then why += " " + m.video.errorStr
+        failed(CreateObject("roRegex", "\b(404|410)\b", "").isMatch(why))
+    end if
+end sub
+sub onPosition()
+    t = m.top
+    if t.session = invalid or m.content <> invalid or t.seeking >= 0 then return
+    p = m.video.position
+    if p = invalid then return
+    if m.live
+        if p > 1000000000
+            ' This Roku counts in moments itself.
+            at = p - t.base
+        else
+            if m.zero = invalid
+                if m.video.state <> "playing" then return
+                m.zero = p
+            end if
+            at = m.startAt + (p - m.zero)
+        end if
+        t.position = at
+        if m.settle and t.status = "playing"
+            m.settle = false
+            m.behindLive = clamp(newest() - at, 3, 30)
+        end if
+        t.edge = larger(newest() - m.behindLive, t.from)
+        t.behind = larger(0, t.edge - at)
+    else
+        ' Right after a jump the video can still report where it was, which would undo the step.
+        if m.target <> invalid
+            if abs(p - m.target) > 6 and ms() - m.jumped < 3000 then return
+            m.target = invalid
+        end if
+        t.position = m.offset + p
+        t.buffered = t.position
+    end if
+    if abs(t.position - m.since) > 20 then m.retries = 0
+    drawCaptions()
+    changed()
+end sub
+' Falls back from the file itself, to a repackaged copy, to a conversion. gone: the stream itself ended.
+sub failed(gone as boolean)
+    s = m.top.session
+    if s = invalid then return
+    where = whereNow()
+    ' Once a channel has played, trouble is the connection's fault, not the format's.
+    if m.live and m.started = true and abs(m.top.position - m.since) > 5 then gone = true
+    if gone and m.retries < 3
+        m.retries += 1
+        begin(where)
+        return
+    end if
+    if s.mode <> "transcode" and not gone
+        m.mode = pick(s.mode = "direct", "remux", "transcode")
+        begin(where)
+        return
+    end if
+    halt()
+    m.top.status = "error"
+    m.top.error = pick(m.live, "The channel stopped sending video.", "This Roku could not play the video.")
+    changed()
+end sub
+
+' ---- What people do ----
+
+sub toggle()
+    st = m.top.status
+    if st = "error"
+        m.mode = ""
+        m.retries = 0
+        m.want = true
+        if m.top.kind = "channel" then begin(invalid) else begin({ at: m.top.position })
+    else if st = "ended"
+        seekTo(0)
+    else if st = "paused" or not m.want
+        play()
+    else
+        pause()
+    end if
+end sub
+sub play()
+    m.want = true
+    if m.top.status = "paused"
+        m.top.status = "playing"
+        m.video.control = "resume"
+        changed()
+    end if
+end sub
+sub pause()
+    m.want = false
+    ' A video that is still loading cannot be paused; onState does it at the first picture.
+    if m.top.status = "playing"
+        m.top.status = "paused"
+        m.video.control = "pause"
+        ping()
+        changed()
+    end if
+end sub
+sub skip(by as dynamic)
+    t = m.top
+    if t.session = invalid then return
+    if by > 0 and m.live and t.behind < 6 then return ' nothing is newer than live
+    at = t.position
+    if t.seeking >= 0 then at = t.seeking
+    seekTo(at + by)
+end sub
+sub seekTo(where as dynamic)
+    t = m.top
+    if t.session = invalid then return
+    if m.live
+        if where >= t.edge - 3
+            goLive()
+            return
+        end if
+        at = larger(where, t.from + 1)
+        m.settle = false
+        t.behind = larger(0, t.edge - at)
+        wish(at)
+        return
+    end if
+    wish(larger(0, smaller(where, t.duration - 1)))
+end sub
+' A run of quick steps ends in one move, once the person has settled on a spot.
+sub wish(at as float)
+    m.top.seeking = at
+    m.top.position = at
+    drawCaptions()
+    changed()
+    later("seek", 380, "onSeek")
+end sub
+sub onSeek()
+    at = m.top.seeking
+    if at < 0 then return
+    to_ = at - m.offset
+    made = 0
+    if m.video.duration <> invalid then made = m.video.duration
+    if not m.live and m.started = true and (not m.hls or (to_ >= 0 and to_ < made - 6))
+        m.top.seeking = -1
+        m.target = to_
+        m.jumped = ms()
+        m.want = true
+        m.video.seek = to_
+        if m.top.status = "paused" or m.top.status = "ended"
+            m.top.status = "loading"
+            m.video.control = pick(m.video.state = "paused", "resume", "play")
+        end if
+        changed()
+        return
+    end if
+    ' What is not here yet, and every other moment on a channel, is a new stream that starts there.
+    m.want = true
+    begin({ at: at })
+end sub
+sub goLive()
+    never("seek")
+    m.want = true
+    m.top.seeking = -1
+    m.top.behind = 0
+    m.top.position = m.top.edge
+    begin(invalid)
+end sub
+function whereNow() as dynamic
+    if m.live and m.top.behind < 6 then return invalid
+    if m.top.seeking >= 0 then return { at: m.top.seeking }
+    return { at: m.top.position }
+end function
+sub setQuality(q as integer)
+    setPref("quality", q)
+    m.top.quality = q
+    begin(whereNow())
+end sub
+sub setAudio(i as integer)
+    m.track = i
+    for each a in m.top.session.audio
+        if a.index = i and some(a.lang) then setPref("audio", a.lang)
+    end for
+    begin(whereNow())
+end sub
+
+' ---- Subtitles ----
+
+sub autoSubtitle(s as object)
+    want = pref("subtitles", "")
+    spoken = ""
+    if s.audio.count() > 0
+        ix = 0
+        if s.audioIndex <> invalid then ix = s.audioIndex
+        spoken = s.audio[ix].lang
+    end if
+    for each x in s.subs
+        if x.text = true
+            if want <> "" and x.lang = want and x.forced <> true or want = "" and x.forced = true and (x.default = true or x.lang = spoken)
+                setSubtitle(x.id, false)
+                return
+            end if
+        end if
+    end for
+end sub
+sub setSubtitle(id as string, remember = true as boolean)
+    s = m.top.session
+    if s = invalid then return
+    sub_ = invalid
+    for each x in s.subs
+        if x.id = id then sub_ = x
+    end for
+    if remember then setPref("subtitles", pick(sub_ = invalid, "", id))
+    if remember and sub_ <> invalid then setPref("subtitles", sub_.lang)
+    was = m.burn <> invalid
+    m.cues = []
+    m.burn = invalid
+    m.top.subtitle = id
+    drawCaptions()
+    if sub_ <> invalid and sub_.text <> true then m.burn = sub_.index
+    if was or m.burn <> invalid then begin(whereNow())
+    if sub_ <> invalid and some(sub_.url) then api("GET", m.global.base + sub_.url, invalid, onCues, id, { as: "cues" })
+    changed()
+end sub
+sub onCues(res as object, id as string)
+    if m.top.subtitle <> id then return
+    if res.ok and res.data <> invalid then m.cues = res.data else m.top.subtitle = ""
+    changed()
+end sub
+sub drawCaptions()
+    top = ""
+    low = ""
+    n = m.cues.count()
+    if n > 0
+        t = m.top.position
+        a = 0
+        b = n
+        while a < b
+            half = (a + b) \ 2
+            if m.cues[half].a <= t then a = half + 1 else b = half
+        end while
+        for i = larger(0, a - 7) to a - 1
+            c = m.cues[i]
+            if c.b > t
+                if c.top then top += pick(top = "", "", chr(10)) + c.t else low += pick(low = "", "", chr(10)) + c.t
+            end if
+        end for
+    end if
+    k = top + "|" + low + "|" + pick(m.top.raised, "1", "0")
+    if k = m.shown then return
+    m.shown = k
+    m.words.removeChildrenIndex(m.words.getChildCount(), 0)
+    s = clamp(m.box[3] * 0.045, 12, 24.3)
+    h = s * 1.35 + 2
+    for each part in [{ t: top, y: m.box[1] + pick(m.top.raised, 80, 24) }, { t: low, y: 0 }]
+        if part.t <> ""
+            rows = part.t.split(chr(10))
+            y = part.y
+            if y = 0 then y = m.box[1] + m.box[3] - pick(m.top.raised, 130, 26) - rows.count() * (h + 3)
+            for each r in rows
+                back = slab(m.words, 0, y, 10, h, 5, "0x0a0f1cc8")
+                l = text(m.words, { t: r, s: s, w: "600", y: y, h: h })
+                w = widthOf(l)
+                place(l, m.box[0] + (m.box[2] - w) / 2, y)
+                place(back, m.box[0] + (m.box[2] - w) / 2 - 9, y)
+                back.width = (w + 18) * 2
+                y += h + 3
+            end for
+        end if
+    end for
+end sub

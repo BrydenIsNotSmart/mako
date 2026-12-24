@@ -1,0 +1,56 @@
+import "pkg:/components/lib/play.bs"
+
+sub init()
+    me = m.global.me
+    avatar(m.top, me.name, me.hue, 182, 36, 52)
+    text(m.top, { t: me.name, s: 24, w: "800", x: 248, y: 36, width: 520 })
+    away = left(m.global.base, 5) = "https"
+    text(m.top, { t: m.global.server.name + " · " + pick(away, "Away from home", "At home"), s: 14, c: m.C.soft, x: 248, y: 68, width: 520 })
+    m.menu = new Menu(m.top, 170, 104, 620, 420)
+end sub
+sub enter()
+    draw()
+end sub
+sub draw()
+    q = pref("quality", 0)
+    name = "Original"
+    for each x in qualities()
+        if x.value = q then name = x.label
+    end for
+    m.menu.set([{ id: "list", icon: "heart", label: "My list" }, { group: "On this device" }, { id: "auto", icon: "next", label: "Play the next episode automatically", hint: pick(pref("autoplay", true), "On", "Off") }, { id: "quality", icon: "sliders", label: "Video quality", hint: name }, { group: "Account" }, { id: "out", icon: "out", label: "Sign out" }, { id: "other", icon: "swap", label: "Use another server" }])
+    m.menu.focus(m.top.isInFocusChain())
+end sub
+sub onLit(on as boolean)
+    if m.menu <> invalid then m.menu.focus(on)
+end sub
+function onKey(k as string, times as integer) as boolean
+    if k = "up" then m.menu.move(-1)
+    if k = "down" then m.menu.move(1)
+    if k = "OK"
+        id = m.menu.id()
+        if id = "list" then go("List", {})
+        if id = "auto"
+            setPref("autoplay", not pref("autoplay", true))
+            draw()
+        end if
+        if id = "quality"
+            items = []
+            for each x in qualities()
+                it = { id: "q" + x.value.toStr(), label: x.label, on: x.value = pref("quality", 0) }
+                if x.value = 0 then it.hint = "Best picture, uses the most data"
+                items.push(it)
+            end for
+            sheet({ title: "Video quality", items: items, first: "q" + pref("quality", 0).toStr() })
+        end if
+        if id = "out" then m.top.getScene().callFunc("signOut")
+        if id = "other" then sheet({ title: "Use another server?", text: [{ t: "This device forgets " + m.global.server.name + ". You can add it again at any time.", soft: true }], items: [{ id: "", label: "Cancel" }, { id: "forget", label: "Forget this server" }] })
+    end if
+    return k = "up" or k = "down" or k = "OK"
+end function
+sub onSheet(id as string)
+    if left(id, 1) = "q"
+        setPref("quality", val(mid(id, 2), 10))
+        draw()
+    end if
+    if id = "forget" then m.top.getScene().callFunc("forgetServer")
+end sub

@@ -1,0 +1,317 @@
+import "pkg:/components/lib/play.bs"
+
+' A movie, an episode or a recording. OK pauses, the arrows move through it, the buttons are one press down.
+sub init()
+    m.slow = true
+    m.p = m.global.player
+    m.awake = false
+    m.on = "bar"
+    m.stay = false
+    m.ui = group(m.top)
+    m.ui.visible = false
+    image(m.ui, "fade-up", 0, 0, 960, 120, "0x0a0f1ccc")
+    image(m.ui, "fade-down", 0, 350, 960, 190, "0x0a0f1ce6")
+    m.title = text(m.ui, { s: 22, w: "700", x: 48, y: 28, width: 864 })
+    m.more = text(m.ui, { s: 14, c: "0xdfe5f2ff", x: 48, y: 59, width: 864 })
+    m.at = text(m.ui, { s: 14, w: "600", x: 48, y: 436, h: 28 })
+    m.ends = text(m.ui, { s: 14, w: "600", c: m.C.soft, x: 48, y: 436, h: 28 })
+    m.track = group(m.ui, 48, 436)
+    m.back = slab(m.track, 0, 11.5, 100, 5, 2.5, "0xffffff40")
+    m.done = slab(m.track, 0, 11.5, 5, 5, 2.5, m.C.text)
+    m.dot = slab(m.track, 0, 7, 14, 14, 7, "0xffffffff")
+    m.big = slab(m.track, 0, 4, 20, 20, 10, "0xffffffff")
+    m.row = new Strip(m.ui, 48, 476, 864)
+    m.made = ""
+    m.skip = new Strip(m.top, 0, 0, 200)
+    m.skip.root.visible = false
+end sub
+sub enter()
+    a = m.top.args
+    m.p.observeFieldScoped("tick", "onTick")
+    from = a.from
+    if m.was <> invalid then from = m.was
+    m.p.callFunc("setBox", 0, 0, 960, 540)
+    m.p.callFunc("open", a.kind, a.id.toStr(), from)
+    poke()
+end sub
+sub leave()
+    m.p.unobserveFieldScoped("tick")
+    never("rest")
+    if m.p.position > 5 then m.was = m.p.position
+    m.p.callFunc("shut")
+end sub
+
+sub onTick()
+    p = m.p
+    st = p.status
+    s = p.session
+    if s <> invalid and m.shown <> s.id
+        m.shown = s.id
+        m.title.text = s.title
+        m.more.text = pick(some(s.subtitle), s.subtitle, "")
+        place(m.title, 48, 28 + 22 * 0.131)
+        before = widthOf(m.ends)
+        m.ends.text = clockOf(p.duration)
+        w = widthOf(m.ends)
+        if w < 1 then w = before
+        endAt(m.ends, 912, 436)
+        m.x0 = 48 + w + 14
+        m.wide = 864 - 2 * (w + 14)
+        place(m.track, m.x0, 436)
+        m.back.width = m.wide * 2
+    end if
+    busy = st = "loading" or p.seeking >= 0
+    if busy and st <> "error" then spin() else stopSpin()
+    failure(st = "error")
+    hold = st = "paused" or st = "ended" or st = "error"
+    if hold and not m.awake then poke()
+    if hold <> (m.stopped = true)
+        m.stopped = hold
+        poke()
+    end if
+
+    mark = invalid
+    ending = invalid
+    nxt = invalid
+    if s <> invalid
+        nxt = s.next
+        for each x in s.markers
+            if p.position >= x.start and p.position < x.end - 1 then mark = x
+        end for
+        if nxt <> invalid and p.duration > 0
+            if st = "ended"
+                ending = 0
+            else
+                gap = p.duration - p.position
+                if gap < 25 or (mark <> invalid and mark.kind = "credits") then ending = gap
+            end if
+        end if
+    end if
+    offer(nxt, ending)
+    skipper(mark)
+    if m.awake then drawBar()
+    if st = "ended" and m.finished <> true
+        m.finished = true
+        if m.card <> invalid and pref("autoplay", true)
+            playNext()
+        else if m.card = invalid
+            goBack()
+        end if
+    else if st <> "ended"
+        m.finished = false
+    end if
+end sub
+sub drawBar()
+    if m.wide = invalid then return
+    p = m.p
+    m.at.text = clockOf(p.position)
+    at = 0
+    if p.duration > 0 then at = clamp(p.position / p.duration, 0, 1)
+    lit = m.on = "bar" and m.top.isInFocusChain() and m.err = invalid
+    h = pick(lit, 8, 5)
+    for each n in [m.back, m.done]
+        n.height = h * 2
+        place(n, 0, 14 - h / 2)
+    end for
+    m.done.width = larger(5, at * m.wide) * 2
+    m.dot.visible = not lit
+    m.big.visible = lit
+    place(m.dot, at * m.wide - 7, 7)
+    place(m.big, at * m.wide - 10, 4)
+    s = p.session
+    playing = p.status = "playing" or p.status = "loading"
+    has = [playing, s <> invalid and s.next <> invalid, s <> invalid and s.subs.count() > 0, p.subtitle]
+    k = FormatJson(has)
+    if k <> m.made
+        m.made = k
+        items = [{ id: "toggle", icon: pick(playing, "pause", "play"), label: "", wide: 44 }, { spring: true }]
+        if has[1] then items.push({ id: "next", icon: "next", label: "Next" })
+        if has[2] then items.push({ id: "subs", icon: "captions", label: "Subtitles", on: p.subtitle <> "" })
+        items.push({ id: "options", icon: "sliders", label: "Options" })
+        m.row.set(items)
+    end if
+end sub
+sub failure(on as boolean)
+    if on = (m.err <> invalid) then return
+    if on
+        m.err = group(m.top)
+        text(m.err, { t: m.p.error, s: 17, w: "700", x: 80, y: 225, width: 800, align: "center", lines: 2 })
+        m.errRow = new Strip(m.err, 0, 290, 900)
+        m.errRow.set([{ id: "again", label: "Try again", up: true }, { id: "back", label: "Go back" }])
+        place(m.errRow.root, (960 - m.errRow.span + 8) / 2, 290)
+        m.errRow.focus(true)
+        m.ui.visible = false
+    else
+        m.top.removeChild(m.err)
+        m.err = invalid
+        m.ui.visible = m.awake
+    end if
+end sub
+
+' ---- What appears by itself ----
+
+sub skipper(mark as dynamic)
+    want = ""
+    if mark <> invalid and mark.kind <> "credits" and m.card = invalid and m.err = invalid then want = mark.kind
+    if want <> m.skipKind
+        m.skipKind = want
+        m.skip.root.visible = want <> ""
+        if want <> ""
+            m.skipTo = mark.end
+            m.skip.set([{ id: want, label: pick(want = "intro", "Skip intro", "Skip recap"), up: true }])
+            m.on = "skip"
+        else if m.on = "skip"
+            m.on = "bar"
+        end if
+        light()
+    end if
+    if want <> "" then place(m.skip.root, 912 - m.skip.span + 8, 540 - pick(m.awake, 130, 40) - 38)
+end sub
+sub offer(nxt as dynamic, secs as dynamic)
+    want = nxt <> invalid and secs <> invalid and not m.stay
+    if not want
+        if m.card <> invalid
+            m.top.removeChild(m.card)
+            m.card = invalid
+            if m.on = "offer" then m.on = "bar"
+            light()
+        end if
+        return
+    end if
+    if m.card = invalid
+        m.card = group(m.top)
+        slab(m.card, 0, 0, 290, 289, 16, m.C.raise)
+        m.cardTop = text(m.card, { s: 13.5, w: "600", c: m.C.soft, x: 12, y: 12 })
+        a = new Art(m.card, 266, true)
+        a.paper(m.C.raise)
+        place(a.root, 12, 39)
+        a.set(nxt.name, nxt.still)
+        text(m.card, { t: episodeCode(nxt) + " · " + nxt.name, s: 14.5, w: "600", x: 12, y: 199, width: 266 })
+        m.cardRow = new Strip(m.card, 12, 238, 266)
+        m.cardRow.set([{ id: "now", icon: "play", label: "Play now", up: true }, { id: "not", label: "Not yet" }])
+        m.on = "offer"
+        light()
+    end if
+    place(m.card, 912 - 290, 540 - pick(m.awake, 124, 32) - 289)
+    m.cardTop.text = pick(secs > 0 and pref("autoplay", true), "Next episode in " + clockOf(secs), "Next episode")
+end sub
+sub playNext()
+    s = m.p.session
+    if s <> invalid and s.next <> invalid then go("Watch", { kind: "episode", id: s.next.id, replace: true })
+end sub
+
+' ---- The remote ----
+
+sub poke()
+    m.awake = true
+    m.ui.visible = m.err = invalid
+    m.p.raised = true
+    later("rest", 4500, "onRest")
+    drawBar()
+    light()
+end sub
+sub onRest()
+    st = m.p.status
+    if st = "paused" or st = "ended" or st = "error" or not m.top.isInFocusChain() then return
+    hide()
+end sub
+sub hide()
+    never("rest")
+    m.awake = false
+    m.ui.visible = false
+    m.p.raised = false
+    if m.on = "row" then m.on = "bar"
+    light()
+end sub
+sub light()
+    on = m.top.isInFocusChain()
+    m.row.focus(on and m.on = "row" and m.awake)
+    m.skip.focus(on and m.on = "skip")
+    if m.card <> invalid then m.cardRow.focus(on and m.on = "offer")
+end sub
+sub onLit(on as boolean)
+    if m.row = invalid then return
+    if on then poke() else light()
+end sub
+function onKey(k as string, times as integer) as boolean
+    p = m.p
+    if m.err <> invalid
+        if k = "left" then m.errRow.move(-1)
+        if k = "right" then m.errRow.move(1)
+        if k = "OK" and m.errRow.id() = "again" then p.callFunc("toggle")
+        if k = "OK" and m.errRow.id() = "back" then goBack()
+        return k <> "back"
+    end if
+    if k = "back"
+        if m.awake and p.status = "playing" and m.card = invalid
+            hide()
+            return true
+        end if
+        return false
+    end if
+    if k = "play"
+        p.callFunc("toggle")
+        poke()
+        return true
+    end if
+    if k = "rewind" or k = "fastforward" or k = "replay"
+        p.callFunc("skip", stride(k, times))
+        poke()
+        return true
+    end if
+    if m.on = "offer"
+        if k = "left" then m.cardRow.move(-1)
+        if k = "right" then m.cardRow.move(1)
+        if k = "down" or k = "up"
+            m.on = pick(k = "down", "row", "bar")
+            poke()
+        end if
+        if k = "OK" and m.cardRow.id() = "now" then playNext()
+        if k = "OK" and m.cardRow.id() = "not"
+            m.stay = true
+            onTick()
+            if p.status = "ended" then goBack()
+        end if
+        return true
+    end if
+    if k = "left" or k = "right"
+        if m.on = "row" and m.awake then m.row.move(pick(k = "left", -1, 1)) else p.callFunc("skip", stride(k, times))
+        poke()
+        return true
+    end if
+    if k = "up" or k = "down"
+        if m.awake
+            if k = "down"
+                m.on = "row"
+            else if m.on = "row"
+                m.on = "bar"
+            else if m.card <> invalid
+                m.on = "offer"
+            else if some(m.skipKind)
+                m.on = "skip"
+            end if
+        end if
+        poke()
+        return true
+    end if
+    if k = "OK" or k = "hold"
+        if m.on = "skip"
+            p.callFunc("seekTo", m.skipTo)
+        else if m.on = "row" and m.awake
+            id = m.row.id()
+            if id = "toggle" then p.callFunc("toggle")
+            if id = "next" then playNext()
+            if id = "subs" then sheet(subtitleSheet())
+            if id = "options" then sheet(optionSheet())
+        else
+            p.callFunc("toggle")
+        end if
+        if id <> "subs" and id <> "options" then poke()
+        return true
+    end if
+    return false
+end function
+sub onSheet(id as string)
+    playerAnswer(id)
+    poke()
+end sub

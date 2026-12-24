@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="Req" extends="Node">
+  <interface>
+    <field id="method" type="string" />
+    <field id="url" type="string" />
+    <field id="body" type="string" />
+    <field id="token" type="string" />
+    <field id="timeout" type="integer" />
+    <field id="as" type="string" />
+    <field id="res" type="assocarray" alwaysNotify="true" />
+  </interface>
+</component>

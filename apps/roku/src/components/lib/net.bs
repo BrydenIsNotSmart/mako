@@ -1,0 +1,73 @@
+' Talking to the server. The work happens in Net.bs, on its own thread; answers come back here.
+
+' done is a sub(res, ctx). res: ok, status, data, error
+function api(method as string, path as string, body as dynamic, done as dynamic, ctx = invalid as dynamic, o = {} as object) as object
+    g = GetGlobalAA()
+    if g.asks = invalid
+        g.asks = {}
+        g.askCount = 0
+    end if
+    g.askCount += 1
+    r = CreateObject("roSGNode", "Req")
+    r.id = "r" + g.askCount.toStr()
+    f = { method: method, timeout: 60000 }
+    if body <> invalid
+        if type(body) = "roString" or type(body) = "String" then f.body = body else f.body = FormatJson(body)
+    end if
+    if left(path, 4) = "http" then f.url = path else f.url = g.global.base + "/api" + path
+    if o.plain <> true then f.token = g.global.token
+    for each k in o
+        if k <> "plain" then f[k] = o[k]
+    end for
+    r.setFields(f)
+    g.asks[r.id] = { done: done, ctx: ctx, req: r }
+    r.observeFieldScoped("res", "onAnswer")
+    g.global.net.req = r
+    return r
+end function
+sub onAnswer(event as object)
+    r = event.getRoSGNode()
+    a = m.asks[r.id]
+    if a = invalid then return
+    m.asks.delete(r.id)
+    r.unobserveFieldScoped("res")
+    res = event.getData()
+    if res.status = 401 and m.global.token <> "" and r.token = m.global.token then m.global.signedOut = true
+    if a.done <> invalid
+        done = a.done
+        done(res, a.ctx)
+    end if
+end sub
+' Nobody waits for the answer any more.
+sub forget(r as dynamic)
+    if r <> invalid and m.asks <> invalid then m.asks.delete(r.id)
+end sub
+function enc(s as string) as string
+    return s.encodeUriComponent()
+end function
+
+' What this Roku remembers
+function savedServer() as dynamic
+    s = CreateObject("roRegistrySection", "mako")
+    if not s.exists("server") then return invalid
+    return ParseJson(s.read("server"))
+end function
+sub saveServer(v as dynamic)
+    s = CreateObject("roRegistrySection", "mako")
+    if v = invalid then s.delete("server") else s.write("server", FormatJson(v))
+    s.flush()
+end sub
+function pref(k as string, other as dynamic) as dynamic
+    p = m.global.prefs
+    if p <> invalid and p[k] <> invalid then return p[k]
+    return other
+end function
+sub setPref(k as string, v as dynamic)
+    p = m.global.prefs
+    if p = invalid then p = {}
+    p[k] = v
+    m.global.prefs = p
+    s = CreateObject("roRegistrySection", "mako")
+    s.write("prefs", FormatJson(p))
+    s.flush()
+end sub

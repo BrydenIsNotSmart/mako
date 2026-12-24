@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="TabBar" extends="Group">
+  <interface>
+    <field id="me" type="assocarray" onChange="draw" />
+    <field id="current" type="string" onChange="onCurrent" />
+    <field id="picked" type="string" alwaysNotify="true" />
+  </interface>
+</component>

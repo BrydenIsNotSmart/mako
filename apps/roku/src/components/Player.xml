@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="Player" extends="Group">
+  <interface>
+    <field id="tick" type="integer" alwaysNotify="true" />
+    <field id="status" type="string" value="idle" />
+    <field id="error" type="string" />
+    <field id="kind" type="string" />
+    <field id="itemId" type="string" />
+    <field id="session" type="assocarray" />
+    <field id="position" type="float" />
+    <field id="duration" type="float" />
+    <field id="seeking" type="float" value="-1" />
+    <field id="buffered" type="float" />
+    <field id="from" type="float" />
+    <field id="edge" type="float" />
+    <field id="behind" type="float" />
+    <field id="base" type="integer" />
+    <field id="skew" type="float" />
+    <field id="subtitle" type="string" />
+    <field id="quality" type="integer" />
+    <field id="audio" type="integer" value="-1" />
+    <field id="raised" type="boolean" onChange="drawCaptions" />
+    <function name="open" />
+    <function name="shut" />
+    <function name="toggle" />
+    <function name="play" />
+    <function name="pause" />
+    <function name="skip" />
+    <function name="seekTo" />
+    <function name="goLive" />
+    <function name="setQuality" />
+    <function name="setAudio" />
+    <function name="setSubtitle" />
+    <function name="setBox" />
+  </interface>
+</component>

@@ -1,0 +1,226 @@
+' Letters at the left, answers at the right. The Roku phone app and voice remotes can type here as well.
+sub init()
+    m.words = ""
+    m.shown = ""
+    m.on = "keys"
+    m.asked = 0
+    slab(m.top, 40, 28, 270, 46, 12, m.C.glass)
+    icon(m.top, "search", 54, 42, 18, m.C.soft)
+    m.field = text(m.top, { s: 17, w: "500", x: 82, y: 28, h: 46, width: 216 })
+    m.keys = []
+    m.kx = 0
+    m.ky = 0
+    letters = "abcdefghijklmnopqrstuvwxyz0123456789"
+    for i = 0 to 35
+        x = 40 + (i mod 6) * 45
+        y = 88 + (i \ 6) * 45
+        k = { t: mid(letters, i + 1, 1), plate: slab(m.top, x, y, 42, 42, 10, m.C.glass) }
+        k.label = text(m.top, { t: k.t, s: 17, w: "600", x: x, y: y, width: 42, h: 42, align: "center" })
+        m.keys.push(k)
+    end for
+    wide = [{ t: " ", name: "Space" }, { t: "<", name: "Delete" }, { t: "", name: "Clear" }]
+    for i = 0 to 2
+        x = 40 + i * 90
+        k = { t: wide[i].t, plate: slab(m.top, x, 358, 87, 42, 10, m.C.glass) }
+        k.label = text(m.top, { t: wide[i].name, s: 14, w: "600", x: x, y: 358, width: 87, h: 42, align: "center" })
+        m.keys.push(k)
+    end for
+    m.clip = group(m.top, 336, 0)
+    m.clip.clippingRect = [0, 0, 1248, 1080]
+    m.page = group(m.clip)
+    m.slide = new Slide(m.top, m.page)
+    m.blocks = []
+    m.b = 0
+    note("")
+    typed()
+end sub
+sub note(t as string)
+    if t = "" then t = pick(m.global.me.hasLive = true, "Movies, shows, channels, what is on", "Movies, shows, people")
+    m.page.removeChildrenIndex(m.page.getChildCount(), 0)
+    m.blocks = []
+    text(m.page, { t: t, c: m.C.soft, x: 24, y: 28, h: 46, width: 580 })
+end sub
+sub typed()
+    m.field.text = pick(m.words = "", "Search", m.words)
+    m.field.color = pick(m.words = "", m.C.soft, m.C.text)
+    later("ask", 260, "ask")
+end sub
+sub ask()
+    q = m.words.trim()
+    if q = m.shown then return
+    m.asked += 1
+    if q = ""
+        m.shown = ""
+        note("")
+        return
+    end if
+    api("GET", "/search?q=" + enc(q), invalid, onFound, { n: m.asked, q: q })
+end sub
+sub onFound(res as object, c as object)
+    if c.n <> m.asked then return
+    m.shown = c.q
+    if not res.ok
+        note(res.error)
+        return
+    end if
+    d = res.data
+    m.page.removeChildrenIndex(m.page.getChildCount(), 0)
+    m.blocks = []
+    m.b = 0
+    m.slide.go(0, 0, true)
+    y = 14
+    if d.titles.count() > 0
+        r = new Rail(m.top, m.page, "poster", "Movies and shows", d.titles, y)
+        r.start = 24
+        r.build()
+        m.blocks.push({ rail: r, y: y, h: 262 })
+        y += 262
+    end if
+    lists = [{ t: "Channels", l: d.channels, kind: "channel" }, { t: "On TV", l: d.programmes, kind: "programme" }, { t: "Episodes", l: d.episodes, kind: "episode" }]
+    for each s in lists
+        if s.l.count() > 0
+            for each x in s.l
+                x.what = s.kind
+            end for
+            text(m.page, { t: s.t, s: 17, w: "700", x: 24, y: y + 14 })
+            rowH = pick(s.kind = "episode", 68, 56)
+            l = new Lines(m.page, 16, y + 42, 600, rowH, drawFound)
+            l.set(s.l)
+            m.blocks.push({ lines: l, y: y, h: 42 + s.l.count() * rowH })
+            y += 42 + s.l.count() * rowH + 4
+        end if
+    end for
+    m.total = y
+    if m.blocks.count() = 0
+        note("Nothing matches “" + c.q + "”.")
+        m.on = "keys"
+    end if
+    paint()
+end sub
+sub drawFound(r as object, x as object)
+    page = GetGlobalAA()
+    at = 90
+    if x.what = "episode"
+        r.art = new Art(r.root, 92, true)
+        place(r.art.root, 8, 8)
+        r.art.set(x.show, x.still)
+        at = 114
+        a = x.name
+        b = x.show + " · " + episodeCode(x)
+    else
+        l = new Logo(r.root, 8, 6, 68, page.C.bg)
+        r.art = l
+        if x.what = "channel"
+            l.set(x.id, x.name, x.logo)
+            a = x.name
+            b = "Channel " + x.num.toStr()
+        else
+            l.set(x.channelId, x.channel, x.logo)
+            a = x.title
+            b = pick(x.start <= nowS(), "On now", dayOf(x.start) + ", " + timeOf(x.start)) + " · " + x.channel
+        end if
+    end if
+    y = (r.h - 38) / 2
+    text(r.root, { t: a, w: "600", x: at, y: y, width: 590 - at })
+    text(r.root, { t: b, s: 13, c: page.C.soft, x: at, y: y + 20, width: 590 - at })
+end sub
+function keyIx() as integer
+    if m.ky = 6 then return 36 + m.kx \ 2
+    return m.ky * 6 + m.kx
+end function
+sub paint()
+    on = m.top.isInFocusChain()
+    ix = keyIx()
+    for i = 0 to m.keys.count() - 1
+        here = on and m.on = "keys" and i = ix
+        m.keys[i].plate.blendColor = pick(here, m.C.text, m.C.glass)
+        m.keys[i].label.color = pick(here, m.C.bg, m.C.text)
+    end for
+    for i = 0 to m.blocks.count() - 1
+        b = m.blocks[i]
+        here = on and m.on = "found" and i = m.b
+        if b.rail <> invalid then b.rail.focus(here) else b.lines.focus(here)
+    end for
+end sub
+sub scroll()
+    b = m.blocks[m.b]
+    y = b.y
+    if b.lines <> invalid then y = b.y + 42 + b.lines.ix * b.lines.rowH + b.lines.rowH / 2 - 270
+    m.slide.go(0, -clamp(y, 0, larger(0, m.total - 520)))
+end sub
+sub onLit(on as boolean)
+    if m.keys <> invalid then paint()
+end sub
+sub press(t as string)
+    if t = "<"
+        m.words = left(m.words, larger(0, len(m.words) - 1))
+    else if t = ""
+        m.words = ""
+    else if len(m.words) < 40
+        if t <> " " or m.words <> "" then m.words += t
+    end if
+    typed()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if left(k, 4) = "Lit_"
+        press(mid(k, 5).decodeUriComponent())
+        return true
+    end if
+    if k = "backspace" or k = "replay"
+        press("<")
+        return true
+    end if
+    if m.on = "keys"
+        if k = "OK" then press(m.keys[keyIx()].t)
+        if k = "up" and m.ky > 0 then m.ky--
+        if k = "down" and m.ky < 6 then m.ky++
+        if k = "left" then m.kx = larger(0, m.kx - pick(m.ky = 6, 2, 1))
+        if k = "right"
+            by = pick(m.ky = 6, 2, 1)
+            if m.kx + by > 5
+                if times = 0 and m.blocks.count() > 0 then m.on = "found"
+            else
+                m.kx += by
+            end if
+        end if
+        used = k <> "back"
+        if used then paint()
+        return used
+    end if
+    b = m.blocks[m.b]
+    if k = "left"
+        if b.rail <> invalid and b.rail.step(-1) then return true
+        if times = 0
+            m.on = "keys"
+            paint()
+        end if
+        return true
+    end if
+    if k = "right"
+        if b.rail <> invalid then b.rail.step(1)
+        return true
+    end if
+    if k = "up" or k = "down"
+        d = pick(k = "up", -1, 1)
+        if b.lines = invalid or not b.lines.move(d)
+            if m.b + d >= 0 and m.b + d < m.blocks.count()
+                m.b += d
+                paint()
+            end if
+        end if
+        scroll()
+        return true
+    end if
+    if k = "OK" or k = "play"
+        if b.rail <> invalid
+            go("Title", { id: b.rail.item().id })
+        else
+            x = b.lines.item()
+            if x.what = "channel" then go("Live", { ch: x.id })
+            if x.what = "programme" then go("Live", { ch: x.channelId })
+            if x.what = "episode" then go("Watch", { kind: "episode", id: x.id })
+        end if
+        return true
+    end if
+    return false
+end function

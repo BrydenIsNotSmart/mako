@@ -1,0 +1,22 @@
+' What this Roku can play by itself. The server converts everything else.
+function deviceCaps() as object
+    d = CreateObject("roDeviceInfo")
+    video = ["h264"]
+    if d.canDecodeVideo({ codec: "hevc" }).result = true then video.push("hevc")
+    audio = ["aac", "mp3"]
+    for each c in ["ac3", "eac3", "dts", "flac", "opus", "vorbis", "alac"]
+        if d.canDecodeAudio({ codec: c }).result = true then audio.push(c)
+    end for
+    hdr = false
+    p = d.getDisplayProperties()
+    if p <> invalid and p.hdr10 = true then hdr = true
+    return { "containers": ["mp4", "mkv"], "video": video, "audio": audio, "hdr": hdr, "surround": false, "ts": true }
+end function
+' "Living Room Roku"
+function deviceName() as string
+    d = CreateObject("roDeviceInfo")
+    n = d.getFriendlyName()
+    if n = invalid or n = "" then n = d.getModelDisplayName()
+    if n = invalid or n = "" then n = "Roku"
+    return n
+end function

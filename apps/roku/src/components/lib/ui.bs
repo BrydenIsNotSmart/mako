@@ -1,0 +1,528 @@
+import "pkg:/components/lib/theme.bs"
+import "pkg:/components/lib/format.bs"
+
+' Drawing. Every size here is in the same units as the Android TV app (a 960 x 540 screen); a Roku screen has two pixels for each.
+
+function add(parent as object, kind as string, fields as object) as object
+    n = parent.createChild(kind)
+    n.setFields(fields)
+    return n
+end function
+function group(parent as object, x = 0 as dynamic, y = 0 as dynamic) as object
+    return add(parent, "Group", { translation: [x * 2, y * 2] })
+end function
+sub place(n as object, x as dynamic, y as dynamic)
+    n.translation = [x * 2, y * 2]
+end sub
+function rect(parent as object, x as dynamic, y as dynamic, w as dynamic, h as dynamic, color as string) as object
+    return add(parent, "Rectangle", { translation: [x * 2, y * 2], width: w * 2, height: h * 2, color: color })
+end function
+' A rounded box. The radius has to be one that build.mjs draws.
+function slab(parent as object, x as dynamic, y as dynamic, w as dynamic, h as dynamic, r as dynamic, color as string) as object
+    return add(parent, "Poster", { uri: "pkg:/images/r" + cint(r * 2).toStr() + ".9.png", translation: [x * 2, y * 2], width: w * 2, height: h * 2, blendColor: color })
+end function
+sub resize(n as object, w as dynamic, h as dynamic)
+    n.width = w * 2
+    n.height = h * 2
+end sub
+' The remote is here: a ring around the outside.
+function halo(parent as object, w as dynamic, h as dynamic, r = 10 as dynamic) as object
+    return add(parent, "Poster", { uri: "pkg:/images/ring" + cint((r + 5) * 2).toStr() + ".9.png", translation: [-10, -10], width: w * 2 + 20, height: h * 2 + 20, blendColor: colors().text, visible: false })
+end function
+function icon(parent as object, name as string, x as dynamic, y as dynamic, s as dynamic, color as string) as object
+    return add(parent, "Poster", { uri: "pkg:/images/icons/" + name + ".png", translation: [x * 2, y * 2], width: s * 2, height: s * 2, loadWidth: s * 2, loadHeight: s * 2, loadDisplayMode: "scaleToFit", blendColor: color })
+end function
+function image(parent as object, name as string, x as dynamic, y as dynamic, w as dynamic, h as dynamic, color = "0xffffffff" as string) as object
+    return add(parent, "Poster", { uri: "pkg:/images/" + name + ".png", translation: [x * 2, y * 2], width: w * 2, height: h * 2, blendColor: color })
+end function
+
+function font(weight as string, s as dynamic) as object
+    g = GetGlobalAA()
+    if g.fonts = invalid then g.fonts = {}
+    px = cint(s * 2)
+    k = weight + ":" + px.toStr()
+    if g.fonts[k] = invalid
+        f = CreateObject("roSGNode", "Font")
+        f.uri = "pkg:/fonts/Archivo-" + weight + ".ttf"
+        f.size = px
+        g.fonts[k] = f
+    end if
+    return g.fonts[k]
+end function
+' o: t text, s size, w weight, c colour, x, y, width, lines, align, h (height, the text sits in the middle of it)
+function text(parent as object, o as object) as object
+    s = 15
+    if o.s <> invalid then s = o.s
+    weight = "400"
+    if o.w <> invalid then weight = o.w
+    x = 0
+    if o.x <> invalid then x = o.x
+    y = 0
+    if o.y <> invalid then y = o.y
+    f = { font: font(weight, s), color: colors().text, wrap: false }
+    if o.c <> invalid then f.color = o.c
+    if o.width <> invalid
+        f.width = o.width * 2
+        f.ellipsizeOnBoundary = true
+    end if
+    if o.align <> invalid then f.horizAlign = o.align
+    ' Archivo's own line is 1.088 of its size. The design uses 1.35, or 1.12 for large text.
+    extra = 0.262
+    if s > 24 then extra = 0.032
+    if o.lines <> invalid and o.lines > 1
+        f.wrap = true
+        f.maxLines = o.lines
+        f.lineSpacing = extra * s * 2
+    end if
+    if o.h <> invalid
+        f.height = o.h * 2
+        f.vertAlign = "center"
+        f.translation = [x * 2, y * 2]
+    else
+        f.translation = [x * 2, y * 2 + extra * s]
+    end if
+    if o.t <> invalid then f.text = o.t
+    return add(parent, "Label", f)
+end function
+function lineHeight(s as dynamic) as float
+    if s > 24 then return s * 1.12
+    return s * 1.35
+end function
+function widthOf(n as object) as float
+    return n.boundingRect().width / 2
+end function
+' How tall wrapped text came out.
+function heightOf(n as object) as float
+    return n.boundingRect().height / 2
+end function
+
+function imageUrl(src as string, w as integer) as string
+    g = GetGlobalAA()
+    if left(src, 5) = "logo:" then return g.global.base + "/api/live/channels/" + mid(src, 6) + "/logo"
+    return g.global.base + "/api/image?w=" + w.toStr() + "&s=" + src.encodeUriComponent()
+end function
+' Pictures need the same sign-in as everything else.
+sub signed(p as object)
+    g = GetGlobalAA()
+    if g.agent = invalid then g.agent = g.global.getHttpAgent()
+    p.setHttpAgent(g.agent)
+end sub
+' A picture from the server, cut to fill its place.
+function pic(parent as object, src as dynamic, x as dynamic, y as dynamic, w as dynamic, h as dynamic, want = 400 as integer) as object
+    p = add(parent, "Poster", { translation: [x * 2, y * 2], width: w * 2, height: h * 2, loadWidth: w * 2, loadHeight: h * 2, loadDisplayMode: "scaleToZoom" })
+    signed(p)
+    if some(src) then p.uri = imageUrl(src, want)
+    return p
+end function
+
+' Artwork with a typographic stand-in underneath, so a missing poster still looks designed.
+class Art
+    root as object
+    w as float
+    h as float
+    wide as boolean
+    from as object
+    dusk as object
+    name as object
+    img as object
+    mask as object
+    bar as object
+    fill as object
+    badge as object
+    badgeText as object
+    tick as object
+    function new(parent as object, w as dynamic, wide as boolean, radius = 10 as integer)
+        m.w = w
+        m.wide = wide
+        m.h = w * 1.5
+        if wide then m.h = w * 0.5625
+        m.root = group(parent)
+        m.from = rect(m.root, 0, 0, w, m.h, colors().raise)
+        m.dusk = image(m.root, "fade-down", 0, 0, w, m.h)
+        m.name = text(m.root, { s: 15, w: "Wide", x: w * 0.09, y: 0, width: w * 0.86, lines: 6 })
+        m.name.vertAlign = "bottom"
+        m.name.height = (m.h - w * 0.09) * 2
+        m.name.translation = [w * 0.18, 0]
+        want = pick(wide, 480, 400)
+        m.img = pic(m.root, invalid, 0, 0, w, m.h, want)
+        m.mask = add(m.root, "Poster", { uri: "pkg:/images/corner" + (radius * 2).toStr() + ".9.png", width: w * 2, height: m.h * 2, blendColor: colors().bg })
+    end function
+    sub set(title as string, src as dynamic)
+        bare = not some(src)
+        if not bare and left(src, 6) = "frame:" and not m.wide then bare = true
+        m.dusk.visible = bare
+        m.name.visible = bare
+        if bare
+            m.img.uri = ""
+            p = posterColors(title)
+            m.from.color = p.from
+            m.dusk.blendColor = p.to
+            m.name.color = p.ink
+            longest = 6
+            for each word in title.split(" ")
+                if len(word) > longest then longest = len(word)
+            end for
+            s = m.w * 0.09
+            if not m.wide then s = m.w * smaller(17, smaller(108 / longest, 60 / sqr(larger(len(title), 1)))) / 100
+            m.name.font = font("Wide", s)
+            m.name.lineSpacing = s * -0.13
+            m.name.text = title
+        else
+            m.from.color = colors().raise
+            m.img.uri = imageUrl(src, pick(m.wide, 480, 400))
+        end if
+    end sub
+    sub paper(color as string)
+        m.mask.blendColor = color
+    end sub
+    ' How far someone got, along the bottom.
+    sub progress(at as dynamic)
+        if not some(at)
+            if m.bar <> invalid then m.bar.visible = false
+            return
+        end if
+        if m.bar = invalid
+            m.bar = group(m.root, 8, m.h - 12)
+            slab(m.bar, 0, 0, m.w - 16, 4, 2, "0x00000088")
+            slab(m.bar, 0, 0, m.w - 16, 4, 2, "0xffffff3a")
+            m.fill = slab(m.bar, 0, 0, 4, 4, 2, colors().text)
+        end if
+        m.bar.visible = true
+        m.fill.width = larger(4, (m.w - 16) * clamp(at, 0, 1)) * 2
+    end sub
+    ' "watched", a number of episodes left, or nothing
+    sub mark(watched as boolean, count = 0 as integer)
+        if not watched and count <= 0
+            if m.badge <> invalid then m.badge.visible = false
+            return
+        end if
+        if m.badge = invalid
+            m.badge = add(m.root, "Poster", { uri: "pkg:/images/r23.9.png", height: 46, width: 46 })
+            m.tick = icon(m.root, "check", 0, 10.5, 14, colors().text)
+            m.badgeText = text(m.root, { s: 12, w: "700", c: colors().bg, y: 6, h: 23, width: 23, align: "center" })
+        end if
+        w = 23
+        if count > 99 then w = 32
+        m.badge.width = w * 2
+        place(m.badge, m.w - w - 6, 6)
+        place(m.badgeText, m.w - w - 6, 6)
+        m.badgeText.width = w * 2
+        place(m.tick, m.w - 24.5, 10.5)
+        m.badge.blendColor = pick(watched, "0x0d1424d8", colors().text)
+        m.badge.visible = true
+        m.tick.visible = watched
+        m.badgeText.visible = not watched
+        m.badgeText.text = count.toStr()
+    end sub
+end class
+
+class Logo
+    root as object
+    img as object
+    name as object
+    mask as object
+    w as float
+    ' back: the plain colour behind it, which rounds the picture off
+    function new(parent as object, x as dynamic, y as dynamic, w as integer, back = "" as string)
+        m.w = w
+        m.root = group(parent, x, y)
+        h = w * 0.645
+        slab(m.root, 0, 0, w, h, 7, colors().glass)
+        m.name = text(m.root, { s: w * 0.24, w: "700", c: colors().soft, width: w, h: h, align: "center" })
+        m.img = add(m.root, "Poster", { width: w * 2, height: h * 2, loadWidth: w * 2, loadHeight: h * 2, loadDisplayMode: "scaleToFit" })
+        signed(m.img)
+        if back <> "" then m.mask = add(m.root, "Poster", { uri: "pkg:/images/corner14.9.png", width: w * 2, height: h * 2, blendColor: back })
+    end function
+    sub paper(color as string)
+        if m.mask <> invalid then m.mask.blendColor = color
+    end sub
+    sub set(id as string, name as string, has as dynamic)
+        m.name.text = initialsOf(name)
+        m.name.visible = not some(has)
+        if some(has) then m.img.uri = imageUrl("logo:" + id, 248) else m.img.uri = ""
+    end sub
+end class
+
+function avatar(parent as object, name as string, hue as dynamic, x as dynamic, y as dynamic, s as integer) as object
+    c = avatarColors(hue)
+    g = group(parent, x, y)
+    r = s / 2
+    if s > 60 then r = 26
+    slab(g, 0, 0, s, s, r, c.back)
+    text(g, { t: initialsOf(name), s: s * 0.38, w: "700", c: c.ink, width: s, h: s, align: "center" })
+    return g
+end function
+
+class Bar
+    root as object
+    fill as object
+    w as float
+    function new(parent as object, x as dynamic, y as dynamic, w as dynamic, color = "" as string)
+        m.w = w
+        m.root = group(parent, x, y)
+        slab(m.root, 0, 0, w, 4, 2, "0xffffff3a")
+        m.fill = slab(m.root, 0, 0, 4, 4, 2, pick(color = "", colors().text, color))
+    end function
+    sub set(at as dynamic)
+        m.fill.width = larger(4, m.w * clamp(at, 0, 1)) * 2
+    end sub
+end class
+
+' Buttons, filters or tabs next to each other, of which the remote is on one.
+' item: id, icon, label, on, quiet, wide. An item { spring: true } pushes what follows to the right.
+class Strip
+    root as object
+    inner as object
+    kind as string
+    w as float
+    ix as integer
+    items as object
+    drawn as object
+    lit as boolean
+    span as float
+    slide as object
+    function new(parent as object, x as dynamic, y as dynamic, w as dynamic, kind = "button" as string)
+        m.root = group(parent, x, y)
+        m.inner = group(m.root)
+        m.kind = kind
+        m.w = w
+        m.ix = 0
+        m.items = []
+        m.drawn = []
+        m.lit = false
+        m.span = 0
+        if kind = "chip" then m.root.clippingRect = [-12, -20, w * 2 + 24, 120]
+    end function
+    sub set(items as object)
+        was = m.id()
+        m.inner.removeChildrenIndex(m.inner.getChildCount(), 0)
+        m.items = []
+        m.drawn = []
+        x = 0
+        spring = -1
+        for each it in items
+            if it.spring = true
+                spring = m.drawn.count()
+            else
+                b = m.make(it, x)
+                m.items.push(it)
+                m.drawn.push(b)
+                x += b.w + pick(m.kind = "chip", 3, pick(m.kind = "tab", 4, 8))
+            end if
+        end for
+        m.span = x
+        if spring >= 0
+            shift = m.w - x + 8
+            for i = spring to m.drawn.count() - 1
+                b = m.drawn[i]
+                b.x += shift
+                place(b.root, b.x, 0)
+            end for
+        end if
+        m.ix = clamp(m.ix, 0, larger(0, m.items.count() - 1))
+        for i = 0 to m.items.count() - 1
+            if was <> "" and m.items[i].id = was then m.ix = i
+        end for
+        m.paint()
+        m.follow()
+    end sub
+    function make(it as object, x as float) as object
+        c = colors()
+        h = pick(m.kind = "chip", 34, pick(m.kind = "tab", 36, 38))
+        fs = pick(m.kind = "chip", 14, pick(m.kind = "tab", 15, 14.5))
+        side = pick(m.kind = "chip", 14, pick(m.kind = "tab", 15, 18))
+        if it.id = "Search" then fs = 14
+        root = group(m.inner, x, 0)
+        back = slab(root, 0, 0, h, h, h / 2, "0x00000000")
+        at = side
+        face = invalid
+        label = invalid
+        if it.icon <> invalid
+            s = pick(it.id = "Search", 17, 18)
+            face = icon(root, it.icon, at, (h - s) / 2, s, c.text)
+            at += s
+        end if
+        if some(it.label)
+            if face <> invalid then at += pick(it.id = "Search", 9, 8)
+            label = text(root, { t: it.label, s: fs, w: "600", x: at, h: h })
+            at += widthOf(label)
+            w = at + side
+        else
+            w = h
+            if it.wide <> invalid then w = it.wide
+            if face <> invalid then place(face, (w - 18) / 2, (h - 18) / 2)
+        end if
+        back.width = w * 2
+        return { root: root, back: back, face: face, label: label, x: x, w: w }
+    end function
+    sub paint()
+        c = colors()
+        for i = 0 to m.drawn.count() - 1
+            b = m.drawn[i]
+            it = m.items[i]
+            here = m.lit and i = m.ix
+            ink = c.text
+            back = c.glass
+            if m.kind = "chip" or (m.kind = "tab" and it.id <> "Search")
+                back = pick(it.on = true, c.glassUp, "0x00000000")
+                if it.on <> true then ink = c.soft
+            else if it.id = "Search" and m.kind = "tab"
+                ink = c.soft
+            else if it.quiet = true
+                back = "0x00000000"
+                ink = c.soft
+            else if it.up = true
+                back = c.glassUp
+            end if
+            if here
+                back = c.text
+                ink = c.bg
+            end if
+            if it.id = "You" then back = "0x00000000"
+            b.back.blendColor = back
+            if b.label <> invalid then b.label.color = ink
+            if b.face <> invalid then b.face.blendColor = pick(it.on = true and m.kind = "button", c.live, ink)
+        end for
+    end sub
+    sub focus(on as boolean)
+        if m.lit = on then return
+        m.lit = on
+        m.paint()
+        m.follow()
+    end sub
+    function move(d as integer) as boolean
+        n = m.ix + d
+        if n < 0 or n >= m.items.count() then return false
+        m.ix = n
+        m.paint()
+        m.follow()
+        return true
+    end function
+    ' Keeps the one with the remote near the middle when there are more than fit.
+    sub follow()
+        if m.kind <> "chip" or m.drawn.count() = 0 then return
+        b = m.drawn[m.ix]
+        x = 0
+        if m.span > m.w then x = clamp(b.x + b.w / 2 - m.w / 2, 0, m.span - m.w)
+        place(m.inner, -x, 0)
+    end sub
+    function id() as string
+        if m.ix < m.items.count() then return m.items[m.ix].id
+        return ""
+    end function
+    sub choose(id as string)
+        for i = 0 to m.items.count() - 1
+            if m.items[i].id = id then m.ix = i
+        end for
+        m.paint()
+        m.follow()
+    end sub
+end class
+
+' Lines under each other, in panels and on the account page. item: id, icon, label, hint, on, or { group: "Title" }.
+class Menu
+    root as object
+    inner as object
+    w as float
+    h as float
+    items as object
+    drawn as object
+    ix as integer
+    lit as boolean
+    total as float
+    function new(parent as object, x as dynamic, y as dynamic, w as dynamic, h as dynamic)
+        m.root = group(parent, x, y)
+        m.root.clippingRect = [0, 0, w * 2, h * 2]
+        m.inner = group(m.root)
+        m.w = w
+        m.h = h
+        m.items = []
+        m.drawn = []
+        m.ix = 0
+        m.lit = true
+        m.total = 0
+    end function
+    sub set(items as object, first = "" as string)
+        c = colors()
+        was = m.id()
+        if first <> "" then was = first
+        m.inner.removeChildrenIndex(m.inner.getChildCount(), 0)
+        m.items = []
+        m.drawn = []
+        y = 0
+        for each it in items
+            if it.group <> invalid
+                text(m.inner, { t: it.group, s: 13, w: "600", c: c.soft, x: 12, y: y + 14 })
+                y += 36
+            else
+                hasHint = some(it.hint)
+                h = pick(hasHint, 57, 46)
+                root = group(m.inner, 0, y)
+                back = slab(root, 0, 0, m.w, h, 10, "0x00000000")
+                x = 12
+                face = invalid
+                if it.icon <> invalid
+                    face = icon(root, it.icon, x, (h - 20) / 2, 20, c.soft)
+                    x += 33
+                end if
+                w = m.w - x - 12
+                if it.on = true then w -= 28
+                label = text(root, { t: it.label, s: 15.5, w: pick(it.on = true, "700", "500"), x: x, y: pick(hasHint, 9, 0), h: pick(hasHint, 21, h), width: w })
+                hint = invalid
+                if hasHint then hint = text(root, { t: it.hint, s: 13, c: c.soft, x: x, y: 30, width: w })
+                tick = invalid
+                if it.on = true then tick = icon(root, "check", m.w - 30, (h - 18) / 2, 18, c.text)
+                m.items.push(it)
+                m.drawn.push({ root: root, back: back, face: face, label: label, hint: hint, tick: tick, y: y, h: h })
+                y += h + 2
+            end if
+        end for
+        m.total = y
+        m.ix = clamp(m.ix, 0, larger(0, m.items.count() - 1))
+        for i = 0 to m.items.count() - 1
+            if was <> "" and m.items[i].id = was then m.ix = i
+        end for
+        m.paint()
+    end sub
+    sub paint()
+        c = colors()
+        for i = 0 to m.drawn.count() - 1
+            b = m.drawn[i]
+            here = m.lit and i = m.ix
+            b.back.blendColor = pick(here, c.text, "0x00000000")
+            b.label.color = pick(here, c.bg, c.text)
+            if b.hint <> invalid then b.hint.color = pick(here, c.lift, c.soft)
+            if b.face <> invalid then b.face.blendColor = pick(here, c.bg, c.soft)
+            if b.tick <> invalid then b.tick.blendColor = pick(here, c.bg, c.text)
+        end for
+        if m.drawn.count() = 0 then return
+        b = m.drawn[m.ix]
+        y = 0
+        if m.total > m.h then y = clamp(b.y + b.h / 2 - m.h / 2, 0, m.total - m.h)
+        place(m.inner, 0, -y)
+    end sub
+    sub focus(on as boolean)
+        m.lit = on
+        m.paint()
+    end sub
+    function move(d as integer) as boolean
+        n = m.ix + d
+        if n < 0 or n >= m.items.count() then return false
+        m.ix = n
+        m.paint()
+        return true
+    end function
+    function id() as string
+        if m.ix < m.items.count() then return m.items[m.ix].id
+        return ""
+    end function
+end class
+
+' Where the next thing goes under a text that starts at y.
+function under(n as object, y as dynamic, s as dynamic) as float
+    return y + heightOf(n) + pick(s > 24, 0.032, 0.262) * s
+end function
+' A label that ends at x.
+sub endAt(n as object, x as dynamic, y as dynamic)
+    place(n, x - widthOf(n), y)
+end sub

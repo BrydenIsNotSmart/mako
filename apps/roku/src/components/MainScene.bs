@@ -1,0 +1,302 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/net.bs"
+
+' Holds the screens, the tabs on top, the panel at the side and the player underneath.
+sub init()
+    m.top.backgroundUri = ""
+    m.top.backgroundColor = colors().bg
+    m.global.addFields({ base: "", token: "", me: {}, prefs: {}, server: {} })
+    m.global.addField("signedOut", "boolean", true)
+    m.global.addField("net", "node", false)
+    m.global.addField("player", "node", false)
+    s = CreateObject("roRegistrySection", "mako")
+    if s.exists("prefs")
+        p = ParseJson(s.read("prefs"))
+        if p <> invalid then m.global.prefs = p
+    end if
+    m.agent = CreateObject("roHttpAgent")
+    m.agent.setCertificatesFile("common:/certs/ca-bundle.crt")
+    m.agent.initClientCertificates()
+    m.global.setHttpAgent(m.agent)
+    m.top.setHttpAgent(m.agent)
+
+    m.global.player = m.top.createChild("Player")
+    m.pages = m.top.createChild("Group")
+    m.tabs = m.top.createChild("TabBar")
+    m.tabs.visible = false
+    m.tabs.observeField("picked", "onTab")
+    m.over = m.top.createChild("Group")
+    m.note = group(m.top)
+    m.note.visible = false
+    m.noteBack = slab(m.note, 0, 0, 100, 44, 12, colors().text)
+    m.noteText = text(m.note, { s: 14.5, w: "600", c: colors().bg, h: 44, x: 18 })
+    m.noteTimer = m.top.createChild("Timer")
+    m.noteTimer.duration = 3.5
+    m.noteTimer.observeField("fire", "onNoteEnd")
+
+    m.stack = []
+    m.kept = {}
+    m.global.observeField("signedOut", "onSignedOut")
+    m.global.net = CreateObject("roSGNode", "Net")
+    m.global.net.observeField("ready", "onReady")
+    m.global.net.control = "RUN"
+end sub
+sub onReady()
+    findServer()
+end sub
+
+' ---- Which server ----
+
+sub setToken(t as string)
+    m.global.token = t
+    m.agent.addHeader("Authorization", "Bearer " + t)
+end sub
+' Remembers one server and every address it answers on, and uses whichever works from here.
+sub findServer()
+    s = savedServer()
+    if s = invalid
+        reset("Connect")
+        return
+    end if
+    m.global.server = { id: s.id, name: s.name }
+    reset("Wait")
+    m.hunt = { left: s.addresses.count(), found: false, saved: s }
+    if m.hunt.left = 0 then onHunt({ ok: false }, invalid)
+    for each a in s.addresses
+        api("GET", a + "/api/server", invalid, onHunt, a, { plain: true, timeout: 5000 })
+    end for
+end sub
+sub onHunt(res as object, base as dynamic)
+    h = m.hunt
+    if h = invalid or h.found then return
+    h.left--
+    if res.ok and type(res.data) = "roAssociativeArray" and res.data.id = h.saved.id
+        h.found = true
+        use(base, res.data, h.saved.token)
+    else if h.left <= 0
+        reset("Lost")
+    end if
+end sub
+sub use(base as string, info as object, token as dynamic)
+    m.global.base = base
+    m.global.server = info
+    if some(token)
+        setToken(token)
+        api("GET", "/me", invalid, onMe)
+    else
+        setToken("")
+        reset("SignIn")
+    end if
+end sub
+sub onMe(res as object, ctx as dynamic)
+    if not res.ok
+        if res.status <> 401 then reset("Lost")
+        return
+    end if
+    m.global.me = res.data
+    s = savedServer()
+    list = []
+    for each a in [res.data.addresses.lan, res.data.addresses.remote]
+        if some(a) then list.push(a)
+    end for
+    for each a in s.addresses
+        if list.count() < 5 and not inList(list, a) then list.push(a)
+    end for
+    s.addresses = list
+    saveServer(s)
+    m.tabs.me = res.data
+    reset("Home")
+end sub
+function inList(list as object, x as string) as boolean
+    for each y in list
+        if y = x then return true
+    end for
+    return false
+end function
+' Picked in the list, or typed.
+sub connectTo(base as string, info as object)
+    old = savedServer()
+    s = { id: info.id, name: info.name, addresses: [base], token: invalid }
+    if old <> invalid and old.id = info.id
+        s.token = old.token
+        for each a in old.addresses
+            if not inList(s.addresses, a) then s.addresses.push(a)
+        end for
+    end if
+    saveServer(s)
+    use(base, info, s.token)
+end sub
+sub signedIn(token as string)
+    s = savedServer()
+    s.token = token
+    saveServer(s)
+    setToken(token)
+    reset("Wait")
+    api("GET", "/me", invalid, onMe)
+end sub
+sub signOut()
+    api("POST", "/logout", {}, invalid)
+    onSignedOut()
+end sub
+sub onSignedOut()
+    if m.global.token = "" then return
+    s = savedServer()
+    if s <> invalid
+        s.token = invalid
+        saveServer(s)
+    end if
+    setToken("")
+    m.global.player.callFunc("shut")
+    reset("SignIn")
+end sub
+sub forgetServer()
+    saveServer(invalid)
+    setToken("")
+    m.global.server = {}
+    m.global.player.callFunc("shut")
+    reset("Connect")
+end sub
+
+' ---- Which screen ----
+
+function isTab(name as string) as boolean
+    return name = "Home" or name = "Movies" or name = "Shows" or name = "Live"
+end function
+' Starts over with one screen.
+sub reset(name as string)
+    closeSheet(false)
+    for each p in m.stack
+        leavePage(p)
+    end for
+    m.stack = []
+    m.kept = {}
+    m.pages.removeChildrenIndex(m.pages.getChildCount(), 0)
+    showPage(name, {})
+end sub
+function make(name as string, args as object) as object
+    kind = name
+    if name = "Movies" or name = "Shows" then kind = "Library"
+    p = CreateObject("roSGNode", kind + "Page")
+    p.name = name
+    p.args = args
+    m.pages.appendChild(p)
+    return p
+end function
+sub leavePage(p as object)
+    p.callFunc("leave")
+    p.visible = false
+end sub
+sub showPage(name as string, args = {} as object)
+    closeSheet(false)
+    if m.stack.count() > 0
+        cur = m.stack.peek()
+        if isTab(name)
+            ' Tabs stay as they were left. Everything on top of them goes.
+            while m.stack.count() > 0
+                p = m.stack.pop()
+                leavePage(p)
+                if m.kept[p.name] = invalid then m.pages.removeChild(p)
+            end while
+        else
+            leavePage(cur)
+            if args.replace = true
+                m.stack.pop()
+                m.pages.removeChild(cur)
+            end if
+        end if
+    end if
+    p = m.kept[name]
+    if p = invalid
+        p = make(name, args)
+        if isTab(name) then m.kept[name] = p
+    else
+        p.args = args
+    end if
+    m.stack.push(p)
+    enter(p, args.tab = true)
+end sub
+sub enter(p as object, onTabs = false as boolean)
+    onTop = isTab(p.name)
+    if onTop then m.tabs.current = p.name
+    m.tabs.visible = onTop
+    setPaper("")
+    p.visible = true
+    p.callFunc("enter")
+    ' The remote stays on the tab that was pressed, except on Live TV, which takes it.
+    if onTabs and p.name <> "Live" then m.tabs.setFocus(true) else p.setFocus(true)
+end sub
+sub goBack()
+    if m.stack.count() > 1
+        p = m.stack.pop()
+        leavePage(p)
+        m.pages.removeChild(p)
+        enter(m.stack.peek())
+    else if m.stack.count() = 1 and isTab(m.stack[0].name) and m.stack[0].name <> "Home"
+        showPage("Home", { tab: true })
+    else
+        m.top.leave = true
+    end if
+end sub
+sub onTab(event as object)
+    name = event.getData()
+    if name = "Search" or name = "You" then showPage(name, {}) else if name <> m.stack.peek().name then showPage(name, { tab: true })
+end sub
+sub focusTabs()
+    if m.tabs.visible then m.tabs.setFocus(true)
+end sub
+sub showTabs(on as boolean)
+    m.tabs.visible = on
+end sub
+' The colour of the page, "" for the usual one.
+sub setPaper(c as string)
+    if c = "" then c = colors().bg
+    m.top.backgroundColor = c
+end sub
+
+function onKeyEvent(k as string, press as boolean) as boolean
+    if not press then return false
+    if k = "back"
+        goBack()
+        return true
+    end if
+    if m.tabs.isInFocusChain() and k = "down"
+        m.stack.peek().setFocus(true)
+        return true
+    end if
+    return false
+end function
+
+' ---- Panel and messages ----
+
+sub openSheet(page as object, o as object)
+    closeSheet(false)
+    m.sheet = m.over.createChild("Sheet")
+    m.sheetFor = page
+    m.sheet.spec = o
+    m.sheet.observeField("answer", "onSheetAnswer")
+    m.sheet.setFocus(true)
+end sub
+sub onSheetAnswer(event as object)
+    id = event.getData()
+    page = m.sheetFor
+    closeSheet(true)
+    if page <> invalid then page.callFunc("onSheet", id)
+end sub
+sub closeSheet(refocus as boolean)
+    if m.sheet = invalid then return
+    m.over.removeChild(m.sheet)
+    m.sheet = invalid
+    if refocus and m.sheetFor <> invalid then m.sheetFor.setFocus(true)
+end sub
+sub say(t as string)
+    m.noteText.text = t
+    w = smaller(widthOf(m.noteText) + 36, 880)
+    resize(m.noteBack, w, 44)
+    place(m.note, (960 - w) / 2, 540 - 28 - 44)
+    m.note.visible = true
+    m.noteTimer.control = "stop"
+    m.noteTimer.control = "start"
+end sub
+sub onNoteEnd()
+    m.note.visible = false
+end sub

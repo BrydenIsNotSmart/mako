@@ -1,0 +1,54 @@
+import "pkg:/components/lib/ui.bs"
+
+sub init()
+    m.top.focusable = true
+    m.top.observeField("focusedChild", "onFocus")
+    image(m.top, "mark", 40, 17, 28, 28)
+    text(m.top, { t: "Mako", s: 19, w: "Wide", x: 78, h: 62 })
+end sub
+sub draw()
+    me = m.top.me
+    if m.strip <> invalid
+        m.top.removeChild(m.strip.root)
+        m.top.removeChild(m.face)
+        m.top.removeChild(m.ring)
+    end if
+    m.strip = new Strip(m.top, 160, 13, 760, "tab")
+    m.face = avatar(m.top, me.name, me.hue, 885, 14, 34)
+    m.ring = add(m.top, "Poster", { uri: "pkg:/images/ring44.9.png", translation: [1760, 18], width: 88, height: 88, blendColor: colors().text, visible: false })
+    items = [{ id: "Home", label: "Home" }, { id: "Movies", label: "Movies" }, { id: "Shows", label: "TV shows" }]
+    if me.hasLive = true and (me.live = true or me.admin = true) then items.push({ id: "Live", label: "Live TV" })
+    items.push({ spring: true })
+    items.push({ id: "Search", icon: "search", label: "Search" })
+    items.push({ id: "You", label: "", wide: 46 })
+    m.strip.set(items)
+    onCurrent()
+end sub
+sub onCurrent()
+    if m.strip = invalid then return
+    for each it in m.strip.items
+        it.on = it.id = m.top.current
+    end for
+    m.strip.choose(m.top.current)
+end sub
+' Coming up from below lands on the tab that is open.
+sub onFocus()
+    if m.strip = invalid then return
+    on = m.top.isInFocusChain()
+    if on and not m.strip.lit then m.strip.choose(m.top.current)
+    m.strip.focus(on)
+    m.ring.visible = on and m.strip.id() = "You"
+end sub
+function onKeyEvent(k as string, press as boolean) as boolean
+    if not press then return false
+    if k = "left" or k = "right"
+        m.strip.move(pick(k = "left", -1, 1))
+        m.ring.visible = m.strip.id() = "You"
+        return true
+    end if
+    if k = "OK"
+        m.top.picked = m.strip.id()
+        return true
+    end if
+    return k = "up"
+end function

@@ -1,0 +1,182 @@
+import "pkg:/components/lib/device.bs"
+
+' Typing a password with a remote is miserable, so this shows a code to approve on a phone. Password is the other way in.
+sub init()
+    image(m.top, "mark", 40, 28, 28, 28)
+    text(m.top, { t: "Mako", s: 19, w: "Wide", x: 78, y: 26, h: 32 })
+    m.title = text(m.top, { s: 36, w: "800", x: 80, y: 120, width: 800, align: "center" })
+    m.body = group(m.top)
+    m.mode = "code"
+end sub
+sub enter()
+    m.info = m.global.server
+    if m.info.setup = true
+        m.mode = "setup"
+        m.title.text = "Almost there"
+        l = text(m.body, { t: "This server has no owner yet. Open " + address() + " in a browser to set it up, then come back.", c: m.C.soft, x: 270, y: 180, width: 420, align: "center", lines: 4 })
+        row([{ id: "again", label: "Check again", up: true }, { id: "other", label: "Another server", quiet: true }], 190 + heightOf(l) + 12)
+        return
+    end if
+    showCode()
+end sub
+sub leave()
+    m.gone = true
+    never("poll")
+end sub
+function address() as string
+    return m.global.base.replace("http://", "").replace("https://", "")
+end function
+sub wipe()
+    m.body.removeChildrenIndex(m.body.getChildCount(), 0)
+    m.people = invalid
+    m.row = invalid
+end sub
+sub row(items as object, y as dynamic)
+    m.row = new Strip(m.body, 0, y, 960)
+    m.row.set(items)
+    place(m.row.root, (960 - m.row.span + 8) / 2, y)
+    m.row.focus(m.top.isInFocusChain())
+end sub
+
+sub showCode()
+    m.mode = "code"
+    wipe()
+    m.title.text = "Sign in to " + m.info.name
+    l = text(m.body, { t: "On your phone or computer, open " + address() + "/link or choose “Sign in a TV” in the Mako app, then enter this code.", s: 17, c: m.C.soft, x: 200, y: 176, width: 560, align: "center", lines: 3 })
+    y = 176 + heightOf(l) + 26
+    m.digits = []
+    for i = 0 to 5
+        x = 480 - 218 + i * 72 + pick(i > 2, 14, 0)
+        slab(m.body, x, y, 62, 78, 12, m.C.glass)
+        m.digits.push(text(m.body, { s: 42, w: "700", x: x, y: y, width: 62, h: 78, align: "center" }))
+    end for
+    row([{ id: "password", label: "Type a password instead" }, { id: "other", label: "Another server", quiet: true }], y + 78 + 30)
+    m.codeY = y
+    startCode()
+end sub
+sub startCode()
+    api("POST", "/link/start", { "device": deviceName(), "platform": "tv" }, onCode)
+end sub
+sub onCode(res as object, ctx as dynamic)
+    if m.mode <> "code" or m.gone = true then return
+    if not res.ok
+        toast(res.error)
+        later("poll", 5000, "startCode")
+        return
+    end if
+    m.secret = res.data.secret
+    for i = 0 to 5
+        m.digits[i].text = mid(res.data.code, i + 1, 1)
+    end for
+    later("poll", 2000, "onPoll")
+end sub
+sub onPoll()
+    api("POST", "/link/poll", { "secret": m.secret }, onPolled)
+end sub
+sub onPolled(res as object, ctx as dynamic)
+    if m.mode <> "code" or m.gone = true then return
+    if res.ok and some(res.data.token)
+        m.top.getScene().callFunc("signedIn", res.data.token)
+    else if res.status = 410 or res.status = 404
+        startCode()
+    else
+        later("poll", 2000, "onPoll")
+    end if
+end sub
+
+sub showPeople()
+    m.mode = "people"
+    never("poll")
+    wipe()
+    list = m.info.users
+    if list = invalid or list.count() = 0
+        typeName()
+        return
+    end if
+    m.title.text = "Who is watching?"
+    m.people = []
+    n = smaller(list.count(), 6)
+    x = (960 - (n * 134 - 22)) / 2
+    for i = 0 to n - 1
+        u = list[i]
+        g = group(m.body, x + i * 134, 200)
+        g.scaleRotateCenter = [112, 96]
+        avatar(g, u.name, u.hue, 8, 0, 96)
+        ring = add(g, "Poster", { uri: "pkg:/images/ring62.9.png", translation: [6, -10], width: 212, height: 212, blendColor: m.C.text, visible: false })
+        text(g, { t: u.name, s: 16, w: "600", y: 108, width: 112, align: "center" })
+        m.people.push({ g: g, ring: ring, u: u })
+    end for
+    m.at = 0
+    m.inRow = false
+    row([{ id: "someone", label: "Someone else", quiet: true }, { id: "code", label: "Use a code instead", quiet: true }], 370)
+    m.row.focus(false)
+    paintPeople()
+end sub
+sub paintPeople()
+    if m.people = invalid then return
+    on = m.top.isInFocusChain()
+    for i = 0 to m.people.count() - 1
+        here = on and not m.inRow and i = m.at
+        m.people[i].ring.visible = here
+        m.people[i].g.scale = pick(here, [1.06, 1.06], [1, 1])
+    end for
+    m.row.focus(on and m.inRow)
+end sub
+sub typeName()
+    askFor({ title: "Your name on " + m.info.name }, onName)
+end sub
+sub onName(t as string)
+    if t.trim() <> "" then askPassword(t.trim())
+end sub
+sub askPassword(name as string)
+    m.who = name
+    askFor({ title: "Password for " + name, secret: true }, onPassword)
+end sub
+sub onPassword(t as string)
+    if t = "" then return
+    api("POST", "/login", { "name": m.who, "password": t, "device": deviceName(), "platform": "tv" }, onLogin, invalid, { plain: true })
+end sub
+sub onLogin(res as object, ctx as dynamic)
+    if res.ok then m.top.getScene().callFunc("signedIn", res.data.token) else toast(res.error)
+end sub
+
+sub onLit(on as boolean)
+    if m.mode = "people" then paintPeople() else if m.row <> invalid then m.row.focus(on)
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.mode = "people"
+        if k = "left" or k = "right"
+            d = pick(k = "left", -1, 1)
+            if m.inRow then return m.row.move(d)
+            m.at = clamp(m.at + d, 0, m.people.count() - 1)
+            paintPeople()
+            return true
+        end if
+        if k = "up" or k = "down"
+            m.inRow = k = "down"
+            paintPeople()
+            return true
+        end if
+        if k = "OK" and not m.inRow
+            askPassword(m.people[m.at].u.name)
+            return true
+        end if
+        if k = "back"
+            showCode()
+            return true
+        end if
+    end if
+    if m.row = invalid then return false
+    if k = "left" then return m.row.move(-1)
+    if k = "right" then return m.row.move(1)
+    if k = "OK"
+        id = m.row.id()
+        if id = "password" then showPeople()
+        if id = "someone" then typeName()
+        if id = "code" then showCode()
+        if id = "again" then m.top.getScene().callFunc("findServer")
+        if id = "other" then m.top.getScene().callFunc("forgetServer")
+        return true
+    end if
+    return false
+end function

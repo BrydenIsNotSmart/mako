@@ -1,0 +1,79 @@
+import "pkg:/components/lib/net.bs"
+import "pkg:/components/lib/timers.bs"
+import "pkg:/components/lib/format.bs"
+
+' Guide data, fetched in 6 hour blocks and only for channels on or near the screen.
+' A show is [id, start, stop, title, subtitle, genre]. onShowsHere() is called when more arrived.
+
+sub epgInit()
+    m.epg = { blocks: {}, count: 0, pending: {}, wanted: {} }
+end sub
+' Shows between two moments, and the blocks that are not here yet.
+function showsBetween(guide as integer, from as integer, until as integer) as object
+    out = { list: [], missing: [] }
+    if guide = 0 then return out
+    g = guide.toStr() + ":"
+    last = 0
+    for b = from \ 21600 to (until - 1) \ 21600
+        got = m.epg.blocks[g + b.toStr()]
+        if got = invalid
+            out.missing.push(b)
+        else
+            for each p in got
+                ' A show across two blocks is in both.
+                if p[2] > from and p[1] < until and p[1] > last
+                    out.list.push(p)
+                    last = p[1]
+                end if
+            end for
+        end if
+    end for
+    return out
+end function
+function showAt(guide as integer, t as integer) as dynamic
+    l = showsBetween(guide, t, t + 1).list
+    if l.count() > 0 then return l[0]
+    return invalid
+end function
+sub wantShows(guide as integer, missing as object)
+    if guide = 0 then return
+    for each b in missing
+        k = b.toStr()
+        if m.epg.pending[guide.toStr() + ":" + k] <> true
+            if m.epg.wanted[k] = invalid then m.epg.wanted[k] = {}
+            m.epg.wanted[k][guide.toStr()] = true
+        end if
+    end for
+    later("epg", 50, "fetchShows")
+end sub
+sub fetchShows()
+    for each k in m.epg.wanted
+        all = m.epg.wanted[k].keys()
+        b = val(k, 10)
+        for i = 0 to all.count() - 1 step 120
+            part = []
+            for j = i to smaller(i + 119, all.count() - 1)
+                part.push(all[j])
+                m.epg.pending[all[j] + ":" + k] = true
+            end for
+            api("GET", "/live/epg?from=" + (b * 21600).toStr() + "&to=" + ((b + 1) * 21600).toStr() + "&ch=" + part.join(","), invalid, onShows, { b: k, part: part })
+        end for
+    end for
+    m.epg.wanted = {}
+end sub
+sub onShows(res as object, c as object)
+    if m.epg.count > 4000
+        m.epg.blocks = {}
+        m.epg.count = 0
+    end if
+    for each g in c.part
+        m.epg.pending.delete(g + ":" + c.b)
+        if res.ok
+            l = res.data[g]
+            if l = invalid then l = []
+            m.epg.blocks[g + ":" + c.b] = l
+            m.epg.count += 1
+        end if
+    end for
+    if res.ok then onShowsHere()
+end sub

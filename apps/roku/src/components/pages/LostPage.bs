@@ -1,0 +1,17 @@
+sub enter()
+    name = "The server"
+    if m.global.server.name <> invalid then name = m.global.server.name
+    middle({ title: name + " cannot be reached", text: "Check that the server is on and that this Roku is online. Away from home, the owner has to allow it first.", buttons: [{ id: "again", label: "Try again", up: true }, { id: "other", label: "Use another server" }] })
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+end sub
+function onKey(k as string, times as integer) as boolean
+    if k = "left" then return m.midRow.move(-1)
+    if k = "right" then return m.midRow.move(1)
+    if k = "OK"
+        if m.midRow.id() = "again" then m.top.getScene().callFunc("findServer") else m.top.getScene().callFunc("forgetServer")
+        return true
+    end if
+    return false
+end function

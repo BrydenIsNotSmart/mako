@@ -1,0 +1,323 @@
+' One movie or show, on a page in its own colour.
+sub init()
+    m.on = "row"
+end sub
+sub enter()
+    if m.t = invalid then spin() else wear()
+    api("GET", "/titles/" + m.top.args.id.toStr(), invalid, onTitle)
+end sub
+sub wear()
+    m.top.getScene().callFunc("setPaper", m.K.bg)
+end sub
+sub onTitle(res as object, ctx as dynamic)
+    if not res.ok
+        if m.t = invalid then middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        return
+    end if
+    clearMiddle()
+    first = m.t = invalid
+    m.t = res.data
+    if first
+        hue = m.t.hue
+        if hue = invalid then hue = hueOf(m.t.title)
+        m.K = colors(hue)
+        build()
+    end if
+    wear()
+    fill()
+    if first and m.season = invalid then m.season = 0
+    paint()
+end sub
+sub build()
+    K = m.K
+    m.page = group(m.top)
+    m.slide = new Slide(m.top, m.page)
+    if some(m.t.backdrop)
+        pic(m.page, m.t.backdrop, 269, 0, 691, 389, 1280)
+        image(m.page, "title-foot", 269, 0, 691, 389, K.bg)
+        image(m.page, "title-side", 269, 0, 691, 389, K.bg)
+    end if
+    m.head = group(m.page)
+end sub
+sub fill()
+    t = m.t
+    K = m.K
+    m.head.removeChildrenIndex(m.head.getChildCount(), 0)
+    movie = t.kind = "movie"
+    y = 84
+    l = text(m.head, { t: t.title, s: 42, w: "800", x: 40, y: y, width: 560, lines: 2 })
+    y = under(l, y, 42) + 8
+    f = facts(t)
+    if some(t.rating) then f.push(oneDecimal(t.rating) + " out of 10")
+    l = text(m.head, { t: joined(f, "   "), s: 14.5, w: "500", c: K.soft, x: 40, y: y, width: 560 })
+    y = under(l, y, 14.5)
+    if some(t.tagline)
+        l = text(m.head, { t: t.tagline, w: "600", x: 40, y: y + 12, width: 520, lines: 2 })
+        y = under(l, y + 12, 15)
+    end if
+    if some(t.overview)
+        l = text(m.head, { t: t.overview, c: K.soft, x: 40, y: y + 10, width: 520, lines: 5 })
+        y = under(l, y + 10, 15)
+    end if
+    at = 0
+    if movie and some(t.position) then at = t.position
+    file = invalid
+    if t.files <> invalid then file = t.files[0]
+    length = 0
+    if file <> invalid then length = file.duration else if some(t.runtime) then length = t.runtime * 60
+    if at > 0 and length > 0
+        b = new Bar(m.head, 40, y + 24, 130)
+        b.set(at / length)
+        text(m.head, { t: span(length - at) + " left", s: 14, w: "500", c: K.soft, x: 182, y: y + 16 })
+        y += 35
+    end if
+    y += 18
+
+    nxt = t.next
+    items = []
+    if movie
+        items.push({ id: "play", icon: "play", label: pick(at > 0, "Resume", "Play"), up: true })
+        if at > 0 then items.push({ id: "over", icon: "replay", label: "Start over" })
+    else if nxt <> invalid
+        items.push({ id: "play", icon: "play", label: pick(some(nxt.progress), "Resume ", "Play ") + episodeCode(nxt), up: true })
+    else if some(t.episodes)
+        items.push({ id: "play", icon: "play", label: "Watch again", up: true })
+    end if
+    items.push({ id: "list", icon: "heart", label: pick(t.listed = true, "In my list", "My list"), on: t.listed = true })
+    items.push({ id: "seen", icon: "check", label: "", up: t.watched = true })
+    if m.row = invalid then m.row = new Strip(m.page, 40, y, 880)
+    m.row.set(items)
+    place(m.row.root, 40, y)
+    y += 38
+    if movie and file <> invalid
+        q = qualityOf(file)
+        q.push(bytesOf(file.size))
+        text(m.head, { t: joined(q), s: 13, c: K.soft, x: 40, y: y + 14 })
+        y += 32
+    end if
+    m.rowEnd = y
+
+    if some(t.episodes)
+        y += 26
+        m.seasons = []
+        for each e in t.episodes
+            known = false
+            for each n in m.seasons
+                if n = e.season then known = true
+            end for
+            if not known then m.seasons.push(e.season)
+        end for
+        if m.season = invalid or m.season = 0
+            m.season = m.seasons[0]
+            if nxt <> invalid then m.season = nxt.season
+        end if
+        m.seasonY = y
+        if m.seasons.count() > 1
+            if m.chips = invalid then m.chips = new Strip(m.page, 40, y, 880, "chip")
+            place(m.chips.root, 40, y)
+            drawSeasons()
+        else
+            text(m.head, { t: seasonName(m.season), s: 18.5, w: "700", x: 40, y: y })
+        end if
+        m.listY = y + 44
+        if m.list = invalid then m.list = new Lines(m.page, 32, m.listY, 896, 115, drawEpisode, K.bg)
+        place(m.list.root, 32, m.listY)
+        drawEpisodes(m.eps = invalid)
+        y = m.listY + m.eps.count() * 115
+    end if
+    if some(t.similar)
+        m.similarY = y + 14
+        if m.similar = invalid
+            m.similar = new Rail(m.top, m.page, "poster", pick(movie, "More like this", "Similar shows"), t.similar, m.similarY)
+            m.similar.paper = K.bg
+            m.similar.build()
+        end if
+        place(m.similar.root, 0, m.similarY)
+    end if
+end sub
+sub drawSeasons()
+    items = []
+    for each n in m.seasons
+        items.push({ id: n.toStr(), label: seasonName(n), on: n = m.season })
+    end for
+    m.chips.set(items)
+end sub
+sub drawEpisodes(start as boolean)
+    eps = []
+    ix = 0
+    for each e in m.t.episodes
+        if e.season = m.season
+            if start and m.t.next <> invalid and m.t.next.id = e.id then ix = eps.count()
+            eps.push(e)
+        end if
+    end for
+    m.eps = eps
+    if start then m.list.ix = ix
+    m.list.set(eps)
+end sub
+' Runs inside the list, so what it needs comes with the row.
+sub drawEpisode(r as object, e as object)
+    page = GetGlobalAA()
+    K = page.K
+    r.art = new Art(r.root, 176, true)
+    place(r.art.root, 8, 8)
+    r.art.set(page.t.title, e.still)
+    r.art.mark(e.watched = true)
+    r.art.progress(e.progress)
+    r.marked = page.t.next <> invalid and page.t.next.id = e.id
+    x = 204
+    n = text(r.root, { t: e.number.toStr(), s: 15.5, w: "500", c: K.soft, x: x })
+    w = widthOf(n) + 9
+    about = some(e.overview)
+    l = text(r.root, { t: e.name, s: 15.5, w: "600", x: x + w, width: 660 - w })
+    total = 21 + 20 + pick(about, 40, 0)
+    y = (115 - total) / 2
+    place(n, x, y + 2)
+    place(l, x + w, y + 2)
+    f = []
+    if some(e.runtime) then f.push(span(e.runtime * 60))
+    if some(e.aired) then f.push(dateOf(e.aired))
+    text(r.root, { t: joined(f), s: 13, c: K.soft, x: x, y: y + 23 })
+    if about then text(r.root, { t: e.overview, s: 13.5, c: K.soft, x: x, y: y + 44, width: 560, lines: 2 })
+end sub
+
+' ---- The remote ----
+
+sub paint()
+    if m.row = invalid then return
+    on = m.top.isInFocusChain()
+    m.row.focus(on and m.on = "row")
+    if m.chips <> invalid then m.chips.focus(on and m.on = "seasons")
+    if m.list <> invalid then m.list.focus(on and m.on = "list")
+    if m.similar <> invalid then m.similar.focus(on and m.on = "similar")
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    paint()
+end sub
+sub scroll()
+    y = 0
+    if m.on = "seasons" then y = m.seasonY - 28
+    if m.on = "list"
+        y = m.listY + m.list.ix * 115 + 57 - 270
+        ' The first ones stay under the season they belong to.
+        y = larger(y, smaller(m.seasonY - 28, m.listY + m.list.ix * 115 - 60))
+    end if
+    if m.on = "similar" then y = m.similarY + 262 - 540 + 14
+    m.slide.go(0, -larger(0, y))
+end sub
+sub turn(where as string)
+    m.on = where
+    paint()
+    scroll()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.t = invalid
+        if k = "OK" and m.midRow <> invalid
+            clearMiddle()
+            enter()
+            return true
+        end if
+        return false
+    end if
+    d = 0
+    if k = "left" then d = -1
+    if k = "right" then d = 1
+    if k = "up"
+        if m.on = "list"
+            if m.list.move(-1) then scroll() else if times = 0 then turn(pick(m.chips <> invalid, "seasons", "row"))
+        else if m.on = "similar"
+            turn(pick(m.list <> invalid, "list", "row"))
+        else if m.on = "seasons"
+            turn("row")
+        end if
+        return true
+    end if
+    if k = "down"
+        if m.on = "row"
+            if m.chips <> invalid
+                turn("seasons")
+            else if m.list <> invalid
+                turn("list")
+            else if m.similar <> invalid
+                turn("similar")
+            end if
+        else if m.on = "seasons"
+            turn("list")
+        else if m.on = "list"
+            if m.list.move(1) then scroll() else if times = 0 and m.similar <> invalid then turn("similar")
+        end if
+        return true
+    end if
+    if d <> 0
+        if m.on = "row" then m.row.move(d)
+        if m.on = "similar" then m.similar.step(d)
+        if m.on = "seasons" and m.chips.move(d)
+            ' Looking at a season is enough to see its episodes.
+            m.season = m.seasons[m.chips.ix]
+            later("season", 160, "onSeason")
+        end if
+        return true
+    end if
+    if k = "play" and m.on <> "list" and m.on <> "similar"
+        playIt(invalid)
+        return true
+    end if
+    if k = "OK" or k = "play" or k = "hold"
+        if m.on = "similar"
+            go("Title", { id: m.similar.item().id })
+        else if m.on = "list"
+            if k = "hold" then episodeSheet() else go("Watch", { kind: "episode", id: m.list.item().id })
+        else if m.on = "seasons"
+            turn("list")
+        else if m.on = "row"
+            press(m.row.id())
+        end if
+        return true
+    end if
+    return false
+end function
+sub onSeason()
+    drawSeasons()
+    m.list.ix = 0
+    drawEpisodes(false)
+    if m.similar <> invalid
+        m.similarY = m.listY + m.eps.count() * 115 + 14
+        place(m.similar.root, 0, m.similarY)
+    end if
+end sub
+sub playIt(from as dynamic)
+    if m.t.kind = "movie"
+        go("Watch", { kind: "movie", id: m.t.id, from: from })
+    else if m.t.next <> invalid
+        go("Watch", { kind: "episode", id: m.t.next.id })
+    else if some(m.t.episodes)
+        go("Watch", { kind: "episode", id: m.t.episodes[0].id })
+    end if
+end sub
+sub press(id as string)
+    t = m.t
+    if id = "play" then playIt(invalid)
+    if id = "over" then playIt(0)
+    if id = "list"
+        t.listed = not (t.listed = true)
+        fill()
+        api("POST", "/titles/" + t.id.toStr() + "/list", { "listed": t.listed }, onChanged, "")
+    end if
+    if id = "seen" then api("POST", "/watched", { "kind": t.kind, "id": t.id, "watched": not (t.watched = true) }, onChanged, pick(t.watched = true, "Marked as not watched", "Marked as watched"))
+end sub
+sub onChanged(res as object, words as string)
+    if not res.ok then toast(res.error) else if words <> "" then toast(words)
+    api("GET", "/titles/" + m.top.args.id.toStr(), invalid, onTitle)
+end sub
+sub episodeSheet()
+    e = m.list.item()
+    m.asked = e
+    o = { title: episodeCode(e) + " · " + e.name, items: [{ id: "play", icon: "play", label: pick(some(e.progress), "Resume", "Play") }, { id: "seen", icon: "check", label: pick(e.watched = true, "Mark as not watched", "Mark as watched") }] }
+    if some(e.overview) then o.text = [{ t: e.overview, s: 15, soft: true }]
+    sheet(o)
+end sub
+sub onSheet(id as string)
+    if id = "play" then go("Watch", { kind: "episode", id: m.asked.id })
+    if id = "seen" then api("POST", "/watched", { "kind": "episode", "id": m.asked.id, "watched": not (m.asked.watched = true) }, onChanged, "")
+end sub

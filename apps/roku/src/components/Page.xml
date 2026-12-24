@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="Page" extends="Group">
+  <interface>
+    <field id="name" type="string" />
+    <field id="args" type="assocarray" />
+    <function name="enter" />
+    <function name="leave" />
+    <function name="onSheet" />
+  </interface>
+</component>

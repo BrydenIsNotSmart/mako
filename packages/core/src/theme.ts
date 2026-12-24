@@ -5,14 +5,14 @@
 export const HUE = 264;
 export const FONT = 'Archivo';
 type Lch = [l: number, c: number, h: number | null, a?: number];
-const palette = {
+export const palette = {
   bg: [0.2, 0.032, null], raise: [0.255, 0.034, null], lift: [0.31, 0.036, null], line: [0.36, 0.036, null], deep: [0.13, 0.024, null],
   text: [0.965, 0.008, null], soft: [0.78, 0.025, null], live: [0.68, 0.205, 25], onLive: [0.17, 0.04, 25], good: [0.76, 0.14, 155], warn: [0.82, 0.13, 80],
 } satisfies Record<string, Lch>;
 export type Colors = Record<keyof typeof palette, string> & { tint: string; glass: string; glassUp: string; shade: string; glow: string };
 
 /** Same lightness, different hue, so the guide reads by colour. */
-const GENRE: Record<string, [number, number, number]> = { movies: [0.36, 0.088, 318], series: [0.36, 0.075, 282], news: [0.37, 0.078, 246], sports: [0.37, 0.066, 162], kids: [0.4, 0.075, 78], music: [0.37, 0.09, 358], factual: [0.37, 0.056, 205] };
+export const GENRE: Record<string, [number, number, number]> = { movies: [0.36, 0.088, 318], series: [0.36, 0.075, 282], news: [0.37, 0.078, 246], sports: [0.37, 0.066, 162], kids: [0.4, 0.075, 78], music: [0.37, 0.09, 358], factual: [0.37, 0.056, 205] };
 
 const srgb = (x: number) => { const v = x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055; return Math.round(Math.min(1, Math.max(0, v)) * 255); };
 /** OKLCH to #rrggbb(aa), for React Native, which has no oklch(). */

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="Sheet" extends="Group">
+  <interface>
+    <field id="spec" type="assocarray" onChange="draw" />
+    <field id="answer" type="string" alwaysNotify="true" />
+  </interface>
+</component>

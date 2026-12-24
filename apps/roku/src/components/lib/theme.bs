@@ -1,0 +1,93 @@
+import "pkg:/components/lib/tokens.bs"
+
+' The same colours as every other Mako app. packages/core/src/theme.ts explains the reasoning.
+
+function srgb(x as float) as integer
+    v = 12.92 * x
+    if x > 0.0031308 then v = 1.055 * (x ^ (1 / 2.4)) - 0.055
+    if v < 0 then v = 0
+    if v > 1 then v = 1
+    return cint(v * 255)
+end function
+function hex2(n as integer) as string
+    s = strI(n, 16)
+    if len(s) < 2 then s = "0" + s
+    return s
+end function
+function cube(x as float) as float
+    return x * x * x
+end function
+' OKLCH to a Roku colour, 0xRRGGBBAA.
+function oklch(l as float, c as float, h as float, a = 1.0 as float) as string
+    r = h * 3.14159265 / 180
+    x = c * cos(r)
+    y = c * sin(r)
+    p = cube(l + 0.3963377774 * x + 0.2158037573 * y)
+    q = cube(l - 0.1055613458 * x - 0.0638541728 * y)
+    s = cube(l - 0.0894841775 * x - 1.291485548 * y)
+    return "0x" + hex2(srgb(4.0767416621 * p - 3.3077115913 * q + 0.2309699292 * s)) + hex2(srgb(-1.2684380046 * p + 2.6097574011 * q - 0.3413193965 * s)) + hex2(srgb(-0.0041960863 * p - 0.7034186147 * q + 1.707614701 * s)) + hex2(cint(a * 255))
+end function
+function colors(hue = invalid as dynamic) as object
+    g = GetGlobalAA()
+    if g.palettes = invalid then g.palettes = {}
+    t = tokens()
+    if hue = invalid then hue = t.hue
+    k = hue.toStr()
+    if g.palettes[k] <> invalid then return g.palettes[k]
+    calm = cos((hue - 65) * 3.14159265 / 180)
+    if calm < 0 then calm = 0
+    calm = 1 - 0.5 * calm
+    out = {}
+    for each name in t.palette
+        v = t.palette[name]
+        if v[2] = invalid then out[name] = oklch(v[0], v[1] * calm, hue) else out[name] = oklch(v[0], v[1], v[2])
+    end for
+    out.tint = oklch(0.42, 0.09, hue)
+    out.glass = "0xffffff1a"
+    out.glassUp = "0xffffff2b"
+    out.bad = "0xff9d92ff"
+    g.palettes[k] = out
+    return out
+end function
+' The same colour, see-through.
+function clear(c as string, alpha as integer) as string
+    return left(c, 8) + hex2(alpha)
+end function
+function genreColor(genre as dynamic) as string
+    g = GetGlobalAA()
+    if g.genres = invalid then g.genres = {}
+    k = "other"
+    if genre <> invalid and genre <> "" then k = genre
+    if g.genres[k] = invalid
+        t = tokens()
+        v = t.genre[k]
+        if v = invalid then v = [0.305, 0.034, t.hue]
+        g.genres[k] = oklch(v[0], v[1], v[2])
+    end if
+    return g.genres[k]
+end function
+function hueOf(name as string) as integer
+    ' 32 bit wrap-around, kept in range by hand
+    h = 7&
+    for i = 1 to len(name)
+        h = (h * 31& + asc(mid(name, i, 1))) mod 4294967296&
+    end for
+    return (h mod 24) * 15
+end function
+function posterColors(title as string) as object
+    h = hueOf(title)
+    return { from: oklch(0.46, 0.105, h), to: oklch(0.27, 0.07, (h + 28) mod 360), ink: oklch(0.96, 0.02, h) }
+end function
+function avatarColors(hue as dynamic) as object
+    if hue = invalid then hue = 0
+    return { back: oklch(0.55, 0.115, hue), ink: oklch(0.98, 0.01, hue) }
+end function
+' White laid over a colour, as one solid colour.
+function lighter(c as string, alpha as integer) as string
+    out = "0x"
+    for i = 0 to 2
+        n = val(mid(c, 3 + i * 2, 2), 16)
+        out += hex2(cint(n + (255 - n) * alpha / 255))
+    end for
+    return out + "ff"
+end function

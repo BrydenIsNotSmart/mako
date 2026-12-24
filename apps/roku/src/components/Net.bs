@@ -1,0 +1,134 @@
+sub init()
+    m.top.functionName = "work"
+end sub
+
+sub work()
+    port = CreateObject("roMessagePort")
+    m.top.observeFieldScoped("req", port)
+    m.port = port
+    m.live = {}
+    m.clock = CreateObject("roTimespan")
+    m.top.ready = true
+    while true
+        msg = wait(pick(m.live.count() > 0, 250, 0), port)
+        kind = type(msg)
+        if kind = "roSGNodeEvent"
+            start(msg.getData())
+        else if kind = "roUrlEvent" and msg.getInt() = 1
+            finish(msg)
+        end if
+        t = m.clock.totalMilliseconds()
+        for each id in m.live.keys()
+            a = m.live[id]
+            if t > a.limit
+                m.live.delete(id)
+                a.x.asyncCancel()
+                a.req.res = { ok: false, status: 0, error: "The server cannot be reached. Check that it is on and that you are connected." }
+            end if
+        end for
+    end while
+end sub
+function pick(yes as boolean, a as dynamic, b as dynamic) as dynamic
+    if yes then return a
+    return b
+end function
+
+sub start(req as object)
+    f = req.getFields()
+    x = CreateObject("roUrlTransfer")
+    x.setPort(m.port)
+    x.setUrl(f.url)
+    if lcase(left(f.url, 6)) = "https:"
+        x.setCertificatesFile("common:/certs/ca-bundle.crt")
+        x.initClientCertificates()
+    end if
+    x.retainBodyOnError(true)
+    x.enableEncodings(true)
+    if f.token <> "" then x.addHeader("Authorization", "Bearer " + f.token)
+    if f.body <> "" then x.addHeader("Content-Type", "application/json")
+    x.setRequest(f.method)
+    ok = false
+    if f.method = "GET" then ok = x.asyncGetToString() else ok = x.asyncPostFromString(f.body)
+    if not ok
+        req.res = { ok: false, status: 0, error: "The server cannot be reached. Check that it is on and that you are connected." }
+        return
+    end if
+    m.live[x.getIdentity().toStr()] = { x: x, req: req, limit: m.clock.totalMilliseconds() + f.timeout, kind: f.as }
+end sub
+
+sub finish(msg as object)
+    id = msg.getSourceIdentity().toStr()
+    a = m.live[id]
+    if a = invalid then return
+    m.live.delete(id)
+    status = msg.getResponseCode()
+    body = msg.getString()
+    if status < 100
+        a.req.res = { ok: false, status: 0, error: "The server cannot be reached. Check that it is on and that you are connected." }
+        return
+    end if
+    data = invalid
+    if a.kind = "cues" and status = 200
+        data = cues(body)
+    else if body <> invalid and body <> ""
+        if a.kind = "moments" then body = split(body)
+        data = ParseJson(body, "i")
+    end if
+    res = { ok: status >= 200 and status < 300, status: status, data: data }
+    if not res.ok
+        res.error = "The server answered " + status.toStr() + "."
+        if type(data) = "roAssociativeArray" and data.error <> invalid then res.error = data.error
+        res.data = invalid
+    end if
+    a.req.res = res
+end sub
+
+' Moments on a channel are seconds since 1970 with decimals, more digits than a Roku number keeps.
+' 1798127257.703 becomes 1798127257 and, next to it, "…_f": 0.703
+function split(body as string) as string
+    r = CreateObject("roRegex", chr(34) + "(from|edge|now|start)" + chr(34) + ":(\d{9,})(\.\d+)?", "g")
+    return r.replaceAll(body, chr(34) + "\1" + chr(34) + ":\2," + chr(34) + "\1_f" + chr(34) + ":0\3")
+end function
+
+' WebVTT to a list of { a, b, t, top }. The app draws captions itself, so they look the same everywhere.
+function cues(text as string) as object
+    out = []
+    tags = CreateObject("roRegex", "<[^>]+>|\{[^}]*\}", "g")
+    high = CreateObject("roRegex", "\{\\an[789]\}", "")
+    percent = CreateObject("roRegex", "line:(\d+)(?:\.\d+)?%", "")
+    text = text.replace(chr(13), "") + chr(10)
+    cur = invalid
+    for each row in text.split(chr(10))
+        at = instr(1, row, "-->")
+        if at > 0
+            if cur <> invalid and cur.t <> "" then out.push(cur)
+            rest = mid(row, at + 3).trim()
+            stopAt = rest.split(" ")[0]
+            cur = { a: seconds(left(row, at - 1)), b: seconds(stopAt), t: "", top: false }
+            p = percent.match(rest)
+            if p.count() > 1 and val(p[1]) < 40 then cur.top = true
+        else if cur <> invalid
+            if row.trim() = ""
+                if cur.t <> "" then out.push(cur)
+                cur = invalid
+            else
+                if high.isMatch(row) then cur.top = true
+                s = tags.replaceAll(row, "").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&lrm;", "").replace("&rlm;", "").replace("&amp;", "&").trim()
+                if s <> ""
+                    if cur.t <> "" then cur.t += chr(10)
+                    cur.t += s
+                end if
+            end if
+        end if
+    end for
+    if cur <> invalid and cur.t <> "" then out.push(cur)
+    out.sortBy("a")
+    return out
+end function
+function seconds(s as string) as float
+    t = 0.0
+    for each p in s.trim().replace(",", ".").split(":")
+        t = t * 60 + val(p)
+    end for
+    return t
+end function

@@ -1,0 +1,175 @@
+' Movies, TV shows, and My list.
+sub init()
+    m.grid = invalid
+    m.items = []
+    m.on = "grid"
+    m.genre = ""
+    m.unwatched = false
+    m.asked = 0
+end sub
+sub enter()
+    if m.grid = invalid
+        m.kind = pick(m.top.name = "Movies", "movie", pick(m.top.name = "Shows", "show", ""))
+        m.y0 = pick(m.kind = "", 24, 62)
+        m.title = text(m.top, { t: pick(m.kind = "movie", "Movies", pick(m.kind = "show", "TV shows", "My list")), s: 24, w: "800", x: 40, y: m.y0, h: 38 })
+        w = widthOf(m.title)
+        m.chips = new Strip(m.top, 40 + w + 18, m.y0 + 2, 960 - 40 - w - 18 - 40 - 50, "chip")
+        m.tools = new Strip(m.top, 882, m.y0, 38)
+        m.tools.set([{ id: "sort", icon: "sliders", label: "", wide: 38 }])
+        m.sort = pref("sort." + m.kind, "title")
+        m.grid = new Grid(m.top, m.top, m.y0 + 46)
+        spin()
+    end if
+    load(m.items.count() > 0)
+end sub
+' keep: only fresh contents, the remote stays where it is
+sub load(keep as boolean)
+    m.asked += 1
+    q = "/titles?kind=" + m.kind + "&sort=" + m.sort + "&offset=0&limit=" + larger(120, m.items.count()).toStr()
+    if m.genre <> "" then q += "&genre=" + enc(m.genre)
+    if m.unwatched then q += "&unwatched=true"
+    if m.kind = "" then q += "&list=true"
+    api("GET", q, invalid, onPage, { n: m.asked, keep: keep, q: q })
+end sub
+sub onPage(res as object, c as object)
+    if c.n <> m.asked then return
+    clearMiddle()
+    if not res.ok
+        middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        m.on = "middle"
+        m.midRow.focus(m.top.isInFocusChain())
+        return
+    end if
+    m.items = res.data.items
+    m.total = res.data.total
+    m.more = false
+    m.grid.set(m.items, c.keep)
+    items = [{ id: "all", label: "All", on: m.genre = "" }]
+    if m.items.count() > 0 or m.genre <> "" or m.unwatched
+        for each g in res.data.genres
+            items.push({ id: g, label: g, on: g = m.genre })
+        end for
+    end if
+    m.chips.set(items)
+    if m.items.count() = 0
+        me = m.global.me
+        if m.genre <> "" or m.unwatched
+            middle({ title: "Nothing matches", buttons: [{ id: "clear", label: "Clear filters" }] })
+        else if m.kind = ""
+            middle({ title: "Your list is empty", text: "Add a movie or show from its page, and it will be here on every device." })
+        else
+            middle({ title: "No " + pick(m.kind = "movie", "movies", "shows") + " yet", text: pick(me.admin = true, "Add a folder in the web app and they will appear here.", "The owner of this server has not added any.") })
+        end if
+        if m.on = "grid" then m.on = pick(m.midRow <> invalid, "middle", "chips")
+    else if m.on = "middle"
+        m.on = "grid"
+    end if
+    paint()
+end sub
+' The next part of a long list, before anyone gets there.
+sub reach()
+    if m.more or m.items.count() >= m.total or m.grid.ix < m.items.count() - 42 then return
+    m.more = true
+    q = "/titles?kind=" + m.kind + "&sort=" + m.sort + "&offset=" + m.items.count().toStr() + "&limit=120"
+    if m.genre <> "" then q += "&genre=" + enc(m.genre)
+    if m.unwatched then q += "&unwatched=true"
+    if m.kind = "" then q += "&list=true"
+    api("GET", q, invalid, onMore, m.asked)
+end sub
+sub onMore(res as object, n as integer)
+    if n <> m.asked then return
+    m.more = false
+    if not res.ok then return
+    m.items.append(res.data.items)
+    m.grid.grow(m.items)
+end sub
+sub paint()
+    on = m.top.isInFocusChain()
+    m.chips.focus(on and m.on = "chips")
+    m.tools.focus(on and m.on = "tools")
+    m.grid.focus(on and m.on = "grid")
+    if m.midRow <> invalid then m.midRow.focus(on and m.on = "middle")
+    m.tools.items[0].on = m.unwatched
+    m.tools.paint()
+end sub
+sub onLit(on as boolean)
+    if m.grid <> invalid then paint()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.grid = invalid then return false
+    if m.on = "grid"
+        if m.items.count() = 0 and k = "up"
+            m.on = "chips"
+            paint()
+            return true
+        end if
+        if k = "left" or k = "right" or k = "up" or k = "down"
+            if not m.grid.go(k)
+                if times > 0 then return true
+                m.on = "chips"
+                paint()
+            end if
+            reach()
+            return true
+        end if
+        if (k = "OK" or k = "hold") and m.items.count() > 0
+            go("Title", { id: m.grid.item().id })
+            return true
+        end if
+        if k = "play" and m.items.count() > 0 and m.grid.item().kind = "movie"
+            go("Watch", { kind: "movie", id: m.grid.item().id })
+            return true
+        end if
+        return false
+    end if
+    if k = "down"
+        if m.on = "middle" then return true
+        m.on = pick(m.items.count() > 0, "grid", pick(m.midRow <> invalid, "middle", m.on))
+        paint()
+        return true
+    end if
+    if k = "up"
+        if m.on = "middle" then m.on = "chips" else if m.kind <> "" then toTabs()
+        paint()
+        return true
+    end if
+    if k = "left" or k = "right"
+        if m.on = "chips"
+            if not m.chips.move(pick(k = "left", -1, 1)) and k = "right" then m.on = "tools"
+        else if m.on = "tools" and k = "left"
+            m.on = "chips"
+        end if
+        paint()
+        return true
+    end if
+    if k = "OK"
+        if m.on = "chips"
+            id = m.chips.id()
+            m.genre = pick(id = "all" or id = m.genre, "", id)
+            load(false)
+        else if m.on = "tools"
+            items = []
+            for each s in [["title", "By name"], ["added", "Newest first"], ["year", "By year"], ["rating", "Best rated"]]
+                items.push({ id: "sort:" + s[0], label: s[1], on: m.sort = s[0] })
+            end for
+            items.append([{ group: "Show" }, { id: "all", label: "Everything", on: not m.unwatched }, { id: "unwatched", label: "Only unwatched", on: m.unwatched }])
+            sheet({ title: "Sort and filter", items: items, first: "sort:" + m.sort })
+        else if m.on = "middle"
+            m.genre = ""
+            m.unwatched = false
+            load(false)
+        end if
+        return true
+    end if
+    return false
+end function
+sub onSheet(id as string)
+    if id = "" then return
+    if left(id, 5) = "sort:"
+        m.sort = mid(id, 6)
+        setPref("sort." + m.kind, m.sort)
+    else
+        m.unwatched = id = "unwatched"
+    end if
+    load(false)
+end sub

@@ -1,0 +1,3 @@
+sub enter()
+    spin()
+end sub

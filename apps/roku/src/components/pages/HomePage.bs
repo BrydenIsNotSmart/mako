@@ -1,0 +1,275 @@
+' Whatever the remote is on fills the top of the screen, the rows move underneath.
+sub init()
+    m.art = group(m.top, 320, 0)
+    m.back = pic(m.art, invalid, 0, 0, 640, 360, 1280)
+    m.back.opacity = 0
+    m.next = pic(m.art, invalid, 0, 0, 640, 360, 1280)
+    m.next.opacity = 0
+    m.next.observeField("loadStatus", "onArt")
+    image(m.art, "home-side", 0, 0, 640, 360, m.C.bg)
+    image(m.art, "home-foot", 0, 0, 640, 360, m.C.bg)
+    image(m.art, "fade-up", 0, 0, 640, 90, m.C.bg).opacity = 0.65
+    m.fade = m.top.createChild("ParallelAnimation")
+    m.fade.duration = 0.3
+    m.title = text(m.top, { s: 34, w: "800", x: 40, y: 70, width: 500, lines: 2 })
+    m.line = text(m.top, { s: 14, w: "500", c: m.C.soft, x: 40, y: 0, width: 500 })
+    m.about = text(m.top, { s: 14, c: m.C.soft, x: 40, y: 0, width: 500, lines: 3 })
+    m.clip = group(m.top, 0, 240)
+    m.clip.clippingRect = [0, 0, 1920, 600]
+    m.list = group(m.clip)
+    m.slide = new Slide(m.top, m.list)
+    m.rails = []
+    m.row = 0
+    m.stories = {}
+end sub
+sub enter()
+    if m.rails.count() = 0 then spin()
+    load()
+end sub
+sub leave()
+    never("now")
+end sub
+sub load()
+    m.home = invalid
+    me = m.global.me
+    m.live = me.hasLive = true and (me.live = true or me.admin = true)
+    m.now = pick(m.live, m.now, [])
+    api("GET", "/home", invalid, onHome)
+    if m.live then api("GET", "/live/now", invalid, onNow)
+end sub
+sub onHome(res as object, ctx as dynamic)
+    if not res.ok
+        if m.rails.count() = 0
+            middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        end if
+        return
+    end if
+    m.home = res.data
+    show()
+end sub
+sub onNow(res as object, ctx as dynamic)
+    m.now = []
+    if res.ok then m.now = res.data
+    show()
+    later("now", 60000, "reNow")
+end sub
+sub reNow()
+    if m.live and m.top.visible then api("GET", "/live/now", invalid, onNow)
+end sub
+sub show()
+    if m.home = invalid or m.now = invalid then return
+    h = m.home
+    rows = []
+    if h.continue.count() > 0 then rows.push({ id: "going", title: "Continue watching", kind: "going", items: h.continue })
+    for i = 0 to h.rows.count() - 1
+        if i = 2 and m.now.count() > 0 then rows.push({ id: "now", title: "On now", kind: "now", items: m.now })
+        if h.rows[i].items.count() > 0 then rows.push({ id: h.rows[i].id, title: h.rows[i].title, kind: "poster", items: h.rows[i].items })
+    end for
+    if h.rows.count() < 3 and m.now.count() > 0 then rows.push({ id: "now", title: "On now", kind: "now", items: m.now })
+    clearMiddle()
+    if rows.count() = 0
+        admin = m.global.me.admin = true
+        middle({ title: pick(admin, "Your server is ready", "Nothing to watch yet"), text: pick(admin, "Add a folder of movies or shows in the web app, and they will appear here.", "The owner of this server has not added anything yet.") })
+        return
+    end if
+    ' The same rows as before only get new contents, so nothing moves under the remote.
+    same = rows.count() = m.rails.count()
+    if same
+        for i = 0 to rows.count() - 1
+            if m.rails[i].id <> rows[i].id then same = false
+        end for
+    end if
+    if same
+        for i = 0 to rows.count() - 1
+            m.rails[i].line.update(rows[i].items)
+        end for
+    else
+        here = ""
+        if m.rails.count() > 0 then here = m.rails[m.row].id
+        m.list.removeChildrenIndex(m.list.getChildCount(), 0)
+        m.rails = []
+        m.row = 0
+        y = 0
+        for each r in rows
+            line = new Rail(m.top, m.list, r.kind, r.title, r.items, y)
+            m.rails.push({ id: r.id, line: line })
+            if r.id = here then m.row = m.rails.count() - 1
+            y += line.h
+        end for
+        if here = "" and m.rails[0].id = "now" and m.rails.count() > 1 then m.row = 1
+    end if
+    near()
+    m.slide.go(0, -m.rails[m.row].line.y, true)
+    m.rails[m.row].line.focus(m.top.isInFocusChain())
+    spot(true)
+end sub
+' Rows are drawn when they are about to be seen.
+sub near()
+    for i = larger(0, m.row - 1) to smaller(m.row + 1, m.rails.count() - 1)
+        m.rails[i].line.build()
+    end for
+    later("rest", 200, "drawRest")
+end sub
+sub drawRest()
+    for i = 0 to smaller(m.row + 2, m.rails.count() - 1)
+        m.rails[i].line.build()
+    end for
+end sub
+sub spot(now = false as boolean)
+    if m.rails.count() = 0 then return
+    r = m.rails[m.row].line
+    if r.kind = "now" and m.card <> invalid then return
+    c = r.item()
+    if r.kind = "now"
+        for each x in m.rails
+            if x.line.kind <> "now" then c = x.line.item()
+        end for
+        if c.kind = invalid then return
+    end if
+    m.card = c
+    m.title.text = c.title
+    y = 70 + smaller(heightOf(m.title), 78) + 6
+    place(m.line, 40, y)
+    e = c.episode
+    if e <> invalid
+        t = episodeCode(e) + " · " + e.name
+        if some(e.runtime)
+            at = 0
+            if some(c.progress) then at = c.progress
+            t += " · " + span(e.runtime * 60 * (1 - at)) + pick(at > 0, " left", "")
+        end if
+        m.line.text = t
+    else
+        m.line.text = joined(facts(c), "   ")
+    end if
+    place(m.about, 40, y + 28)
+    story()
+    later("spot", pick(now, 1, 170), "onSettled")
+end sub
+sub story()
+    c = m.card
+    t = ""
+    if c.episode <> invalid and some(c.episode.overview) then t = c.episode.overview
+    if t = "" and m.stories[c.id.toStr()] <> invalid then t = m.stories[c.id.toStr()]
+    if t = "" and some(c.overview) then t = c.overview
+    m.about.text = t
+end sub
+sub onSettled()
+    c = m.card
+    if c = invalid then return
+    if m.stories[c.id.toStr()] = invalid then api("GET", "/titles/" + c.id.toStr(), invalid, onStory, c.id)
+    src = ""
+    if some(c.backdrop) then src = imageUrl(c.backdrop, 1280)
+    if src = m.artSrc then return
+    m.artSrc = src
+    if src = ""
+        swap(false)
+    else
+        m.next.uri = src
+        if m.next.loadStatus = "ready" then onArt()
+    end if
+end sub
+sub onArt()
+    if m.next.loadStatus = "ready" and m.next.uri = m.artSrc then swap(true)
+end sub
+' The new picture fades in over the old one, which then becomes the spare.
+sub swap(shown as boolean)
+    m.fade.control = "stop"
+    m.fade.removeChildrenIndex(m.fade.getChildCount(), 0)
+    n = m.next
+    if not shown then n = m.back
+    m.next.id = "artNew"
+    m.back.id = "artOld"
+    a = m.fade.createChild("Animation")
+    a.duration = 0.3
+    a.easeFunction = "linear"
+    i = a.createChild("FloatFieldInterpolator")
+    i.key = [0, 1]
+    i.fieldToInterp = n.id + ".opacity"
+    i.keyValue = [n.opacity, pick(shown, 1.0, 0.0)]
+    m.fade.control = "start"
+    if shown
+        ' The one behind has to stay until the fade is over; the order of drawing is what changes.
+        old = m.back
+        m.art.insertChild(n, 1)
+        m.back = n
+        m.next = old
+        m.next.unobserveField("loadStatus")
+        later("spare", 320, "onSpare")
+        n.unobserveField("loadStatus")
+    end if
+end sub
+sub onSpare()
+    m.next.opacity = 0
+    m.next.observeField("loadStatus", "onArt")
+    if some(m.artSrc) and m.back.uri <> m.artSrc
+        m.next.uri = m.artSrc
+        onArt()
+    end if
+end sub
+sub onStory(res as object, id as dynamic)
+    if not res.ok then return
+    t = ""
+    if some(res.data.overview) then t = res.data.overview
+    m.stories[id.toStr()] = t
+    if m.card <> invalid and m.card.id = id then story()
+end sub
+
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    if m.rails.count() > 0 then m.rails[m.row].line.focus(on)
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.midRow <> invalid and k = "OK"
+        clearMiddle()
+        enter()
+        return true
+    end if
+    if m.rails.count() = 0
+        if k = "up" then toTabs()
+        return k = "up"
+    end if
+    r = m.rails[m.row].line
+    if k = "left" or k = "right"
+        if r.step(pick(k = "left", -1, 1)) then spot()
+        return true
+    end if
+    if k = "up" or k = "down"
+        n = m.row + pick(k = "up", -1, 1)
+        if n < 0
+            if times = 0 then toTabs()
+            return true
+        end if
+        if n >= m.rails.count() then return true
+        r.focus(false)
+        m.row = n
+        near()
+        m.rails[n].line.focus(true)
+        m.slide.go(0, -m.rails[n].line.y)
+        spot()
+        return true
+    end if
+    c = r.item()
+    if k = "OK" or k = "play" or k = "hold"
+        if r.kind = "now"
+            go("Live", { ch: c.id })
+        else if r.kind = "going" and k <> "hold"
+            watch(c)
+        else if k = "play" and c.kind = "movie"
+            watch(c)
+        else
+            go("Title", { id: c.id })
+        end if
+        return true
+    end if
+    return false
+end function
+sub watch(c as object)
+    if c.kind = "movie"
+        go("Watch", { kind: "movie", id: c.id })
+    else if c.episode <> invalid
+        go("Watch", { kind: "episode", id: c.episode.id })
+    else
+        go("Title", { id: c.id })
+    end if
+end sub

@@ -1,0 +1,137 @@
+sub init()
+    image(m.top, "mark", 40, 28, 28, 28)
+    text(m.top, { t: "Mako", s: 19, w: "Wide", x: 78, y: 26, h: 32 })
+    m.title = text(m.top, { t: "Looking for your server", s: 36, w: "800", x: 80, y: 130, width: 800, align: "center" })
+    m.body = group(m.top, 270, 196)
+    m.found = []
+    m.ix = 0
+    m.busy = true
+end sub
+sub enter()
+    search()
+end sub
+sub leave()
+    if m.scan <> invalid then m.scan.control = "STOP"
+end sub
+sub search()
+    m.busy = true
+    m.found = []
+    m.ix = 0
+    if m.scan <> invalid then m.scan.control = "STOP"
+    m.scan = CreateObject("roSGNode", "Scan")
+    m.scan.observeField("found", "onFound")
+    m.scan.observeField("finished", "onFinished")
+    m.scan.control = "RUN"
+    draw()
+end sub
+sub onFound(event as object)
+    m.found.push(event.getData())
+    draw()
+end sub
+sub onFinished()
+    m.busy = false
+    draw()
+end sub
+sub draw()
+    m.body.removeChildrenIndex(m.body.getChildCount(), 0)
+    m.title.text = pick(m.found.count() > 0, "Choose your server", pick(m.busy, "Looking for your server", "Find your server"))
+    m.rows = []
+    y = 0
+    for each f in m.found
+        r = group(m.body, 0, y)
+        back = slab(r, 0, 0, 420, 72, 14, m.C.glass)
+        face = icon(r, "tv", 16, 24, 24, m.C.text)
+        name = text(r, { t: f.info.name, s: 17, w: "700", x: 54, y: 14, width: 310 })
+        where = text(r, { t: f.base.replace("http://", ""), s: 13.5, c: m.C.soft, x: 54, y: 39, width: 310 })
+        arrow = icon(r, "right", 384, 26, 20, m.C.soft)
+        m.rows.push({ kind: "server", f: f, back: back, name: name, where: where, face: face, arrow: arrow })
+        y += 86
+    end for
+    if m.busy
+        l = text(m.body, { t: "Searching your home network", c: m.C.soft, y: y, h: 40 })
+        w = widthOf(l)
+        place(l, (420 - w) / 2 + 16, y)
+        spinnerAt(m.body, (420 - w) / 2 - 6, y + 20, 20)
+        y += 54
+    else if m.found.count() = 0
+        l = text(m.body, { t: "Nothing answered on this network. Is the server on, and is this Roku on the same network?", c: m.C.soft, y: y, width: 420, align: "center", lines: 3 })
+        y += heightOf(l) + 14
+        button("again", "refresh", "Search again", y)
+        y += 50
+    end if
+    y += 6
+    button("type", "globe", "Enter the address", y)
+    m.ix = clamp(m.ix, 0, m.rows.count() - 1)
+    paint()
+end sub
+sub button(id as string, face as string, label as string, y as dynamic)
+    s = new Strip(m.body, 0, y, 420)
+    s.set([{ id: id, icon: face, label: label }])
+    place(s.root, (420 - s.span + 8) / 2, y)
+    m.rows.push({ kind: id, strip: s })
+end sub
+sub paint()
+    on = m.top.isInFocusChain()
+    for i = 0 to m.rows.count() - 1
+        r = m.rows[i]
+        here = on and i = m.ix
+        if r.strip <> invalid
+            r.strip.focus(here)
+        else
+            r.back.blendColor = pick(here, m.C.text, m.C.glass)
+            r.name.color = pick(here, m.C.bg, m.C.text)
+            r.where.color = pick(here, m.C.lift, m.C.soft)
+            r.face.blendColor = pick(here, m.C.bg, m.C.text)
+            r.arrow.blendColor = pick(here, m.C.bg, m.C.soft)
+        end if
+    end for
+end sub
+sub onLit(on as boolean)
+    if m.rows <> invalid then paint()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if k = "up" or k = "down"
+        n = m.ix + pick(k = "up", -1, 1)
+        if n >= 0 and n < m.rows.count() then m.ix = n
+        paint()
+        return true
+    end if
+    if k = "OK"
+        r = m.rows[m.ix]
+        if r.kind = "server" then m.top.getScene().callFunc("connectTo", r.f.base, r.f.info)
+        if r.kind = "again" then search()
+        if r.kind = "type" then askFor({ title: "Server address", text: "For example 192.168.1.20 or tv.example.com" }, onTyped)
+        return true
+    end if
+    return false
+end function
+' "tv.example.com", "192.168.1.5" or a full address, tried the ways people mean it.
+sub onTyped(t as string)
+    t = t.trim()
+    while right(t, 1) = "/"
+        t = left(t, len(t) - 1)
+    end while
+    if t = "" then return
+    if left(lcase(t), 7) = "http://" or left(lcase(t), 8) = "https://"
+        tries = [t]
+    else if instr(1, t, ":") > 0
+        tries = ["http://" + t, "https://" + t]
+    else
+        tries = ["http://" + t + ":8470", "https://" + t]
+    end if
+    m.tries = { left: tries.count(), done: false }
+    toast("Connecting")
+    for each base in tries
+        api("GET", base + "/api/server", invalid, onTried, base, { plain: true, timeout: 6000 })
+    end for
+end sub
+sub onTried(res as object, base as string)
+    if m.tries.done then return
+    m.tries.left--
+    if res.ok and type(res.data) = "roAssociativeArray" and res.data.app = "mako"
+        m.tries.done = true
+        m.top.getScene().callFunc("connectTo", base, res.data)
+    else if m.tries.left = 0
+        toast("No Mako server answered there. Check the address and try again.")
+    end if
+end sub

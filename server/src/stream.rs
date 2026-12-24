@@ -1,6 +1,6 @@
 //! Playback. A client says what it can decode and gets the cheapest thing that works:
 //! the file itself, a repackaged copy, or a transcode. The last two are HLS made by ffmpeg.
-use std::{collections::{HashMap, VecDeque}, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering::Relaxed}}, time::Duration};
+use std::{collections::{HashMap, VecDeque}, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex, OnceLock, atomic::{AtomicUsize, Ordering::Relaxed}}, time::{Duration, Instant}};
 
 use axum::{Json, body::Body, extract::{Path as P, Request, State}, http::{StatusCode, header}, response::{IntoResponse, Response}};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,8 @@ const LIVE_AHEAD: f64 = 120.0;
 const LIVE_BEHIND: f64 = 600.0;
 /// Starting a little behind the edge means there is video to show at once and a cushion for hiccups.
 const CUSHION: f64 = 8.0;
+/// A Roku that finds a long list starts near its end. It gets this many pieces at first, and the rest once it is playing.
+const FEW: usize = 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Hw { Off, Vaapi(String), Nvenc, Qsv, VideoToolbox }
@@ -29,7 +31,8 @@ pub struct Plays { map: Mutex<HashMap<String, Arc<Play>>>, hw: Mutex<Option<Hw>>
 pub struct Play {
     pub id: String, user: i64, name: String, device_local: bool, pub kind: String, item: String, item_id: i64, label: String, art: Option<String>, mode: &'static str,
     source: Option<Source>, stream: Option<Arc<Stream>>, duration: f64, started: i64, state: Mutex<Seen>, /// The last piece this player asked for
-    seg: AtomicUsize,
+    seg: AtomicUsize, /// When the playlist was first asked for
+    opened: OnceLock<Instant>,
 }
 #[derive(Clone)]
 struct Source { path: PathBuf, probe: Probe, sides: Vec<Side> }
@@ -48,7 +51,7 @@ impl Segs {
         let mut len = None;
         for l in playlist.lines() {
             if let Some(d) = l.strip_prefix("#EXTINF:") { len = d.trim_end_matches(',').parse::<f64>().ok(); }
-            else if let (Some(n), Some(d)) = (l.strip_suffix(".m4s").and_then(|n| n.parse::<usize>().ok()), len) {
+            else if let (Some(n), Some(d)) = (l.strip_suffix(".m4s").or(l.strip_suffix(".ts")).and_then(|n| n.parse::<usize>().ok()), len) {
                 len = None; if n < self.next { continue; }
                 self.list.push_back(Seg { n, t: self.end, len: d }); self.next = n + 1; self.end += d; self.longest = self.longest.max(d);
             } else if l == "#EXT-X-ENDLIST" { self.over = true; }
@@ -57,16 +60,20 @@ impl Segs {
     fn at(&self, t: f64) -> usize { let i = self.list.partition_point(|s| s.t <= t); self.list.get(i.saturating_sub(1)).map(|s| s.n).unwrap_or(0) }
     fn time(&self, n: usize) -> f64 { self.list.get(n.saturating_sub(self.list.front().map(|s| s.n).unwrap_or(0))).map(|s| s.t).unwrap_or(self.end) }
     fn covers(&self, t: f64) -> bool { !self.over && self.list.front().map(|s| s.t).unwrap_or(self.end) <= t + 1.0 && t <= self.end + 4.0 }
-    fn playlist(&self, at: Option<f64>) -> String {
+    /// For a Roku (`ts`) the list begins at the moment that was asked for, because it ignores the hint about where to start.
+    fn playlist(&self, at: Option<f64>, ts: bool, few: bool) -> String {
         use std::fmt::Write;
-        let Some(f) = self.list.front() else { return String::new() };
+        let skip = if ts { self.list.partition_point(|s| s.t + s.len <= at.unwrap_or(0.0)).min(self.list.len().saturating_sub(1)) } else { 0 };
+        let Some(f) = self.list.get(skip) else { return String::new() };
         let mut p = format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:{}\n#EXT-X-INDEPENDENT-SEGMENTS\n", self.longest.ceil().max(LIVE_SEG), f.n);
-        if let Some(t) = at { let last = self.list.back().unwrap().t; let _ = writeln!(p, "#EXT-X-START:TIME-OFFSET={:.3},PRECISE=YES", (t.min(last) - f.t).max(0.0)); }
+        if let Some(t) = at.filter(|_| !ts) { let last = self.list.back().unwrap().t; let _ = writeln!(p, "#EXT-X-START:TIME-OFFSET={:.3},PRECISE=YES", (t.min(last) - f.t).max(0.0)); }
         // Players read this back to learn which moment they are showing.
         let when = chrono::DateTime::from_timestamp_millis((f.t * 1000.0) as i64).unwrap_or_default().format("%Y-%m-%dT%H:%M:%S%.3fZ");
-        let _ = write!(p, "#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-PROGRAM-DATE-TIME:{when}\n");
-        for s in &self.list { let _ = write!(p, "#EXTINF:{:.6},\n{:06}.m4s\n", s.len, s.n); }
-        if self.over { p += "#EXT-X-ENDLIST\n"; }
+        if !ts { p += "#EXT-X-MAP:URI=\"init.mp4\"\n"; }
+        let _ = writeln!(p, "#EXT-X-PROGRAM-DATE-TIME:{when}");
+        let ext = if ts { "ts" } else { "m4s" };
+        for s in self.list.iter().skip(skip).take(if few { FEW } else { usize::MAX }) { let _ = write!(p, "#EXTINF:{:.6},\n{:06}.{ext}\n", s.len, s.n); }
+        if self.over && !few { p += "#EXT-X-ENDLIST\n"; }
         p
     }
 }
@@ -79,7 +86,8 @@ impl Hdr { fn of(v: &crate::probe::Video) -> Hdr { if !v.hdr { Hdr::No } else if
 enum Vid { Copy { tag: Option<&'static str> }, Encode { w: i64, h: i64, kbps: i64, hdr: Hdr, deint: bool, /// The subtitle to draw in, and how wide the film was before scaling
     burn: Option<(usize, i64)> } }
 #[derive(Clone)]
-struct Job { input: Vec<String>, src: String, seek: Option<(f64, bool)>, video: Vid, audio: Option<usize>, copy_audio: bool, surround: bool, live: bool }
+struct Job { input: Vec<String>, src: String, seek: Option<(f64, bool)>, video: Vid, audio: Option<usize>, copy_audio: bool, surround: bool, live: bool, /// MPEG-TS pieces: Roku cannot play fMP4 with picture and sound together
+    ts: bool }
 
 impl Plays {
     fn get(&self, id: &str) -> R<Arc<Play>> { self.map.lock().unwrap().get(id).cloned().ok_or(E(StatusCode::GONE, "This stream has ended.".into())) }
@@ -206,14 +214,16 @@ fn args(j: &Job, hw: &Hw, dir: &Path) -> Vec<String> {
     }
     if let Some(i) = j.audio {
         push!("-map", format!("0:a:{i}"));
-        if j.copy_audio { push!("-c:a", "copy"); }
+        // Copied sound would otherwise begin at the keyframe, or before the place the file says it starts: seconds before the picture.
+        if j.copy_audio { push!("-c:a", "copy"); if !j.live && !matches!(j.seek, Some((_, false))) { push!("-copypriorss:a", "0"); } }
         else if j.surround { push!("-c:a", "aac", "-b:a", "384k", "-af", "aresample=async=1000"); }
         else { push!("-c:a", "aac", "-b:a", "192k", "-ac", "2", "-af", "aresample=async=1000"); }
     }
-    push!("-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-max_muxing_queue_size", "4096", "-f", "hls", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4");
+    push!("-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-max_muxing_queue_size", "4096", "-f", "hls");
+    if j.ts { push!("-hls_segment_type", "mpegts"); } else { push!("-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4"); }
     if j.live { push!("-hls_time", LIVE_SEG, "-hls_list_size", "400", "-hls_flags", "independent_segments+temp_file"); }
     else { push!("-hls_time", SEG, "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file"); }
-    push!("-hls_segment_filename", dir.join("%06d.m4s").display(), dir.join("index.m3u8").display());
+    push!("-hls_segment_filename", dir.join(if j.ts { "%06d.ts" } else { "%06d.m4s" }).display(), dir.join("index.m3u8").display());
     a
 }
 
@@ -268,7 +278,7 @@ impl Stream {
         let (Some(l), Some(first), Some(last)) = (&self.live, seen.iter().min(), seen.iter().max()) else { return };
         self.run.lock().unwrap().asked = *last;
         let mut g = l.segs.lock().unwrap(); let keep = g.time(*first) - LIVE_BEHIND;
-        while g.list.len() > 5 && g.list[0].t + g.list[0].len < keep { let s = g.list.pop_front().unwrap(); let _ = std::fs::remove_file(self.dir.join(format!("{:06}.m4s", s.n))); }
+        while g.list.len() > 5 && g.list[0].t + g.list[0].len < keep { let s = g.list.pop_front().unwrap(); let _ = std::fs::remove_file(self.dir.join(format!("{:06}.{}", s.n, if self.job.ts { "ts" } else { "m4s" }))); }
     }
     fn playlist(&self) -> Option<String> {
         // A few seconds of a live channel, or the player would stall right after its first picture.
@@ -380,7 +390,7 @@ fn sidecars(video: &Path) -> Vec<Side> {
 
 #[derive(Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase", default)]
-pub struct Caps { containers: Vec<String>, video: Vec<String>, audio: Vec<String>, hdr: bool, surround: bool }
+pub struct Caps { containers: Vec<String>, video: Vec<String>, audio: Vec<String>, hdr: bool, surround: bool, ts: bool }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ask {
@@ -475,7 +485,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let way = decide(&p, &ext, &a, limit);
     let audio = if p.audio.is_empty() { None } else { Some(a.audio.unwrap_or_else(|| p.audio.iter().position(|x| x.default).unwrap_or(0)).min(p.audio.len() - 1)) };
     let codec = audio.map(|i| p.audio[i].codec.as_str()).unwrap_or("");
-    let mut job = Job { input: ["-protocol_whitelist", "file"].iter().chain(crate::probe::quick(&path).await).map(|x| x.to_string()).collect(), src: path.to_string_lossy().into_owned(), seek: None, video: Vid::Copy { tag: (v.codec == "hevc").then_some("hvc1") }, audio, copy_audio: matches!(codec, "aac" | "eac3" | "ac3") && has(&a.caps.audio, codec), surround: a.caps.surround, live: false };
+    let mut job = Job { input: ["-protocol_whitelist", "file"].iter().chain(crate::probe::quick(&path).await).map(|x| x.to_string()).collect(), src: path.to_string_lossy().into_owned(), seek: None, video: Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1") }, audio, copy_audio: matches!(codec, "aac" | "eac3" | "ac3") && has(&a.caps.audio, codec), surround: a.caps.surround, live: false, ts: a.caps.ts };
     let (mode, offset) = match way {
         Way::Direct => ("direct", 0.0),
         Way::Remux => {
@@ -505,7 +515,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
         "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers(&p), "chapters": p.chapters, "height": v.height,
     });
     let _ = file_id;
-    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0) }));
+    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new() }));
     Ok(Json(res))
 }
 
@@ -520,7 +530,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let probe = match c.codecs.as_deref().and_then(|c| serde_json::from_str::<Probe>(c).ok()).filter(|_| a.mode.is_empty()) { Some(p) => p, None => t.probe(app).await? };
     let v = probe.video.clone().ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
     let copy = has(&a.caps.video, &v.codec) && !v.interlaced && !(v.codec == "h264" && v.bits > 8) && (!v.hdr || a.caps.hdr) && a.mode != "transcode" && limit == 0 && (a.quality == 0 || v.height <= a.quality + a.quality / 8);
-    let video = if copy { Vid::Copy { tag: (v.codec == "hevc").then_some("hvc1") } } else {
+    let video = if copy { Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1") } } else {
         let (mut h, mut k) = tier(a.quality);
         if limit > 0 && k > limit { k = limit.max(500); h = if k < 1200 { 480 } else if k < 3500 { h.min(720) } else { h }; }
         let (w, h) = fit(&v, h);
@@ -528,16 +538,16 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     };
     let audio = if probe.audio.is_empty() { None } else { Some(a.audio.or_else(|| probe.audio.iter().position(|x| !a.lang.is_empty() && x.lang == a.lang)).unwrap_or(0).min(probe.audio.len() - 1)) };
     let surround = a.caps.surround && audio.is_some_and(|i| probe.audio[i].channels > 2);
-    let key = format!("{id}|{}|{audio:?}|{surround}", match &video { Vid::Copy { .. } => "copy".into(), Vid::Encode { h, kbps, .. } => format!("{h}-{kbps}") });
+    let key = format!("{id}|{}|{audio:?}|{surround}|{}", if a.caps.ts { "ts" } else { "mp4" }, match &video { Vid::Copy { .. } => "copy".into(), Vid::Encode { h, kbps, .. } => format!("{h}-{kbps}") });
     let w = t.window();
     let live = (w.edge - CUSHION).max(w.from);
     let at = a.start.map(|s| s.clamp(w.from, live)).unwrap_or(live);
     let pid = random_id(24);
     let mode = if copy { "remux" } else { "transcode" };
-    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg) };
+    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new() };
     if !app.plays.join(&key, at, make) {
         let mark = t.mark(at).ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
-        let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, video, audio, copy_audio: false, surround, live: true }, Some((key, hold, mark))).await?;
+        let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, video, audio, copy_audio: false, surround, live: true, ts: a.caps.ts }, Some((key, hold, mark))).await?;
         app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(make(s, 0)));
     }
     Ok(Json(json!({ "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/index.m3u8?at={at:.3}"), "hls": true, "live": true, "window": t.window(), "offset": 0, "start": at, "duration": 0, "title": c.name, "subtitle": "", "audio": describe_audio(&probe), "audioIndex": audio, "subs": [], "markers": [], "chapters": [], "height": v.height })))
@@ -578,17 +588,22 @@ pub async fn file(State(app): S, P((id, name)): P<(String, String)>, req: Reques
     let s = p.stream.as_ref().ok_or_else(E::not_found)?;
     if name == "index.m3u8" {
         let mut t = s.ready(&app).await?;
-        if let Some(l) = &s.live { t = l.segs.lock().unwrap().playlist(req.uri().query().and_then(|q| q.strip_prefix("at=")).and_then(|t| t.parse().ok())); }
+        let few = s.job.ts && p.opened.get_or_init(Instant::now).elapsed() < Duration::from_millis(2500);
+        if let Some(l) = &s.live { t = l.segs.lock().unwrap().playlist(req.uri().query().and_then(|q| q.strip_prefix("at=")).and_then(|t| t.parse().ok()), s.job.ts, few); }
+        else if few { t = head(&t); }
         else { t = t.replacen("#EXT-X-PLAYLIST-TYPE:EVENT", "#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES", 1); }
         return Ok(([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl"), (header::CACHE_CONTROL, "no-store")], t).into_response());
     }
-    let stem = name.strip_suffix(".m4s").or(name.strip_suffix(".mp4")).ok_or_else(E::not_found)?;
+    let stem = name.strip_suffix(".m4s").or(name.strip_suffix(".mp4")).or(name.strip_suffix(".ts")).ok_or_else(E::not_found)?;
     if !stem.bytes().all(|b| b.is_ascii_alphanumeric()) { return Err(E::not_found()); }
     if let Ok(n) = stem.parse::<usize>() { p.seg.store(n, Relaxed); let mut r = s.run.lock().unwrap(); r.asked = if s.live.is_some() { r.asked.max(n) } else { n }; }
     let path = s.dir.join(&name);
     for _ in 0..if s.live.is_some() { 1 } else { 100 } { if path.exists() { break; } tokio::time::sleep(Duration::from_millis(100)).await; }
-    Ok(ServeFile::new_with_mime(path, &"video/mp4".parse()?).oneshot(req).await?.map(Body::new))
+    Ok(ServeFile::new_with_mime(path, &if name.ends_with(".ts") { "video/mp2t" } else { "video/mp4" }.parse()?).oneshot(req).await?.map(Body::new))
 }
+
+/// The first few pieces of a playlist, as if the rest did not exist yet.
+fn head(playlist: &str) -> String { let mut n = 0; playlist.split_inclusive('\n').filter(|l| *l != "#EXT-X-ENDLIST\n").take_while(|l| { if l.starts_with("#EXTINF") { n += 1; } n <= FEW }).collect() }
 
 async fn subtitle(app: &App, p: &Play, name: &str) -> R<Response> {
     let s = p.source.as_ref().ok_or_else(E::not_found)?;
@@ -650,9 +665,20 @@ mod tests {
         assert!(g.covers(1_800_000_001.0) && !g.covers(1_799_999_900.0) && !g.covers(1_800_000_020.0));
         g.list.pop_front();
         assert_eq!(g.time(2), 1_800_000_004.5);
-        let p = g.playlist(Some(1_800_000_004.0));
+        let p = g.playlist(Some(1_800_000_004.0), false, false);
         assert!(p.contains("MEDIA-SEQUENCE:1\n") && p.contains("TARGETDURATION:3\n") && p.contains("TIME-OFFSET=2.000,") && p.contains("DATE-TIME:2027-01-15T08:00:02.000Z\n") && !p.contains("ENDLIST"), "{p}");
-        g.collect("#EXT-X-ENDLIST\n"); assert!(!g.covers(1_800_000_005.0) && g.playlist(None).ends_with("ENDLIST\n"));
+        g.collect("#EXT-X-ENDLIST\n"); assert!(!g.covers(1_800_000_005.0) && g.playlist(None, false, false).ends_with("ENDLIST\n"));
+    }
+    #[test] fn playlists_for_roku() {
+        let mut g = Segs { list: VecDeque::new(), next: 0, end: 1_800_000_000.0, longest: 0.0, over: false };
+        g.collect(&(0..40).map(|n| format!("#EXTINF:2.000000,\n{n:06}.ts\n")).collect::<String>());
+        // It starts with the piece that holds the moment, says when that is, and first shows only a few.
+        let p = g.playlist(Some(1_800_000_020.5), true, true);
+        assert!(p.contains("MEDIA-SEQUENCE:10\n") && p.contains("DATE-TIME:2027-01-15T08:00:20.000Z\n") && p.contains("000010.ts") && !p.contains("MAP") && !p.contains("START"), "{p}");
+        assert_eq!((p.matches("#EXTINF").count(), g.playlist(Some(1_800_000_020.5), true, false).matches("#EXTINF").count()), (FEW, 30));
+        assert_eq!(g.playlist(Some(1_900_000_000.0), true, false).matches("#EXTINF").count(), 1);
+        let v = format!("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n{}#EXT-X-ENDLIST\n", (0..9).map(|n| format!("#EXTINF:3.0,\n{n:06}.ts\n")).collect::<String>());
+        assert!(head(&v).ends_with("000003.ts\n") && head(&v).starts_with("#EXTM3U"), "{}", head(&v));
     }
     #[test] fn reads_start() { assert_eq!(first_pts("#software: x\n#tb 0: 1/24000\n#media_type 0: video\n0,  2301000, 2304000, 1000, 5, 0x1\n"), Some(96.0)); }
     #[test] fn tables_go_from_black_to_white() {

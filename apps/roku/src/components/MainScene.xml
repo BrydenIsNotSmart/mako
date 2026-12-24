@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="MainScene" extends="Scene">
+  <interface>
+    <field id="leave" type="boolean" alwaysNotify="true" />
+    <function name="showPage" />
+    <function name="goBack" />
+    <function name="say" />
+    <function name="openSheet" />
+    <function name="focusTabs" />
+    <function name="setPaper" />
+    <function name="showTabs" />
+    <function name="connectTo" />
+    <function name="signedIn" />
+    <function name="signOut" />
+    <function name="forgetServer" />
+    <function name="findServer" />
+  </interface>
+</component>

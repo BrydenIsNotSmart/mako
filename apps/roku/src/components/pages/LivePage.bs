@@ -1,0 +1,874 @@
+import "pkg:/components/lib/play.bs"
+import "pkg:/components/lib/guide.bs"
+
+' The guide with a small picture on top, and the same picture full screen.
+sub init()
+    m.p = m.global.player
+    m.on = "guide"
+    m.full = false
+    m.descs = {}
+    m.ch = invalid
+    m.chans = invalid
+    epgInit()
+
+    m.desk = group(m.top)
+    m.panel = group(m.desk, 412, 64)
+    m.pLogo = new Logo(m.panel, 0, 0, 56, m.C.bg)
+    m.pName = text(m.panel, { s: 14.5, w: "600", x: 67, y: 0, width: 430 })
+    m.pNum = text(m.panel, { s: 12.5, c: m.C.soft, x: 67, y: 19 })
+    m.pTitle = text(m.panel, { s: 27, w: "800", y: 46, width: 508, lines: 2 })
+    m.pWhen = text(m.panel, { s: 13.5, w: "500", c: m.C.soft })
+    m.pBar = new Bar(m.panel, 0, 0, 100)
+    m.pLeft = text(m.panel, { s: 13.5, w: "500", c: m.C.soft })
+    m.pDesc = text(m.panel, { s: 13.5, c: m.C.soft, width: 508, lines: 3 })
+    m.trouble = text(m.desk, { s: 14, w: "600", x: 52, y: 64, h: 196, width: 324, align: "center", lines: 3 })
+    m.behind = group(m.desk, 52, 226)
+    m.behindBack = slab(m.behind, 0, 0, 100, 24, 12, "0x0a0f1cc8")
+    m.behindText = text(m.behind, { s: 12.5, w: "600", x: 10, h: 24 })
+    m.behind.visible = false
+
+    m.chips = new Strip(m.desk, 40, 268, 740, "chip")
+    m.recs = new Strip(m.desk, 790, 266, 140)
+    m.recs.set([{ id: "recs", icon: "record", label: "Recordings", quiet: true }])
+    place(m.recs.root, 920 - m.recs.span + 8, 266)
+    guideInit(m.desk, 306)
+    m.nothing = text(m.desk, { c: m.C.soft, x: 240, y: 390, width: 480, align: "center", lines: 3 })
+
+    hudInit()
+end sub
+sub enter()
+    m.here = true
+    m.p.observeFieldScoped("tick", "onTick")
+    small()
+    m.asked = m.top.args.ch
+    m.top.args = {}
+    api("GET", "/recordings", invalid, onRecordings)
+    if m.chans = invalid or nowS() - m.loaded > 300
+        if m.chans = invalid
+            m.desk.visible = false
+            spin()
+        end if
+        api("GET", "/live", invalid, onLineup, invalid, { timeout: 120000 })
+    end if
+    if m.chans <> invalid then arrive()
+end sub
+sub leave()
+    m.here = false
+    m.p.unobserveFieldScoped("tick")
+    for each n in ["clock", "rest", "note"]
+        never(n)
+    end for
+    m.p.callFunc("shut")
+    if m.full then small()
+end sub
+
+' ---- Channels ----
+
+sub onLineup(res as object, ctx as dynamic)
+    if not res.ok
+        if m.chans = invalid
+            clearMiddle()
+            middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        end if
+        return
+    end if
+    clearMiddle()
+    first = m.chans = invalid
+    m.loaded = nowS()
+    m.chans = res.data.channels
+    m.groups = res.data.groups
+    m.horizon = res.data.horizon
+    m.favs = res.data.favorites
+    m.byId = {}
+    for i = 0 to m.chans.count() - 1
+        m.byId[m.chans[i][0]] = i
+    end for
+    if m.chans.count() = 0
+        middle({ title: "No channels yet", text: "The owner can connect live TV in the web app." })
+        return
+    end if
+    m.desk.visible = not m.full
+    m.recents = pref("recents", [])
+    m.filter = pref("filter", { type: "all" })
+    filters()
+    if first and m.here
+        arrive()
+    else
+        choose(false)
+    end if
+end sub
+' The remote and the picture come to the channel that was asked for, or the last one.
+sub arrive()
+    if m.chans.count() = 0 then return
+    id = ""
+    if some(m.asked) and m.byId[m.asked] <> invalid then id = m.asked
+    big = id <> ""
+    if id = "" and m.ch <> invalid then id = m.ch[0]
+    if id = ""
+        for each x in m.recents
+            if id = "" and m.byId[x] <> invalid then id = x
+        end for
+        for each x in m.favs
+            if id = "" and m.byId[x] <> invalid then id = x
+        end for
+    end if
+    if id = "" or m.byId[id] = invalid then id = m.chans[0][0]
+    m.asked = invalid
+    m.on = "guide"
+    tune(m.chans[m.byId[id]], big, not big)
+    if not big
+        choose(true)
+        light()
+    end if
+    later("clock", 20000, "onClock")
+end sub
+sub onClock()
+    if not m.here then return
+    if not m.full
+        guideRefresh()
+        beside()
+    end if
+    later("clock", 20000, "onClock")
+end sub
+sub onRecordings(res as object, ctx as dynamic)
+    if not res.ok then return
+    m.g.recorded = {}
+    for each r in res.data.recordings
+        if r.state <> "failed" then m.g.recorded[r.channelId + ":" + r.start.toStr()] = true
+    end for
+    if m.chans <> invalid and not m.full and m.g.list.count() > 0 then guideRefresh()
+end sub
+sub filters()
+    items = [{ id: "all", label: "All" }]
+    if m.favs.count() > 0 then items.push({ id: "favorites", label: "Favorites" })
+    if m.recents.count() > 0 then items.push({ id: "recent", label: "Recent" })
+    if m.groups.count() > 1
+        for each g in m.groups
+            items.push({ id: "g:" + g, label: pick(g = "", "Other", g) })
+        end for
+    end if
+    now = filterId()
+    known = false
+    for each it in items
+        it.on = it.id = now
+        if it.on then known = true
+    end for
+    if not known
+        m.filter = { type: "all" }
+        items[0].on = true
+    end if
+    m.chips.set(items)
+    if not m.chips.lit then m.chips.choose(filterId())
+end sub
+function filterId() as string
+    if m.filter.type = "group" then return "g:" + m.filter.group
+    return m.filter.type
+end function
+function filtered() as object
+    f = m.filter
+    out = []
+    if f.type = "favorites" or f.type = "recent"
+        for each id in pick(f.type = "recent", m.recents, m.favs)
+            if m.byId[id] <> invalid then out.push(m.chans[m.byId[id]])
+        end for
+        return out
+    end if
+    if f.type = "group"
+        for i = 0 to m.groups.count() - 1
+            if m.groups[i] = f.group
+                for each c in m.chans
+                    if c[4] = i then out.push(c)
+                end for
+                return out
+            end if
+        end for
+    end if
+    return m.chans
+end function
+' Puts the list in the guide. toCurrent: with the remote on the channel that plays.
+sub choose(toCurrent as boolean)
+    list = filtered()
+    m.g.favs = {}
+    for each id in m.favs
+        m.g.favs[id] = true
+    end for
+    row = m.g.row
+    if toCurrent
+        row = 0
+        for i = 0 to list.count() - 1
+            if m.ch <> invalid and list[i][0] = m.ch[0]
+                row = i
+                exit for
+            end if
+        end for
+    end if
+    guideSet(list, row)
+    m.nothing.text = pick(list.count() = 0, "Nothing here. Hold a channel in the guide to add it to your favorites.", "")
+    beside()
+end sub
+' big: full screen. quiet: keep the list of recent channels as it is.
+sub tune(c as object, big as boolean, quiet = false as boolean)
+    same = m.ch <> invalid and m.ch[0] = c[0] and m.p.itemId = c[0] and m.p.status <> "error"
+    m.ch = c
+    m.g.current = c[0]
+    if big then large()
+    if same then return
+    m.air = invalid
+    m.p.callFunc("open", "channel", c[0], invalid)
+    if not quiet
+        l = [c[0]]
+        for each x in m.recents
+            if x <> c[0] and l.count() < 30 then l.push(x)
+        end for
+        m.recents = l
+        setPref("recents", l)
+    end if
+    if m.full then header()
+end sub
+sub zap(d as integer)
+    l = m.g.list
+    at = -1
+    for i = 0 to l.count() - 1
+        if l[i][0] = m.ch[0]
+            at = i
+            exit for
+        end if
+    end for
+    if at < 0
+        l = m.chans
+        at = m.byId[m.ch[0]]
+    end if
+    tune(l[(at + d + l.count()) mod l.count()], false)
+    poke()
+end sub
+
+' ---- Next to the picture ----
+
+' What the remote is on in the guide.
+sub beside()
+    if m.chans = invalid or m.full then return
+    c = m.ch
+    p = invalid
+    if m.g.lit and m.g.list.count() > 0
+        c = m.g.list[m.g.row]
+        s = guideSpot()
+        if s <> invalid then p = s.p
+    else if c <> invalid
+        p = showAt(c[6], nowS())
+        ' The one playing may not be among the channels on the screen.
+        lack = showsBetween(c[6], nowS(), nowS() + 1).missing
+        if lack.count() > 0 then wantShows(c[6], lack)
+    end if
+    if c = invalid then return
+    m.pc = c
+    m.pp = p
+    m.pLogo.set(c[0], c[2], c[7] = 1)
+    m.pName.text = c[2]
+    m.pNum.text = "Channel " + c[1].toStr()
+    m.pTitle.text = pick(p = invalid, c[2], "")
+    n = nowS()
+    on = false
+    m.pWhen.text = pick(c[6] > 0, "Nothing is listed right now.", "This channel has no schedule.")
+    if p <> invalid
+        m.pTitle.text = p[3]
+        on = p[1] <= n and p[2] > n
+        m.pWhen.text = pick(on, "", dayOf(p[1]) + ", ") + timeOf(p[1]) + " to " + timeOf(p[2])
+    end if
+    y = under(m.pTitle, 46, 27) + 6
+    place(m.pWhen, 0, y + 1.8)
+    m.pBar.root.visible = on
+    m.pLeft.visible = on
+    if on
+        w = widthOf(m.pWhen) + 11
+        place(m.pBar.root, w, y + 7)
+        m.pBar.set((n - p[1]) / (p[2] - p[1]))
+        m.pLeft.text = span(p[2] - n) + " left"
+        place(m.pLeft, w + 111, y + 1.8)
+    end if
+    place(m.pDesc, 0, y + 25.5)
+    describe()
+    if p <> invalid and m.descs[p[0].toStr()] = invalid then later("desc", 250, "askDesc")
+end sub
+sub describe()
+    t = ""
+    if m.pp <> invalid then t = about(m.pp)
+    m.pDesc.text = t
+end sub
+function about(p as object) as string
+    return joined([p[4], m.descs[p[0].toStr()]], ". ")
+end function
+sub askDesc()
+    if m.pp <> invalid then api("GET", "/live/programmes/" + m.pp[0].toStr(), invalid, onDesc, m.pp[0].toStr())
+end sub
+sub onDesc(res as object, id as string)
+    if not res.ok then return
+    m.descs[id] = pick(some(res.data.desc), res.data.desc, "")
+    if m.pp <> invalid and m.pp[0].toStr() = id then describe()
+end sub
+sub onShowsHere()
+    if m.full
+        header()
+    else if m.g.list.count() > 0
+        guideDraw()
+        beside()
+    end if
+end sub
+
+' ---- Small and large ----
+
+sub small()
+    m.full = false
+    m.hud.visible = false
+    m.slow = false
+    m.p.raised = false
+    m.p.callFunc("setBox", 40, 64, 348, 196)
+    m.desk.visible = m.chans <> invalid and m.chans.count() > 0
+    if m.here then m.top.getScene().callFunc("showTabs", true)
+end sub
+sub large()
+    if m.full then return
+    m.full = true
+    m.slow = true
+    m.using = true
+    m.part = "bar"
+    m.desk.visible = false
+    m.top.getScene().callFunc("showTabs", false)
+    m.p.callFunc("setBox", 0, 0, 960, 540)
+    header()
+    poke()
+end sub
+sub exitLarge()
+    small()
+    m.on = "guide"
+    filters()
+    choose(true)
+    light()
+end sub
+
+' ---- Full screen ----
+
+sub hudInit()
+    m.hud = group(m.top)
+    m.hud.visible = false
+    m.made = ""
+    m.part = "bar"
+    m.using = false
+    m.awake = false
+    image(m.hud, "fade-down", 0, 270, 960, 270, "0x0a0f1cf2")
+    m.hLogo = new Logo(m.hud, 48, 349, 88)
+    m.hLine = text(m.hud, { s: 14, w: "600", c: m.C.soft, x: 152, y: 352, width: 560 })
+    m.hTitle = text(m.hud, { s: 28, w: "800", x: 152, y: 373, width: 600 })
+    m.hTag = text(m.hud, { s: 14, w: "600" })
+    m.hDot = slab(m.hud, 0, 0, 8, 8, 4, m.C.live)
+    m.bar = group(m.hud, 0, 434)
+    m.bFrom = text(m.bar, { s: 13, w: "600", c: m.C.soft, x: 48, h: 26 })
+    m.bTo = text(m.bar, { s: 13, w: "600", c: m.C.soft, h: 26 })
+    m.line = group(m.bar)
+    m.lBack = slab(m.line, 0, 9.5, 100, 7, 3.5, "0xffffff2b")
+    m.lKept = slab(m.line, 0, 9.5, 100, 7, 3.5, "0xffffff55")
+    m.lDone = slab(m.line, 0, 9.5, 100, 7, 3.5, m.C.text)
+    m.cuts = group(m.line)
+    m.lEdge = rect(m.line, 0, 4.5, 3, 17, m.C.live)
+    m.lDot = slab(m.line, 0, 5, 16, 16, 8, "0xffffffff")
+    m.lBig = slab(m.line, 0, 2, 22, 22, 11, "0xffffffff")
+    m.tip = group(m.line)
+    m.tipBack = slab(m.tip, 0, 0, 60, 22, 7, m.C.text)
+    m.tipText = text(m.tip, { s: 13, w: "700", c: m.C.bg, x: 9, h: 22 })
+    m.row = new Strip(m.hud, 48, 472, 864)
+end sub
+' Where this person is on the channel's timeline, with the guide laid over it. All in seconds after the player's `base`.
+function airline() as dynamic
+    p = m.p
+    s = p.session
+    if s = invalid or s.live <> true then return invalid
+    base = p.base
+    skew = p.skew
+    first = base + int(p.from + skew)
+    edge = base + int(p.edge + skew)
+    guide = m.ch[6]
+    got = showsBetween(guide, first, edge + 1)
+    if got.missing.count() > 0 then wantShows(guide, got.missing)
+    ahead = showsBetween(guide, edge, edge + 14400).missing
+    if ahead.count() > 0 then wantShows(guide, ahead)
+    at = base + int(p.position + skew)
+    if at > edge then at = edge
+    behind = p.behind
+    if behind < 6 then behind = 0
+    spot = pick(behind = 0, edge, at)
+    a = { first: first, edge: edge, at: at, behind: behind, here: invalid, shows: got.list, start: first, stop: first + 1800, off: int(skew) }
+    for each x in got.list
+        if first >= x[1] and first < x[2] then a.start = x[1]
+        if edge >= x[1] and edge < x[2] then a.stop = x[2]
+        if spot >= x[1] and spot < x[2] then a.here = x
+    end for
+    a.stop = larger(a.stop, edge + 60)
+    begun = first
+    if a.here <> invalid then begun = larger(a.here[1], first)
+    if at - begun > 20 then a.restart = begun
+    return a
+end function
+' A moment on the clock as a place for the player.
+function placeOf(t as integer) as float
+    return t - m.p.base - m.p.skew
+end function
+sub header()
+    c = m.ch
+    a = m.air
+    show = invalid
+    if a <> invalid then show = a.here
+    if show = invalid then show = showAt(c[6], nowS())
+    m.show = show
+    k = c[0]
+    if show <> invalid then k += show[0].toStr()
+    if m.headFor = k then return
+    m.headFor = k
+    m.hLogo.set(c[0], c[2], c[7] = 1)
+    t = c[1].toStr() + "  " + c[2]
+    if show <> invalid
+        t += "  ·  " + timeOf(show[1]) + " to " + timeOf(show[2])
+        m.hTitle.text = show[3]
+    else
+        m.hTitle.text = "Live"
+    end if
+    m.hLine.text = t
+end sub
+sub onTick()
+    p = m.p
+    st = p.status
+    bad = st = "error"
+    if not m.full
+        m.trouble.text = pick(bad, p.error, "")
+        busy(st = "loading", 214, 162)
+        late = p.behind
+        m.behind.visible = p.session <> invalid and late >= 6 and not bad
+        if m.behind.visible
+            m.behindText.text = clockOf(late) + " behind live"
+            m.behindBack.width = (widthOf(m.behindText) + 20) * 2
+        end if
+        failure(false)
+        return
+    end if
+    failure(bad)
+    busy(not bad and (st = "loading" or p.seeking >= 0), 480, 270)
+    m.air = airline()
+    if st = "paused" and not m.awake then poke()
+    if m.awake then drawHud()
+end sub
+sub busy(on as boolean, x as integer, y as integer)
+    if m.busyAt <> invalid and (not on or m.busyAt <> x)
+        m.top.removeChild(m.busyNode)
+        m.busyAt = invalid
+    end if
+    if not on
+        never("busy")
+        m.busyFor = invalid
+    else if m.busyAt = invalid and m.busyFor <> x
+        m.busyFor = x
+        later("busy", 300, "onBusy")
+    end if
+end sub
+sub onBusy()
+    if m.busyFor = invalid then return
+    m.busyAt = m.busyFor
+    m.busyNode = spinnerAt(m.top, m.busyAt, pick(m.busyAt = 480, 270, 162), pick(m.busyAt = 480, 40, 28))
+end sub
+sub failure(on as boolean)
+    if on = (m.err <> invalid) then return
+    if on
+        m.err = group(m.top)
+        text(m.err, { t: m.p.error, s: 17, w: "700", x: 80, y: 225, width: 800, align: "center", lines: 2 })
+        m.errRow = new Strip(m.err, 0, 290, 900)
+        m.errRow.set([{ id: "again", label: "Try again", up: true }])
+        place(m.errRow.root, (960 - m.errRow.span + 8) / 2, 290)
+        m.errRow.focus(true)
+        m.hud.visible = false
+    else
+        m.top.removeChild(m.err)
+        m.err = invalid
+        m.hud.visible = m.full and m.awake
+    end if
+end sub
+sub drawHud()
+    p = m.p
+    a = m.air
+    st = p.status
+    header()
+    late = 0
+    if a <> invalid then late = a.behind
+    t = "Live"
+    if some(m.noteText)
+        t = m.noteText
+    else if late > 0
+        t = clockOf(late) + " behind live"
+    end if
+    if st = "paused" and not some(m.noteText) then t = "Paused   " + t
+    m.hTag.text = t
+    endAt(m.hTag, 912, 384)
+    m.hDot.visible = not some(m.noteText) and st <> "paused"
+    m.hDot.blendColor = pick(late > 0, m.C.soft, m.C.live)
+    place(m.hDot, 912 - widthOf(m.hTag) - 15, 388)
+
+    lit = m.using and m.part = "bar" and m.top.isInFocusChain()
+    m.bar.visible = a <> invalid
+    if a <> invalid
+        m.bFrom.text = timeOf(a.start)
+        m.bTo.text = timeOf(a.stop)
+        x0 = 48 + widthOf(m.bFrom) + 13
+        w1 = widthOf(m.bTo)
+        endAt(m.bTo, 912, 0)
+        w = 912 - w1 - 13 - x0
+        place(m.line, x0, 0)
+        long = a.stop - a.start
+        f = clamp((a.first - a.start) / long, 0, 1) * w
+        e = clamp((a.edge - a.start) / long, 0, 1) * w
+        x = clamp((a.at - a.start) / long, 0, 1) * w
+        h = pick(lit, 9, 7)
+        for each n in [m.lBack, m.lKept, m.lDone]
+            n.height = h * 2
+        end for
+        place(m.lBack, 0, 13 - h / 2)
+        place(m.lKept, f, 13 - h / 2)
+        place(m.lDone, f, 13 - h / 2)
+        m.lBack.width = w * 2
+        m.lKept.width = larger(7, e - f) * 2
+        m.lDone.width = larger(7, x - f) * 2
+        cuts = ""
+        for each s in a.shows
+            cuts += s[1].toStr() + ","
+        end for
+        cuts += a.start.toStr() + "," + a.stop.toStr() + "," + h.toStr()
+        if cuts <> m.cutsFor
+            m.cutsFor = cuts
+            m.cuts.removeChildrenIndex(m.cuts.getChildCount(), 0)
+            for each s in a.shows
+                if s[1] > a.start and s[1] < a.stop then rect(m.cuts, (s[1] - a.start) / long * w, 13 - h / 2, 3, h, m.C.bg)
+            end for
+        end if
+        place(m.lEdge, e - 1.5, 4.5)
+        m.lDot.visible = not lit
+        m.lBig.visible = lit
+        place(m.lDot, x - 8, 5)
+        place(m.lBig, x - 11, 2)
+        m.tip.visible = late > 0
+        if late > 0
+            m.tipText.text = timeOf(a.at)
+            tw = widthOf(m.tipText) + 18
+            m.tipBack.width = tw * 2
+            place(m.tip, x - tw / 2, -26)
+        end if
+    end if
+
+    playing = st = "playing" or st = "loading"
+    show = m.show
+    can = show <> invalid and show[2] > nowS() and m.g.recorded[m.ch[0] + ":" + show[1].toStr()] <> true
+    over = a <> invalid and a.restart <> invalid
+    k = FormatJson([playing, late > 0, over, can])
+    if k <> m.made
+        m.made = k
+        was = m.row.id()
+        items = [{ id: "toggle", icon: pick(playing, "pause", "play"), label: "", wide: 44 }]
+        if late > 0 then items.push({ id: "live", icon: "next", label: "Go to live" })
+        if over then items.push({ id: "over", icon: "replay", label: "Start over" })
+        items.push({ spring: true })
+        if can then items.push({ id: "record", icon: "record", label: "Record" })
+        items.push({ id: "options", icon: "sliders", label: "Options" })
+        m.row.set(items)
+        ' A button that went away leaves the remote on the timeline.
+        if m.part = "row" and m.row.id() <> was then m.part = "bar"
+    end if
+    m.row.root.opacity = pick(m.using, 1, 0.5)
+    m.row.focus(m.using and m.part = "row" and m.top.isInFocusChain())
+end sub
+sub poke()
+    m.awake = true
+    m.hud.visible = m.full and m.err = invalid
+    m.p.raised = m.full
+    later("rest", 6000, "onRest")
+    if m.full
+        m.air = airline()
+        drawHud()
+    end if
+end sub
+sub onRest()
+    if m.p.status = "paused" or not m.top.isInFocusChain() then return
+    hide()
+end sub
+sub hide()
+    never("rest")
+    m.awake = false
+    m.using = false
+    m.part = "bar"
+    m.hud.visible = false
+    m.p.raised = false
+end sub
+sub say(t as string)
+    m.noteText = t
+    later("note", 2500, "onNote")
+end sub
+sub onNote()
+    m.noteText = ""
+    if m.awake then drawHud()
+end sub
+sub skip(k as string, times as integer)
+    p = m.p
+    if p.session = invalid then return
+    by = stride(k, times)
+    at = p.position
+    if p.seeking >= 0 then at = p.seeking
+    if by < 0 and at <= p.from + 3
+        say("This is as far back as it goes")
+    else if by > 0 and p.behind < 6
+        say("You are watching live")
+    else
+        m.noteText = ""
+        p.callFunc("skip", by)
+    end if
+    poke()
+end sub
+
+' ---- The remote ----
+
+sub light()
+    on = m.top.isInFocusChain() and not m.full
+    m.chips.focus(on and m.on = "chips")
+    m.recs.focus(on and m.on = "recs")
+    guideFocus(on and m.on = "guide")
+    beside()
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    if m.chans = invalid or m.ch = invalid then return
+    light()
+    if m.full and on then poke()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.chans = invalid or m.chans.count() = 0
+        if k = "OK" and m.midRow <> invalid
+            clearMiddle()
+            enter()
+            return true
+        end if
+        if k = "up" then toTabs()
+        return k = "up"
+    end if
+    if m.full then return keyFull(k, times)
+    if k = "play"
+        m.p.callFunc("toggle")
+        return true
+    end if
+    if m.on = "guide" and m.g.list.count() > 0
+        if k = "up" or k = "down" or k = "left" or k = "right"
+            if guideMove(k)
+                beside()
+            else if k = "up" and times = 0
+                m.on = "chips"
+                light()
+            end if
+            return true
+        end if
+        s = guideSpot()
+        c = m.g.list[m.g.row]
+        if k = "OK"
+            if s <> invalid and s.p <> invalid and not s.airing then showing(c, s.p) else tune(c, true)
+            return true
+        end if
+        if k = "hold"
+            p = invalid
+            if s <> invalid then p = s.p
+            showing(c, p)
+            return true
+        end if
+        return false
+    end if
+    if k = "up"
+        if times = 0 then toTabs()
+        return true
+    end if
+    if k = "down"
+        if m.g.list.count() > 0
+            m.on = "guide"
+            light()
+        end if
+        return true
+    end if
+    if k = "left" or k = "right"
+        if m.on = "recs"
+            if k = "left" then m.on = "chips"
+        else if not m.chips.move(pick(k = "left", -1, 1)) and times = 0
+            ' Left of the first group is a shortcut: some providers have hundreds of them.
+            m.on = "recs"
+        end if
+        light()
+        return true
+    end if
+    if k = "OK"
+        if m.on = "recs"
+            go("Recordings", {})
+        else
+            id = m.chips.id()
+            if left(id, 2) = "g:" then m.filter = { type: "group", group: mid(id, 3) } else m.filter = { type: id }
+            setPref("filter", m.filter)
+            filters()
+            choose(true)
+        end if
+        return true
+    end if
+    return false
+end function
+function keyFull(k as string, times as integer) as boolean
+    p = m.p
+    if m.err <> invalid
+        if k = "back"
+            exitLarge()
+        else if k = "OK"
+            p.callFunc("toggle")
+        else if k = "up" or k = "down"
+            zap(pick(k = "up", -1, 1))
+        end if
+        return true
+    end if
+    if k = "back"
+        if m.using and m.awake and p.status <> "paused" then hide() else exitLarge()
+        return true
+    end if
+    if k = "play"
+        p.callFunc("toggle")
+        poke()
+        return true
+    end if
+    if k = "rewind" or k = "fastforward" or k = "replay"
+        skip(k, times)
+        return true
+    end if
+    if not m.awake then m.using = false
+    if k = "left" or k = "right"
+        if m.using and m.part = "row"
+            m.row.move(pick(k = "left", -1, 1))
+            poke()
+        else
+            m.using = true
+            m.part = "bar"
+            skip(k, times)
+        end if
+        return true
+    end if
+    if k = "up" or k = "down"
+        if m.using
+            m.part = pick(k = "down", "row", "bar")
+            poke()
+        else
+            zap(pick(k = "up", -1, 1))
+        end if
+        return true
+    end if
+    if k = "OK"
+        if not m.using
+            m.using = true
+        else if m.part = "bar"
+            p.callFunc("toggle")
+        else
+            id = m.row.id()
+            if id = "toggle" then p.callFunc("toggle")
+            if id = "live" then p.callFunc("goLive")
+            if id = "over" and m.air <> invalid and m.air.restart <> invalid then p.callFunc("seekTo", placeOf(m.air.restart))
+            if id = "record" and m.show <> invalid then record(m.ch, m.show, false)
+            if id = "options"
+                m.sheetFor = "options"
+                sheet(optionSheet())
+                return true
+            end if
+            if id <> "toggle" then m.part = "bar"
+        end if
+        poke()
+        return true
+    end if
+    if k = "hold"
+        m.sheetFor = "options"
+        sheet(optionSheet())
+        return true
+    end if
+    return false
+end function
+
+' ---- One show ----
+
+sub showing(c as object, p as dynamic)
+    m.sheetFor = "show"
+    m.sc = c
+    m.sp = p
+    a = m.air
+    if a = invalid then a = airline()
+    items = []
+    first = "watch"
+    m.replay = invalid
+    if a <> invalid and p <> invalid and c[0] = m.ch[0]
+        if p[1] < a.edge and p[2] > a.first + 30
+            m.replay = larger(p[1], a.first)
+            items.push({ id: "replay", icon: "replay", label: pick(p[1] >= a.first, "Watch from the start", "Watch what is kept") })
+            first = "replay"
+        end if
+    end if
+    items.push({ id: "watch", icon: "play", label: "Watch " + c[2] })
+    fav = false
+    for each id in m.favs
+        if id = c[0] then fav = true
+    end for
+    m.sFav = fav
+    items.push({ id: "fav", icon: "heart", label: pick(fav, "Remove from favorites", "Add to favorites") })
+    words = [{ t: "Channel " + c[1].toStr(), soft: true }]
+    title = c[2]
+    if p <> invalid
+        title = p[3]
+        words = [{ t: c[2] + " · " + dayOf(p[1]) + ", " + timeOf(p[1]) + " to " + timeOf(p[2]), soft: true }]
+        t = about(p)
+        if t <> "" then words.push({ t: t, s: 14.5 })
+        if p[2] >= nowS()
+            if m.g.recorded[c[0] + ":" + p[1].toStr()] = true
+                items.push({ id: "recs", icon: "record", label: "Already being recorded", hint: "Manage it under Recordings" })
+            else
+                items.push({ id: "record", icon: "record", label: "Record this" })
+                items.push({ id: "series", icon: "record", label: "Record every showing" })
+            end if
+        end if
+    end if
+    sheet({ title: title, text: words, items: items, first: first })
+end sub
+sub onSheet(id as string)
+    if m.sheetFor = "options"
+        playerAnswer(id)
+        if m.full then poke()
+        return
+    end if
+    if id = "watch" then tune(m.sc, true)
+    if id = "replay" and m.replay <> invalid
+        m.p.callFunc("seekTo", placeOf(m.replay))
+        large()
+    end if
+    if id = "fav"
+        l = []
+        for each x in m.favs
+            if x <> m.sc[0] then l.push(x)
+        end for
+        if not m.sFav then l.push(m.sc[0])
+        m.favs = l
+        api("POST", "/live/channels/" + enc(m.sc[0]) + "/favorite", { "favorite": not m.sFav }, onSaved, "")
+        filters()
+        m.g.favs[m.sc[0]] = not m.sFav
+        if m.filter.type = "favorites" then choose(false) else guideRefresh()
+        light()
+    end if
+    if id = "record" or id = "series" then record(m.sc, m.sp, id = "series")
+    if id = "recs" then go("Recordings", {})
+end sub
+sub record(c as object, p as object, all as boolean)
+    words = pick(all, "Every showing of " + p[3] + " will be recorded", pick(p[1] <= nowS(), "Recording " + p[3], p[3] + " will be recorded"))
+    api("POST", "/recordings", { "channel": c[0], "programme": p[0], "series": all }, onSaved, words)
+end sub
+sub onSaved(res as object, words as string)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    if words <> "" then toast(words)
+    api("GET", "/recordings", invalid, onRecordings)
+end sub

@@ -13,6 +13,7 @@ A media server for your home: movies, TV shows and live TV with a guide, recordi
 | `server/` | Rust server. One program with the web app inside it, one SQLite database |
 | `apps/web/` | Web app (React, Vite) |
 | `apps/native/` | One app for Android phones, tablets and Android TV (React Native, Expo) |
+| `apps/roku/` | Roku app, with the look of the Android TV app (BrighterScript, SceneGraph) |
 | `packages/core/` | Shared by both: API, playback rules, live TV timeline, colours, icons |
 
 ## Run it
@@ -96,6 +97,23 @@ pnpm run apk    # android/app/build/outputs/apk/release/app-release.apk
 
 Install it with `adb install` or any file manager. On a TV, the app shows a code; enter it in the web app under Settings, Sign in a TV. The APK is signed with the debug key. Use your own key before publishing it anywhere.
 
+## The Roku app
+
+The app is not in the Roku store. It goes on over the network, with the Roku in developer mode:
+
+1. On the Roku remote, press Home three times, Up twice, then Right, Left, Right, Left, Right. Choose a password and let it restart.
+2. Build and send the app from a computer on the same network:
+
+```sh
+cd apps/roku
+ROKU_HOST=192.168.1.30 ROKU_PASSWORD=yours pnpm run install:tv
+```
+
+Or run `pnpm run package` and upload `release/mako-roku.zip` at `http://<the Roku's address>`, as `rokudev`.
+A Roku keeps one app installed this way at a time.
+
+The server has to be at least as new as the app. Roku only plays converted video in MPEG-TS pieces, which older servers do not make.
+
 ## Working on it
 
 ```sh
@@ -107,6 +125,7 @@ pnpm check        # types and tests
 ## Not there yet
 
 - iOS: the code is shared, but it has never been built or run.
+- Roku: the app has only run in a simulator so far, never on a real Roku.
 - Preview pictures while scrubbing, downloads for offline viewing, music and photos.
 - Teletext and DVB subtitles on live channels.
 - NVIDIA, Intel Quick Sync and Apple encoders are chosen automatically if they pass a test clip, but only VAAPI and the processor have been used for real.

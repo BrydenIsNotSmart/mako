@@ -1,0 +1,9 @@
+{
+  "rootDir": "build/src",
+  "stagingDir": "build/out",
+  "files": ["manifest", "source/**/*", "components/**/*", "images/**/*", "fonts/**/*"],
+  "createPackage": false,
+  "autoImportComponentScript": true,
+  "sourceMap": false,
+  "diagnosticFilters": [{ "codes": ["LINT3024"] }]
+}

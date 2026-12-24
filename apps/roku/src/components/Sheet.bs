@@ -1,0 +1,33 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/keys.bs"
+
+' A panel at the side of the screen: { title, text, items, first }.
+sub draw()
+    o = m.top.spec
+    m.top.focusable = true
+    rect(m.top, 0, 0, 960, 540, "0x060a14a8")
+    slab(m.top, 620, 0, 400, 540, 18, colors().raise)
+    y = 24
+    if some(o.title)
+        l = text(m.top, { t: o.title, s: 20, w: "700", x: 644, y: 44, width: 296, lines: 2 })
+        y = 52 + heightOf(l)
+    end if
+    if some(o.text)
+        for each t in o.text
+            l = text(m.top, { t: t.t, s: pick(t.s = invalid, 14, t.s), c: pick(t.soft = true, colors().soft, colors().text), x: 644, y: y + 4, width: 292, lines: 7 })
+            y += heightOf(l) + 10
+        end for
+        y += 4
+    end if
+    first = ""
+    if o.first <> invalid then first = o.first
+    m.menu = new Menu(m.top, 632, y + 6, 316, 540 - y - 30)
+    m.menu.set(o.items, first)
+end sub
+function onKey(k as string, times as integer) as boolean
+    if k = "up" then m.menu.move(-1)
+    if k = "down" then m.menu.move(1)
+    if k = "OK" then m.top.answer = m.menu.id()
+    if k = "back" then m.top.answer = ""
+    return true
+end function

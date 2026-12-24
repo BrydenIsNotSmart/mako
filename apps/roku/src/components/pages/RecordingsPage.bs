@@ -1,0 +1,170 @@
+sub init()
+    text(m.top, { t: "Recordings", s: 28, w: "800", x: 40, y: 28 })
+    m.clip = group(m.top, 0, 76)
+    m.clip.clippingRect = [0, 0, 1920, 928]
+    m.page = group(m.clip)
+    m.slide = new Slide(m.top, m.page)
+    m.rows = []
+    m.ix = 0
+end sub
+sub enter()
+    if m.data = invalid then spin()
+    load()
+end sub
+sub leave()
+    never("load")
+end sub
+sub load()
+    api("GET", "/recordings", invalid, onList)
+end sub
+sub onList(res as object, ctx as dynamic)
+    if not res.ok
+        if m.data = invalid
+            middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        end if
+        return
+    end if
+    clearMiddle()
+    m.data = res.data
+    busy = false
+    for each r in m.data.recordings
+        if r.state = "saving" then busy = true
+    end for
+    if m.top.visible then later("load", pick(busy, 1500, 15000), "load")
+    draw()
+end sub
+sub draw()
+    was = ""
+    if m.rows.count() > 0 then was = m.rows[m.ix].id
+    m.page.removeChildrenIndex(m.page.getChildCount(), 0)
+    m.rows = []
+    groups = [{ n: "Recording now", l: [] }, { n: "Recorded", l: [] }, { n: "Coming up", l: [] }]
+    for each r in m.data.recordings
+        if r.state = "recording" or r.state = "saving"
+            groups[0].l.push(r)
+        else if r.state = "scheduled"
+            groups[2].l.unshift(r)
+        else
+            groups[1].l.push(r)
+        end if
+    end for
+    y = 0
+    for each g in groups
+        if g.l.count() > 0
+            text(m.page, { t: g.n, s: 17, w: "700", x: 40, y: y + 10 })
+            y += 40
+            for each r in g.l
+                m.rows.push(drawRecording(r, y))
+                y += 101
+            end for
+        end if
+    end for
+    if m.data.rules.count() > 0
+        text(m.page, { t: "Series", s: 17, w: "700", x: 40, y: y + 10 })
+        y += 40
+        for each r in m.data.rules
+            g = group(m.page, 32, y)
+            plate = slab(g, 0, 0, 896, 57, 14, "0x00000000")
+            icon(g, "record", 14, 18, 20, m.C.soft)
+            text(g, { t: r.title, s: 15.5, w: "500", x: 48, y: 9, width: 800 })
+            text(g, { t: "Every showing on " + r.channel + ". Press to stop.", s: 13, c: m.C.soft, x: 48, y: 30, width: 800 })
+            m.rows.push({ id: "rule" + r.id.toStr(), rule: r, plate: plate, y: y, h: 57 })
+            y += 59
+        end for
+    end if
+    m.total = y
+    m.ix = clamp(m.ix, 0, larger(0, m.rows.count() - 1))
+    for i = 0 to m.rows.count() - 1
+        if m.rows[i].id = was then m.ix = i
+    end for
+    if m.rows.count() = 0 then middle({ title: "No recordings yet", text: "Hold OK on any show in the guide and choose Record. It can be watched on every device." })
+    paint(true)
+end sub
+function drawRecording(r as object, y as dynamic) as object
+    g = group(m.page, 32, y)
+    plate = slab(g, 0, 0, 896, 100, 14, "0x00000000")
+    a = new Art(g, 150, true)
+    place(a.root, 8, 8)
+    a.set(r.title, r.still)
+    more = [r.sub, r.channel, dayOf(r.start) + ", " + timeOf(r.start)]
+    if some(r.duration) then more.push(span(r.duration))
+    note = ""
+    tint = m.C.soft
+    if r.state = "recording"
+        note = span(r.stop - nowS()) + " left"
+        tint = m.C.live
+    else if r.state = "saving"
+        note = "Saving"
+    end if
+    if some(r.error)
+        note = r.error
+        tint = m.C.bad
+    end if
+    at = pick(note = "", 29, 19)
+    text(g, { t: r.title, s: 15.5, w: "600", x: 172, y: at, width: 700 })
+    text(g, { t: joined(more), s: 13, c: m.C.soft, x: 172, y: at + 23, width: 700 })
+    if note <> "" then text(g, { t: note, s: 13, w: "600", c: tint, x: 172, y: at + 43, width: 700 })
+    return { id: r.id.toStr(), rec: r, plate: plate, art: a, y: y, h: 100 }
+end function
+sub paint(now = false as boolean)
+    if m.rows.count() = 0 then return
+    on = m.top.isInFocusChain()
+    for i = 0 to m.rows.count() - 1
+        r = m.rows[i]
+        alpha = pick(on and i = m.ix, 43, 0)
+        r.plate.blendColor = "0xffffff" + hex2(alpha)
+        if r.art <> invalid then r.art.paper(lighter(m.C.bg, alpha))
+    end for
+    r = m.rows[m.ix]
+    y = 0
+    if m.total > 464 then y = clamp(r.y + r.h / 2 - 232, 0, m.total - 440)
+    if m.ix = 0 then y = 0
+    m.slide.go(0, -y, now)
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    paint(true)
+end sub
+function onKey(k as string, times as integer) as boolean
+    if k = "OK" and m.midRow <> invalid
+        clearMiddle()
+        enter()
+        return true
+    end if
+    if m.rows.count() = 0 then return false
+    if k = "up" or k = "down"
+        m.ix = clamp(m.ix + pick(k = "up", -1, 1), 0, m.rows.count() - 1)
+        paint()
+        return true
+    end if
+    r = m.rows[m.ix]
+    if k = "OK" or k = "play" or k = "hold"
+        if r.rule <> invalid
+            api("DELETE", "/rules/" + r.rule.id.toStr(), invalid, onGone, "No more showings will be recorded")
+        else if r.rec.state = "done" and k <> "hold"
+            go("Watch", { kind: "recording", id: r.rec.id })
+        else
+            options(r.rec)
+        end if
+        return true
+    end if
+    return false
+end function
+sub options(r as object)
+    m.asked = r
+    items = []
+    if r.state = "done" then items.push({ id: "play", icon: "play", label: "Play" })
+    if r.state = "done" then items.push({ id: "drop", icon: "trash", label: "Delete", hint: "Removed from the server for everyone" })
+    if r.state = "recording" then items.push({ id: "drop", icon: "close", label: "Stop recording" })
+    if r.state = "failed" then items.push({ id: "drop", icon: "close", label: "Remove" })
+    if r.state = "scheduled" then items.push({ id: "drop", icon: "close", label: "Cancel recording" })
+    if items.count() > 0 then sheet({ title: r.title, items: items })
+end sub
+sub onSheet(id as string)
+    if id = "play" then go("Watch", { kind: "recording", id: m.asked.id })
+    if id = "drop" then api("DELETE", "/recordings/" + m.asked.id.toStr(), invalid, onGone, "")
+end sub
+sub onGone(res as object, words as string)
+    if not res.ok then toast(res.error) else if words <> "" then toast(words)
+    load()
+end sub
