@@ -11,7 +11,7 @@ interface Common { epg: Epg; onPlay: (c: Channel) => void; onInfo: (c: Channel, 
 interface Props extends Common { list: Channel[]; horizon: number; current: string; favorites: Set<string>; recorded: Set<string>; autoFocus?: boolean }
 
 /** The same guide as on the web: rows are channels, time runs sideways, colour is the genre, white is what you are watching. */
-export function Guide({ list, horizon, epg, current, favorites, recorded, onPlay, onInfo, onCell, autoFocus }: Props) {
+export const Guide = memo(function Guide({ list, horizon, epg, current, favorites, recorded, onPlay, onInfo, onCell, autoFocus }: Props) {
   const C = useC(), [now, setNow] = useState(nowS), version = useSyncExternalStore(epg.subscribe, epg.snapshot), [vw, setVw] = useState(TV ? 700 : 280), [page, setPage] = useState(0), [anchor, setAnchor] = useState(0), x = useSharedValue(0), from0 = useSharedValue(0);
   useEffect(() => { const t = setInterval(() => setNow(nowS()), 20_000); return () => clearInterval(t); }, []);
   const t0 = Math.floor(now / HALF) * HALF, t1 = Math.max(t0 + 12 * 3600, Math.min(horizon, t0 + 7 * 86400)), max = useSharedValue(1e6); useEffect(() => { max.value = Math.max(0, px(t1 - t0) - vw); }, [t0, t1, vw]);
@@ -42,13 +42,13 @@ export function Guide({ list, horizon, epg, current, favorites, recorded, onPlay
     <View style={{ height: 28, flexDirection: 'row' }}><Tap focusable={!TV} disabled={TV} hitSlop={6} onPress={() => { x.value = withTiming(0, { duration: 260 }); setAnchor(0); }} style={{ width: COL, justifyContent: 'center' }}><T w={600} s={13}>{label}{anchor > 60 && !TV ? '  ‹ Now' : ''}</T></Tap>
       <View style={{ flex: 1, overflow: 'hidden' }}><Animated.View style={slide}>{ticks.map((t) => <T key={t} w={600} s={12.5} soft style={{ position: 'absolute', top: 6, left: px(t - t0) + 10 }}>{time(t)}</T>)}</Animated.View></View></View>
     <GestureDetector gesture={pan}><View style={{ flex: 1 }}>
-      <FlatList {...STEPS} snapToInterval={TV ? ROW : undefined} ref={flat} data={list} keyExtractor={(c) => c.id} extraData={`${version}|${page}|${anchor}|${now}|${current}`} getItemLayout={(_, i) => ({ length: ROW, offset: ROW * i, index: i })} initialScrollIndex={first > 2 ? first - 1 : 0} initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TV ? 24 : 12 }}
+      <FlatList {...STEPS} scrollAnimationEnabled={false} snapToInterval={TV ? ROW : undefined} ref={flat} data={list} keyExtractor={(c) => c.id} extraData={`${version}|${page}|${anchor}|${now}|${current}`} getItemLayout={(_, i) => ({ length: ROW, offset: ROW * i, index: i })} initialScrollIndex={first > 2 ? first - 1 : 0} initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TV ? 24 : 12 }}
         renderItem={({ item: c }) => <Line c={c} on={c.id === current} fav={favorites.has(c.id)} recorded={recorded} epg={epg} version={version} from={from} to={to} t0={t0} now={now} anchor={anchor} slide={slide} want={want} follow={follow} land={land} onPlay={onPlay} onInfo={onInfo} onCell={onCell} focus={!!autoFocus && TV && c.id === target} vw={vw} />} />
       <View pointerEvents="none" style={{ position: 'absolute', left: COL, right: 0, top: 0, bottom: 0, overflow: 'hidden' }}><Animated.View style={[slide, { height: '100%' }]}><View style={{ position: 'absolute', left: px(now - t0), top: 0, bottom: 0, width: 2, backgroundColor: C.live }} /></Animated.View></View>
     </View></GestureDetector>
     <View pointerEvents="none" style={{ position: 'absolute', left: PAD + COL, right: 0, top: 2, height: 24, overflow: 'hidden' }}><Animated.View style={slide}><View style={{ position: 'absolute', left: px(now - t0) < 34 ? 0 : px(now - t0) - 34, height: 23, borderRadius: 99, paddingHorizontal: 9, justifyContent: 'center', backgroundColor: C.live }}><T w={700} s={12.5} c={C.onLive}>{time(Math.floor(now / 60) * 60)}</T></View></Animated.View></View>
   </TVFocusGuideView>;
-}
+});
 interface LineProps extends Common { c: Channel; on: boolean; fav: boolean; recorded: Set<string>; version: number; from: number; to: number; t0: number; now: number; anchor: number; vw: number; slide: object; want: (g: number, b: number[]) => void; follow: (l: number, w: number) => void; land: (ch: string, a: number, b: number, t: number, others: boolean) => number | null | undefined; focus: boolean }
 const Line = memo(function Line({ c, on, fav, recorded, epg, version, from, to, t0, now, anchor, slide, want, follow, land, onPlay, onInfo, onCell, focus }: LineProps) {
   const C = useC(), { list, missing } = c.guide ? epg.range(c.guide, from, to) : { list: [], missing: [] };

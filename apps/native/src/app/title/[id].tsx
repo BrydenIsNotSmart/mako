@@ -39,7 +39,7 @@ function About({ t }: { t: Title }) {
         {eps.map((e) => <Row key={e.id} e={e} title={t.title} next={e.id === next?.id} />)}
       </View>}
       {t.people.length > 0 && !TV && <Rail title="Cast" data={t.people} width={86} id={(p) => p.name + p.role} render={(p) => <View style={{ width: 86, alignItems: 'center' }}>{p.image ? <Pic src={p.image} w={200} contentPosition="top" style={{ width: 86, height: 86, borderRadius: 99 }} /> : <Avatar name={p.name} hue={hueOf(p.name)} size={84} />}<T w={600} s={13} center numberOfLines={2} style={{ marginTop: 7 }}>{p.name}</T><T soft s={12} center numberOfLines={1}>{p.role}</T></View>} />}
-      {t.similar.length > 0 && <Rail title={movie ? 'More like this' : 'Similar shows'} data={t.similar} width={POSTER} id={(c) => c.id} render={(c, f) => <Poster c={c} onFocus={f} />} />}
+      {t.similar.length > 0 && <Rail title={movie ? 'More like this' : 'Similar shows'} data={t.similar} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} />}
     </ScrollView>
     {!TV && <Tap onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} hitSlop={10} accessibilityLabel="Back" style={{ position: 'absolute', left: 12, top: safe.top + 8, width: 42, height: 42, borderRadius: 99, backgroundColor: C.shade, alignItems: 'center', justifyContent: 'center' }}><Icon n="left" size={22} /></Tap>}
   </View>;

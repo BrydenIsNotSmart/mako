@@ -1,10 +1,10 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type RefObject } from 'react';
 import { FlatList, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { episodeCode, facts, span, useAct, useDebounced, useHome, useMe, useOnNow, useTitle, type Card } from '@mako/core';
 import { Going, Header, Now, Poster, POSTER, Rail, WIDE, watchPath } from '../../cards.tsx';
-import { Art, Bar, Btn, Failed, Middle, PAD, Pic, st, T, Tap, TV, useC } from '../../kit.tsx';
+import { Art, Bar, Btn, Failed, Middle, PAD, Pic, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
 
 export default function Home() {
   const home = useHome(), me = useMe().data!, now = useOnNow(me.hasLive && (me.live || me.admin)), act = useAct();
@@ -35,20 +35,21 @@ function Pocket({ h, now, refresh }: Props & { refresh: () => Promise<unknown> }
 }
 /** The TV home: whatever the remote is on fills the top of the screen, rows move underneath. */
 function Couch({ h, now }: Props) {
-  const [spot, setSpot] = useState<Card | null>(h.continue[0] ?? h.hero[0] ?? h.rows[0]?.items[0] ?? null), list = useRef<FlatList<Row>>(null);
+  // Only the top of the screen changes with the remote. Kept out of here, or every poster would be drawn again on every press.
+  const spot = useRef<(c: Card) => void>(() => {}), opening = h.continue[0] ?? h.hero[0] ?? h.rows[0]?.items[0];
   type Row = { id: string; title: string; kind: 'going' | 'now' | 'poster'; items: never[] };
   const rows: Row[] = [...(h.continue.length ? [{ id: 'going', title: 'Continue watching', kind: 'going' as const, items: h.continue as never[] }] : []), ...h.rows.slice(0, 2).map((r) => ({ id: r.id, title: r.title, kind: 'poster' as const, items: r.items as never[] })), ...(now.length ? [{ id: 'now', title: 'On now', kind: 'now' as const, items: now as never[] }] : []), ...h.rows.slice(2).map((r) => ({ id: r.id, title: r.title, kind: 'poster' as const, items: r.items as never[] }))];
   const start = rows.findIndex((r) => r.kind !== 'now');
   return <View style={{ flex: 1 }}>
-    {spot && <Spot c={spot} />}
-    {/* Android would only scroll towards a row that is more than half a screen away, so this list never scrolls by itself. */}
-    <FlatList ref={list} data={rows} scrollEnabled={false} removeClippedSubviews={false} keyExtractor={(r) => r.id} style={{ marginTop: 178 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 260 }} initialNumToRender={3} windowSize={7} onScrollToIndexFailed={() => {}}
-      renderItem={({ item: r, index }) => { const top = () => list.current?.scrollToIndex({ index, animated: true }); return r.kind === 'now' ? <Rail title={r.title} data={r.items as Props['now']} width={WIDE} id={(c) => c.id} onRow={top} render={(c, f) => <Now c={c} onFocus={f} />} />
-        : r.kind === 'going' ? <Rail title={r.title} data={r.items as Card[]} width={WIDE} id={(c) => c.id} onRow={top} render={(c, f, i) => <Going c={c} first={index === start && i === 0} onFocus={() => { f?.(); setSpot(c); }} />} />
-          : <Rail title={r.title} data={r.items as Card[]} width={POSTER} id={(c) => c.id} onRow={top} render={(c, f, i) => <Poster c={c} first={index === start && i === 0} onFocus={() => { f?.(); setSpot(c); }} />} />; }} />
+    {opening && <Spot first={opening} show={spot} />}
+    <FlatList {...STEPS} data={rows} removeClippedSubviews={false} keyExtractor={(r) => r.id} style={{ marginTop: 178 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 260 }} initialNumToRender={3} windowSize={7}
+      renderItem={({ item: r, index }) => <View collapsable={false} scrollSnapAlign="start">{r.kind === 'now' ? <Rail title={r.title} data={r.items as Props['now']} width={WIDE} id={(c) => c.id} render={(c) => <Now c={c} />} />
+        : r.kind === 'going' ? <Rail title={r.title} data={r.items as Card[]} width={WIDE} id={(c) => c.id} render={(c, i) => <Going c={c} first={index === start && i === 0} onFocus={() => spot.current(c)} />} />
+          : <Rail title={r.title} data={r.items as Card[]} width={POSTER} id={(c) => c.id} render={(c, i) => <Poster c={c} first={index === start && i === 0} onFocus={() => spot.current(c)} />} />}</View>} />
   </View>;
 }
-function Spot({ c }: { c: Card }) {
+function Spot({ first, show }: { first: Card; show: RefObject<(c: Card) => void> }) {
+  const [c, set] = useState(first); show.current = set;
   const C = useC(), slow = useDebounced(c, 160), more = useTitle(slow.id).data, e = c.episode, text = e?.overview || (more?.id === c.id ? more.overview : c.overview) || '';
   return <><View style={{ position: 'absolute', right: 0, top: -62, width: 640, height: 360 }}>{slow.backdrop && <Pic src={slow.backdrop} w={1280} style={StyleSheet.absoluteFill} transition={350} contentPosition="top" />}
       <LinearGradient colors={[C.bg, `${C.bg}b0`, `${C.bg}00`]} start={{ x: 0, y: 0 }} end={{ x: 0.8, y: 0 }} style={StyleSheet.absoluteFill} /><LinearGradient colors={[`${C.bg}00`, C.bg]} start={{ x: 0, y: 0.35 }} end={{ x: 0, y: 0.94 }} style={StyleSheet.absoluteFill} /></View>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -19,7 +19,7 @@ const useProgramme = (id?: number) => { const api = useApi(); return useQuery({ 
 function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof useLineup>['lineup']>; favorites: string[] }) {
   const C = useC(), api = useApi(), nav = useNavigation(), { ch: asked } = useLocalSearchParams<{ ch?: string }>(), recs = useRecordings().data, { width, height } = useWindowDimensions(), safe = useSafeAreaInsets();
   const [player] = useState(() => createPlayer(api)), [epg] = useState(() => new Epg(api)), p = player.playback, s = usePlayback(p), [recents, setRecents] = useState<string[]>(() => prefs.get('recents', [])), [filter, setFilter] = useState<Filter>(() => prefs.get('filter', { type: 'all' })), here = useRef(false), [aim, setAim] = useState(TV), was = useRef(false), [digits, setDigits] = useState('');
-  const [id, setId] = useState(() => [asked, ...recents, ...favorites].find((x) => x && lineup.byId.has(x)) ?? lineup.channels[0].id), ch = lineup.byId.get(id) ?? lineup.channels[0], [full, setFull] = useState(false), [options, setOptions] = useState(false), [info, setInfo] = useState<{ c: Channel; p?: ShowRow } | null>(null), [spot, setSpot] = useState<{ c: Channel; p?: ShowRow } | null>(null), [held, setHeld] = useState(false), [onBar, setOnBar] = useState(false), [note, setNote] = useState(''), [scrub, setScrub] = useState(false), wake = useAwake(options || scrub || s.status === 'paused', TV ? 6000 : 4500), air = useAir(p, epg, s.item?.id === ch.id ? ch.guide : 0);
+  const [id, setId] = useState(() => [asked, ...recents, ...favorites].find((x) => x && lineup.byId.has(x)) ?? lineup.channels[0].id), ch = lineup.byId.get(id) ?? lineup.channels[0], [full, setFull] = useState(false), [options, setOptions] = useState(false), [info, setInfo] = useState<{ c: Channel; p?: ShowRow } | null>(null), spot = useRef<(x: Shown) => void>(() => {}), [held, setHeld] = useState(false), [onBar, setOnBar] = useState(false), [note, setNote] = useState(''), [scrub, setScrub] = useState(false), wake = useAwake(options || scrub || s.status === 'paused', TV ? 6000 : 4500), air = useAir(p, epg, s.item?.id === ch.id ? ch.guide : 0);
   useBackground(player);
   /** The remote is on the controls. When it is not, up and down change the channel. */
   const using = TV && full && held && wake.awake && s.status !== 'error';
@@ -29,7 +29,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   /** Picking a channel on a TV goes straight to full screen. On a phone the first tap plays it above the guide. */
   const tune = (c: Channel, big = TV) => { if (big) setFull(true); if (c.id === p.state.item?.id && p.state.status !== 'error') { setFull(true); return; } setId(c.id); void p.open({ kind: 'channel', id: c.id }); setRecents((r) => { const n = [c.id, ...r.filter((x) => x !== c.id)].slice(0, 30); prefs.set('recents', n); return n; }); wake.poke(); };
   const latest = useRef(tune); latest.current = tune;
-  const onPlay = useCallback((c: Channel) => latest.current(c), []), onInfo = useCallback((c: Channel, x?: ShowRow) => setInfo({ c, p: x }), []), onCell = useCallback((c: Channel, x?: ShowRow) => { setAim(false); setSpot({ c, p: x }); }, []);
+  const onPlay = useCallback((c: Channel) => latest.current(c), []), onInfo = useCallback((c: Channel, x?: ShowRow) => setInfo({ c, p: x }), []), onCell = useCallback((c: Channel, x?: ShowRow) => { setAim(false); spot.current({ c, p: x }); }, []);
   // The stream runs only while this tab is on screen: providers often allow one at a time.
   useFocusEffect(useCallback(() => { here.current = true; if (TV) setAim(true); void p.open({ kind: 'channel', id: idNow.current }); return () => { here.current = false; setFull(false); void p.close(); }; }, []));
   const idNow = useRef(id); idNow.current = id;
@@ -49,13 +49,11 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   useEffect(() => { if (!digits) return; const t = setTimeout(() => { const c = lineup.channels.find((x) => x.num === Number(digits)); setDigits(''); if (c) { tune(c); setFull(true); } }, 1600); return () => clearTimeout(t); }, [digits]);
   useRemote((k, n) => { if (!here.current || options || info) return; if (/^\d$/.test(k)) setDigits((d) => (d + k).slice(-4)); else if (k === 'channelUp') zap(-1); else if (k === 'channelDown') zap(1); else if (!full) return; else if (k === 'fastForward' || k === 'rewind') skip(k, n); else if (['playPause', 'play', 'pause'].includes(k)) wake.poke(); else if ((k === 'left' || k === 'right') && (!using || onBar)) { setHeld(true); skip(k, n); } else if (using) wake.poke(); else if (k === 'up') zap(-1); else if (k === 'down') zap(1); });
   const wide = !TV && width > height, stage = TV ? 196 : wide ? Math.min(height * 0.45, 330) : (width * 9) / 16, box = full ? StyleSheet.absoluteFill : TV || wide ? { position: 'absolute' as const, left: PAD, top: 2, width: (stage * 16) / 9, height: stage } : { position: 'absolute' as const, left: 0, top: 0, width, height: stage };
-  const chips: [Filter, string][] = [[{ type: 'all' }, 'All'], ...(favorites.length ? [[{ type: 'favorites' }, 'Favorites'] as [Filter, string]] : []), ...(recents.length ? [[{ type: 'recent' }, 'Recent'] as [Filter, string]] : []), ...(lineup.groups.length > 1 ? lineup.groups.map((g) => [{ type: 'group', group: g.name }, g.name] as [Filter, string]) : [])], isF = (f: Filter) => f.type === filter.type && (f.type !== 'group' || (filter.type === 'group' && filter.group === f.group));
-  const shownFor = TV && spot ? spot : { c: ch, p: undefined };
   return <View style={{ flex: 1 }}>
-    {!full && <View style={{ height: stage + (TV ? 4 : 0), paddingLeft: TV || wide ? PAD + (stage * 16) / 9 + 24 : 0, paddingRight: PAD }}>{(TV || wide) && <Air c={shownFor.c} show={shownFor.p} epg={epg} />}</View>}
+    {!full && <View style={{ height: stage + (TV ? 4 : 0), paddingLeft: TV || wide ? PAD + (stage * 16) / 9 + 24 : 0, paddingRight: PAD }}>{(TV || wide) && <Beside c={ch} epg={epg} show={spot} />}</View>}
     {!full && !TV && !wide && <Air c={ch} epg={epg} small favorite={favs.has(ch.id)} more={() => setInfo({ c: ch, p: epg.at(ch.guide, nowS()) })} />}
     <View style={[{ flex: 1 }, full && { display: 'none' }]}>
-      <TVFocusGuideView autoFocus style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><ScrollView {...STEPS} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 3, paddingHorizontal: 3 }}>{chips.map(([f, n]) => <Chip key={n} label={n} on={isF(f)} onPress={() => { setFilter(f); prefs.set('filter', f); }} />)}</ScrollView><Btn quiet icon="record" label={TV || wide ? 'Recordings' : undefined} accessibilityLabel="Recordings" onPress={() => router.push('/recordings')} style={{ height: 34 }} /></TVFocusGuideView>
+      <TVFocusGuideView autoFocus style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><Filters lineup={lineup} favorites={favorites.length > 0} recents={recents.length > 0} filter={filter} pick={setFilter} /><Btn quiet icon="record" label={TV || wide ? 'Recordings' : undefined} accessibilityLabel="Recordings" onPress={() => router.push('/recordings')} style={{ height: 34 }} /></TVFocusGuideView>
       {list.length ? <Guide key={filter.type === 'group' ? filter.group : filter.type} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
     </View>
     <View style={[box, { backgroundColor: '#000', overflow: 'hidden' }]}>
@@ -70,6 +68,14 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
     {info && <Showing {...info} replay={air && info.p && info.c.id === id && info.p[1] < air.edge && info.p[2] > air.from + 30 ? () => { const at = Math.max(info.p![1], air.from); setInfo(null); p.seek(p.moment(at)); setFull(true); } : undefined} whole={!!air && !!info.p && info.p[1] >= air.from} favorite={favs.has(info.c.id)} recorded={!!info.p && recorded.has(`${info.c.id}:${info.p[1]}`)} onClose={() => setInfo(null)} watch={() => { setInfo(null); tune(info.c); }} />}
   </View>;
 }
+/** These two stay out of the screen's own drawing, which happens several times a second while something plays. */
+const Filters = memo(function Filters({ lineup, favorites, recents, filter, pick }: { lineup: NonNullable<ReturnType<typeof useLineup>['lineup']>; favorites: boolean; recents: boolean; filter: Filter; pick: (f: Filter) => void }) {
+  const chips: [Filter, string][] = [[{ type: 'all' }, 'All'], ...(favorites ? [[{ type: 'favorites' }, 'Favorites'] as [Filter, string]] : []), ...(recents ? [[{ type: 'recent' }, 'Recent'] as [Filter, string]] : []), ...(lineup.groups.length > 1 ? lineup.groups.map((g) => [{ type: 'group', group: g.name }, g.name] as [Filter, string]) : [])], isF = (f: Filter) => f.type === filter.type && (f.type !== 'group' || (filter.type === 'group' && filter.group === f.group));
+  return <ScrollView {...STEPS} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 3, paddingHorizontal: 3 }}>{chips.map(([f, n]) => <Chip key={n} label={n} on={isF(f)} onPress={() => { pick(f); prefs.set('filter', f); }} />)}</ScrollView>;
+});
+interface Shown { c: Channel; p?: ShowRow }
+/** Next to the picture: the channel, or on a TV whatever the remote is on in the guide. */
+function Beside({ c, epg, show }: { c: Channel; epg: Epg; show: RefObject<(x: Shown) => void> }) { const [x, set] = useState<Shown | null>(null); show.current = set; return <Air c={TV && x ? x.c : c} show={TV ? x?.p : undefined} epg={epg} />; }
 /** Channel, programme and progress next to the picture. */
 function Air({ c, show, epg, small, favorite, more }: { c: Channel; show?: ShowRow; epg: Epg; small?: boolean; favorite?: boolean; more?: () => void }) {
   useSyncExternalStore(epg.subscribe, epg.snapshot); useTick(20_000); const act = useAct(), n = nowS(), p = show ?? epg.at(c.guide, n), full = useProgramme(useDebounced(small ? undefined : p?.[0], 250)), on = p && p[1] <= n && p[2] > n;

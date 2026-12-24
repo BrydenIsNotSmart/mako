@@ -21,12 +21,12 @@ export const Now = memo(function Now({ c, onFocus }: { c: OnNow; onFocus?: () =>
   return <Tap onFocus={onFocus} ring grow={1.04} onPress={() => router.navigate({ pathname: '/live', params: { ch: c.id } })} style={{ width: WIDE, padding: 12, gap: 8, borderRadius: 12, backgroundColor: genreHex(c.genre) }}><View style={[st.row, { gap: 9 }]}><Logo id={c.id} name={c.name} has={c.logo} w={44} /><T w={600} s={13} numberOfLines={1} style={{ flex: 1 }}>{c.name}</T></View><T w={700} s={15} numberOfLines={2} style={{ minHeight: 40 }}>{p?.title ?? 'Live'}</T>{p && <><T s={12.5} c="#ffffffcc">{span(p.stop - n)} left</T><Bar at={(n - p.start) / (p.stop - p.start)} /></>}</Tap>;
 });
 /** A sideways row. On a TV the focused card slides to the left edge and the row remembers where you were. */
-export function Rail<X>({ title, data, width, render, id, onRow, more }: { title: string; data: X[]; width: number; render: (x: X, focus: (() => void) | undefined, i: number) => ReactNode; id: (x: X) => string | number; onRow?: () => void; more?: () => void }) {
+export function Rail<X>({ title, data, width, render, id, more }: { title: string; data: X[]; width: number; render: (x: X, i: number) => ReactNode; id: (x: X) => string | number; more?: () => void }) {
   const step = width + 14, C = useC();
   return <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight scrollSnapAlign="center" style={{ marginTop: TV ? 10 : 24 }}>
     <View style={[st.row, { paddingHorizontal: PAD, gap: 12 }]}><T w={700} s={TV ? 16 : 18.5}>{title}</T>{more && !TV && <Tap onPress={more} hitSlop={10}><T w={600} s={14} c={C.soft}>See all</T></Tap>}</View>
     <FlatList {...STEPS} snapToItemPadding={PAD} horizontal data={data} keyExtractor={(x) => String(id(x))} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, gap: 14, paddingVertical: 10, paddingRight: TV ? 700 : PAD }} getItemLayout={(_, i) => ({ length: step, offset: PAD + step * i, index: i })} initialNumToRender={TV ? 9 : 5} windowSize={7}
-      renderItem={({ item, index }) => <View collapsable={false} scrollSnapAlign="start">{render(item, onRow, index)}</View>} />
+      renderItem={({ item, index }) => <View collapsable={false} scrollSnapAlign="start">{render(item, index)}</View>} />
   </TVFocusGuideView>;
 }
 export function Header({ title }: { title?: string }) {

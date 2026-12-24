@@ -10,8 +10,8 @@ export const TV = Platform.isTV;
 /** Screens keep this distance from the edge. Many TVs still cut off the outermost few percent. */
 export const PAD = TV ? 40 : 16;
 export const R = 10;
-/** For every scrolling view. Left alone, Android moves the page first and the focus only on the next press when the next thing is far away. This way one press is one step, and what has `scrollSnapAlign` is brought fully into view. */
-export const STEPS = TV ? { snapToAlignment: 'item' as const, scrollAnimationDuration: 200 } : {};
+/** For every scrolling view. Left alone, Android moves the page first and the focus only on the next press when the next thing is far away. This way one press is one step, and what has `scrollSnapAlign` is brought fully into view. The movement starts at full speed: Android's own curve starts slowly, again on every press, and feels like lag. */
+export const STEPS = TV ? { snapToAlignment: 'item' as const, scrollAnimationDuration: 110, scrollAnimationEasing: [0, 0, 0.2, 1] as [number, number, number, number] } : {};
 const Palette = createContext<Colors>(colors());
 export const useC = () => useContext(Palette);
 export const Tint = ({ hue, children }: { hue: number | null; children: ReactNode }) => { const c = useMemo(() => colors(hue), [hue]); return <Palette.Provider value={c}>{children}</Palette.Provider>; };
