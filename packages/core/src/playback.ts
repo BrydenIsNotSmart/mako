@@ -29,7 +29,7 @@ export class Playback implements EngineEvents {
   state: PlayState; engine!: Engine;
   private api: Api; private caps: Caps; private prefs: Prefs;
   private listeners = new Set<() => void>(); private run = 0; private mode = ''; private burn?: number; private audio?: number; private cues: Cue[] = [];
-  private win: (AirWindow & { at: number }) | null = null; /** How far behind the newest moment a player sits when it is as live as it gets. */ private rest = 10; private settle = false; private ticker?: ReturnType<typeof setInterval>; private since = 0;
+  private win: (AirWindow & { at: number }) | null = null; /** How far behind the newest moment a player sits when it is as live as it gets. */ private rest = 10; /** Watching live: nobody paused or went back since. */ private follow = false; private ticker?: ReturnType<typeof setInterval>; private since = 0;
   private pinger?: ReturnType<typeof setInterval>; private seeker?: ReturnType<typeof setTimeout>; private guard?: ReturnType<typeof setTimeout>; private retries = 0; private started = false; private want = true;
   constructor(api: Api, caps: Caps, prefs: Prefs) { this.api = api; this.caps = caps; this.prefs = prefs; this.state = { ...IDLE, quality: prefs.get('quality', 0) }; }
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
@@ -49,7 +49,7 @@ export class Playback implements EngineEvents {
       const s = await this.api.play({ ...item, start, caps: this.caps, mode: this.mode, audio: this.audio, lang: this.prefs.get('audio', ''), burn: this.burn, quality: this.state.quality });
       if (run !== this.run) { void this.api.delete(`/play/${s.id}`).catch(() => {}); return; }
       this.set({ session: s, duration: s.duration, position: s.start, seeking: null, behind: 0 });
-      this.since = s.start; clearInterval(this.ticker); this.settle = !!s.live && start === undefined;
+      this.since = s.start; clearInterval(this.ticker); this.follow = !!s.live && start === undefined;
       if (s.window) { this.heard(s.window); this.ticker = setInterval(() => this.tick(), 1000); }
       this.engine.load({ url: this.api.url(s.url), hls: s.hls, live: !!s.live, start: s.live ? 0 : Math.max(0, s.start - s.offset) });
       if (this.want) this.engine.play();
@@ -59,6 +59,8 @@ export class Playback implements EngineEvents {
       if (this.burn === undefined && !this.cues.length) this.autoSubtitle(s);
     } catch (e) {
       if (run !== this.run) return;
+      // A server that restarts is back in a moment.
+      if (e instanceof ApiError && !e.status && (old || this.retries) && this.retries++ < 6) { this.set({ session: null }); this.seeker = setTimeout(() => void this.begin(start), 2500); return; }
       this.set({ status: 'error', session: null, seeking: null, error: e instanceof ApiError ? e.message : 'Playback could not start.' });
     }
   }
@@ -82,7 +84,9 @@ export class Playback implements EngineEvents {
   private heard(w: AirWindow) { this.win = { ...w, at: Date.now() / 1000 }; this.tick(); }
   /** The newest moment the server has, right now. */
   private get newest() { return this.win ? this.win.edge + Date.now() / 1000 - this.win.at : 0; }
-  private tick() { if (!this.win) return; const edge = Math.max(this.newest - this.rest, this.win.from), at = this.state.seeking ?? this.state.position; this.set({ from: this.win.from, edge, behind: Math.max(0, edge - at) }); }
+  /** Channels arrive in lumps, so the distance to the newest moment goes up and down by itself. That is not falling behind. */
+  private hug(t: number) { if (this.follow && this.state.status === 'playing') this.rest = Math.min(30, Math.max(3, this.newest - t)); }
+  private tick() { if (!this.win) return; this.hug(this.state.position); const edge = Math.max(this.newest - this.rest, this.win.from), at = this.state.seeking ?? this.state.position; this.set({ from: this.win.from, edge, behind: Math.max(0, edge - at) }); }
   /** Moments on the timeline to clock times and back. The two drift apart when a channel drops out or starts with a burst. */
   clock(t: number) { return this.win ? t + this.win.now - this.win.edge : t; }
   moment(clock: number) { return this.win ? clock - this.win.now + this.win.edge : clock; }
@@ -95,7 +99,7 @@ export class Playback implements EngineEvents {
     this.first = first; this.seekable = seekable;
     if (this.started && Math.abs((s.live ? t : s.offset + t) - this.since) > 20) this.retries = 0;
     if (s.live) {
-      if (this.settle && this.state.status === 'playing') { this.settle = false; this.rest = Math.min(30, Math.max(3, this.newest - t)); }
+      this.hug(t);
       const edge = Math.max(this.newest - this.rest, this.state.from);
       this.set({ position: t, buffered, edge, behind: Math.max(0, edge - t) }); return;
     } this.set({ position: s.offset + t, buffered: s.offset + buffered });
@@ -103,7 +107,7 @@ export class Playback implements EngineEvents {
   private seekable = 0; private first = 0;
   playing() { this.started = true; clearTimeout(this.guard); this.set({ status: 'playing' }); }
   /** Also when a jump made while paused has arrived. */
-  paused() { const { status } = this.state; if (status === 'loading' && !this.want) { this.started = true; clearTimeout(this.guard); } else if (status !== 'playing') return; this.set({ status: 'paused' }); void this.ping(); }
+  paused() { this.follow = false; const { status } = this.state; if (status === 'loading' && !this.want) { this.started = true; clearTimeout(this.guard); } else if (status !== 'playing') return; this.set({ status: 'paused' }); void this.ping(); }
   waiting() { if (this.state.status === 'playing') this.set({ status: 'loading' }); }
   ended() {
     // A live stream only ends when the channel dropped out or this place in it was forgotten; both have a way on.
@@ -124,7 +128,7 @@ export class Playback implements EngineEvents {
   /* What people do */
   toggle() { if (this.state.status === 'error') { this.mode = ''; this.retries = 0; void this.begin(this.state.item?.kind === 'channel' ? undefined : this.state.position); } else if (this.state.status === 'ended') this.seek(0); else if (this.state.status === 'paused' || !this.want) this.play(); else this.pause(); }
   play() { this.want = true; this.engine.play(); }
-  pause() { this.want = false; this.engine.pause(); if (this.state.status !== 'error') this.set({ status: 'paused' }); }
+  pause() { this.want = false; this.follow = false; this.engine.pause(); if (this.state.status !== 'error') this.set({ status: 'paused' }); }
   skip(by: number) {
     if (by > 0 && this.state.session?.live && this.state.behind < LATE) return; // nothing is newer than live
     this.seek((this.state.seeking ?? this.state.position) + by);
@@ -136,7 +140,7 @@ export class Playback implements EngineEvents {
       const { from, edge } = this.state;
       if (to >= edge - 3) { this.goLive(); return; }
       const t = Math.max(to, from + 1), near = t >= this.first && t <= this.seekable - 3;
-      this.settle = false;
+      this.follow = false;
       this.set({ position: t, behind: Math.max(0, edge - t) }); if (near) this.jump(t, t); else { this.set({ seeking: t }); this.seeker = setTimeout(() => void this.begin(t), 350); }
       return;
     }
@@ -156,7 +160,7 @@ export class Playback implements EngineEvents {
   goLive() {
     clearTimeout(this.seeker); this.target = null; const { edge, status } = this.state; this.want = true;
     this.set({ position: edge, seeking: null, behind: 0 });
-    if (status !== 'error' && this.started && edge >= this.first && edge <= this.seekable - 1) { this.engine.seek(edge); this.engine.play(); } else void this.begin();
+    if (status !== 'error' && this.started && edge >= this.first && edge <= this.seekable - 1) { this.follow = true; this.engine.seek(edge); this.engine.play(); } else void this.begin();
   }
   setQuality(q: number) { this.prefs.set('quality', q); this.set({ quality: q }); void this.begin(this.here()); }
   setAudio(i: number) { this.audio = i; const l = this.state.session?.audio.find((a) => a.index === i)?.lang; if (l) this.prefs.set('audio', l); void this.begin(this.here()); }

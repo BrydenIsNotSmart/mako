@@ -58,7 +58,7 @@ export function Pic({ src, w, ...p }: { src: string; w: number } & Omit<ImagePro
 export function Art({ title, src, wide, width, children, radius = R }: { title: string; src: string | null; wide?: boolean; width: number; children?: ReactNode; radius?: number }) {
   const p = posterColors(title), C = useC(), long = Math.max(...title.split(/\s+/).map((x) => x.length)), size = width * (wide ? 0.09 : Math.min(17, 108 / Math.max(long, 6), 60 / Math.sqrt(title.length)) / 100), bare = !src || (src.startsWith('frame:') && !wide);
   return <View style={{ width, height: wide ? width * 0.5625 : width * 1.5, borderRadius: radius, overflow: 'hidden', backgroundColor: C.raise }}>
-    {bare ? <LinearGradient colors={[p.from, p.to]} style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end', padding: width * 0.09 }]}><T w="wide" s={size} c={p.ink} style={{ letterSpacing: -size * 0.03, lineHeight: size * 1.02 }}>{title}</T></LinearGradient> : <Pic src={src!} w={wide ? 480 : 400} style={StyleSheet.absoluteFill} />}
+    {bare ? <LinearGradient colors={[p.from, p.to]} style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end', padding: width * 0.09, paddingBottom: Math.max(18, width * 0.09) }]}><T w="wide" s={size} c={p.ink} style={{ letterSpacing: -size * 0.03, lineHeight: size * 1.02 }}>{title}</T></LinearGradient> : <Pic src={src!} w={wide ? 480 : 400} style={StyleSheet.absoluteFill} />}
     {children}
   </View>;
 }

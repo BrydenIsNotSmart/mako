@@ -3,7 +3,7 @@ import { FlatList, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, 
 import { router, useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { episodeCode, facts, span, useAct, useDebounced, useHome, useMe, useOnNow, useTitle, type Card } from '@mako/core';
-import { Going, Header, Now, Poster, POSTER, Rail, WIDE, watchPath } from '../../cards.tsx';
+import { Crown, CROWN, CrownArt, Going, Header, Now, Poster, POSTER, Rail, WIDE, watchPath } from '../../cards.tsx';
 import { Art, Bar, Btn, Failed, Middle, PAD, Pic, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
 
 export default function Home() {
@@ -42,7 +42,7 @@ function Couch({ h, now }: Props) {
   const start = rows.findIndex((r) => r.kind !== 'now');
   return <View style={{ flex: 1 }}>
     {opening && <Spot first={opening} show={spot} />}
-    <FlatList {...STEPS} data={rows} removeClippedSubviews={false} keyExtractor={(r) => r.id} style={{ marginTop: 178 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 260 }} initialNumToRender={3} windowSize={7}
+    <FlatList {...STEPS} data={rows} removeClippedSubviews={false} keyExtractor={(r) => r.id} style={{ marginTop: CROWN }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 260 }} initialNumToRender={3} windowSize={7}
       renderItem={({ item: r, index }) => <View collapsable={false} scrollSnapAlign="start">{r.kind === 'now' ? <Rail title={r.title} data={r.items as Props['now']} width={WIDE} id={(c) => c.id} render={(c) => <Now c={c} />} />
         : r.kind === 'going' ? <Rail title={r.title} data={r.items as Card[]} width={WIDE} id={(c) => c.id} render={(c, i) => <Going c={c} first={index === start && i === 0} onFocus={() => spot.current(c)} />} />
           : <Rail title={r.title} data={r.items as Card[]} width={POSTER} id={(c) => c.id} render={(c, i) => <Poster c={c} first={index === start && i === 0} onFocus={() => spot.current(c)} />} />}</View>} />
@@ -51,7 +51,6 @@ function Couch({ h, now }: Props) {
 function Spot({ first, show }: { first: Card; show: RefObject<(c: Card) => void> }) {
   const [c, set] = useState(first); show.current = set;
   const C = useC(), slow = useDebounced(c, 160), more = useTitle(slow.id).data, e = c.episode, text = e?.overview || (more?.id === c.id ? more.overview : c.overview) || '';
-  return <><View style={{ position: 'absolute', right: 0, top: -62, width: 640, height: 360 }}>{slow.backdrop && <Pic src={slow.backdrop} w={1280} style={StyleSheet.absoluteFill} transition={350} contentPosition="top" />}
-      <LinearGradient colors={[C.bg, `${C.bg}b0`, `${C.bg}00`]} start={{ x: 0, y: 0 }} end={{ x: 0.8, y: 0 }} style={StyleSheet.absoluteFill} /><LinearGradient colors={[`${C.bg}00`, C.bg]} start={{ x: 0, y: 0.35 }} end={{ x: 0, y: 0.94 }} style={StyleSheet.absoluteFill} /></View>
-    <View style={{ position: 'absolute', left: PAD, top: 8, width: 500, height: 168 }}><T w={800} s={34} numberOfLines={2}>{c.title}</T><T w={500} s={14} soft style={{ marginTop: 6 }} numberOfLines={1}>{e ? `${episodeCode(e)} · ${e.name}${e.runtime ? ` · ${span(e.runtime * 60 * (1 - (c.progress ?? 0)))}${c.progress ? ' left' : ''}` : ''}` : facts(c).join('   ')}</T><T soft s={14} numberOfLines={3} style={{ marginTop: 8 }}>{text}</T></View></>;
+  return <><CrownArt src={slow.backdrop} />
+    <Crown title={c.title} line={e ? `${episodeCode(e)} · ${e.name}${e.runtime ? ` · ${span(e.runtime * 60 * (1 - (c.progress ?? 0)))}${c.progress ? ' left' : ''}` : ''}` : facts(c).join('   ')} text={text} /></>;
 }

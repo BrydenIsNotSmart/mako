@@ -55,7 +55,7 @@ export function Scrubber({ player }: { player: Player }) {
     onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setDrag(where(e)); }} onPointerMove={(e) => { const t = where(e); setHover(t); if (drag !== null) setDrag(t); }}
     onPointerUp={() => { if (drag !== null) p.seek(drag); setDrag(null); }} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)}>
     <div className="track"><i className="buf" style={{ width: pct(s.buffered) }} /><i className="pos" style={{ width: pct(at) }} />{chapters.length < 60 && chapters.slice(1).map((c) => <span key={c.start} className="gap" style={{ left: pct(c.start) }} />)}</div>
-    <span className="knob" style={{ left: pct(at) }} />{show !== null && <span className="tip" style={{ left: `clamp(40px, ${pct(show)}, calc(100% - 40px))` }}>{name ? `${name} · ` : ''}{clock(show)}</span>}
+    <span className="knob" style={{ left: pct(at) }} />{show !== null && <span className="tip" style={{ left: pct(show), translate: `-${pct(show)}` }}>{name ? `${name} · ` : ''}{clock(show)}</span>}
   </div>;
 }
 /** A live channel's timeline: what aired, how much of it is still here, where live is and where you are. */
@@ -71,7 +71,7 @@ export function AirBar({ player, air }: { player: Player; air: Air }) {
       onPointerUp={() => { if (drag !== null) p.seek(p.moment(drag)); setDrag(null); }} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)}>
       <div className="track"><i className="buf" style={{ left: pct(air.from), width: `calc(${pct(air.edge)} - ${pct(air.from)})` }} /><i className="pos" style={{ left: pct(air.from), width: `calc(${pct(at)} - ${pct(air.from)})` }} />{air.shows.filter((x) => x[1] > air.start && x[1] < air.end).map((x) => <span key={x[0]} className="gap" style={{ left: pct(x[1]) }} />)}</div>
       <span className="edge" style={{ left: pct(air.edge) }}>{(air.behind > 0 || drag !== null) && <b>Live</b>}</span>
-      <span className="knob" style={{ left: pct(at) }} />{show !== null && <span className="tip" style={{ left: `clamp(60px, ${pct(show)}, calc(100% - 60px))` }}>{name ? `${name} · ` : ''}{note || clockTime(show)}</span>}
+      <span className="knob" style={{ left: pct(at) }} />{show !== null && <span className="tip" style={{ left: pct(show), translate: `-${pct(show)}` }}>{name ? `${name} · ` : ''}{note || clockTime(show)}</span>}
     </div><time>{time(air.end)}</time></div>;
 }
 /** With seconds, for finding a moment. */

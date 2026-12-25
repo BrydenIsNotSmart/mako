@@ -72,7 +72,8 @@ function text(parent as object, o as object) as object
     if o.lines <> invalid and o.lines > 1
         f.wrap = true
         f.maxLines = o.lines
-        f.lineSpacing = extra * s * 2
+        ' Whole pixels only: with a fraction, a Roku rounds the height down and leaves out the last line.
+        f.lineSpacing = cint(extra * s * 2)
     end if
     if o.h <> invalid
         f.height = o.h * 2
@@ -141,7 +142,7 @@ class Art
         m.dusk = image(m.root, "fade-down", 0, 0, w, m.h)
         m.name = text(m.root, { s: 15, w: "Wide", x: w * 0.09, y: 0, width: w * 0.86, lines: 6 })
         m.name.vertAlign = "bottom"
-        m.name.height = (m.h - w * 0.09) * 2
+        m.name.height = (m.h - larger(18, w * 0.09)) * 2
         m.name.translation = [w * 0.18, 0]
         want = pick(wide, 480, 400)
         m.img = pic(m.root, invalid, 0, 0, w, m.h, want)
@@ -165,7 +166,7 @@ class Art
             s = m.w * 0.09
             if not m.wide then s = m.w * smaller(17, smaller(108 / longest, 60 / sqr(larger(len(title), 1)))) / 100
             m.name.font = font("Wide", s)
-            m.name.lineSpacing = s * -0.13
+            m.name.lineSpacing = cint(s * -0.13)
             m.name.text = title
         else
             m.from.color = colors().raise

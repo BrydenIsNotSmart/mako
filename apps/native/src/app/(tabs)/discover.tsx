@@ -1,11 +1,10 @@
 import { useCallback, useRef, useState, type RefObject } from 'react';
-import { FlatList, RefreshControl, ScrollView, StyleSheet, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
+import { FlatList, RefreshControl, ScrollView, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { LinearGradient } from 'expo-linear-gradient';
 import { findWord, useAct, useDebounced, useDiscover, useMe, useRequests, type Discover, type Find, type Kind, type Request } from '@mako/core';
-import { Header, POSTER, Rail, WIDE } from '../../cards.tsx';
+import { Crown, CROWN, CrownArt, Header, POSTER, Rail, WIDE } from '../../cards.tsx';
 import { Asked, FindPoster, FindWide, RequestSheet } from '../../discover.tsx';
-import { Btn, Chip, Failed, Middle, PAD, Pic, STEPS, T, TV, useC } from '../../kit.tsx';
+import { Btn, Chip, Failed, Middle, PAD, STEPS, TV, useC } from '../../kit.tsx';
 
 const KINDS: [Kind | '', string][] = [['', 'All'], ['movie', 'Movies'], ['show', 'TV shows']], list = (row: string) => router.push(`/more/${encodeURIComponent(row)}`), key = (f: Find) => f.kind + f.id;
 type Part = { id: string; title: string } & ({ type: 'chips' } | { type: 'asked'; items: Request[] } | { type: 'finds'; row: Discover['rows'][number]; wide: boolean });
@@ -20,7 +19,7 @@ export default function Screen() {
   return <View style={{ flex: 1 }}>
     {TV && first && <Spot key={kind} first={first} show={show} />}
     <Header title="Discover" />
-    <FlatList {...STEPS} data={parts} removeClippedSubviews={false} keyExtractor={(p) => p.id} style={TV ? { marginTop: 160 } : undefined} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TV ? 260 : 30 }} initialNumToRender={4} windowSize={7}
+    <FlatList {...STEPS} data={parts} removeClippedSubviews={false} keyExtractor={(p) => p.id} style={TV ? { marginTop: CROWN } : undefined} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TV ? 260 : 30 }} initialNumToRender={4} windowSize={7}
       refreshControl={TV ? undefined : <RefreshControl tintColor="#fff" refreshing={busy} onRefresh={() => { setBusy(true); void act.fresh('discover', 'requests').finally(() => setBusy(false)); }} />}
       renderItem={({ item: p }) => <View collapsable={false} scrollSnapAlign="start">
         {p.type === 'chips' ? <><TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: PAD - 3, gap: 4, paddingVertical: 3 }}>{KINDS.map(([k, n]) => <Chip key={k} label={n} on={k === kind} onPress={() => setKind(k)} />)}<View style={{ flex: 1 }} /><Btn icon="list" label="Requests" onPress={() => router.push('/requests')} style={{ height: 34 }} /></TVFocusGuideView>
@@ -36,7 +35,6 @@ export default function Screen() {
 function Spot({ first, show }: { first: Find; show: RefObject<(f: Find) => void> }) {
   const [f, set] = useState(first); show.current = set;
   const C = useC(), slow = useDebounced(f, 160);
-  return <><View style={{ position: 'absolute', right: 0, top: -62, width: 640, height: 360 }}>{slow.backdrop && <Pic src={slow.backdrop} w={1280} style={StyleSheet.absoluteFill} transition={350} contentPosition="top" />}
-    <LinearGradient colors={[C.bg, `${C.bg}b0`, `${C.bg}00`]} start={{ x: 0, y: 0 }} end={{ x: 0.8, y: 0 }} style={StyleSheet.absoluteFill} /><LinearGradient colors={[`${C.bg}00`, C.bg]} start={{ x: 0, y: 0.35 }} end={{ x: 0, y: 0.94 }} style={StyleSheet.absoluteFill} /></View>
-    <View style={{ position: 'absolute', left: PAD, top: 8, width: 500, height: 150 }}><T w={800} s={32} numberOfLines={2}>{f.title}</T><T w={500} s={14} soft style={{ marginTop: 6 }} numberOfLines={1}>{[f.kind === 'movie' ? 'Movie' : 'Show', f.year, f.genres.slice(0, 2).join(', '), f.rating ? `${f.rating.toFixed(1)} out of 10` : '', findWord(f)].filter(Boolean).join('   ')}</T><T soft s={14} numberOfLines={3} style={{ marginTop: 8 }}>{f.overview}</T></View></>;
+  return <><CrownArt src={slow.backdrop} />
+    <Crown title={f.title} line={[f.kind === 'movie' ? 'Movie' : 'Show', f.year, f.genres.slice(0, 2).join(', '), f.rating ? `${f.rating.toFixed(1)} out of 10` : '', findWord(f)].filter(Boolean).join('   ')} text={f.overview} /></>;
 }

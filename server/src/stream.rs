@@ -463,7 +463,7 @@ fn reason(v: &Video, a: &Ask, limit: i64, kbps: i64) -> &'static str {
     else if a.quality > 0 && v.height > a.quality + a.quality / 8 { "A lower quality was picked" }
     else if limit > 0 && kbps > limit { "The speed limit away from home" }
     else if v.hdr && !a.caps.hdr { "The device cannot show HDR" }
-    else if v.interlaced { "The channel is interlaced" }
+    else if v.interlaced { "The video is interlaced" }
     else if !has(&a.caps.video, &v.codec) || v.bits > 8 { "The device cannot play this kind of video" }
     else { "Playing the original failed" }
 }
@@ -591,7 +591,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
         let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, video, audio, copy_audio: false, surround, live: true, ts: a.caps.ts }, Some((key, hold, mark))).await?;
         app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(make(s, 0)));
     }
-    Ok(Json(json!({ "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/index.m3u8?at={at:.3}"), "hls": true, "live": true, "window": t.window(), "offset": 0, "start": at, "duration": 0, "title": c.name, "subtitle": "", "art": format!("logo:{id}"), "audio": describe_audio(&probe), "audioIndex": audio, "subs": [], "markers": [], "chapters": [], "height": v.height })))
+    Ok(Json(json!({ "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/index.m3u8?at={at:.3}"), "hls": true, "live": true, "window": t.steady(), "offset": 0, "start": at, "duration": 0, "title": c.name, "subtitle": "", "art": format!("logo:{id}"), "audio": describe_audio(&probe), "audioIndex": audio, "subs": [], "markers": [], "chapters": [], "height": v.height })))
 }
 
 #[derive(Deserialize)]
@@ -601,7 +601,7 @@ pub async fn ping(State(app): S, u: User, P(id): P<String>, Json(b): Json<Ping>)
     if p.user != u.id { return Err(E::not_found()); }
     record(&app, &p, !b.paused && !p.state.lock().unwrap().paused).await;
     { let mut s = p.state.lock().unwrap(); *s = Seen { at: now(), position: b.position, paused: b.paused }; }
-    if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { return Ok(Json(json!({ "window": l.hold.lock().unwrap().as_ref().map(|h| h.tuner.window()) }))); }
+    if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { return Ok(Json(json!({ "window": l.hold.lock().unwrap().as_ref().map(|h| h.tuner.steady()) }))); }
     if p.kind == "movie" || p.kind == "episode" { catalog::save_progress(&app, u.id, &p.kind, p.item_id, b.position, p.duration).await?; }
     Ok(Json(json!({})))
 }
@@ -639,7 +639,7 @@ pub async fn active(State(app): S, _: Admin) -> R<Json<Value>> { Ok(Json(json!(a
 pub fn active_list(app: &App) -> Vec<Value> {
     let mut v = app.plays.all();
     v.sort_by_key(|p| p.started);
-    v.iter().map(|p| { let s = p.state.lock().unwrap(); let behind = p.stream.as_ref().and_then(|s| s.live.as_ref()).and_then(|l| Some((l.hold.lock().unwrap().as_ref()?.tuner.edge() - s.position).max(0.0))); json!({ "behind": behind, "session": p.session, "device": p.note.device, "platform": p.note.platform, "hue": p.note.hue, "why": p.note.why, "kbps": p.note.kbps.load(Relaxed), "on": app.controls.on(p.session), "height": p.source.as_ref().and_then(|s| s.probe.video.as_ref()).map(|v| v.height), "id": p.id, "user": p.name, "kind": p.kind, "item": p.item, "label": p.label, "art": p.art, "mode": p.mode, "local": p.device_local, "position": s.position, "duration": p.duration, "paused": s.paused, "started": p.started }) }).collect()
+    v.iter().map(|p| { let s = p.state.lock().unwrap(); let behind = p.stream.as_ref().and_then(|s| s.live.as_ref()).and_then(|l| Some((l.hold.lock().unwrap().as_ref()?.tuner.steady().edge - s.position).max(0.0))); json!({ "behind": behind, "session": p.session, "device": p.note.device, "platform": p.note.platform, "hue": p.note.hue, "why": p.note.why, "kbps": p.note.kbps.load(Relaxed), "on": app.controls.on(p.session), "height": p.source.as_ref().and_then(|s| s.probe.video.as_ref()).map(|v| v.height), "id": p.id, "user": p.name, "kind": p.kind, "item": p.item, "label": p.label, "art": p.art, "mode": p.mode, "local": p.device_local, "position": s.position, "duration": p.duration, "paused": s.paused, "started": p.started }) }).collect()
 }
 
 /// The random play id is the key here: players fetch these without cookies or headers.

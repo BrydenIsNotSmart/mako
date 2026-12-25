@@ -38,5 +38,5 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     retry() { setWhere('loading'); void find(); },
     learn(a) { const s = keep.current; if (!s) return; const l = [...new Set([a.lan, a.remote, ...s.addresses].filter((x): x is string => !!x))].slice(0, 5); if (l.join() !== s.addresses.join()) store({ ...s, addresses: l }); },
   }), [where, api, server]);
-  return <Ctx.Provider value={value}><QueryClientProvider client={queries}>{api ? <ApiProvider value={api}>{children}</ApiProvider> : children}</QueryClientProvider></Ctx.Provider>;
+  return <Ctx.Provider value={value}><QueryClientProvider client={queries}>{/* Always there: adding it later would build every screen again, and the opening animation would start over. */}<ApiProvider value={api}>{children}</ApiProvider></QueryClientProvider></Ctx.Provider>;
 }

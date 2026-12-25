@@ -93,11 +93,13 @@ impl Tape {
         }
         self.edge = edge;
     }
+    /// The furthest the edge fell behind the clock lately.
+    fn worst(&self) -> Option<f64> { self.lags.iter().map(|l| l.1).reduce(f64::max) }
     /// How far behind the edge a player should start. Internet channels often come in lumps with ten seconds of silence in between,
     /// so right after a lump there has to be enough left for the longest silence, and right before one, less.
     fn cushion(&self, now: f64) -> f64 {
         let Some(since) = self.since else { return CUSHION.0 };
-        let need = self.lags.iter().map(|l| l.1).fold(f64::MIN, f64::max) - (now - self.edge) + 5.0;
+        let need = self.worst().unwrap_or(f64::MIN) - (now - self.edge) + 5.0;
         need.max(if now - since < 60.0 { CUSHION.2 } else { CUSHION.0 }).min(CUSHION.1)
     }
     fn drop_first(&mut self) -> Option<u64> { let c = self.chunks.pop_front()?; while self.marks.front().is_some_and(|m| m.n <= c.n) { self.marks.pop_front(); } Some(c.n) }
@@ -128,6 +130,8 @@ pub fn clock() -> f64 { std::time::SystemTime::now().duration_since(std::time::U
 
 impl Tuner {
     pub fn window(&self) -> Window { let t = self.tape.lock().unwrap(); Window { from: t.from(), edge: t.edge, now: clock() } }
+    /// What players are told. The edge jumps ahead whenever a lump of video comes in; this one moves with the clock, at what is there even at the end of a silence.
+    pub fn steady(&self) -> Window { let t = self.tape.lock().unwrap(); let now = clock(); Window { from: t.from(), edge: t.worst().map_or(t.edge, |w| (now - w).clamp(t.from(), t.edge.max(t.from()))), now } }
     /// The newest moment a player can start at and keep playing.
     pub fn live(&self) -> f64 { let t = self.tape.lock().unwrap(); (t.edge - t.cushion(clock())).max(t.from()) }
     pub fn edge(&self) -> f64 { self.tape.lock().unwrap().edge }

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -15,11 +15,12 @@ import { SessionProvider, useSession } from '../session.tsx';
 void SplashScreen.preventAutoHideAsync();
 const bg = colors().bg, theme = { ...DarkTheme, colors: { ...DarkTheme.colors, background: bg, card: bg } };
 export default function Root() {
-  return <GestureHandlerRootView style={{ flex: 1, backgroundColor: bg }}><SafeAreaProvider><ThemeProvider value={theme}><SessionProvider><StatusBar style="light" hidden={TV} /><Body /><Toasts />{TV && <Intro />}</SessionProvider></ThemeProvider></SafeAreaProvider></GestureHandlerRootView>;
+  const [clear, setClear] = useState(!TV);
+  return <GestureHandlerRootView style={{ flex: 1, backgroundColor: bg }}><SafeAreaProvider><ThemeProvider value={theme}><SessionProvider><StatusBar style="light" hidden={TV} />{clear && <Body />}<Toasts />{TV && <Intro clear={() => setClear(true)} />}</SessionProvider></ThemeProvider></SafeAreaProvider></GestureHandlerRootView>;
 }
 function Body() {
   const s = useSession(); useEffect(() => { if (s.where !== 'loading' && !TV) void SplashScreen.hideAsync(); }, [s.where]);
-  if (s.where === 'loading') return TV ? null : <Middle busy />;
+  if (s.where === 'loading') return <Middle busy />;
   if (s.where === 'connect') return <Connect />;
   if (s.where === 'signin') return <SignIn />;
   if (s.where === 'lost') return <Middle title={`${s.name} cannot be reached`} text="Check that the server is on and that this device is online. Away from home, the owner has to allow it first."><View style={{ flexDirection: 'row', gap: 10 }}><Btn main first label="Try again" onPress={s.retry} /><Btn label="Use another server" onPress={s.forget} /></View></Middle>;

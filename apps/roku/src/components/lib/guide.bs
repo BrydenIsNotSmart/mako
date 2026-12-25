@@ -32,6 +32,7 @@ sub guideInit(parent as object, y as integer)
         r.ring = add(r.side, "Poster", { uri: "pkg:/images/ring18.9.png", translation: [-6, 0], width: 112, height: 78, blendColor: m.C.text, visible: false })
         r.logo = new Logo(r.side, 0, 9, 50, m.C.bg)
         r.name = text(r.side, { s: 12.5, w: "600", x: 59, width: 119, lines: 2 })
+        r.name.lineSpacing = 1
         r.num = text(r.side, { s: 11.5, c: m.C.soft, x: 59 })
         r.heart = icon(r.side, "heart", 0, 0, 10, m.C.live)
         g.rows.push(r)
@@ -132,10 +133,10 @@ sub guideName(r as object)
     if some(c[3]) then t += " " + c[3]
     r.num.text = t
     h = heightOf(r.name)
-    y = (50 - h - 16) / 2
+    y = (50 - h - 15) / 2
     place(r.name, 59, y)
-    place(r.num, 59, y + h + 2)
-    place(r.heart, 59 + widthOf(r.num) + 4, y + h + 3.5)
+    place(r.num, 59, y + h + 1)
+    place(r.heart, 59 + widthOf(r.num) + 4, y + h + 2.5)
     r.want = ""
 end sub
 ' How much of the timeline is worth drawing: what is seen, and what is slid over.

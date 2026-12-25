@@ -264,10 +264,15 @@ end sub
 function newest() as float
     return m.win.edge + (ms() - m.win.at) / 1000
 end function
+' Channels arrive in lumps, so the distance to the newest moment goes up and down by itself. That is not falling behind.
+sub hug(at as float)
+    if m.settle and m.top.status = "playing" and m.started = true then m.behindLive = clamp(newest() - at, 3, 30)
+end sub
 sub onTick()
     if m.top.session = invalid or not m.live then return
     t = m.top
     t.from = m.win.from
+    if t.seeking < 0 then hug(t.position)
     t.edge = larger(newest() - m.behindLive, m.win.from)
     at = t.position
     if t.seeking >= 0 then at = t.seeking
@@ -295,6 +300,7 @@ sub onState()
     else if s = "paused"
         if m.top.status = "playing"
             m.top.status = "paused"
+            m.settle = false
             ping()
             changed()
         end if
@@ -335,10 +341,7 @@ sub onPosition()
             at = m.startAt + (p - m.zero)
         end if
         t.position = at
-        if m.settle and t.status = "playing"
-            m.settle = false
-            m.behindLive = clamp(newest() - at, 3, 30)
-        end if
+        hug(at)
         t.edge = larger(newest() - m.behindLive, t.from)
         t.behind = larger(0, t.edge - at)
     else

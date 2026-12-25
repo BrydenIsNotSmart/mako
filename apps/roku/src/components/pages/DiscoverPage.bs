@@ -4,11 +4,9 @@ import "pkg:/components/lib/ask.bs"
 ' Movies and shows that are not on this server. Laid out like Home, with two rows of filters above the posters.
 sub init()
     backing()
-    m.title = text(m.top, { s: 32, w: "800", x: 40, y: 70, width: 500, lines: 2 })
-    m.line = text(m.top, { s: 14, w: "500", c: m.C.soft, x: 40, y: 0, width: 500 })
-    m.about = text(m.top, { s: 14, c: m.C.soft, x: 40, y: 0, width: 500, lines: 3 })
-    m.clip = group(m.top, 0, 226)
-    m.clip.clippingRect = [0, 0, 1920, 628]
+    crown()
+    m.clip = group(m.top, 0, 210)
+    m.clip.clippingRect = [0, 0, 1920, 660]
     m.list = group(m.clip)
     m.slide = new Slide(m.top, m.list)
     m.rows = []
@@ -180,9 +178,7 @@ sub spot(now = false as boolean)
         showArt(invalid)
         return
     end if
-    m.title.text = c.title
-    y = 70 + smaller(heightOf(m.title), 74) + 6
-    place(m.line, 40, y)
+    crownTitle(c.title)
     f = [pick(c.kind = "movie", "Movie", "Show")]
     if some(c.year) then f.push(c.year.toStr())
     if some(c.genres)
@@ -194,8 +190,6 @@ sub spot(now = false as boolean)
     f.push(findWord(c))
     m.line.text = joined(f, "   ")
     m.about.text = c.overview
-    place(m.about, 40, y + 26)
-    m.about.maxLines = pick(heightOf(m.title) > 50, 2, 3)
     later("spot", pick(now, 1, 170), "onSettled")
 end sub
 sub onSettled()

@@ -36,6 +36,16 @@ export function Header({ title }: { title?: string }) {
   const safe = useSafeAreaInsets(), me = useMe().data!, tvs = useMyTvs(); if (TV) return null;
   return <View style={[st.row, { paddingTop: safe.top + 8, paddingBottom: 8, paddingHorizontal: PAD, gap: 14 }]}>{title ? <T w={800} s={28}>{title}</T> : <Brand />}<View style={{ flex: 1 }} />{tvs.length > 0 && <Tap hitSlop={8} onPress={() => router.push('/remote')} accessibilityLabel="TV remote"><Icon n="remote" size={24} /></Tap>}<Tap hitSlop={8} onPress={() => router.push('/search')} accessibilityLabel="Search"><Icon n="search" size={24} /></Tap><Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`}><Avatar name={me.name} hue={me.hue} /></Tap></View>;
 }
+/** The top of Home and Discover on a TV: what the remote is on. The title stays put, whatever arrives below it, and the rows start right under this. */
+export const CROWN = 144;
+/** Its picture, darker along the edges and behind the tabs, so everything on it can be read. */
+export function CrownArt({ src }: { src: string | null }) {
+  const C = useC();
+  return <View style={{ position: 'absolute', right: 0, top: -62, width: 640, height: 360 }}>{src && <Pic src={src} w={1280} style={StyleSheet.absoluteFill} transition={350} contentPosition="top" />}
+    <LinearGradient colors={[C.bg, `${C.bg}c4`, `${C.bg}00`]} start={{ x: 0, y: 0 }} end={{ x: 0.86, y: 0 }} style={StyleSheet.absoluteFill} /><LinearGradient colors={[`${C.bg}00`, C.bg]} start={{ x: 0, y: 0.35 }} end={{ x: 0, y: 0.94 }} style={StyleSheet.absoluteFill} /><LinearGradient colors={[`${C.bg}d8`, `${C.bg}90`, `${C.bg}00`]} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 120 }} /></View>;
+}
+export const Crown = ({ title, line, text }: { title: string; line: string; text?: string | null }) => <View style={{ position: 'absolute', left: PAD, top: 0, width: 520, height: CROWN - 8, justifyContent: 'flex-end' }}>
+  <T w={800} s={title.length > 26 ? 26 : 36} numberOfLines={2}>{title}</T><T w={500} s={14} soft style={{ marginTop: 6 }} numberOfLines={1}>{line}</T><View style={{ height: 46, paddingTop: 7 }}><T soft s={14} numberOfLines={2}>{text}</T></View></View>;
 /** The page of one movie or show: its picture behind the top, everything else over it. */
 export function Stage({ backdrop, head, children, over }: { backdrop: string | null; head: ReactNode; children: ReactNode; over?: ReactNode }) {
   const C = useC(), safe = useSafeAreaInsets(), { width, height } = useWindowDimensions(), wide = TV || width > height, art = wide ? { width: Math.min(width * 0.72, height * 1.6), height: Math.min(width * 0.405, height * 0.9) } : { width, height: width * 0.72 };

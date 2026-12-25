@@ -3,11 +3,9 @@ import "pkg:/components/lib/stage.bs"
 ' Whatever the remote is on fills the top of the screen, the rows move underneath.
 sub init()
     backing()
-    m.title = text(m.top, { s: 34, w: "800", x: 40, y: 70, width: 500, lines: 2 })
-    m.line = text(m.top, { s: 14, w: "500", c: m.C.soft, x: 40, y: 0, width: 500 })
-    m.about = text(m.top, { s: 14, c: m.C.soft, x: 40, y: 0, width: 500, lines: 3 })
-    m.clip = group(m.top, 0, 240)
-    m.clip.clippingRect = [0, 0, 1920, 600]
+    crown()
+    m.clip = group(m.top, 0, 210)
+    m.clip.clippingRect = [0, 0, 1920, 660]
     m.list = group(m.clip)
     m.slide = new Slide(m.top, m.list)
     m.rails = []
@@ -121,9 +119,7 @@ sub spot(now = false as boolean)
         if c.kind = invalid then return
     end if
     m.card = c
-    m.title.text = c.title
-    y = 70 + smaller(heightOf(m.title), 78) + 6
-    place(m.line, 40, y)
+    crownTitle(c.title)
     e = c.episode
     if e <> invalid
         t = episodeCode(e) + " · " + e.name
@@ -136,7 +132,6 @@ sub spot(now = false as boolean)
     else
         m.line.text = joined(facts(c), "   ")
     end if
-    place(m.about, 40, y + 28)
     story()
     later("spot", pick(now, 1, 170), "onSettled")
 end sub

@@ -6,7 +6,7 @@ export const KINDS = [['movie', 'Movies', '#338ced'], ['episode', 'TV shows', '#
 const LINE = '#338ced';
 export function useWidth() { const ref = useRef<HTMLDivElement>(null), [w, set] = useState(0); useEffect(() => { const o = new ResizeObserver(([e]) => set(e.contentRect.width)); o.observe(ref.current!); return () => o.disconnect(); }, []); return [ref, w] as const; }
 /** The box that follows the pointer. It stays inside the chart. */
-const Tip = ({ x, w, children }: { x: number; w: number; children: ReactNode }) => <div className="tip" style={x > w / 2 ? { right: w - x + 12 } : { left: x + 12 }}>{children}</div>;
+const Tip = ({ x, w, children }: { x: number; w: number; children: ReactNode }) => <div className="chart-tip" style={x > w / 2 ? { right: w - x + 12 } : { left: x + 12 }}>{children}</div>;
 export const AsTable = ({ head, rows }: { head: string[]; rows: (string | number)[][] }) => <details className="as-table"><summary>Show as a table</summary><div><table><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table></div></details>;
 /** A round number at or above the largest value, that splits evenly in two. */
 function nice(max: number) { if (max <= 0) return 1; const p = 10 ** Math.floor(Math.log10(max)); return [1, 2, 4, 6, 8, 10].map((n) => n * p).find((n) => n >= max)!; }

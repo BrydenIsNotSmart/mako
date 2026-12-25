@@ -1,6 +1,19 @@
 import "pkg:/components/lib/ui.bs"
 import "pkg:/components/lib/timers.bs"
 
+' The title, a line of facts and two lines about what the remote is on. The title stays put, whatever arrives below it.
+sub crown()
+    m.title = text(m.top, { s: 36, w: "800", x: 40, width: 520, lines: 2 })
+    m.line = text(m.top, { s: 14, w: "500", c: m.C.soft, x: 40, y: 138, width: 520 })
+    m.about = text(m.top, { s: 14, c: m.C.soft, x: 40, y: 164, width: 520, lines: 2 })
+end sub
+sub crownTitle(t as string)
+    m.title.font = font("800", 36)
+    m.title.text = t
+    if heightOf(m.title) > 50 then m.title.font = font("800", 26)
+    place(m.title, 40, 132 - heightOf(m.title))
+end sub
+
 ' The picture at the top right of Home and Discover, which follows the remote.
 sub backing()
     m.art = group(m.top, 320, 0)
@@ -11,7 +24,7 @@ sub backing()
     m.next.observeField("loadStatus", "onArt")
     image(m.art, "home-side", 0, 0, 640, 360, m.C.bg)
     image(m.art, "home-foot", 0, 0, 640, 360, m.C.bg)
-    image(m.art, "fade-up", 0, 0, 640, 90, m.C.bg).opacity = 0.65
+    image(m.art, "fade-up", 0, 0, 640, 120, m.C.bg).opacity = 0.85
     m.fade = m.top.createChild("ParallelAnimation")
 end sub
 sub showArt(from as dynamic)

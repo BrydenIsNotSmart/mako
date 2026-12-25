@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties, type Ref } from 'react';
 import { Link } from 'react-router';
 import { avatar, calm, HUE, icons, initials, mark, posterColors, useApi, type Card, type IconName } from '@mako/core';
 
@@ -57,11 +57,17 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
     {bare ? children : <div className="sheet"><header><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="Close"><I n="close" /></button></header>{children}</div>}
   </dialog>;
 }
-/** A small menu under a button. Closes on Escape, on a choice, or on a click elsewhere. */
+/** A small menu under a button, or over it when there is no room. Closes on Escape, on a choice, or on a click elsewhere. It is drawn above everything, or a dialog would cut it off. */
 export function Pop({ button, children, onToggle }: { button: (p: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup': 'menu' }) => ReactNode; children: (close: () => void) => ReactNode; onToggle?: (open: boolean) => void }) {
   const [open, set] = useState(false); const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { onToggle?.(open); if (!open) return; const down = (e: Event) => { if (!box.current?.contains(e.target as Node)) set(false); }; const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); set(false); } }; document.addEventListener('pointerdown', down); document.addEventListener('keydown', key, true); return () => { document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key, true); }; }, [open]);
-  return <div className="has-pop" ref={box}>{button({ onClick: () => set(!open), 'aria-expanded': open, 'aria-haspopup': 'menu' })}{open && <div className="pop" role="menu">{children(() => set(false))}</div>}</div>;
+  useEffect(() => { onToggle?.(open); if (!open) return; const down = (e: Event) => { if (!box.current?.contains(e.target as Node)) set(false); }; const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); set(false); } }; document.addEventListener('pointerdown', down); document.addEventListener('keydown', key, true); return () => { document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key, true); }; }, [open]);
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return; const m = menu.current!; m.showPopover?.();
+    const put = () => { const b = box.current!.getBoundingClientRect(), w = innerWidth, h = innerHeight, below = h - b.bottom - 18, above = b.top - 18; m.style.maxHeight = ''; const tall = m.scrollHeight, up = tall > below && above > below; m.style.maxHeight = `${Math.max(120, up ? above : below)}px`; m.style.left = `${Math.max(8, Math.min(b.left + b.width / 2 < w / 2 ? b.left : b.right - m.offsetWidth, w - m.offsetWidth - 8))}px`; m.style.top = up ? 'auto' : `${b.bottom + 8}px`; m.style.bottom = up ? `${h - b.top + 8}px` : 'auto'; };
+    put(); addEventListener('resize', put); addEventListener('scroll', put, true); const seen = new ResizeObserver(put); seen.observe(m); return () => { removeEventListener('resize', put); removeEventListener('scroll', put, true); seen.disconnect(); };
+  }, [open]);
+  return <div className="has-pop" ref={box}>{button({ onClick: () => set(!open), 'aria-expanded': open, 'aria-haspopup': 'menu' })}{open && <div className="pop" role="menu" popover="manual" ref={menu}>{children(() => set(false))}</div>}</div>;
 }
 export const Field = ({ label, hint, ref, ...p }: { label: string; hint?: ReactNode; ref?: Ref<HTMLInputElement> } & React.InputHTMLAttributes<HTMLInputElement>) => <label className="field">{label}<input ref={ref} className="input" {...p} />{hint && <small>{hint}</small>}</label>;
 export const Select = ({ label, children, ...p }: { label: string } & React.SelectHTMLAttributes<HTMLSelectElement>) => <span className="select"><select aria-label={label} {...p}>{children}</select><I n="down" /></span>;
@@ -69,7 +75,12 @@ export const Select = ({ label, children, ...p }: { label: string } & React.Sele
 let toasts: { id: number; text: string }[] = []; const subs = new Set<() => void>(); let ids = 0;
 const emit = () => subs.forEach((f) => f());
 export function toast(text: string) { const id = ++ids; toasts = [...toasts.slice(-2), { id, text }]; emit(); setTimeout(() => { toasts = toasts.filter((t) => t.id !== id); emit(); }, 4500); }
-export function Toasts() { const t = useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => toasts); return <div className="toasts" role="status">{t.map((x) => <div className="toast" key={x.id}>{x.text}</div>)}</div>; }
+export function Toasts() {
+  const t = useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => toasts); const box = useRef<HTMLDivElement>(null);
+  // Shown again for each message, so it lands in front of any dialog opened since.
+  useLayoutEffect(() => { const b = box.current; if (!b?.showPopover) return; if (b.matches(':popover-open')) b.hidePopover(); if (t.length) b.showPopover(); }, [t]);
+  return <div className="toasts" role="status" popover="manual" ref={box}>{t.map((x) => <div className="toast" key={x.id}>{x.text}</div>)}</div>;
+}
 /** Runs an action and shows the server's message if it fails. */
 export const attempt = (p: Promise<unknown>, ok?: string) => void p.then(() => ok && toast(ok), (e: Error) => toast(e.message));
 
