@@ -134,7 +134,6 @@ impl Tuner {
     pub fn steady(&self) -> Window { let t = self.tape.lock().unwrap(); let now = clock(); Window { from: t.from(), edge: t.worst().map_or(t.edge, |w| (now - w).clamp(t.from(), t.edge.max(t.from()))), now } }
     /// The newest moment a player can start at and keep playing.
     pub fn live(&self) -> f64 { let t = self.tape.lock().unwrap(); (t.edge - t.cushion(clock())).max(t.from()) }
-    pub fn edge(&self) -> f64 { self.tape.lock().unwrap().edge }
     pub fn dead(&self) -> Option<String> { self.tape.lock().unwrap().dead.clone() }
     pub fn mark(&self, t: f64) -> Option<Mark> { self.tape.lock().unwrap().find(t) }
     fn idle(&self) -> Option<Instant> { let u = self.using.lock().unwrap(); (u.viewing + u.recording == 0).then_some(u.idle) }

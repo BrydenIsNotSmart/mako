@@ -113,7 +113,7 @@ The history stays on your server.
 
 ## Away from home
 
-Off until the owner turns it on. Mako then opens port 443 on the router over UPnP and gets a real certificate from Let's Encrypt, for a domain, a free DuckDNS name, or [the bare IP address](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability.html). Settings shows each step and says what to do if the router refuses. This cannot work when the internet provider shares one address between customers (CGNAT); Mako detects that. Use a tunnel or VPN there and enter its `https://` address under Settings.
+Off until the owner turns it on. Mako then opens port 443 on the router over UPnP and gets a real certificate from Let's Encrypt, for a domain, a free DuckDNS name, or [the bare IP address](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability.html). Settings shows each step and says what to do if the router refuses. If something else at home already uses port 443, pick another port under Advanced and use a DuckDNS name, or let your existing web server pass visitors on to port 8470 and enter that `https://` address. This cannot work when the internet provider shares one address between customers (CGNAT); Mako detects that. Use a tunnel or VPN there and enter its `https://` address under Settings.
 
 Accounts can only be created with an invite from the owner, only the HTTPS port is opened on the router, and sign-in attempts are limited.
 
