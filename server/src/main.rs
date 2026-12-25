@@ -1,4 +1,4 @@
-mod admin; mod app; mod arr; mod auth; mod catalog; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod meta; mod parse; mod probe; mod remote; mod requests; mod stream; mod tuner;
+mod admin; mod app; mod arr; mod auth; mod catalog; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod meta; mod parse; mod probe; mod quality; mod remote; mod requests; mod stream; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -29,7 +29,7 @@ fn router(app: Arc<app::App>) -> Router {
         .route("/libraries", get(library::list).post(library::create)).route("/libraries/{id}", patch(library::edit).delete(library::remove)).route("/libraries/{id}/scan", post(library::rescan)).route("/folders", get(library::browse))
         .route("/home", get(catalog::home)).route("/titles", get(catalog::titles)).route("/titles/{id}", get(catalog::title)).route("/titles/{id}/list", post(catalog::set_listed))
         .route("/titles/{id}/matches", get(library::matches).post(library::set_match)).route("/watched", post(catalog::set_watched)).route("/search", get(catalog::search)).route("/image", get(images::get))
-        .route("/play", post(stream::play)).route("/play/{id}", post(stream::ping).delete(stream::stop)).route("/streams", get(stream::active)).route("/streams/{id}/end", post(stream::end_for))
+        .route("/play", post(stream::play)).route("/play/{id}", post(stream::ping).get(stream::look).delete(stream::stop)).route("/streams", get(stream::active)).route("/streams/{id}/end", post(stream::end_for))
         .route("/live", get(live::lineup)).route("/live/epg", get(live::epg)).route("/live/now", get(live::on_now)).route("/live/programmes/{id}", get(live::programme))
         .route("/live/channels/{id}/favorite", post(live::set_favorite)).route("/live/channels/{id}/logo", get(live::logo))
         .route("/live/sources", get(live::sources).post(live::add_source)).route("/live/sources/{id}", patch(live::edit_source).delete(live::drop_source)).route("/live/sources/{id}/refresh", post(live::refresh_source))

@@ -2,8 +2,9 @@ import { createContext, useContext, useEffect, useMemo, useState, useSyncExterna
 import { keepPreviousData, QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, query, type Api } from './api.ts';
 import { airline, lineup, type Air, type Epg } from './live.ts';
+import { details, type Facts } from './details.ts';
 import type { Playback } from './playback.ts';
-import type { Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Match, Me, OnNow, Page, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
+import type { Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 const Ctx = createContext<Api | null>(null);
@@ -29,7 +30,7 @@ export const useSessions = (poll?: number) => useGet<SignedIn[]>(['sessions'], '
 export const useHealth = (poll = 5_000) => useGet<Health>(['health'], '/health', { poll, stale: 0 });
 export const useStorage = () => useGet<Storage>(['storage'], '/storage', { stale: 60_000 });
 export const useStats = (days: number, user: number) => useGet<Stats>(['stats', days, user], `/stats${query({ days, user: user || undefined })}`, { keep: true, stale: 10_000 });
-export const useHistory = (user: number, offset: number) => useGet<History>(['history', user, offset], `/history${query({ user: user || undefined, offset: offset || undefined })}`, { keep: true, stale: 5_000 });
+export const useHistory = (user: number, offset: number, rough = false) => useGet<History>(['history', user, offset, rough], `/history${query({ user: user || undefined, offset: offset || undefined, rough: rough || undefined })}`, { keep: true, stale: 5_000 });
 export const useLog = (poll?: number) => useGet<LogLine[]>(['log'], '/log', { poll, stale: 0 });
 export const useMatches = (id: number, q: string | null) => useGet<Match[]>(['matches', id, q], q === null ? null : `/titles/${id}/matches${query({ q })}`);
 export function useSearch(q: string) { const s = useDebounced(q.trim(), 180); return useGet<SearchResult>(['search', s], s ? `/search${query({ q: s })}` : null, { keep: true }); }
@@ -100,6 +101,13 @@ export function useAir(p: Playback, epg: Epg, guide: number): Air | null {
   const on = !!s.session?.live, from = on ? p.clock(s.from) : 0, to = on ? p.clock(s.edge) : 0;
   useEffect(() => { if (on) void epg.load(guide, from, to + 4 * 3600); }, [on, guide, Math.floor(from / 1800), Math.floor(to / 1800)]);
   return on ? airline(s, (t) => p.clock(t), (a, b) => (guide ? epg.range(guide, a, b).list : [])) : null;
+}
+/** One stream close up, for as long as someone looks. */
+export const useLook = (id: string | null | undefined, poll = 2_000) => useGet<Look>(['look', id], id ? `/play/${id}` : null, { poll, stale: 0 });
+/** The lines of the panel in the player. */
+export function useDetails(p: Playback, on: boolean): Facts[] {
+  const s = usePlayback(p), { data } = useLook(on ? s.session?.id : null); useTick(on ? 1000 : 60_000);
+  return on && s.session ? details(s.session.mode, p.measured, data ?? null, s.session.live ? s.behind : null) : [];
 }
 export const usePlayback = (p: Playback) => useSyncExternalStore(p.subscribe, p.snapshot, p.snapshot);
 export function useDebounced<T>(v: T, ms: number): T { const [s, set] = useState(v); useEffect(() => { const t = setTimeout(() => set(v), ms); return () => clearTimeout(t); }, [v, ms]); return s; }

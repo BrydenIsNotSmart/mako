@@ -60,6 +60,7 @@ sub leave()
     end for
     m.p.callFunc("shut")
     if m.full then small()
+    detailsHide()
 end sub
 
 ' ---- Channels ----
@@ -318,6 +319,7 @@ end sub
 
 sub small()
     m.full = false
+    detailsHide()
     m.hud.visible = false
     m.slow = false
     m.p.raised = false
@@ -334,6 +336,7 @@ sub large()
     m.desk.visible = false
     m.top.getScene().callFunc("showTabs", false)
     m.p.callFunc("setBox", 0, 0, 960, 540)
+    detailsShow()
     header()
     poke()
 end sub
@@ -348,6 +351,7 @@ end sub
 ' ---- Full screen ----
 
 sub hudInit()
+    detailsInit(m.top, 48, 28)
     m.hud = group(m.top)
     m.hud.visible = false
     m.made = ""
@@ -448,6 +452,7 @@ sub onTick()
         failure(false)
         return
     end if
+    detailsCheck()
     failure(bad)
     busy(not bad and (st = "loading" or p.seeking >= 0), 480, 270)
     m.air = airline()

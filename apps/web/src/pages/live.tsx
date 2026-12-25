@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useApi, useLineup, useMe, usePlayback, useAir, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
 import { createPlayer } from '../engine.ts';
 import { Guide } from '../guide.ts';
-import { AirBar, fullscreen, Middle, pip, Screen, SettingsMenu, SubtitleMenu, Captions, typing, Unmute, useAwake, Volume } from '../player.tsx';
+import { AirBar, fullscreen, Middle, pip, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
 import { Art, attempt, Bar, Dialog, Empty, I, Loading, Logo, Pop, prefs, Problem, useTitleTag } from '../ui.tsx';
 
 export default function Live() { const { tab } = useParams(); return tab === 'recordings' ? <Recorded /> : <Watching />; }
@@ -21,7 +21,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const [recents, setRecents] = useState<string[]>(() => prefs.get('recents', [])), [filter, setFilter] = useState<Filter>(() => prefs.get('filter', { type: 'all' })), [guided, setGuided] = useState(() => prefs.get('guided', false));
   const [id, setId] = useState(() => q.get('ch') ?? recents.find((x) => lineup.byId.has(x)) ?? favorites.find((x) => lineup.byId.has(x)) ?? lineup.channels[0]?.id ?? ''), ch = lineup.byId.get(id) ?? lineup.channels[0];
   const [theater, setTheater] = useState(false), [over, setOver] = useState(false), [tall, setTall] = useState(() => prefs.get('tall', false)), [menu, setMenu] = useState(false), [info, setInfo] = useState<{ c: Channel; p: ShowRow } | null>(null);
-  const wake = useAwake(menu || s.status !== 'playing', 2600), box = useRef<HTMLDivElement>(null), page = useRef<HTMLDivElement>(null), guide = useRef<Guide>(null), back = useRef('');
+  const wake = useAwake(menu || s.status !== 'playing', 2600), box = useRef<HTMLDivElement>(null), page = useRef<HTMLDivElement>(null), guide = useRef<Guide>(null), back = useRef(''), details = useStreamDetails();
   const list = useMemo(() => filterChannels(lineup, filter, favorites, recents, guided), [lineup, filter, favorites, filter.type === 'recent' ? recents : null, guided]);
 
   const air = useAir(p, epg, s.item?.id === ch?.id ? ch?.guide ?? 0 : 0);
@@ -40,7 +40,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (typing(e)) return; const k = e.key.toLowerCase(), on = (e.target as HTMLElement).tagName === 'BUTTON';
-      const run: Record<string, (() => void) | false> = { ' ': !on && (() => p.toggle()), m: () => player.engine.toggleMute(), t: () => { setTheater(!theater); setOver(false); }, f: full, arrowleft: () => p.skip(-10), arrowright: () => p.skip(30), l: () => p.goLive(), g: () => { if (theater) setOver(!over); else { setTall(!tall); prefs.set('tall', !tall); } }, b: () => { const c = lineup.byId.get(back.current); if (c) tune(c); }, escape: theater && (() => (over ? setOver(false) : setTheater(false))), pageup: () => zap(-1), pagedown: () => zap(1), arrowup: theater && !over && (() => zap(-1)), arrowdown: theater && !over && (() => zap(1)) };
+      const run: Record<string, (() => void) | false> = { ' ': !on && (() => p.toggle()), m: () => player.engine.toggleMute(), t: () => { setTheater(!theater); setOver(false); }, f: full, arrowleft: () => p.skip(-10), arrowright: () => p.skip(30), l: () => p.goLive(), i: details[1], g: () => { if (theater) setOver(!over); else { setTall(!tall); prefs.set('tall', !tall); } }, b: () => { const c = lineup.byId.get(back.current); if (c) tune(c); }, escape: theater && (() => (over ? setOver(false) : setTheater(false))), pageup: () => zap(-1), pagedown: () => zap(1), arrowup: theater && !over && (() => zap(-1)), arrowdown: theater && !over && (() => zap(1)) };
       const f = run[k]; if (!f) return; e.preventDefault(); wake.poke(); f();
     };
     addEventListener('keydown', key); return () => removeEventListener('keydown', key);
@@ -53,13 +53,13 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   return <div ref={page} className={`live-page${theater ? ' theater' : ''}${tall && !theater ? ' full-guide' : ''}`}>
     <div className="live-stage">
       <div className={`player ${wake.awake ? 'awake' : 'idle'}`} onPointerMove={wake.poke} onPointerLeave={wake.rest}>
-        <Screen player={player} onClick={() => { wake.poke(); if (over) setOver(false); }} onDoubleClick={full} /><Captions player={player} /><Middle player={player} /><Unmute player={player} />
+        <Screen player={player} onClick={() => { wake.poke(); if (over) setOver(false); }} onDoubleClick={full} /><Captions player={player} /><Middle player={player} /><Unmute player={player} />{details[0] && <StreamDetails player={player} onClose={details[1]} />}
         {theater && <div className="wtop"><button className="ctl" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); setTheater(false); setOver(false); }} aria-label="Leave theater"><I n="left" /></button><Logo id={ch.id} name={ch.name} has={ch.logo} big /><div className="grow"><b className="cut">{air?.here?.[3] ?? ch.name}</b><span className="cut">{[ch.name, air?.here && `${time(air.here[1])} to ${time(air.here[2])}`, air?.here?.[4]].filter(Boolean).join(' · ')}</span></div></div>}
         <div className="shade">{air && <AirBar player={player} air={air} />}<div className="ctl-row">
           <button className="ctl keep" onClick={() => p.toggle()} aria-label={playing ? 'Pause' : 'Play'}><I n={playing ? 'pause' : 'play'} /></button><button className="ctl" onClick={() => p.skip(-10)} aria-label="Back 10 seconds" title="Back 10 seconds (←)"><I n="back10" /></button><button className="ctl" disabled={!late} onClick={() => p.skip(30)} aria-label="Forward 30 seconds" title="Forward 30 seconds (→)"><I n="forward30" /></button>
           {air?.restart && <button className="ctl wide" onClick={() => p.seek(p.moment(air.restart!))} aria-label="Start over" title="Start over"><I n="replay" /></button>}<Volume player={player} />
           <button className={late ? 'live-tag late' : 'live-tag'} onClick={() => p.goLive()} title={late ? 'Jump to live (L)' : 'You are watching live'}><i />{late ? 'Go to live' : 'Live'}</button>{late && <span className="times wide">{clock(air!.behind)} behind</span>}<span className="grow" />
-          <SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} />
+          <SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} details={details} />
           {theater && <button className={`ctl${over ? ' lit' : ''}`} onClick={() => setOver(!over)} aria-label="Guide" title="Guide (G)"><I n="guide" /></button>}
           {document.pictureInPictureEnabled && <button className="ctl wide" onClick={() => pip(player.engine.video)} aria-label="Picture in picture" title="Picture in picture"><I n="pip" /></button>}
           <button className="ctl wide" onClick={() => { setTheater(!theater); setOver(false); }} aria-label="Theater" title="Theater (T)"><I n="theater" /></button>

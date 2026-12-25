@@ -10,10 +10,10 @@ use tokio::{io::AsyncWriteExt, process::{Child, ChildStdin, Command}};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-use crate::{app::{App, E, R, S, now, random_id, sha}, auth::{Admin, Origin, User}, catalog, insight, probe::{Probe, Video}, tuner::{self, Hold, Mark, Reader, Why}};
+use crate::{app::{App, E, R, S, now, random_id, sha}, auth::{Admin, Origin, User}, catalog, insight, probe::{Probe, Video}, quality::{self, Diary, Heard, Sent, Sound}, tuner::{self, Hold, Mark, Reader, Why}};
 
 const SEG: f64 = 3.0;
-const LIVE_SEG: f64 = 2.0;
+pub const LIVE_SEG: f64 = 2.0;
 /// A live conversion stops working this far ahead of the person furthest along.
 const LIVE_AHEAD: f64 = 120.0;
 /// What a live stream keeps behind the person furthest back. Anything older is still in the tuner's buffer.
@@ -32,20 +32,23 @@ pub struct Play {
     pub id: String, user: i64, session: i64, name: String, device_local: bool, pub kind: String, item: String, item_id: i64, label: String, art: Option<String>, mode: &'static str,
     source: Option<Source>, stream: Option<Arc<Stream>>, duration: f64, started: i64, state: Mutex<Seen>, /// The last piece this player asked for
     seg: AtomicUsize, /// When the playlist was first asked for
-    opened: OnceLock<Instant>, note: Note,
+    opened: OnceLock<Instant>, note: Note, /// What it is made of, its file ending and the sound that was picked
+    probe: Probe, ext: String, track: Option<usize>, diary: Mutex<Diary>,
 }
 /// For the owner: on what, why it is converted, and what goes into the history.
 struct Note { device: String, platform: String, hue: i64, title: String, sub: String, title_id: Option<i64>, why: &'static str, bytes: AtomicU64, before: AtomicU64, kbps: AtomicU64, log: tokio::sync::Mutex<Log> }
-struct Log { row: Option<(i64, f64, i64)>, secs: f64, last: Instant }
+struct Log { row: Option<insight::Row>, secs: f64, last: Instant, /// How many events and waits are written down already
+    told: (usize, i64) }
 impl Note {
-    fn new(u: &User, title: &str, sub: &str, title_id: Option<i64>, why: &'static str) -> Note { Note { device: u.device.clone(), platform: u.platform.clone(), hue: u.hue, title: title.into(), sub: sub.into(), title_id, why, bytes: Default::default(), before: Default::default(), kbps: Default::default(), log: tokio::sync::Mutex::new(Log { row: None, secs: 0.0, last: Instant::now() }) } }
+    fn new(u: &User, title: &str, sub: &str, title_id: Option<i64>, why: &'static str) -> Note { Note { device: u.device.clone(), platform: u.platform.clone(), hue: u.hue, title: title.into(), sub: sub.into(), title_id, why, bytes: Default::default(), before: Default::default(), kbps: Default::default(), log: tokio::sync::Mutex::new(Log { row: None, secs: 0.0, last: Instant::now(), told: (0, 0) }) } }
 }
 #[derive(Clone)]
 struct Source { path: PathBuf, probe: Probe, sides: Vec<Side> }
 struct Seen { at: i64, position: f64, paused: bool }
 /// One ffmpeg and the folder it writes to.
 pub struct Stream { dir: PathBuf, job: Job, child: tokio::sync::Mutex<Option<Child>>, run: Mutex<Run>, live: Option<Air> }
-struct Run { stopped: bool, asked: usize, software: bool, gone: bool }
+struct Run { stopped: bool, asked: usize, software: bool, gone: bool, /// Seconds made that nobody has asked for yet
+    ahead: f64 }
 /// The live half of a stream: fed from a tuner's buffer and shared by everyone watching in the same format around the same moment.
 struct Air { key: String, hold: Mutex<Option<Hold>>, from: Mark, segs: Mutex<Segs> }
 #[derive(Clone, Copy)]
@@ -238,7 +241,7 @@ impl Stream {
         let dir = app.cfg.data.join("cache").join(random_id(16));
         tokio::fs::create_dir_all(&dir).await?;
         let live = live.map(|(key, hold, from)| Air { key, hold: Mutex::new(Some(hold)), from, segs: Mutex::new(Segs { list: VecDeque::new(), next: 0, end: from.t, longest: 0.0, over: false }) });
-        let s = Arc::new(Stream { dir, job, child: tokio::sync::Mutex::new(None), run: Mutex::new(Run { stopped: false, asked: 0, software: false, gone: false }), live });
+        let s = Arc::new(Stream { dir, job, child: tokio::sync::Mutex::new(None), run: Mutex::new(Run { stopped: false, asked: 0, software: false, gone: false, ahead: 0.0 }), live });
         s.spawn(app, &app.plays.hw()).await?;
         if s.live.is_some() { tokio::spawn(s.clone().follow()); }
         Ok(s)
@@ -282,8 +285,9 @@ impl Stream {
     /// Forgets what nobody is near any more. `seen` holds the last piece each viewer asked for.
     fn trim(&self, seen: &[usize]) {
         let (Some(l), Some(first), Some(last)) = (&self.live, seen.iter().min(), seen.iter().max()) else { return };
-        self.run.lock().unwrap().asked = *last;
-        let mut g = l.segs.lock().unwrap(); let keep = g.time(*first) - LIVE_BEHIND;
+        let mut g = l.segs.lock().unwrap();
+        { let mut r = self.run.lock().unwrap(); r.asked = *last; r.ahead = (g.end - g.time(*last + 1)).max(0.0); }
+        let keep = g.time(*first) - LIVE_BEHIND;
         while g.list.len() > 5 && g.list[0].t + g.list[0].len < keep { let s = g.list.pop_front().unwrap(); let _ = std::fs::remove_file(self.dir.join(format!("{:06}.{}", s.n, if self.job.ts { "ts" } else { "m4s" }))); }
     }
     fn playlist(&self) -> Option<String> {
@@ -314,7 +318,8 @@ impl Stream {
         if self.job.live { return; }
         let Some(p) = self.playlist() else { return };
         let made = p.matches("#EXTINF").count();
-        let ahead = made.saturating_sub(self.run.lock().unwrap().asked) as f64 * SEG;
+        let ahead = made.saturating_sub(self.run.lock().unwrap().asked + 1) as f64 * SEG;
+        self.run.lock().unwrap().ahead = ahead;
         #[cfg(unix)]
         if let Some(pid) = self.child.lock().await.as_ref().and_then(|c| c.id()) {
             let mut r = self.run.lock().unwrap();
@@ -554,7 +559,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     });
     let _ = file_id;
     let note = Note::new(&u, &label, &sub, title_id, why);
-    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), note }));
+    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), note, probe: p, ext, track: audio, diary: Default::default() }));
     Ok(Json(res))
 }
 
@@ -581,11 +586,12 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let surround = a.caps.surround && audio.is_some_and(|i| probe.audio[i].channels > 2);
     let key = format!("{id}|{}|{audio:?}|{surround}|{}", if a.caps.ts { "ts" } else { "mp4" }, match &video { Vid::Copy { .. } => "copy".into(), Vid::Encode { h, kbps, .. } => format!("{h}-{kbps}") });
     let w = t.window();
-    let live = t.live();
+    let live = t.live(copy);
     let at = a.start.map(|s| s.clamp(w.from, live)).unwrap_or(live);
     let pid = random_id(24);
     let mode = if copy { "remux" } else { "transcode" };
-    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new(), note: Note::new(&u, &c.name, "", None, why) };
+    t.about(&v);
+    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new(), note: Note::new(&u, &c.name, "", None, why), probe: probe.clone(), ext: String::new(), track: audio, diary: Default::default() };
     if !app.plays.join(&key, at, make) {
         let mark = t.mark(at).ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
         let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, video, audio, copy_audio: false, surround, live: true, ts: a.caps.ts }, Some((key, hold, mark))).await?;
@@ -595,10 +601,16 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
 }
 
 #[derive(Deserialize)]
-pub struct Ping { position: f64, #[serde(default)] paused: bool }
+pub struct Ping { position: f64, #[serde(default)] paused: bool, /// What the player counted. Older apps leave it out.
+    #[serde(default)] stats: Value }
 pub async fn ping(State(app): S, u: User, P(id): P<String>, Json(b): Json<Ping>) -> R<Json<Value>> {
     let p = app.plays.get(&id)?;
     if p.user != u.id { return Err(E::not_found()); }
+    {
+        let drops = p.tuner().map(|t| t.drops()); let mut d = p.diary.lock().unwrap();
+        if let Some(h) = Heard::read(&b.stats) { d.note(h, b.position); }
+        if let Some(n) = drops { d.source(n, b.position); }
+    }
     record(&app, &p, !b.paused && !p.state.lock().unwrap().paused).await;
     { let mut s = p.state.lock().unwrap(); *s = Seen { at: now(), position: b.position, paused: b.paused }; }
     if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { return Ok(Json(json!({ "window": l.hold.lock().unwrap().as_ref().map(|h| h.tuner.steady()) }))); }
@@ -611,16 +623,20 @@ async fn record(app: &App, p: &Play, watching: bool) {
     let gap = l.last.elapsed().as_secs_f64().min(25.0); l.last = Instant::now();
     if watching { l.secs += gap; }
     // Looking into something for a moment is not watching it.
-    if !watching || l.secs < 20.0 { return; }
+    if l.secs < 20.0 { return; }
+    let (heard, events) = { let d = p.diary.lock().unwrap(); (d.heard.clone(), d.events.clone()) };
+    // Trouble right before a pause counts too.
+    let told = (events.len(), heard.as_ref().map(|h| h.stalls).unwrap_or(0));
+    if !watching && told == l.told { return; }
+    l.told = told;
     let r = async {
         if l.row.is_none() { l.row = Some(insight::begin(app, insight::Sitting { user: p.user, kind: &p.kind, item: &p.item, title_id: n.title_id, title: &n.title, sub: &n.sub, art: p.art.as_deref(), device: &n.device, platform: &n.platform, local: p.device_local, mode: p.mode, duration: p.duration }, l.secs).await?); }
-        let (id, secs, bytes) = l.row.unwrap();
-        insight::carry_on(app, id, secs + l.secs, bytes + n.bytes.load(Relaxed) as i64, p.mode).await
+        insight::carry_on(app, l.row.as_ref().unwrap(), insight::Sofar { secs: l.secs, bytes: n.bytes.load(Relaxed) as i64, mode: p.mode, heard: heard.as_ref(), events: &events, facts: &p.facts(&app.plays.hw()) }).await
     }.await;
     if let Err(e) = r { tracing::warn!("history: {e:#}"); }
 }
 /// How fast each stream goes, smoothed: pieces are fetched in bursts.
-pub fn rates(app: &App, secs: u64) { for p in app.plays.all() { let n = &p.note; let b = n.bytes.load(Relaxed); let now = (b - n.before.swap(b, Relaxed)) * 8 / 1000 / secs; let was = n.kbps.load(Relaxed); n.kbps.store(if was == 0 { now } else { (was * 3 + now) / 4 }, Relaxed); } }
+pub fn rates(app: &App, secs: u64) { for p in app.plays.all() { let n = &p.note; let b = n.bytes.load(Relaxed); let now = (b - n.before.swap(b, Relaxed)) * 8 / 1000 / secs; let was = n.kbps.load(Relaxed); let k = if was == 0 { now } else { (was * 3 + now) / 4 }; n.kbps.store(k, Relaxed); p.diary.lock().unwrap().point(k); } }
 #[derive(Deserialize)]
 pub struct Bye { #[serde(default)] message: String }
 /// The owner stops someone's stream. It stays stopped for a minute, or the player would simply start it again.
@@ -635,11 +651,38 @@ pub async fn stop(State(app): S, u: User, P(id): P<String>) -> R<Json<Value>> {
     if let Ok(p) = app.plays.get(&id) && (p.user == u.id || u.admin) { end(&app, &id).await; }
     Ok(Json(json!({})))
 }
+/// Everything about one stream, for the panel in the player and for the owner. Asked for every few seconds while someone looks at it.
+pub async fn look(State(app): S, u: User, P(id): P<String>) -> R<Json<Value>> {
+    let p = app.plays.get(&id)?;
+    if p.user != u.id && !u.admin { return Err(E::not_found()); }
+    let mut v = p.facts(&app.plays.hw());
+    let d = p.diary.lock().unwrap();
+    v["mode"] = json!(p.mode); v["kbps"] = json!(p.note.kbps.load(Relaxed)); v["bytes"] = json!(p.note.bytes.load(Relaxed)); v["started"] = json!(p.started); v["ahead"] = json!(p.ahead());
+    v["channel"] = json!(p.tuner().map(|t| t.report(&app)));
+    v["heard"] = json!(d.heard); v["events"] = json!(d.events); v["past"] = json!(d.past);
+    Ok(Json(v))
+}
+impl Play {
+    fn tuner(&self) -> Option<Arc<tuner::Tuner>> { Some(self.stream.as_ref()?.live.as_ref()?.hold.lock().unwrap().as_ref()?.tuner.clone()) }
+    /// Seconds the server has ready beyond what the player asked for. Close to nothing means that it cannot keep up.
+    /// Nothing of a live channel can be made in advance.
+    fn ahead(&self) -> Option<f64> { self.stream.as_ref().filter(|s| s.live.is_none()).map(|s| s.run.lock().unwrap().ahead) }
+    fn facts(&self, hw: &Hw) -> Value {
+        let from = self.track.and_then(|i| self.probe.audio.get(i)).map(|a| a.channels);
+        let sent = match &self.stream { None => Sent::File, Some(s) => {
+            let j = &s.job; let ts = j.ts;
+            let sound = match from { None => Sound::None, Some(_) if j.copy_audio => Sound::Same, Some(n) => Sound::Made { channels: if j.surround { n } else { 2 } } };
+            match j.video { Vid::Copy { .. } => Sent::Same { ts, sound }, Vid::Encode { w, h, kbps, hdr, .. } => Sent::Made { ts, sound, w, h, kbps, flat: hdr != Hdr::No, encoder: if s.run.lock().unwrap().software { Hw::Off.label() } else { hw.label() } } }
+        } };
+        quality::facts(&self.probe, &self.ext, self.track, sent, self.note.why)
+    }
+}
 pub async fn active(State(app): S, _: Admin) -> R<Json<Value>> { Ok(Json(json!(active_list(&app)))) }
 pub fn active_list(app: &App) -> Vec<Value> {
     let mut v = app.plays.all();
     v.sort_by_key(|p| p.started);
-    v.iter().map(|p| { let s = p.state.lock().unwrap(); let behind = p.stream.as_ref().and_then(|s| s.live.as_ref()).and_then(|l| Some((l.hold.lock().unwrap().as_ref()?.tuner.steady().edge - s.position).max(0.0))); json!({ "behind": behind, "session": p.session, "device": p.note.device, "platform": p.note.platform, "hue": p.note.hue, "why": p.note.why, "kbps": p.note.kbps.load(Relaxed), "on": app.controls.on(p.session), "height": p.source.as_ref().and_then(|s| s.probe.video.as_ref()).map(|v| v.height), "id": p.id, "user": p.name, "kind": p.kind, "item": p.item, "label": p.label, "art": p.art, "mode": p.mode, "local": p.device_local, "position": s.position, "duration": p.duration, "paused": s.paused, "started": p.started }) }).collect()
+    let hw = app.plays.hw();
+    v.iter().map(|p| { let facts = p.facts(&hw); let heard = p.diary.lock().unwrap().heard.clone(); let s = p.state.lock().unwrap(); let behind = p.stream.as_ref().and_then(|s| s.live.as_ref()).and_then(|l| Some((l.hold.lock().unwrap().as_ref()?.tuner.steady().edge - s.position).max(0.0))); json!({ "facts": facts, "heard": heard, "ahead": p.ahead(), "behind": behind, "session": p.session, "device": p.note.device, "platform": p.note.platform, "hue": p.note.hue, "why": p.note.why, "kbps": p.note.kbps.load(Relaxed), "on": app.controls.on(p.session), "height": p.probe.video.as_ref().map(|v| v.height), "id": p.id, "user": p.name, "kind": p.kind, "item": p.item, "label": p.label, "art": p.art, "mode": p.mode, "local": p.device_local, "position": s.position, "duration": p.duration, "paused": s.paused, "started": p.started }) }).collect()
 }
 
 /// The random play id is the key here: players fetch these without cookies or headers.

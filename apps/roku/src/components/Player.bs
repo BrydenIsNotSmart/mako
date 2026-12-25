@@ -12,6 +12,8 @@ sub init()
     m.video.notificationInterval = 0.25
     m.video.observeField("state", "onState")
     m.video.observeField("position", "onPosition")
+    ' Older Rokus do not count pictures.
+    if m.video.hasField("enableDecoderStats") then m.video.enableDecoderStats = true
     m.black = rect(m.top, 0, 0, 960, 540, "0x000000ff")
     m.words = group(m.top)
     m.caps = invalid
@@ -20,6 +22,8 @@ sub init()
     m.waiting = invalid
     m.live = false
     m.clock = CreateObject("roTimespan")
+    m.carried = 0
+    renew()
     m.top.quality = 0
     m.cues = []
     m.shown = ""
@@ -87,6 +91,7 @@ sub begin(where as dynamic)
     never("seek")
     m.target = invalid
     if m.top.itemId = "" then return
+    renew()
     m.started = false
     m.black.visible = true
     halt()
@@ -235,7 +240,59 @@ function report() as string
     ' Until the first picture, the position is only a plan.
     at = "0"
     if m.started = true or m.live then at = moment(m.top.position)
-    return "{" + chr(34) + "position" + chr(34) + ":" + at + "," + chr(34) + "paused" + chr(34) + ":" + pick(m.top.status = "paused", "true", "false") + "}"
+    return "{" + chr(34) + "position" + chr(34) + ":" + at + "," + chr(34) + "paused" + chr(34) + ":" + pick(m.top.status = "paused", "true", "false") + "," + chr(34) + "stats" + chr(34) + ":" + FormatJson(measured()) + "}"
+end function
+
+' ---- How well it goes. Counted anew for every stream the server makes. ----
+
+sub renew()
+    m.well = { stalls: 0, stalled: 0.0, errors: m.carried, startup: -1 }
+    m.carried = 0
+    m.stuck = -1
+    m.moved = -10000
+    m.asked = ms()
+end sub
+' Ends a wait. Very short ones cannot be seen.
+sub settled()
+    if m.stuck >= 0 and ms() - m.stuck >= 250
+        m.well.stalls += 1
+        m.well.stalled += (ms() - m.stuck) / 1000
+    end if
+    m.stuck = -1
+end sub
+' What is counted, and what this Roku can say about right now. Whatever it does not know is left out.
+function measured() as object
+    w = m.well
+    o = { "stalls": w.stalls, "stalled": w.stalled, "errors": w.errors }
+    if m.stuck >= 0 and ms() - m.stuck >= 250
+        o["stalls"] += 1
+        o["stalled"] += (ms() - m.stuck) / 1000
+    end if
+    if w.startup >= 0 then o["startup"] = w.startup
+    if m.started <> true then return o
+    v = m.video
+    d = v.decoderStats
+    if d <> invalid and d.renderCount <> invalid and d.frameDropCount <> invalid and d.renderCount > 0
+        o["dropped"] = d.frameDropCount
+        o["frames"] = d.renderCount + d.frameDropCount
+    end if
+    i = v.streamInfo
+    if i <> invalid and i.measuredBitrate <> invalid and i.measuredBitrate > 0 then o["bandwidth"] = cint(i.measuredBitrate / 1000)
+    if m.hls <> true then return o
+    g = v.streamingSegment
+    if g <> invalid and g.width <> invalid and g.height <> invalid and g.width > 0 and g.height > 0
+        o["width"] = g.width
+        o["height"] = g.height
+    end if
+    ' The newest piece that has arrived ends this far after the picture on the screen.
+    g = v.downloadedSegment
+    if g <> invalid and g.segStart <> invalid and g.segDuration <> invalid and v.position <> invalid
+        long = g.segDuration
+        if type(long) = "roString" or type(long) = "String" then long = val(long)
+        ahead = g.segStart + long / 1000 - v.position
+        if ahead >= 0 and ahead < 900 then o["buffer"] = cint(ahead * 10) / 10
+    end if
+    return o
 end function
 sub ping()
     s = m.top.session
@@ -291,6 +348,8 @@ sub onState()
     end if
     if m.top.session = invalid then return
     if s = "playing"
+        if m.started <> true and m.want then m.well.startup = cint((ms() - m.asked) / 10) / 100
+        settled()
         m.started = true
         never("guard")
         m.black.visible = false
@@ -305,7 +364,11 @@ sub onState()
             changed()
         end if
     else if s = "buffering"
-        if m.top.status = "playing" then m.top.status = "loading"
+        if m.top.status = "playing"
+            m.top.status = "loading"
+            ' Waiting right after a jump is what a jump looks like.
+            if ms() - m.moved > 1500 then m.stuck = ms()
+        end if
         changed()
     else if s = "finished"
         ' A channel only ends when it dropped out, or when this place in it was forgotten. Both have a way on.
@@ -366,14 +429,18 @@ sub failed(gone as boolean)
     if m.live and m.started = true and abs(m.top.position - m.since) > 5 then gone = true
     if gone and m.retries < 3
         m.retries += 1
+        m.carried = 1
         begin(where)
         return
     end if
     if s.mode <> "transcode" and not gone
         m.mode = pick(s.mode = "direct", "remux", "transcode")
+        m.carried = 1
         begin(where)
         return
     end if
+    m.well.errors += 1
+    ping()
     halt()
     m.top.status = "error"
     m.top.error = pick(m.live, "The channel stopped sending video.", "This Roku could not play the video.")
@@ -406,6 +473,7 @@ sub play()
     end if
 end sub
 sub pause()
+    settled()
     m.want = false
     ' A video that is still loading cannot be paused; onState does it at the first picture.
     if m.top.status = "playing"
@@ -456,7 +524,9 @@ sub onSeek()
     if not m.live and m.started = true and (not m.hls or (to_ >= 0 and to_ < made - 6))
         m.top.seeking = -1
         m.target = to_
+        settled()
         m.jumped = ms()
+        m.moved = m.jumped
         m.want = true
         m.video.seek = to_
         if m.top.status = "paused" or m.top.status = "ended"

@@ -123,6 +123,8 @@ impl App {
             ("users", "remote", "INTEGER NOT NULL DEFAULT 1"), ("users", "record", "INTEGER NOT NULL DEFAULT 1"), ("users", "streams", "INTEGER NOT NULL DEFAULT 0"), ("users", "paused", "INTEGER NOT NULL DEFAULT 0"),
             ("invites", "remote", "INTEGER NOT NULL DEFAULT 1"), ("invites", "record", "INTEGER NOT NULL DEFAULT 1"), ("invites", "streams", "INTEGER NOT NULL DEFAULT 0"),
             ("users", "request", "INTEGER NOT NULL DEFAULT 1"), ("invites", "request", "INTEGER NOT NULL DEFAULT 1"),
+            // How well it played. Empty where the app did not say.
+            ("watches", "stalls", "INTEGER"), ("watches", "stalled", "REAL"), ("watches", "errors", "INTEGER"), ("watches", "startup", "REAL"), ("watches", "dropped", "INTEGER"), ("watches", "frames", "INTEGER"), ("watches", "facts", "TEXT"), ("watches", "events", "TEXT"),
         ] {
             let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?").bind(table).bind(column).fetch_one(&db).await?;
             if there == 0 { sqlx::raw_sql(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}")).execute(&db).await?; }

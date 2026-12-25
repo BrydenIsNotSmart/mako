@@ -8,3 +8,9 @@ android {
   namespace "app.mako.caps"
   defaultConfig { versionCode 1; versionName "0.1.0" }
 }
+// The player itself, to ask it what it dropped. Expo ships it built, or builds it here.
+dependencies {
+  def video = findProject(':expo-video')
+  compileOnly(video ?: "host.exp.exponent:expo.modules.video:58.0.14")
+  compileOnly "androidx.media3:media3-exoplayer:1.9.1"
+}

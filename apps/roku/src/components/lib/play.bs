@@ -1,4 +1,5 @@
 import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/details.bs"
 
 ' What the players on every screen share: the panels, and how far an arrow moves.
 
@@ -53,6 +54,8 @@ function optionSheet() as object
             items.push({ id: "quality:" + q.value.toStr(), label: q.label, on: q.value = p.quality })
         end if
     end for
+    items.push({ group: "More" })
+    items.push({ id: "details", label: "Stream details", hint: "Codecs, buffer and dropped frames", on: pref("details", false) })
     return { title: "Playback", items: items }
 end function
 ' True when the answer was one of the above.
@@ -64,6 +67,9 @@ function playerAnswer(id as string) as boolean
         p.callFunc("setAudio", val(mid(id, 7), 10))
     else if left(id, 8) = "quality:"
         p.callFunc("setQuality", val(mid(id, 9), 10))
+    else if id = "details"
+        setPref("details", not pref("details", false))
+        detailsShow()
     else
         return false
     end if

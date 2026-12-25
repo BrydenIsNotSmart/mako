@@ -88,6 +88,32 @@ function bytesOf(n as dynamic) as string
     if x < 10 and i > 2 then return oneDecimal(x) + " " + units[i]
     return cint(x).toStr() + " " + units[i]
 end function
+' 12345 to "12,345"
+function countOf(n as dynamic) as string
+    s = cint(n).toStr()
+    out = ""
+    while len(s) > 3
+        out = "," + right(s, 3) + out
+        s = left(s, len(s) - 3)
+    end while
+    return s + out
+end function
+' "8.4 Mbps", from kbit/s
+function rateOf(k as dynamic) as string
+    if k < 1000 then return cint(k).toStr() + " kbps"
+    if k < 99500 then return oneDecimal(k / 1000) + " Mbps"
+    return cint(k / 1000).toStr() + " Mbps"
+end function
+' "0.4 s", "12 s", "2:05 min"
+function secsOf(s as dynamic) as string
+    if s < 9.95 then return oneDecimal(s) + " s"
+    if s < 120 then return cint(s).toStr() + " s"
+    return clockOf(s) + " min"
+end function
+function timesOf(n as integer, one = "time" as string) as string
+    if n = 1 then return "1 " + one
+    return countOf(n) + " " + one + "s"
+end function
 function oneDecimal(x as dynamic) as string
     n = cint(x * 10)
     return (n \ 10).toStr() + "." + (n mod 10).toStr()

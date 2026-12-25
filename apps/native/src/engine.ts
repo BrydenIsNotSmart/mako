@@ -1,12 +1,12 @@
 import { createVideoPlayer, type VideoPlayer } from 'expo-video';
 import { Platform } from 'react-native';
-import { Playback, type Api, type Engine, type EngineEvents } from '@mako/core';
-import { deviceCaps } from '../modules/caps';
+import { Playback, type Api, type Engaged, type Engine, type EngineEvents } from '@mako/core';
+import { deviceCaps, playerStats } from '../modules/caps';
 import { prefs } from './store.ts';
 
 /** ExoPlayer or AVPlayer, reporting in the shape the shared playback logic expects. */
 export class NativeEngine implements Engine {
-  readonly player: VideoPlayer; private on: EngineEvents; private src: { start: number; live: boolean } | null = null; private placed = false; /** An empty player also reports that it reached the end. */ private moved = false; private want = false; /** Turns the player's clock into the channel's timeline. */ private shift: number | null = null; private subs: { remove(): void }[];
+  readonly player: VideoPlayer; private on: EngineEvents; private src: { start: number; live: boolean } | null = null; private placed = false; /** An empty player also reports that it reached the end. */ private moved = false; private want = false; /** Turns the player's clock into the channel's timeline. */ private shift: number | null = null; private subs: { remove(): void }[]; /** Asked for once a second, because the answer takes a moment. */ private counted: Engaged = {}; private counter?: ReturnType<typeof setInterval>;
   /** True while the picture is not yet the moment that was asked for: resuming should not flash the opening frame. */
   covered = false; onCover?: () => void; private cover(c: boolean) { if (c !== this.covered) { this.covered = c; this.onCover?.(); } }
   constructor(on: EngineEvents) {
@@ -37,12 +37,18 @@ export class NativeEngine implements Engine {
       }),
     ];
   }
-  load({ url, hls, live, start }: { url: string; hls: boolean; live: boolean; start: number }) { this.placed = this.moved = false; this.shift = null; this.src = { start: Math.max(0, start), live }; this.cover(!live && start > 3); void this.player.replaceAsync({ uri: url, contentType: hls ? 'hls' : 'auto' }).catch(() => { if (this.src) this.on.failed(false); }); }
+  load({ url, hls, live, start }: { url: string; hls: boolean; live: boolean; start: number }) { this.placed = this.moved = false; this.shift = null; this.count(); this.src = { start: Math.max(0, start), live }; this.cover(!live && start > 3); void this.player.replaceAsync({ uri: url, contentType: hls ? 'hls' : 'auto' }).catch(() => { if (this.src) this.on.failed(false); }); }
+  private count() {
+    clearInterval(this.counter); this.counted = {}; void playerStats(this.player);
+    // The first answers can still be about the last video.
+    this.counter = setInterval(() => { const s = this.src; if (s && this.placed) void playerStats(this.player).then((x) => { if (this.src === s) this.counted = x; }); }, 1000);
+  }
+  stats(): Engaged { const p = this.player, b = this.placed ? p.bufferedPosition - p.currentTime : 0; return { ...this.counted, buffer: b > 0 ? Math.round(b * 10) / 10 : 0 }; }
   play() { this.want = true; if (this.placed || !this.src) this.player.play(); }
   pause() { this.want = false; this.player.pause(); }
   seek(t: number) { if (this.src?.live) { if (this.shift === null) return; t -= this.shift; } this.player.currentTime = t; }
   rate(r: number) { this.player.preservesPitch = true; this.player.playbackRate = r; }
-  stop() { if (!this.src) return; this.src = null; this.player.pause(); void this.player.replaceAsync(null).catch(() => {}); }
+  stop() { clearInterval(this.counter); if (!this.src) return; this.src = null; this.player.pause(); void this.player.replaceAsync(null).catch(() => {}); }
   release() { this.stop(); for (const s of this.subs) s.remove(); setTimeout(() => this.player.release(), 300); }
 }
 export interface Player { playback: Playback; engine: NativeEngine }

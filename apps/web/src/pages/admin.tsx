@@ -1,20 +1,31 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router';
-import { ago, bytes, clock, count, date, day, plural, span, time, useAct, useApi, useHealth, useHistory, useLibraries, useLog, useMe, useSend, useSessions, useSettings, useSources, useStats, useStatus, useStorage, useUsers, type PlayKind, type SignedIn, type Stats, type Stream } from '@mako/core';
+import { ago, bytes, clock, count, date, day, plural, span, time, useAct, useApi, useHealth, useHistory, useLibraries, useLog, useMe, useSend, useSessions, useSettings, useSources, useLook, useStats, useStatus, useStorage, useUsers, choppy, details, happened, health as healthOf, mbps, secs, type Look, type PlayKind, type SignedIn, type Stats, type Stream, type Watch, type Well } from '@mako/core';
 import { Art, attempt, Avatar, Bar, Dialog, Field, I, Loading, Logo, Pop, Problem, Select, toast } from '../ui.tsx';
-import { Ranked, Stack, Trend, Week, type Slot } from '../charts.tsx';
+import { Bars, Ranked, Stack, Trend, Week, type Slot } from '../charts.tsx';
+import { FactList } from '../player.tsx';
 
 export const Pane = ({ title, lead, side, children }: { title: string; lead?: string; side?: React.ReactNode; children: React.ReactNode }) => <div className="pane"><header className={side ? 'with-side' : undefined}><div><h1>{title}</h1>{lead && <p>{lead}</p>}</div>{side}</header>{children}</div>;
 export const Wait = ({ q }: { q: { error: Error | null; refetch: () => unknown } }) => (q.error ? <Problem error={q.error} retry={() => void q.refetch()} /> : <Loading />);
 export function Confirm({ title, text, yes, run, onClose }: { title: string; text: string; yes: string; run: () => Promise<unknown>; onClose: () => void }) { const s = useSend(run, onClose); return <Dialog title={title} onClose={onClose}><p className="soft">{text}</p>{s.error && <p className="err">{s.error}</p>}<div className="acts end"><button className="btn" onClick={onClose}>Cancel</button><button className="btn main" disabled={s.busy} onClick={() => s.send()}>{yes}</button></div></Dialog>; }
 /** Asks for a few words. They may be left out where `optional`. */
 function Words({ title, text, label, start = '', yes, optional, run, onClose }: { title: string; text?: string; label: string; start?: string; yes: string; optional?: boolean; run: (t: string) => Promise<unknown>; onClose: () => void }) { const [v, set] = useState(start), s = useSend(() => run(v.trim()), onClose); return <Dialog title={title} onClose={onClose}><form style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); s.send(); }}>{text && <p className="soft">{text}</p>}<Field label={label} value={v} onChange={(e) => set(e.target.value)} maxLength={200} autoFocus />{s.error && <p className="err">{s.error}</p>}<div className="acts end"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn main" disabled={s.busy || (!optional && !v.trim())}>{yes}</button></div></form></Dialog>; }
-const mbps = (k: number) => `${k >= 100_000 ? Math.round(k / 1000) : (k / 1000).toFixed(1)} Mbps`;
 const deviceIcon = (p: string) => (p === 'tv' ? 'tv' : p === 'web' ? 'globe' : 'phone') as 'tv' | 'globe' | 'phone';
 const HOW = { direct: 'Original file', remux: 'Original quality', transcode: 'Converting' } as const;
 
+/** How well something plays, with a sign when it does not. */
+const Health = ({ of, ready }: { of: Parameters<typeof healthOf>[0]; ready?: number | null }) => { const h = healthOf(of); return h && <span className={h.bad ? 'health bad' : 'health'}><I n={h.bad ? 'warn' : 'check'} />{h.text}{ready != null && ` · ${secs(ready)} ready to play`}</span>; };
+/** One stream close up: what it is made of and how it has been going for the last ten minutes. */
+function CloseUp({ x }: { x: Stream }) {
+  const q = useLook(x.id), l = q.data;
+  if (!l) return <div className="close-up"><p className="soft small">{q.error ? 'This stream has just ended.' : 'Loading'}</p></div>;
+  const ready = l.past.filter((p) => p.buffer !== null);
+  return <div className="close-up"><div className="two"><Trend title="Sending" points={l.past.map((p) => [p.t, p.kbps])} show={mbps} />{ready.length > 0 && <Trend title="Ready to play on the device" points={ready.map((p) => [p.t, p.buffer!])} show={secs} />}</div>
+    <FactList groups={details(l.mode, l.heard, l, x.behind != null && x.behind <= 30 ? 0 : x.behind)} />{!l.heard && <p className="soft small">The app on this device does not report waiting or dropped frames. Update it to see them.</p>}</div>;
+}
+
 export function Overview() {
-  const q = useStatus(2000), s = q.data, health = useHealth().data, store = useStorage().data, libs = useLibraries().data, sources = useSources().data, api = useApi(), { fresh } = useAct(), [ask, setAsk] = useState<'say' | 'restart' | { stop: Stream } | { say: Stream } | null>(null);
+  const q = useStatus(2000), s = q.data, health = useHealth().data, store = useStorage().data, libs = useLibraries().data, sources = useSources().data, api = useApi(), { fresh } = useAct(), [ask, setAsk] = useState<'say' | 'restart' | { stop: Stream } | { say: Stream } | null>(null), [open, setOpen] = useState('');
   if (!s) return <Wait q={q} />;
   const feeds = sources?.sources ?? [], sending = s.streams.reduce((n, x) => n + x.kbps, 0), tell = (x: Stream, order: object) => attempt(api.post(`/tvs/${x.session}`, order).then(() => new Promise((r) => setTimeout(r, 400))).then(() => fresh('status')));
   const restart = async () => {
@@ -35,9 +46,10 @@ export function Overview() {
         {x.kind === 'channel' ? <Logo id={x.item} name={x.label} has big /> : <div className="shot"><Art title={x.label} src={x.art} wide w={320} /></div>}
         <div className="grow"><b className="cut">{x.label}</b><p className="who-line"><Avatar name={x.user} hue={x.hue} />{x.user}<I n={deviceIcon(x.platform)} />{x.device}{!x.local && ' · Away from home'}</p>
           <p className="soft small">{HOW[x.mode]}{x.why && `: ${x.why[0].toLowerCase()}${x.why.slice(1)}`} · {mbps(x.kbps)}{x.paused ? ' · Paused' : ''}{(x.behind ?? 0) > 30 ? ` · ${span(x.behind!)} behind live` : ''}</p>
+          <p className="soft small made">{[x.facts.codec, x.facts.height && `${x.facts.height}p`].filter(Boolean).join(' ')}{x.mode === 'transcode' && ` to ${x.facts.sent.video.split(',').slice(0, 2).join(',')}`}<Health of={x.heard} ready={x.heard?.buffer} /></p>
           {x.duration > 0 && <div className="seek"><Bar at={x.position / x.duration} /><span className="num soft small">{clock(x.position)} / {clock(x.duration)}</span></div>}</div>
-        <div className="viewer-acts">{x.on && <><button className="icon-btn" onClick={() => tell(x, { do: x.paused ? 'play' : 'pause' })} aria-label={x.paused ? 'Play' : 'Pause'} title={x.paused ? 'Play' : 'Pause'}><I n={x.paused ? 'play' : 'pause'} /></button><button className="icon-btn" onClick={() => setAsk({ say: x })} aria-label="Send a message" title="Send a message"><I n="send" /></button></>}<button className="icon-btn" onClick={() => setAsk({ stop: x })} aria-label="Stop this stream" title="Stop"><I n="stop" /></button></div></li>)}</ul> : <p className="soft">Nobody is watching.</p>}</section>
-    {s.tuners.length > 0 && <section className="group"><h2>Channels on</h2><ul className="list">{s.tuners.map((t) => <li key={t.channel} className="line"><span className="dot ok" /><div className="grow"><b className="cut" style={{ display: 'block' }}>{t.name}</b><p>{[t.viewers ? `${plural(t.viewers, 'viewer')} on one connection` : t.recording ? '' : 'Nobody is watching, closes in a minute', t.recording && 'Recording'].filter(Boolean).join(' · ')}</p></div><span className="num soft small">{span(t.buffered)} kept</span></li>)}</ul></section>}
+        <div className="viewer-acts"><button className="icon-btn" aria-expanded={open === x.id} onClick={() => setOpen(open === x.id ? '' : x.id)} aria-label="Stream details" title="Stream details"><I n="chart" /></button>{x.on && <><button className="icon-btn" onClick={() => tell(x, { do: x.paused ? 'play' : 'pause' })} aria-label={x.paused ? 'Play' : 'Pause'} title={x.paused ? 'Play' : 'Pause'}><I n={x.paused ? 'play' : 'pause'} /></button><button className="icon-btn" onClick={() => setAsk({ say: x })} aria-label="Send a message" title="Send a message"><I n="send" /></button></>}<button className="icon-btn" onClick={() => setAsk({ stop: x })} aria-label="Stop this stream" title="Stop"><I n="stop" /></button></div>{open === x.id && <CloseUp x={x} />}</li>)}</ul> : <p className="soft">Nobody is watching.</p>}</section>
+    {s.tuners.length > 0 && <section className="group"><h2>Channels on</h2><ul className="list">{s.tuners.map((t) => <li key={t.channel} className="line"><span className="dot ok" /><div className="grow"><b className="cut" style={{ display: 'block' }}>{t.name}</b><p>{[t.viewers ? `${plural(t.viewers, 'viewer')} on one connection` : t.recording ? '' : 'Nobody is watching, closes in a minute', t.recording && 'Recording', t.video, t.kbps > 0 && `${mbps(t.kbps)} coming in`].filter(Boolean).join(' · ')}</p>{(t.drops > 0 || (t.silence ?? 0) > 20) && <p className="health bad"><I n="warn" />{[t.drops > 0 && `Its connection broke ${plural(t.drops, 'time')}`, (t.silence ?? 0) > 20 && `Nothing came in for up to ${secs(t.silence!)}`].filter(Boolean).join(' · ')}</p>}</div><span className="num soft small">{span(t.buffered)} kept</span></li>)}</ul></section>}
     {s.tasks.length > 0 && <section className="group"><h2>Working on</h2>{s.tasks.map((t) => <div key={t.library} className="group" style={{ gap: 7 }}><span>{t.library}: <span className="soft">{t.task.stage}{t.task.total ? `, ${t.task.done} of ${t.task.total}` : ''}</span></span><Bar busy={!t.task.total} at={t.task.done / (t.task.total || 1)} /></div>)}</section>}
     {health && <section className="group"><h2>Health</h2><div className="trends"><Trend title="Sending" points={health.past.map((p) => [p.t, p.kbps])} show={mbps} />{health.known && <Trend title="Processor" top={100} points={health.past.map((p) => [p.t, p.cpu])} show={(v) => `${Math.round(v)}%`} />}{health.memory && <Trend title="Memory in use" top={health.memory} points={health.past.map((p) => [p.t, p.mem])} show={bytes} />}</div><p className="soft small">Processor and memory are those of the whole computer, not only of Mako.</p></section>}
     {store && <section className="group"><h2>Storage</h2><div className="two" style={{ alignItems: 'start' }}><section className="panel"><h2>Drives</h2>{store.drives.map((d) => <div key={d.holds.join()} className="drive"><div className="rank-line"><b>{bytes(d.free)} free</b><span>of {bytes(d.total)}</span></div><Bar at={1 - d.free / d.total} /><small className="soft">{d.holds.join(', ')}</small></div>)}</section>
@@ -52,17 +64,53 @@ export function Overview() {
 
 const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, 'A year']] as const;
 /** Every day of the range has a place, also the empty ones. A year goes by weeks. */
-function slots(s: Stats): Slot[] {
-  const byDay = new Map<string, Record<string, number>>(); for (const [d, k, secs] of s.byDay) { const r = byDay.get(d) ?? {}; r[k] = (r[k] ?? 0) + secs; byDay.set(d, r); }
-  const today = new Date(), all = Array.from({ length: s.days }, (_, i) => { const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (s.days - 1 - i)); return { d, key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }; });
-  const short = (d: Date) => d.toLocaleDateString(undefined, s.days <= 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }), long = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-  if (s.days <= 100) return all.map(({ d, key }) => ({ label: short(d), long: long(d), secs: byDay.get(key) ?? {} }));
-  const out: Slot[] = []; for (let i = all.length % 7; i < all.length; i += 7) { const secs: Record<string, number> = {}; for (const { key } of all.slice(i, i + 7)) for (const [k, v] of Object.entries(byDay.get(key) ?? {})) secs[k] = (secs[k] ?? 0) + v; out.push({ label: short(all[i].d), long: `Week of ${all[i].d.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}`, secs }); } return out;
+function periods(n: number): { label: string; long: string; keys: string[] }[] {
+  const today = new Date(), all = Array.from({ length: n }, (_, i) => { const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (n - 1 - i)); return { d, key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }; });
+  const short = (d: Date) => d.toLocaleDateString(undefined, n <= 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
+  if (n <= 100) return all.map(({ d, key }) => ({ label: short(d), long: d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }), keys: [key] }));
+  const out = []; for (let i = all.length % 7; i < all.length; i += 7) out.push({ label: short(all[i].d), long: `Week of ${all[i].d.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}`, keys: all.slice(i, i + 7).map((x) => x.key) }); return out;
+}
+const slots = (s: Stats): Slot[] => periods(s.days).map(({ label, long, keys }) => { const secs: Record<string, number> = {}; for (const [d, k, v] of s.byDay) if (keys.includes(d)) secs[k] = (secs[k] ?? 0) + v; return { label, long, secs }; });
+
+const perHour = (w: Pick<Well, 'stalls' | 'secs'>) => (w.secs > 0 ? w.stalls / (w.secs / 3600) : 0), few = (n: number) => (n === 0 ? '0' : n < 0.1 ? 'under 0.1' : n < 10 ? n.toFixed(1) : count(Math.round(n)));
+/** A few minutes say nothing about an hour. */
+const ENOUGH = 900;
+/** How well it all played. */
+function Quality({ s }: { s: Stats }) {
+  const { total: t, before: b, byDay, items, devices } = s.quality; if (!t.plays) return null;
+  const smooth = (w: Well) => (w.plays ? (w.smooth / w.plays) * 100 : 0), lost = t.frames ? (t.dropped / t.frames) * 100 : null, was = b.plays >= 5 ? Math.round(smooth(t)) - Math.round(smooth(b)) : null;
+  const tiles = [['Played without a hitch', `${Math.round(smooth(t))}%`, was === null ? `of ${plural(t.plays, 'play')}` : was === 0 ? 'Same as the period before' : `${Math.abs(was)} points ${was > 0 ? 'better' : 'worse'} than the period before`], ['Waiting for video', t.stalls ? secs(t.stalled) : 'Never', t.stalls ? `${plural(t.stalls, 'time')} in ${span(t.secs)}` : `in ${span(t.secs)}`], ['Dropped frames', lost === null ? '–' : t.dropped === 0 ? 'None' : lost < 0.01 ? 'Under 0.01%' : `${lost.toFixed(2)}%`, t.dropped ? `${count(t.dropped)} frames` : ''], ['First picture after', t.startup === null ? '–' : secs(t.startup), 'on average'], ['Errors', count(t.errors), t.errors ? 'Playback started again by itself' : '']];
+  const marks = periods(s.days).map(({ label, long, keys }) => { const d = byDay.filter((x) => keys.includes(x.name)), all = { stalls: d.reduce((n, x) => n + x.stalls, 0), secs: d.reduce((n, x) => n + x.secs, 0) }, plays = d.reduce((n, x) => n + x.plays, 0); return { label, long, value: all.secs >= ENOUGH ? Math.round(perHour(all) * 100) / 100 : null, note: plural(plays, 'play') }; });
+  const trouble = (x: Well) => [x.stalls > 0 && `Waited ${secs(x.stalled)} in all`, x.errors > 0 && plural(x.errors, 'error'), choppy(x) && `${((x.dropped / x.frames) * 100).toFixed(1)}% of frames dropped`].filter(Boolean).join(' · ');
+  return <section className="group" style={{ gap: 14, marginTop: 16 }}><h2>Quality</h2>
+    <div className="tiles">{tiles.map(([n, v, x]) => <div key={n} className="panel tile"><span>{n}</span><b>{v}</b>{x && <small>{x}</small>}</div>)}</div>
+    <Bars title="Waits per hour watched" about="How often a picture stood still because the video had not arrived" head="Waits per hour" marks={marks} show={(v) => `${few(v)} an hour`} />
+    <div className="two">
+      <Ranked title="Where it went wrong" none="Everything played without waiting." items={items.map((x) => ({ key: x.name, name: x.name, note: trouble(x), value: x.stalls + x.errors, text: x.stalls ? plural(x.stalls, 'wait') : plural(x.errors, 'error') }))} />
+      <Ranked title="Waits per hour, by device" none="" items={devices.filter((x) => x.secs >= ENOUGH).map((x) => ({ key: x.name, name: x.name, note: trouble(x) || 'No trouble', value: perHour(x), text: `${few(perHour(x))} an hour` })).sort((a, z) => z.value - a.value).slice(0, 10)} />
+    </div></section>;
+}
+/** What the server had to do for it. */
+function Work({ s }: { s: Stats }) {
+  const list = (l: [string, number, number][]) => l.map(([name, v, n]) => ({ key: name, name, note: plural(n, 'play'), value: v, text: length(v) }));
+  return <div className="trends" style={{ alignItems: 'stretch' }}>
+    <Ranked title="How it was sent" none="" items={list(s.modes).map((x) => ({ ...x, name: { direct: 'Original file', remux: 'Original quality, repackaged', transcode: 'Converted' }[x.name] ?? x.name }))} />
+    <Ranked title="Why videos were converted" none="Nothing had to be converted." items={list(s.reasons)} />
+    {s.codecs.length > 0 && <Ranked title="Kinds of video watched" none="" items={list(s.codecs)} />}
+  </div>;
+}
+/** One sitting from the history. */
+function Past({ x, onClose }: { x: Watch; onClose: () => void }) {
+  const look = x.facts && ({ ...x.facts, mode: x.mode, kbps: 0, bytes: x.bytes, started: x.started, ahead: null, channel: null, heard: null, events: [], past: [] } satisfies Look), live = x.kind === 'channel';
+  return <Dialog title={x.title} onClose={onClose}><p className="soft">{[x.sub, `${day(x.started)}, ${time(Math.floor(x.started / 60) * 60)}`, `${x.user} on ${x.device}`].filter(Boolean).join(' · ')}</p>
+    <FactList groups={details(x.mode, x.stalls === null ? null : { stalls: x.stalls, stalled: x.stalled ?? 0, errors: x.errors ?? 0, startup: x.startup, dropped: x.dropped, frames: x.frames }, look)} />
+    {x.stalls === null && <p className="soft small">Nothing was measured this time.</p>}
+    {!!x.events?.length && <section className="fact-list"><h3>What went wrong</h3><ol className="mishaps">{x.events.map((e, i) => <li key={i}><time>{time(Math.floor(e.t / 60) * 60)}</time><span>{happened(e)}{!live && e.at > 0 && <span className="soft"> at {clock(e.at)}</span>}</span></li>)}</ol></section>}</Dialog>;
 }
 const KIND: Record<PlayKind, string> = { movie: 'Movie', episode: 'TV show', channel: 'Live TV', recording: 'Recording' };
 const length = (s: number) => (s < 60 ? '0 min' : span(s)), part = (a: number, b: number) => `${b ? Math.round((a / b) * 100) : 0}%`;
 export function Activity() {
-  const [days, setDays] = useState(30), [user, setUser] = useState(0), [page, setPage] = useState(0), q = useStats(days, user), s = q.data, h = useHistory(user, page * 50), users = useUsers().data ?? [], api = useApi(), { fresh } = useAct(), [clear, setClear] = useState(false);
+  const [days, setDays] = useState(30), [user, setUser] = useState(0), [page, setPage] = useState(0), q = useStats(days, user), s = q.data, [rough, setRough] = useState(false), [past, setPast] = useState<Watch | null>(null), h = useHistory(user, page * 50, rough), users = useUsers().data ?? [], api = useApi(), { fresh } = useAct(), [clear, setClear] = useState(false);
   if (!s) return <Wait q={q} />;
   const t = s.total, b = s.before, more = t.secs - b.secs, known = s.since !== null && s.since < s.from, who = users.find((u) => u.id === user);
   return <Pane title="Activity" lead="What people watch on this server. It stays here, and only owners see it.">
@@ -76,10 +124,13 @@ export function Activity() {
         {!user && <Ranked title="People" none="" items={s.people.map((x) => ({ key: x.id, name: x.name, note: `${plural(x.plays, 'play')} · Last ${ago(x.last).toLowerCase()}`, value: x.secs, text: length(x.secs), pic: <Avatar name={x.name} hue={x.hue} /> }))} />}
         <Ranked title="Devices" none="" items={s.devices.map((x) => ({ key: x.name, name: x.name, note: plural(x.plays, 'play'), value: x.secs, text: length(x.secs), pic: <span className="round"><I n={deviceIcon(x.platform)} /></span> }))} />
       </div>
-      <Week hours={s.hours} /></div>}
-    {!!h.data?.total && <section className="group"><header className="with-side"><h2>History{who ? ` of ${who.name}` : ''}</h2><button className="btn quiet" onClick={() => setClear(true)}><I n="trash" />Clear</button></header>
-      <div className="table-wrap"><table className="table"><thead><tr><th>What</th>{!user && <th>Who</th>}<th>Device</th><th>When</th><th className="r">Watched</th></tr></thead><tbody>{h.data.items.map((x) => <tr key={x.id}><td><b>{x.title}</b><small>{x.sub || KIND[x.kind]}</small></td>{!user && <td><span className="who-line"><Avatar name={x.user} hue={x.hue} />{x.user}</span></td>}<td>{x.device}<small>{[HOW[x.mode], !x.local && 'Away'].filter(Boolean).join(' · ').replace('Converting', 'Converted')}</small></td><td>{day(x.started)}<small>{time(Math.floor(x.started / 60) * 60)}</small></td><td className="r">{length(x.secs)}<small>{bytes(x.bytes)}</small></td></tr>)}</tbody></table></div>
+      <Week hours={s.hours} />
+      <Work s={s} /><Quality s={s} /></div>}
+    {(!!h.data?.total || rough) && h.data && <section className="group"><header className="with-side"><h2>History{who ? ` of ${who.name}` : ''}</h2><div className="acts"><label className="check"><input type="checkbox" checked={rough} onChange={(e) => { setRough(e.target.checked); setPage(0); }} />Only with problems</label><button className="btn quiet" onClick={() => setClear(true)}><I n="trash" />Clear</button></div></header>
+      {!h.data.total ? <p className="soft">Everything played without waiting or errors.</p> :
+      <div className="table-wrap"><table className="table"><thead><tr><th>What</th>{!user && <th>Who</th>}<th>Device</th><th>When</th><th>Quality</th><th className="r">Watched</th></tr></thead><tbody>{h.data.items.map((x) => <tr key={x.id} className="opens" onClick={() => setPast(x)}><td><button><b>{x.title}</b></button><small>{x.sub || KIND[x.kind]}</small></td>{!user && <td><span className="who-line"><Avatar name={x.user} hue={x.hue} />{x.user}</span></td>}<td>{x.device}<small>{[HOW[x.mode], !x.local && 'Away'].filter(Boolean).join(' · ').replace('Converting', 'Converted')}</small></td><td>{day(x.started)}<small>{time(Math.floor(x.started / 60) * 60)}</small></td><td><Health of={x} />{x.stalls === null && <span className="soft">–</span>}<small>{[x.facts?.codec, x.facts?.height && `${x.facts.height}p`].filter(Boolean).join(' ')}</small></td><td className="r">{length(x.secs)}<small>{bytes(x.bytes)}</small></td></tr>)}</tbody></table></div>}
       {h.data.total > 50 && <div className="acts"><button className="btn" disabled={!page} onClick={() => setPage(page - 1)}><I n="left" />Newer</button><span className="soft small">{page * 50 + 1} to {Math.min(h.data.total, page * 50 + 50)} of {count(h.data.total)}</span><button className="btn" disabled={(page + 1) * 50 >= h.data.total} onClick={() => setPage(page + 1)}>Older<I n="right" /></button></div>}</section>}
+    {past && <Past x={past} onClose={() => setPast(null)} />}
     {clear && <Confirm title={who ? `Clear the history of ${who.name}?` : 'Clear all history?'} text="These statistics start over. What people have watched and where they stopped is kept." yes="Clear" run={() => api.delete(`/history${user ? `?user=${user}` : ''}`).then(() => { setPage(0); return fresh('history', 'stats'); })} onClose={() => setClear(false)} />}
   </Pane>;
 }

@@ -24,6 +24,20 @@ export function Trend({ title, points, top, show }: { title: string; points: [t:
     </div><div className="axis"><span>{points.length > 1 ? `${span(t1 - t0)} ago` : 'Collecting'}</span><span>{show(max)} at the top</span></div></figure>;
 }
 
+export interface Mark { label: string; long: string; /** Null where nothing was measured */ value: number | null; note: string }
+/** One number per day or week. */
+export function Bars({ title, about, marks, show, head }: { title: string; about?: string; marks: Mark[]; show: (v: number) => string; head: string }) {
+  const [ref, w] = useWidth(), [at, setAt] = useState<number | null>(null), H = 140, L = 40, max = nice(Math.max(...marks.map((m) => m.value ?? 0), 0)), band = (w - L) / marks.length, bw = Math.max(2, Math.min(24, band - 2)), y = (v: number) => H - (v / max) * (H - 8), every = Math.ceil(marks.length / Math.max(1, Math.floor((w - L) / 64))), hit = at === null ? null : marks[at];
+  return <figure className="panel"><figcaption className="split-head"><b>{title}</b>{about && <span className="soft small">{about}</span>}</figcaption>
+    <div ref={ref} className="plot" style={{ height: H + 24 }} onPointerLeave={() => setAt(null)}>
+      {w > 0 && <svg width={w} height={H + 24}>{[0, max / 2, max].map((v) => <g key={v}><path d={`M${L} ${Math.round(y(v)) + 0.5}H${w}`} className="grid-line" /><text x={L - 8} y={y(v) + 4} textAnchor="end">{+v.toFixed(2)}</text></g>)}
+        {marks.map((m, i) => { const x = L + band * i + (band - bw) / 2, h = m.value ? Math.max(1.5, H - y(m.value)) : 0, r = Math.min(4, h, bw / 2); return <g key={i} tabIndex={0} role="img" aria-label={`${m.long}: ${m.value === null ? 'too little watched' : show(m.value)}`} onPointerEnter={() => setAt(i)} onFocus={() => setAt(i)} onBlur={() => setAt(null)} opacity={at === null || at === i ? 1 : 0.45}>
+          <rect x={L + band * i} y={0} width={band} height={H + 24} fill="transparent" />{h > 0 && <path fill={LINE} d={`M${x} ${H}v${-(h - r)}a${r} ${r} 0 0 1 ${r} ${-r}h${bw - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - r}z`} />}
+          {i % every === 0 && <text x={L + band * i + band / 2} y={H + 18} textAnchor="middle">{m.label}</text>}</g>; })}</svg>}
+      {hit && <Tip x={L + band * (at! + 0.5)} w={w}><b>{hit.value === null ? 'Too little watched' : show(hit.value)}</b><span>{hit.long}</span>{hit.value !== null && <p>{hit.note}</p>}</Tip>}
+    </div><AsTable head={['When', head, 'Plays']} rows={marks.filter((m) => m.value !== null).map((m) => [m.long, show(m.value!), m.note])} /></figure>;
+}
+
 export interface Slot { label: string; long: string; secs: Record<string, number> }
 /** Watch time per day, or per week on long ranges, split by what it was. */
 export function Stack({ slots }: { slots: Slot[] }) {

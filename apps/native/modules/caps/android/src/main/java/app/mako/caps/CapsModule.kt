@@ -14,16 +14,40 @@ import android.view.KeyEvent
 import android.view.inputmethod.InputMethodManager
 import android.view.inspector.WindowInspector
 import android.hardware.display.DisplayManager
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.video.player.VideoPlayer
+import java.util.WeakHashMap
+
+/** Remembers what a player only says once. */
+@OptIn(UnstableApi::class)
+private class Ear : AnalyticsListener {
+  var decoder: String? = null; var bandwidth = 0L
+  override fun onVideoDecoderInitialized(t: AnalyticsListener.EventTime, name: String, at: Long, took: Long) { decoder = name }
+  override fun onBandwidthEstimate(t: AnalyticsListener.EventTime, ms: Int, bytes: Long, estimate: Long) { bandwidth = estimate }
+}
 
 /** What this device decodes, and what the TV or receiver behind it accepts. */
 class CapsModule : Module() {
+  private val ears = WeakHashMap<ExoPlayer, Ear>()
+  /** How a player is doing. Counted since it got its present video. */
+  @OptIn(UnstableApi::class)
+  private fun stats(p: ExoPlayer): Map<String, Any?> {
+    val ear = ears.getOrPut(p) { Ear().also { p.addAnalyticsListener(it) } }; val c = p.videoDecoderCounters?.also { it.ensureUpdated() }; val f = p.videoFormat
+    return mapOf("dropped" to c?.droppedBufferCount, "frames" to c?.let { it.renderedOutputBufferCount + it.droppedBufferCount }, "decoder" to ear.decoder.takeIf { f != null }, "bandwidth" to (ear.bandwidth / 1000).takeIf { it > 0 }?.toDouble(),
+      "width" to f?.width?.takeIf { it > 0 }, "height" to f?.height?.takeIf { it > 0 }, "fps" to f?.frameRate?.takeIf { it > 0 }?.toDouble())
+  }
   override fun definition() = ModuleDefinition {
     Name("MakoCaps")
     Function("get") { mapOf("video" to video(), "audio" to audio(), "hdr" to hdr(), "surround" to (channels() > 2)) }
     // For a phone that is used as the remote.
-    AsyncFunction("key") { code: Int -> press(code) }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+    AsyncFunction("key") { code: Int -> press(code) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("stats") { player: VideoPlayer -> stats(player.player) }.runOnQueue(Queues.MAIN)
     Function("turns") { !manager().isVolumeFixed }
     Function("turn") { by: Int -> try { manager().adjustStreamVolume(AudioManager.STREAM_MUSIC, if (by > 0) AudioManager.ADJUST_RAISE else if (by < 0) AudioManager.ADJUST_LOWER else AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI) } catch (_: SecurityException) { } }
   }

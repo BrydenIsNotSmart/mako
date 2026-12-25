@@ -6,6 +6,7 @@ export * from './format.ts';
 export * from './subtitles.ts';
 export * from './live.ts';
 export * from './playback.ts';
+export * from './details.ts';
 export * from './hooks.ts';
 export * from './tvs.ts';
 export * from './requests.ts';

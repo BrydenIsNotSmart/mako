@@ -1,9 +1,9 @@
 import { ApiError, type Api } from './api.ts';
 import { cuesAt, parseVtt, type Cue } from './subtitles.ts';
-import type { AirWindow, Caps, Marker, PlayKind, PlaySession, SubTrack } from './types.ts';
+import type { AirWindow, Caps, Engaged, Marker, Measured, PlayKind, PlaySession, SubTrack } from './types.ts';
 
 /** What a platform has to provide: hls.js and a video element on the web, ExoPlayer or AVPlayer on native. Times are the engine's own, except on live channels: there they are moments on the channel's timeline, read from the playlist's dates. */
-export interface Engine { load(src: { url: string; hls: boolean; live: boolean; start: number }): void; play(): void; pause(): void; seek(t: number): void; rate(r: number): void; stop(): void }
+export interface Engine { load(src: { url: string; hls: boolean; live: boolean; start: number }): void; play(): void; pause(): void; seek(t: number): void; rate(r: number): void; stop(): void; /** Counted since `load` */ stats?(): Engaged }
 export interface EngineEvents { time(position: number, buffered: number, seekable: number, first?: number): void; playing(): void; paused(): void; waiting(): void; ended(): void; failed(gone: boolean): void }
 export interface Prefs { get<T>(key: string, or: T): T; set(key: string, value: unknown): void }
 
@@ -32,6 +32,14 @@ export class Playback implements EngineEvents {
   private win: (AirWindow & { at: number }) | null = null; /** How far behind the newest moment a player sits when it is as live as it gets. */ private rest = 10; /** Watching live: nobody paused or went back since. */ private follow = false; private ticker?: ReturnType<typeof setInterval>; private since = 0;
   private pinger?: ReturnType<typeof setInterval>; private seeker?: ReturnType<typeof setTimeout>; private guard?: ReturnType<typeof setTimeout>; private retries = 0; private started = false; private want = true;
   constructor(api: Api, caps: Caps, prefs: Prefs) { this.api = api; this.caps = caps; this.prefs = prefs; this.state = { ...IDLE, quality: prefs.get('quality', 0) }; }
+  /* How well it goes. Counted anew for every stream the server makes. */
+  private stalls = 0; private stalled = 0; private stuck = 0; private errors = 0; private carried = 0; private startup: number | null = null; private asked = 0; private moved = 0; private told = '';
+  /** Ends a wait. Very short ones cannot be seen. */
+  private settle() { const s = this.stuck ? (Date.now() - this.stuck) / 1000 : 0; this.stuck = 0; if (s >= 0.25) { this.stalls++; this.stalled += s; } }
+  get measured(): Measured {
+    const { recovered = 0, ...e } = this.engine?.stats?.() ?? {}, now = this.stuck ? (Date.now() - this.stuck) / 1000 : 0, on = now >= 0.25;
+    return { ...e, stalls: this.stalls + (on ? 1 : 0), stalled: Math.round((this.stalled + (on ? now : 0)) * 100) / 100, errors: this.errors + recovered, startup: this.startup };
+  }
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   snapshot = () => this.state;
   private set(p: Partial<PlayState>) { this.state = { ...this.state, ...p }; for (const l of this.listeners) l(); }
@@ -40,9 +48,13 @@ export class Playback implements EngineEvents {
   open(item: Item, start?: number) { void this.close(); this.mode = ''; this.burn = undefined; this.audio = undefined; this.cues = []; this.retries = 0; this.want = true; this.set({ ...IDLE, quality: this.state.quality, item, position: start ?? 0 }); return this.begin(start); }
   private async begin(start?: number) {
     const run = ++this.run, item = this.state.item; clearTimeout(this.seeker); this.target = null; if (!item) return;
-    const old = this.state.session;
+    const old = this.state.session, { stalls, errors } = this.measured;
+    // What this stream still has to say has to arrive before it is gone.
+    const said = old && `${stalls} ${errors}` !== this.told ? this.ping() : null;
+    this.stalls = this.stalled = this.stuck = 0; this.errors = this.carried; this.carried = 0; this.startup = null; this.asked = Date.now(); this.told = '0 0';
     this.started = false; this.engine.stop(); this.set({ status: 'loading', error: '' });
     // The old stream goes first: some TV providers allow only one connection.
+    if (said) await Promise.race([said, new Promise((r) => setTimeout(r, 1500))]);
     if (old) await this.api.delete(`/play/${old.id}`).catch(() => {});
     if (run !== this.run) return;
     try {
@@ -66,9 +78,10 @@ export class Playback implements EngineEvents {
   }
   /** Resolves once the server knows where this stopped. */
   close(): Promise<unknown> {
-    this.run++; clearInterval(this.pinger); clearInterval(this.ticker); clearTimeout(this.seeker); clearTimeout(this.guard); this.engine?.stop();
+    this.run++; clearInterval(this.pinger); clearInterval(this.ticker); clearTimeout(this.seeker); clearTimeout(this.guard);
     const s = this.state.session;
-    const told = this.ping();
+    // Before the engine stops, because it forgets what it counted.
+    const told = this.ping(); this.engine?.stop(); this.stuck = 0;
     if (s) void told.finally(() => this.api.delete(`/play/${s.id}`).catch(() => {}));
     this.cues = []; this.set({ ...IDLE, quality: this.state.quality });
     return told;
@@ -76,8 +89,9 @@ export class Playback implements EngineEvents {
   private ping(): Promise<unknown> {
     const { session: s, position, status } = this.state;
     if (!s) return Promise.resolve();
+    const stats = this.measured; this.told = `${stats.stalls} ${stats.errors}`;
     // Until the first frame, the position is only a plan.
-    return this.api.post<{ window?: AirWindow }>(`/play/${s.id}`, { position: this.started || s.live ? position : 0, paused: status === 'paused' }).then((r) => { if (r?.window && this.state.session?.id === s.id) this.heard(r.window); }).catch(() => {});
+    return this.api.post<{ window?: AirWindow }>(`/play/${s.id}`, { position: this.started || s.live ? position : 0, paused: status === 'paused', stats }).then((r) => { if (r?.window && this.state.session?.id === s.id) this.heard(r.window); }).catch(() => {});
   }
 
   /* The channel's timeline */
@@ -105,10 +119,11 @@ export class Playback implements EngineEvents {
     } this.set({ position: s.offset + t, buffered: s.offset + buffered });
   }
   private seekable = 0; private first = 0;
-  playing() { this.started = true; clearTimeout(this.guard); this.set({ status: 'playing' }); }
+  playing() { if (!this.started && this.want) this.startup = Math.round((Date.now() - this.asked) / 10) / 100; this.settle(); this.started = true; clearTimeout(this.guard); this.set({ status: 'playing' }); }
   /** Also when a jump made while paused has arrived. */
-  paused() { this.follow = false; const { status } = this.state; if (status === 'loading' && !this.want) { this.started = true; clearTimeout(this.guard); } else if (status !== 'playing') return; this.set({ status: 'paused' }); void this.ping(); }
-  waiting() { if (this.state.status === 'playing') this.set({ status: 'loading' }); }
+  paused() { this.settle(); this.follow = false; const { status } = this.state; if (status === 'loading' && !this.want) { this.started = true; clearTimeout(this.guard); } else if (status !== 'playing') return; this.set({ status: 'paused' }); void this.ping(); }
+  /** Waiting right after a jump is what a jump looks like. */
+  waiting() { if (this.state.status !== 'playing') return; if (Date.now() - this.moved > 1500) this.stuck = Date.now(); this.set({ status: 'loading' }); }
   ended() {
     // A live stream only ends when the channel dropped out or this place in it was forgotten; both have a way on.
     if (this.state.session?.live) { this.failed(true); return; }
@@ -120,15 +135,15 @@ export class Playback implements EngineEvents {
     const at = this.here();
     // Once a channel has played, trouble is the connection's fault, not the format's.
     gone ||= !!s.live && this.started && Math.abs(this.state.position - this.since) > 5;
-    if (gone && this.retries++ < 3) { void this.begin(at); return; }
-    if (s.mode !== 'transcode' && !gone) { this.mode = s.mode === 'direct' ? 'remux' : 'transcode'; void this.begin(at); return; }
-    this.engine.stop(); this.set({ status: 'error', error: s.live ? 'The channel stopped sending video.' : 'This device could not play the video.' });
+    if (gone && this.retries++ < 3) { this.carried = 1; void this.begin(at); return; }
+    if (s.mode !== 'transcode' && !gone) { this.carried = 1; this.mode = s.mode === 'direct' ? 'remux' : 'transcode'; void this.begin(at); return; }
+    this.errors++; void this.ping(); this.engine.stop(); this.set({ status: 'error', error: s.live ? 'The channel stopped sending video.' : 'This device could not play the video.' });
   }
 
   /* What people do */
   toggle() { if (this.state.status === 'error') { this.mode = ''; this.retries = 0; void this.begin(this.state.item?.kind === 'channel' ? undefined : this.state.position); } else if (this.state.status === 'ended') this.seek(0); else if (this.state.status === 'paused' || !this.want) this.play(); else this.pause(); }
   play() { this.want = true; this.engine.play(); }
-  pause() { this.want = false; this.follow = false; this.engine.pause(); if (this.state.status !== 'error') this.set({ status: 'paused' }); }
+  pause() { this.settle(); this.want = false; this.follow = false; this.engine.pause(); if (this.state.status !== 'error') this.set({ status: 'paused' }); }
   skip(by: number) {
     if (by > 0 && this.state.session?.live && this.state.behind < LATE) return; // nothing is newer than live
     this.seek((this.state.seeking ?? this.state.position) + by);
@@ -152,7 +167,7 @@ export class Playback implements EngineEvents {
   }
   /** Moves within what the engine has. A run of quick steps ends in one move: jumping for each of them stalls slower devices. */
   private jump(t: number, to: number) {
-    const go = () => { this.jumped = Date.now(); this.target = to; this.engine.seek(to); this.set({ seeking: null }); };
+    const go = () => { this.settle(); this.jumped = this.moved = Date.now(); this.target = to; this.engine.seek(to); this.set({ seeking: null }); };
     if (Date.now() - this.jumped > 450) { go(); return; }
     this.jumped = Date.now(); this.set({ seeking: t }); this.seeker = setTimeout(go, 280);
   }
@@ -160,7 +175,7 @@ export class Playback implements EngineEvents {
   goLive() {
     clearTimeout(this.seeker); this.target = null; const { edge, status } = this.state; this.want = true;
     this.set({ position: edge, seeking: null, behind: 0 });
-    if (status !== 'error' && this.started && edge >= this.first && edge <= this.seekable - 1) { this.follow = true; this.engine.seek(edge); this.engine.play(); } else void this.begin();
+    if (status !== 'error' && this.started && edge >= this.first && edge <= this.seekable - 1) { this.follow = true; this.settle(); this.moved = Date.now(); this.engine.seek(edge); this.engine.play(); } else void this.begin();
   }
   setQuality(q: number) { this.prefs.set('quality', q); this.set({ quality: q }); void this.begin(this.here()); }
   setAudio(i: number) { this.audio = i; const l = this.state.session?.audio.find((a) => a.index === i)?.lang; if (l) this.prefs.set('audio', l); void this.begin(this.here()); }

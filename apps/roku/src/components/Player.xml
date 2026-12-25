@@ -32,5 +32,6 @@
     <function name="setAudio" />
     <function name="setSubtitle" />
     <function name="setBox" />
+    <function name="measured" />
   </interface>
 </component>

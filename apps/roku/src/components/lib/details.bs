@@ -1,0 +1,218 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/net.bs"
+import "pkg:/components/lib/timers.bs"
+
+' "Stream details": labels and values over the picture. The same lines as packages/core/src/details.ts.
+' The remote never stops here; the option that opened this closes it.
+
+sub detailsInit(parent as object, x as integer, y as integer)
+    m.dt = { root: group(parent, x, y), rows: [], heads: [], look: invalid, id: "", tall: 540 - y - 150, open: false }
+    m.dt.back = slab(m.dt.root, 0, 0, 640, 40, 14, "0x0a0f1ce0")
+    m.dt.root.visible = false
+end sub
+sub detailsShow()
+    if not pref("details", false)
+        detailsHide()
+        return
+    end if
+    m.dt.open = true
+    onDetailsTime()
+end sub
+' Between two channels there is no stream to talk about.
+sub detailsCheck()
+    if m.dt.root.visible and m.global.player.session = invalid then m.dt.root.visible = false
+end sub
+sub detailsHide()
+    if m.dt = invalid then return
+    never("details")
+    m.dt.open = false
+    m.dt.look = invalid
+    m.dt.root.visible = false
+end sub
+sub onDetailsTime()
+    s = m.global.player.session
+    if s <> invalid
+        if m.dt.id <> s.id then m.dt.look = invalid
+        m.dt.id = s.id
+        api("GET", "/play/" + s.id, invalid, onDetails, s.id, { as: "moments" })
+    end if
+    detailsDraw()
+    later("details", 2000, "onDetailsTime")
+end sub
+sub onDetails(res as object, id as string)
+    if not m.dt.open or m.dt.id <> id or not res.ok or type(res.data) <> "roAssociativeArray" then return
+    m.dt.look = res.data
+    detailsDraw()
+end sub
+
+' ---- What it says ----
+
+sub fact(rows as object, label as string, value as dynamic, bad = false as boolean)
+    if some(value) then rows.push({ label: label, value: value, bad: bad })
+end sub
+function droppedOf(w as object) as string
+    if w.dropped = invalid then return "Not known"
+    if w.dropped = 0 then return "None"
+    t = countOf(w.dropped)
+    if some(w.frames)
+        p = w.dropped / w.frames * 100
+        t += " of " + countOf(w.frames) + " (" + pick(p < 0.1, "under 0.1", oneDecimal(p)) + "%)"
+    end if
+    return t
+end function
+' More than one picture in a hundred gone: someone would have noticed.
+function choppy(w as object) as boolean
+    if not some(w.dropped) or not some(w.frames) then return false
+    return w.frames > 200 and w.dropped / w.frames > 0.01
+end function
+function happened(e as object) as string
+    if e.kind = "wait" then return "Waited " + secsOf(e.n) + " for more video"
+    if e.kind = "drop" then return "Dropped " + timesOf(cint(e.n), "frame")
+    if e.kind = "source" then return "The channel’s connection broke and came back"
+    return "Playback failed and started again"
+end function
+function detailsList() as object
+    p = m.global.player
+    s = p.session
+    w = p.callFunc("measured")
+    k = m.dt.look
+    out = []
+
+    r = []
+    fact(r, "Playing", pick(s.mode = "direct", "Original file", pick(s.mode = "remux", "Original picture, new packaging", "Converted")))
+    if k <> invalid then fact(r, "Why", k.why)
+    if w <> invalid
+        if w.buffer <> invalid then fact(r, "Ready to play", secsOf(w.buffer), w.buffer < 2)
+        waited = "Never"
+        if w.stalls > 0 then waited = timesOf(w.stalls) + ", " + secsOf(w.stalled) + " in all"
+        fact(r, "Had to wait", waited, w.stalls > 0)
+        fact(r, "Dropped frames", droppedOf(w), choppy(w))
+        if w.startup <> invalid then fact(r, "Started after", secsOf(w.startup), w.startup > 10)
+        if w.errors > 0 then fact(r, "Problems", timesOf(w.errors, "error") + ", started again", true)
+        if w.width <> invalid then fact(r, "Picture now", w.width.toStr() + " × " + w.height.toStr())
+        if w.bandwidth <> invalid then fact(r, "Connection", rateOf(w.bandwidth))
+    end if
+    if s.live = true then fact(r, "Behind live", pick(p.behind < 6, "No, this is live", secsOf(p.behind)))
+    out.push({ title: "Playback", rows: r })
+    if k = invalid then return out
+
+    r = []
+    fact(r, "Video", k.source.video)
+    fact(r, "Picture", k.source.picture)
+    fact(r, "Sound", k.source.audio)
+    fact(r, "Container", k.source.container)
+    if some(k.source.kbps) then fact(r, "Bit rate", rateOf(k.source.kbps))
+    out.push({ title: "Source", rows: r })
+
+    r = []
+    fact(r, "Video", k.sent.video)
+    fact(r, "Sound", k.sent.audio)
+    fact(r, "Container", k.sent.container)
+    fact(r, "Converted by", k.sent.encoder)
+    if some(k.kbps) then fact(r, "Sending at", rateOf(k.kbps))
+    if some(k.bytes) then fact(r, "So far", bytesOf(k.bytes))
+    if k.ahead <> invalid and s.mode = "transcode" then fact(r, "Made in advance", secsOf(k.ahead), k.ahead < 2)
+    out.push({ title: "Sent by the server", rows: r })
+
+    c = k.channel
+    if c <> invalid
+        r = []
+        if some(c.kbps) then fact(r, "Coming in at", rateOf(c.kbps))
+        fact(r, "Connection lost", pick(c.drops > 0, timesOf(c.drops), "Never"), c.drops > 0)
+        if c.silence <> invalid then fact(r, "Longest silence", pick(c.silence < 1, "None", secsOf(c.silence)), c.silence > 20)
+        fact(r, "Watching", timesOf(c.viewers, "viewer"))
+        if some(c.buffered) then fact(r, "Can rewind", secsOf(c.buffered))
+        out.push({ title: "Channel", rows: r })
+    end if
+
+    r = []
+    for i = k.events.count() - 1 to larger(0, k.events.count() - 4) step -1
+        fact(r, timeOf(k.events[i].t), happened(k.events[i]))
+    end for
+    if r.count() > 0 then out.push({ title: "Lately", rows: r })
+    return out
+end function
+
+' ---- Drawing it ----
+
+' Labels are kept and only get new words: making new ones every other second would hold up the remote on a small Roku.
+sub detailsDraw()
+    d = m.dt
+    if not d.open then return
+    if m.global.player.session = invalid
+        d.root.visible = false
+        return
+    end if
+    list = detailsList()
+    ' A channel has the most to tell, and its name and timeline need their place.
+    tall = [11, 11]
+    wide = 292
+    if list.count() > 3 and list[3].title = "Channel"
+        tall = [11, 11, 11]
+        wide = 261
+    end if
+    heads = 0
+    n = 0
+    for each g in list
+        side = 0
+        for i = 1 to tall.count() - 1
+            if tall[i] < tall[side] then side = i
+        end for
+        x = 15 + side * (wide + 26)
+        y = tall[side]
+        if heads = d.heads.count() then d.heads.push(text(d.root, { s: 12, w: "700" }))
+        put(d.heads[heads], g.title, x, y, 12)
+        heads += 1
+        y += 18
+        for each r in g.rows
+            if n = d.rows.count() then d.rows.push({ a: text(d.root, { s: 12, c: colors().soft }), b: text(d.root, { s: 12, width: 100, lines: 2, align: "right" }), i: icon(d.root, "warn", 0, 0, 12, colors().warn), k: "" })
+            o = d.rows[n]
+            n += 1
+            put(o.a, r.label, x, y, 12)
+            key = r.label + "|" + r.value
+            if o.k <> key or o.wide <> wide
+                o.k = key
+                o.wide = wide
+                o.b.width = (wide - widthOf(o.a) - 12 - pick(r.bad, 17, 0)) * 2
+                o.b.text = r.value
+                o.w = smaller(measure(d, r.value), o.b.width / 2)
+                o.h = heightOf(o.b)
+            end if
+            o.b.visible = true
+            place(o.b, x + wide - o.b.width / 2, y + 12 * 0.131)
+            o.i.visible = r.bad
+            place(o.i, x + wide - o.w - 17, y + 2)
+            y += larger(16.2, o.h + 3)
+        end for
+        tall[side] = y + 9
+    end for
+    for i = heads to d.heads.count() - 1
+        d.heads[i].visible = false
+    end for
+    for i = n to d.rows.count() - 1
+        for each part in [d.rows[i].a, d.rows[i].b, d.rows[i].i]
+            part.visible = false
+        end for
+    end for
+    most = 0
+    for each t in tall
+        most = larger(most, t)
+    end for
+    d.back.height = (most + 2) * 2
+    d.back.width = (30 + tall.count() * (wide + 26) - 26) * 2
+    d.root.visible = true
+end sub
+sub put(l as object, t as string, x as dynamic, y as dynamic, s as dynamic)
+    if l.text <> t then l.text = t
+    l.visible = true
+    place(l, x, y + s * 0.131)
+end sub
+' How wide the words are on one line, which a label with a set width does not say.
+function measure(d as object, t as string) as float
+    if d.gauge = invalid
+        d.gauge = text(d.root, { s: 12 })
+        d.gauge.opacity = 0
+    end if
+    d.gauge.text = t
+    return widthOf(d.gauge)
+end function

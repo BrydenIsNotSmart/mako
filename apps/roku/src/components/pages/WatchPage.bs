@@ -7,6 +7,7 @@ sub init()
     m.awake = false
     m.on = "bar"
     m.stay = false
+    detailsInit(m.top, 48, 84)
     m.ui = group(m.top)
     m.ui.visible = false
     image(m.ui, "fade-up", 0, 0, 960, 120, "0x0a0f1ccc")
@@ -32,11 +33,13 @@ sub enter()
     if m.was <> invalid then from = m.was
     m.p.callFunc("setBox", 0, 0, 960, 540)
     m.p.callFunc("open", a.kind, a.id.toStr(), from)
+    detailsShow()
     poke()
 end sub
 sub leave()
     m.p.unobserveFieldScoped("tick")
     never("rest")
+    detailsHide()
     if m.p.position > 5 then m.was = m.p.position
     m.p.callFunc("shut")
 end sub

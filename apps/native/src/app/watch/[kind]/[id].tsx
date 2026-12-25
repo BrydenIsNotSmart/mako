@@ -10,12 +10,12 @@ import { clock, episodeCode, useAct, useApi, usePlayback, type PlayKind } from '
 import { createPlayer, type Player } from '../../../engine.ts';
 import { Art, Big, Btn, Icon, st, T, Tap, TV, useC } from '../../../kit.tsx';
 import { onStage } from '../../../link.tsx';
-import { Captions, Options, Screen, State, stride, Subtitles, useAwake, useBackground, useRemote, useSideways } from '../../../player.tsx';
+import { Captions, Options, Screen, State, StreamDetails, stride, Subtitles, useAwake, useBackground, useRemote, useSideways, useStreamDetails } from '../../../player.tsx';
 import { prefs } from '../../../store.ts';
 
 export default function Watch() {
-  const { kind, id, from } = useLocalSearchParams<{ kind: PlayKind; id: string; from?: string }>(), api = useApi(), act = useAct(), [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), x = s.session, { height } = useWindowDimensions(), safe = useSafeAreaInsets();
-  const [menu, setMenu] = useState<'subs' | 'options' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), wake = useAwake(!!menu || scrub || s.status === 'paused' || s.status === 'ended' || s.status === 'error', TV ? 4500 : 3500);
+  const { kind, id, from } = useLocalSearchParams<{ kind: PlayKind; id: string; from?: string }>(), api = useApi(), act = useAct(), [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), x = s.session, { height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails();
+  const [menu, setMenu] = useState<'subs' | 'options' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), wake = useAwake(!!menu || scrub || s.status === 'paused' && (TV || !details[0]) || s.status === 'ended' || s.status === 'error', TV ? 4500 : 3500);
   useKeepAwake(); useBackground(player);
   useEffect(() => () => { player.engine.release(); }, []);
   useEffect(() => { setStay(false); void p.open({ kind, id: Number(id) }, from === undefined ? undefined : Number(from)); return () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings')); }; }, [kind, id]);
@@ -51,9 +51,11 @@ export default function Watch() {
         </TVFocusGuideView>
       </View>
     </View>}
+    {/* A phone has no room for both. */}
+    {details[0] && (TV || !wake.awake) && <StreamDetails player={player} onClose={details[1]} top={TV ? 84 : safe.top + 64} left={TV ? 48 : safe.left + 16} right={TV ? 48 : safe.right + 16} />}
     {skip && !offer && <Btn key={skip.kind} first main big label={skip.kind === 'intro' ? 'Skip intro' : 'Skip recap'} onPress={() => p.seek(skip.end)} style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 130 : 40 }} />}
     {offer && next && <View style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 124 : 32 }}><UpNext next={next} left={auto ? left! : 0} go={playNext} stay={() => setStay(true)} ended={s.status === 'ended'} /></View>}
-    <Subtitles player={player} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
+    <Subtitles player={player} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
   </View>;
 }
 function UpNext({ next, left, go, stay, ended }: { next: { name: string; season: number; number: number; still: string }; left: number; go: () => void; stay: () => void; ended: boolean }) {

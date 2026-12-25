@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KE, type PointerEvent as PE } from 'react';
-import { audioLabel, clock, time, type Air, QUALITIES, RATES, subLabel, usePlayback, type PlaySession } from '@mako/core';
+import { audioLabel, clock, time, type Air, QUALITIES, RATES, subLabel, useDetails, usePlayback, type Facts, type PlaySession } from '@mako/core';
 import type { Player } from './engine.ts';
-import { I, Pop } from './ui.tsx';
+import { I, Pop, prefs } from './ui.tsx';
 
 /** Puts the player's own video element into the page. */
 export function Screen({ player, onClick, onDoubleClick }: { player: Player; onClick?: () => void; onDoubleClick?: () => void }) {
@@ -34,14 +34,22 @@ export function SubtitleMenu({ player, onOpen }: { player: Player; onOpen?: (o: 
     <button role="menuitemradio" aria-checked={!s.subtitle} onClick={() => { close(); void p.setSubtitle(null); }}>Off</button>
     {ses.subs.map((x, i) => <button key={x.id} role="menuitemradio" aria-checked={s.subtitle === x.id} onClick={() => { close(); void p.setSubtitle(x.id); }}>{subLabel(x, i)}</button>)}</>}</Pop>;
 }
-export function SettingsMenu({ player, onOpen }: { player: Player; onOpen?: (o: boolean) => void }) {
+/** Labels and values in groups. What explains a stutter has a sign next to it. */
+export const FactList = ({ groups }: { groups: Facts[] }) => <div className="fact-list">{groups.map((g) => <section key={g.title}><h3>{g.title}</h3><dl>{g.rows.map((r, i) => <div key={r.label + i}><dt>{r.label}</dt><dd>{r.bad && <I n="warn" />}{r.value}</dd></div>)}</dl></section>)}</div>;
+/** Whether the stream's details lie over the picture. Remembered, for whoever is chasing a stutter through several channels. */
+export function useStreamDetails() { const [on, set] = useState(() => prefs.get('details', false)); return [on, () => { prefs.set('details', !on); set(!on); }] as const; }
+export function StreamDetails({ player, onClose }: { player: Player; onClose: () => void }) {
+  const g = useDetails(player.playback, true);
+  return g.length > 0 && <aside className="stream-details" aria-label="Stream details" onClick={(e) => e.stopPropagation()}><header><h2>Stream details</h2><button className="icon-btn" onClick={onClose} aria-label="Close stream details" title="Close (I)"><I n="close" /></button></header><FactList groups={g} /></aside>;
+}
+export function SettingsMenu({ player, onOpen, details }: { player: Player; onOpen?: (o: boolean) => void; details: readonly [boolean, () => void] }) {
   const p = player.playback, s = usePlayback(p), ses = s.session;
   if (!ses) return null;
   return <Pop onToggle={onOpen} button={(b) => <button className="ctl" {...b} aria-label="Playback options" title="Playback options"><I n="sliders" /></button>}>{(close) => <>
     {ses.audio.length > 1 && <><h3>Audio</h3>{ses.audio.map((a) => <button key={a.index} role="menuitemradio" aria-checked={a.index === (ses.audioIndex ?? 0)} onClick={() => { close(); p.setAudio(a.index); }}>{audioLabel(a)}</button>)}</>}
     <h3>Quality</h3>{QUALITIES.filter((q) => !q.value || !ses.height || q.value < ses.height || q.value === s.quality).map((q) => <button key={q.value} role="menuitemradio" aria-checked={s.quality === q.value} onClick={() => { close(); p.setQuality(q.value); }}>{q.label}{!q.value && ses.height ? ` (${ses.height}p)` : ''}</button>)}
     {!ses.live && <><h3>Speed</h3>{RATES.map((r) => <button key={r} role="menuitemradio" aria-checked={s.rate === r} onClick={() => { close(); p.setRate(r); }}>{r === 1 ? 'Normal' : `${r}×`}</button>)}</>}
-    <h3>{how(ses)}</h3></>}</Pop>;
+    <h3>{how(ses)}</h3><button role="menuitemcheckbox" aria-checked={details[0]} onClick={() => { close(); details[1](); }}>Stream details</button></>}</Pop>;
 }
 const how = (s: PlaySession) => (s.mode === 'direct' ? 'Playing the original file' : s.mode === 'remux' ? 'Playing the original video' : 'Converted for this device');
 
@@ -87,5 +95,5 @@ export const fullscreen = (el: Element | null) => void (document.fullscreenEleme
 export const pip = (v: HTMLVideoElement) => void (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture?.())?.catch(() => {});
 export function useFull() { const [f, set] = useState(false); useEffect(() => { const x = () => set(!!document.fullscreenElement); document.addEventListener('fullscreenchange', x); return () => document.removeEventListener('fullscreenchange', x); }, []); return f; }
 /** Tells the server where this stopped, even when the tab is closed mid-play. */
-export function useLastWord(player: Player) { useEffect(() => { const f = () => { const { session: s, position } = player.playback.state; if (s && !s.live) navigator.sendBeacon(`/api/play/${s.id}`, new Blob([JSON.stringify({ position, paused: true })], { type: 'application/json' })); }; addEventListener('pagehide', f); return () => removeEventListener('pagehide', f); }, [player]); }
+export function useLastWord(player: Player) { useEffect(() => { const f = () => { const { session: s, position } = player.playback.state; if (s && !s.live) navigator.sendBeacon(`/api/play/${s.id}`, new Blob([JSON.stringify({ position, paused: true, stats: player.playback.measured })], { type: 'application/json' })); }; addEventListener('pagehide', f); return () => removeEventListener('pagehide', f); }, [player]); }
 export const typing = (e: KeyboardEvent) => e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) || !!document.querySelector('dialog[open]');

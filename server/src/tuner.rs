@@ -3,13 +3,13 @@
 //! A tuner copies the channel into a rolling buffer on disk. Everything else reads that buffer from
 //! wherever it likes: viewers at the live edge, viewers who rewound, converters and recordings.
 //! Moments are on the channel's own timeline: seconds since 1970 when the tuner started, plus the time in the stream.
-use std::{collections::{HashMap, VecDeque}, io::SeekFrom, path::PathBuf, process::Stdio, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{collections::{HashMap, VecDeque}, io::SeekFrom, path::PathBuf, process::Stdio, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use tokio::{io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt}, process::Command, sync::watch};
 
-use crate::{app::{App, E, R}, live::{self, Channel}, probe::{self, Probe}, stream};
+use crate::{app::{App, E, R}, live::{self, Channel}, probe::{self, Probe}, quality, stream};
 
 const CHUNK: u64 = 8 << 20;
 /// How long a channel nobody watches stays tuned, so that coming straight back keeps the buffer.
@@ -21,6 +21,9 @@ const PACKET: usize = 188;
 const CUSHION: (f64, f64, f64) = (8.0, 30.0, 24.0);
 /// How long a channel's silences are remembered.
 const RECENT: f64 = 300.0;
+/// The most a provider sends again after a break, on the 90 kHz clock. A picture that looks the same as an older one is a coincidence:
+/// a black frame, or a film that starts over. Taking it for a repeat would throw away everything new for just as long.
+const REPEAT: i64 = 60 * 90_000;
 
 /* ---------- Reading the transport stream ---------- */
 
@@ -97,17 +100,22 @@ impl Tape {
     fn worst(&self) -> Option<f64> { self.lags.iter().map(|l| l.1).reduce(f64::max) }
     /// How far behind the edge a player should start. Internet channels often come in lumps with ten seconds of silence in between,
     /// so right after a lump there has to be enough left for the longest silence, and right before one, less.
-    fn cushion(&self, now: f64) -> f64 {
+    /// `piece` is how long the pieces are that a player gets it in. One only counts once it is complete, and players ask for news about once per piece.
+    fn cushion(&self, now: f64, piece: f64) -> f64 {
+        let room = piece.max(stream::LIVE_SEG) * 1.5 + 2.0; // 5 s for the usual pieces
         let Some(since) = self.since else { return CUSHION.0 };
-        let need = self.worst().unwrap_or(f64::MIN) - (now - self.edge) + 5.0;
-        need.max(if now - since < 60.0 { CUSHION.2 } else { CUSHION.0 }).min(CUSHION.1)
+        let need = self.worst().unwrap_or(f64::MIN) - (now - self.edge) + room;
+        need.max(if now - since < 60.0 { CUSHION.2 } else { CUSHION.0 }).max(room + 3.0).min(CUSHION.1)
     }
+    /// The longest time between two keyframes lately. The original picture can only be cut there.
+    fn stride(&self) -> f64 { let v: Vec<f64> = self.marks.iter().rev().take(40).map(|m| m.t).collect(); v.windows(2).map(|x| x[0] - x[1]).fold(0.0, f64::max) }
     fn drop_first(&mut self) -> Option<u64> { let c = self.chunks.pop_front()?; while self.marks.front().is_some_and(|m| m.n <= c.n) { self.marks.pop_front(); } Some(c.n) }
 }
 
 pub struct Tuner {
     pub channel: String, pub name: String, source: i64, dir: PathBuf, tape: Mutex<Tape>, news: watch::Sender<u64>, quit: watch::Sender<bool>, task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    using: Mutex<Using>, probe: tokio::sync::Mutex<Option<Probe>>,
+    using: Mutex<Using>, probe: tokio::sync::Mutex<Option<Probe>>, /// What comes in, in words, and how it is going
+    about: Mutex<String>, got: AtomicU64, before: AtomicU64, kbps: AtomicU64, drops: AtomicU64,
     /// Two people opening the channel together must not start the same conversion twice.
     pub gate: tokio::sync::Mutex<()>,
 }
@@ -132,10 +140,18 @@ impl Tuner {
     pub fn window(&self) -> Window { let t = self.tape.lock().unwrap(); Window { from: t.from(), edge: t.edge, now: clock() } }
     /// What players are told. The edge jumps ahead whenever a lump of video comes in; this one moves with the clock, at what is there even at the end of a silence.
     pub fn steady(&self) -> Window { let t = self.tape.lock().unwrap(); let now = clock(); Window { from: t.from(), edge: t.worst().map_or(t.edge, |w| (now - w).clamp(t.from(), t.edge.max(t.from()))), now } }
-    /// The newest moment a player can start at and keep playing.
-    pub fn live(&self) -> f64 { let t = self.tape.lock().unwrap(); (t.edge - t.cushion(clock())).max(t.from()) }
+    /// The newest moment a player can start at and keep playing. `copy`: it gets the original picture.
+    pub fn live(&self, copy: bool) -> f64 { let t = self.tape.lock().unwrap(); (t.edge - t.cushion(clock(), if copy { t.stride() } else { 0.0 })).max(t.from()) }
     pub fn dead(&self) -> Option<String> { self.tape.lock().unwrap().dead.clone() }
     pub fn mark(&self, t: f64) -> Option<Mark> { self.tape.lock().unwrap().find(t) }
+    pub fn about(&self, v: &probe::Video) { *self.about.lock().unwrap() = format!("{}, {} × {}{}", quality::codec(&v.codec), v.width, v.height, if v.interlaced { ", interlaced" } else { "" }); }
+    /// How often the connection to the channel broke since it was tuned.
+    pub fn drops(&self) -> u64 { self.drops.load(Relaxed) }
+    /// How the channel itself is doing. `silence` is the longest it sent nothing in the last minutes.
+    pub fn report(&self, app: &App) -> Value {
+        let (buffered, silence) = { let t = self.tape.lock().unwrap(); (t.edge - t.from(), t.worst().map(|w| w.max(0.0))) };
+        json!({ "channel": self.channel, "name": self.name, "viewers": app.plays.watching(&self.channel), "recording": self.using.lock().unwrap().recording > 0, "buffered": buffered, "kbps": self.kbps.load(Relaxed), "drops": self.drops(), "silence": silence, "video": *self.about.lock().unwrap() })
+    }
     fn idle(&self) -> Option<Instant> { let u = self.using.lock().unwrap(); (u.viewing + u.recording == 0).then_some(u.idle) }
     pub fn reader(self: &Arc<Self>, from: Mark) -> Reader { Reader { tuner: self.clone(), news: self.news.subscribe(), n: from.n, at: from.at, file: None, head: true } }
 
@@ -176,7 +192,7 @@ impl Tuner {
             loop {
                 let log = self.dir.join("ffmpeg.log");
                 let got = match live::channel(&app, &self.channel).await { Ok(c) => self.pump(&app, &c, &mut w, &log).await.unwrap_or(0), Err(e) => { return e.1; } };
-                ever |= got > 0;
+                ever |= got > 0; self.drops.fetch_add(1, Relaxed);
                 if got > 500_000 { fails = 0; } else { fails += 1; }
                 let said = std::fs::read_to_string(&log).unwrap_or_default();
                 tracing::debug!("{} dropped after {got} bytes: {}", self.name, stream::redact(said.lines().last().unwrap_or("no message")));
@@ -205,7 +221,7 @@ impl Tuner {
         w.begin();
         while let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(25), pipe.read(&mut buf)).await {
             if n == 0 { break; }
-            got += n as u64;
+            got += n as u64; self.got.fetch_add(n as u64, Relaxed);
             w.write(&buf[..n], app.settings().timeshift as f64 * 60.0).await?;
         }
         let _ = child.kill().await;
@@ -291,7 +307,7 @@ impl Writer {
         let pic = l.ts.packet(p);
         let video = l.ts.video == Some(((p[1] & 0x1f) as u16) << 8 | p[2] as u16);
         if let (Some(at), Some(_)) = (l.at, &pic) {
-            let known = { let h = digest(&l.frame); self.keys.iter().rev().find(|k| k.0 == h).map(|k| k.1) };
+            let known = { let h = digest(&l.frame); self.keys.iter().rev().find(|k| k.0 == h && self.top.is_none_or(|t| after(t, k.1) <= REPEAT)).map(|k| k.1) };
             self.shift = match (known, self.top) { (Some(t), _) => t - at, (_, Some(top)) => top + 3600 - at, _ => 90_000 };
             if self.top.is_some() { tracing::debug!("{} is back, {}", self.tuner.name, match known { Some(t) => format!("repeating {:.1} s", (self.top.unwrap() - t) as f64 / 90_000.0), None => "with nothing repeated".into() }); }
             return true;
@@ -425,7 +441,7 @@ pub async fn tune(app: &Arc<App>, channel: &str, why: Why) -> R<Hold> {
     for (_, t) in idle.iter().take(idle.len().saturating_sub(spare)) { map.remove(&t.channel); t.stop().await; }
     let dir = app.cfg.data.join("cache").join(format!("tv-{}", crate::app::random_id(12)));
     tokio::fs::create_dir_all(&dir).await?;
-    let t = Arc::new(Tuner { channel: channel.into(), name: c.name.clone(), source: c.source_id, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), gate: Default::default() });
+    let t = Arc::new(Tuner { channel: channel.into(), name: c.name.clone(), source: c.source_id, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default() });
     *t.task.lock().unwrap() = Some(tokio::spawn(t.clone().run(app.clone())));
     let hold = Hold::new(&t, why);
     map.insert(channel.into(), t);
@@ -442,8 +458,10 @@ pub async fn list(app: &App) -> Vec<Value> {
     let map = app.tuners.map.lock().await;
     let mut v: Vec<&Arc<Tuner>> = map.values().filter(|t| t.dead().is_none()).collect();
     v.sort_by(|a, b| a.name.cmp(&b.name));
-    v.iter().map(|t| { let w = t.window(); json!({ "channel": t.channel, "name": t.name, "viewers": app.plays.watching(&t.channel), "recording": t.using.lock().unwrap().recording > 0, "buffered": w.edge - w.from }) }).collect()
+    v.iter().map(|t| t.report(app)).collect()
 }
+/// How fast each channel comes in, smoothed: many arrive in lumps.
+pub async fn rates(app: &App, secs: u64) { for t in app.tuners.map.lock().await.values() { let b = t.got.load(Relaxed); let now = (b - t.before.swap(b, Relaxed)) * 8 / 1000 / secs; let was = t.kbps.load(Relaxed); t.kbps.store(if was == 0 { now } else { (was * 5 + now) / 6 }, Relaxed); } }
 
 #[cfg(test)]
 mod tests {
@@ -481,7 +499,7 @@ mod tests {
     }
     fn tuner() -> Arc<Tuner> {
         let dir = std::env::temp_dir().join(format!("mako-test-{}", crate::app::random_id(8))); std::fs::create_dir_all(&dir).unwrap();
-        Arc::new(Tuner { channel: "a".into(), name: "A".into(), source: 1, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), gate: Default::default() })
+        Arc::new(Tuner { channel: "a".into(), name: "A".into(), source: 1, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default() })
     }
     /// A picture whose content depends on `n`, with sound next to it.
     fn frame(n: i64, clock: i64) -> Vec<u8> {
@@ -512,20 +530,32 @@ mod tests {
         let sound = got.chunks(PACKET).filter(|p| p[1] & 0x1f == 1 && p[2] == 1).count();
         assert!((sound as i64 - want.len() as i64).abs() < 4, "{sound}");
     }
+    #[tokio::test] async fn an_old_picture_is_not_a_repeat() {
+        let t = tuner(); let mut w = Writer::new(t.clone());
+        // A hundred seconds, then a connection that begins with the very first picture again, like a film that loops.
+        for (to, clock) in [(2500, 0), (500, 5_000_000)] {
+            w.begin(); w.write(&tables().concat(), 600.0).await.unwrap();
+            for n in 0..to { w.write(&frame(n, clock), 600.0).await.unwrap(); }
+        }
+        let x = t.window(); assert!((x.edge - x.from - 120.0).abs() < 0.5, "{}", x.edge - x.from);
+    }
     #[test] fn leaves_room_for_silences() {
         // Arrives all the time, like an antenna: a little is enough once that is known.
         let mut t = Tape::default();
-        for s in 0..600 { t.reach(1000.0 + s as f64 * 0.5, 1000.0 + s as f64 * 0.5); if s == 20 { assert_eq!(t.cushion(1010.0), CUSHION.2); } }
-        assert_eq!(t.cushion(1299.5), CUSHION.0);
+        for s in 0..600 { t.reach(1000.0 + s as f64 * 0.5, 1000.0 + s as f64 * 0.5); if s == 20 { assert_eq!(t.cushion(1010.0, 0.0), CUSHION.2); } }
+        assert_eq!(t.cushion(1299.5, 0.0), CUSHION.0);
         // Twenty seconds at once, then twelve more every twelve seconds. Whenever somebody joins, they never run out.
         let mut t = Tape::default(); let edge = |now: f64| 1020.0 + ((now - 1000.0) / 12.0).floor() * 12.0;
         for s in 0..3000 { let now = 1000.0 + s as f64 * 0.1; t.reach(edge(now), now);
-            if s > 700 { let at = t.edge - t.cushion(now); assert!((0..600).all(|w| { let w = w as f64 * 0.1; at + w < edge(now + w) - 4.0 }), "joined at {now}"); assert!(t.edge - at < 20.0); } }
+            if s > 700 { let at = t.edge - t.cushion(now, 0.0); assert!((0..600).all(|w| { let w = w as f64 * 0.1; at + w < edge(now + w) - 4.0 }), "joined at {now}"); assert!(t.edge - at < 20.0); } }
         // An outage does not push anyone further back than the most.
-        t.reach(1400.0, 1500.0); assert_eq!(t.cushion(1500.0), CUSHION.1);
+        t.reach(1400.0, 1500.0); assert_eq!(t.cushion(1500.0, 0.0), CUSHION.1);
         // And it is forgotten.
         for s in 0..700 { let now = 1500.0 + s as f64 * 0.5; t.reach(now - 100.0, now); }
-        assert_eq!(t.cushion(1849.5), CUSHION.0);
+        assert_eq!(t.cushion(1849.5, 0.0), CUSHION.0);
+        // Keyframes far apart make long pieces, which take longer to complete.
+        for k in [1748.0, 1750.0, 1754.5, 1758.5] { t.marks.push_back(Mark { t: k, n: 0, at: 0 }); }
+        assert_eq!(t.stride(), 4.5); let c = t.cushion(1849.5, t.stride()); assert!(c > 11.0 && c < 14.0, "{c}");
     }
     #[tokio::test] async fn rewinds_and_forgets() {
         let t = tuner(); let mut w = Writer::new(t.clone());

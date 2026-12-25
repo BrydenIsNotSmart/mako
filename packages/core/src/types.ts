@@ -48,13 +48,23 @@ export interface PlaySession {
   next?: { id: number; season: number; number: number; name: string; still: string } | null;
 }
 
+/** What a player can say about how it is going. Apps differ in what they know; the rest is left out. `buffer` is seconds, `bandwidth` kbit/s. */
+export interface Engaged { buffer?: number; bandwidth?: number; dropped?: number; frames?: number; width?: number; height?: number; fps?: number; decoder?: string; /** Trouble it got over by itself */ recovered?: number }
+/** The same with what is counted for every player: times it had to wait, seconds waited, errors, and seconds until the first picture. */
+export interface Measured extends Omit<{ [K in keyof Engaged]?: Engaged[K] | null }, 'recovered'> { stalls: number; stalled: number; errors: number; startup?: number | null }
+export interface Mishap { t: number; at: number; kind: 'wait' | 'drop' | 'error' | 'source'; n: number }
+/** What a video is made of and what the server turns it into, in words. */
+export interface Made { why: string; codec: string | null; height: number | null; source: { container: string; video: string; picture: string; kbps: number; audio: string }; sent: { container: string; video: string; audio: string; encoder: string } }
+/** One stream, close up. */
+export interface Look extends Made { mode: PlaySession['mode']; kbps: number; bytes: number; started: number; ahead: number | null; channel: Tuned | null; heard: Measured | null; events: Mishap[]; past: { t: number; kbps: number; buffer: number | null }[] }
+
 export interface Task { stage: string; done: number; total: number; running: boolean; problems: string[] }
 export interface Library { id: number; name: string; kind: Kind; paths: string[]; scanned: number | null; titles: number; files: number; size: number; task: Task | null }
 export interface Folder { path: string; parent: string | null; dirs: string[] }
 export interface Source { id: number; kind: 'playlist' | 'guide' | 'xtream' | 'hdhomerun'; name: string; host: string; shift: number; parent: number | null; count: number; error: string | null; refreshed: number | null; busy: number | null; /** Channels open at once: what the source allows, what the owner said, and what is in use. 0 is unknown. */ streams: number; streamsSet: number | null; used: number }
 export interface Sources { matched: number; channels: number; sources: Source[] }
-export interface Stream { id: string; user: string; kind: PlayKind; item: string; label: string; art: string | null; mode: PlaySession['mode']; local: boolean; position: number; duration: number; paused: boolean; started: number; behind: number | null; session: number; device: string; platform: string; hue: number; /** What made converting necessary */ why: string; kbps: number; height: number | null; /** A TV that messages can be sent to */ on: boolean }
-export interface Tuned { channel: string; name: string; viewers: number; recording: boolean; buffered: number }
+export interface Stream { id: string; user: string; kind: PlayKind; item: string; label: string; art: string | null; mode: PlaySession['mode']; local: boolean; position: number; duration: number; paused: boolean; started: number; behind: number | null; session: number; device: string; platform: string; hue: number; /** What made converting necessary */ why: string; kbps: number; height: number | null; /** A TV that messages can be sent to */ on: boolean; facts: Made; /** Null for an app from before it counted */ heard: Measured | null; ahead: number | null }
+export interface Tuned { channel: string; name: string; viewers: number; recording: boolean; buffered: number; kbps: number; /** Times the connection broke since it was tuned */ drops: number; /** The longest it sent nothing lately */ silence: number | null; video: string }
 export interface Step { state: '' | 'ok' | 'working' | 'manual' | 'problem'; detail: string }
 export interface RemoteStatus { state: 'off' | 'working' | 'ready' | 'problem' | ''; url: string | null; ip: string | null; router: Step; certificate: Step }
 export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string; started: number }
@@ -70,8 +80,11 @@ export interface Stats {
   from: number; days: number; since: number | null; total: Sum; before: Sum; /** Day, kind, seconds */ byDay: [string, PlayKind, number][]; /** Weekday (0 is Sunday), hour, seconds */ hours: [number, number, number][];
   titles: { kind: PlayKind; title: string; titleId: number | null; art: string | null; secs: number; plays: number; people: number }[]; channels: { id: string; title: string; secs: number; plays: number; people: number }[];
   people: { id: number; name: string; hue: number; secs: number; plays: number; last: number }[]; devices: { name: string; platform: string; secs: number; plays: number }[];
+  /** Only what apps reported on. `name` in byDay is the day. */ quality: { total: Well; before: Well; byDay: (Well & { name: string })[]; items: (Well & { name: string })[]; devices: (Well & { name: string })[] };
+  /** Name, seconds, plays */ codecs: [string, number, number][]; reasons: [string, number, number][]; modes: [PlaySession['mode'], number, number][];
 }
-export interface Watch { id: number; user: string; hue: number; kind: PlayKind; title: string; sub: string; titleId: number | null; device: string; platform: string; local: boolean; mode: PlaySession['mode']; started: number; ended: number; secs: number; duration: number; bytes: number }
+export interface Well { plays: number; smooth: number; stalls: number; stalled: number; errors: number; secs: number; dropped: number; frames: number; startup: number | null }
+export interface Watch { id: number; user: string; hue: number; kind: PlayKind; title: string; sub: string; titleId: number | null; device: string; platform: string; local: boolean; mode: PlaySession['mode']; started: number; ended: number; secs: number; duration: number; bytes: number; stalls: number | null; stalled: number | null; errors: number | null; startup: number | null; dropped: number | null; frames: number | null; facts: Made | null; events: Mishap[] | null }
 export interface History { total: number; items: Watch[] }
 export interface LogLine { t: number; level: 'info' | 'warn' | 'error'; text: string }
 

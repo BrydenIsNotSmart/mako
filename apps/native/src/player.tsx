@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { AppState, PanResponder, StyleSheet, useTVEventHandler, View, type StyleProp, type ViewStyle } from 'react-native';
+import { AppState, PanResponder, ScrollView, StyleSheet, useTVEventHandler, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as Orientation from 'expo-screen-orientation';
 import { VideoView } from 'expo-video';
-import { audioLabel, clock, QUALITIES, RATES, subLabel, time, usePlayback, type Air } from '@mako/core';
+import { audioLabel, clock, QUALITIES, RATES, subLabel, time, useDetails, usePlayback, type Air } from '@mako/core';
 import type { Player } from './engine.ts';
-import { Btn, Group, Late, Line, Sheet, Spin, T, TV, useC } from './kit.tsx';
+import { Btn, Group, Icon, Late, Line, Sheet, Spin, T, Tap, TV, useC } from './kit.tsx';
+import { prefs } from './store.ts';
 
 export function Screen({ player, style, pip }: { player: Player; style?: StyleProp<ViewStyle>; pip?: boolean }) {
   const e = player.engine, [covered, set] = useState(e.covered); useEffect(() => { e.onCover = () => set(e.covered); e.onCover(); return () => { e.onCover = undefined; }; }, [e]);
@@ -23,12 +24,28 @@ export function Subtitles({ player, open, onClose }: { player: Player; open: boo
   const p = player.playback, s = usePlayback(p), pick = (id: string | null) => { onClose(); void p.setSubtitle(id); };
   return <Sheet open={open} title="Subtitles" onClose={onClose}><Line label="Off" on={!s.subtitle} first={!s.subtitle} onPress={() => pick(null)} />{s.session?.subs.map((x, i) => <Line key={x.id} label={subLabel(x, i)} on={s.subtitle === x.id} first={s.subtitle === x.id} onPress={() => pick(x.id)} />)}</Sheet>;
 }
-export function Options({ player, open, onClose }: { player: Player; open: boolean; onClose: () => void }) {
+/** Whether the stream's details lie over the picture. Remembered. */
+export function useStreamDetails() { const [on, set] = useState(() => prefs.get('details', false)); return [on, () => { prefs.set('details', !on); set(!on); }] as const; }
+/** Labels and values over the picture. On a TV the remote never stops here: it stays with the controls, and the option that opened this closes it. */
+export function StreamDetails({ player, onClose, top, left, right }: { player: Player; onClose: () => void; top: number; left: number; right: number }) {
+  const C = useC(), g = useDetails(player.playback, true), { width, height } = useWindowDimensions(), room = width - left - right, s = TV ? 12 : 12.5;
+  if (!g.length) return null;
+  // A channel has the most to tell, and its name and timeline need their place on a TV.
+  const n = room <= 560 ? 1 : TV && room > 800 && g.some((x) => x.title === 'Channel') ? 3 : 2, w = n === 1 ? room : Math.min(n === 3 ? 864 : 640, room);
+  const tall = (x: typeof g) => x.reduce((n, y) => n + y.rows.length + 2, 0), cols: (typeof g)[] = Array.from({ length: n }, () => []); for (const x of g) cols.reduce((a, b) => (tall(b) < tall(a) ? b : a)).push(x);
+  const col = (l: typeof g, i: number) => <View key={i} style={{ flex: 1, gap: 9 }}>{l.map((x) => <View key={x.title}><T w={700} s={s} style={{ marginBottom: 2 }}>{x.title}</T>{x.rows.map((r, i) => <View key={r.label + i} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: TV ? 0 : 1 }}><T s={s} soft>{r.label}</T><View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 5 }}>{r.bad && <Icon n="warn" size={s} color={C.warn} />}<T s={s} style={{ flexShrink: 1, textAlign: 'right' }}>{r.value}</T></View></View>)}</View>)}</View>;
+  const body = <View style={{ flexDirection: 'row', gap: 26 }}>{cols.map(col)}</View>;
+  return <View pointerEvents={TV ? 'none' : 'auto'} style={{ position: 'absolute', top, left, width: w, maxHeight: height - top - (TV ? 150 : 20), borderRadius: 14, backgroundColor: '#0a0f1ce0', paddingHorizontal: 15, paddingVertical: 11, overflow: 'hidden' }}>
+    {TV ? body : <><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}><T w={700} s={15}>Stream details</T><Tap onPress={onClose} hitSlop={12} accessibilityLabel="Close stream details"><Icon n="close" size={20} /></Tap></View><ScrollView>{body}</ScrollView></>}
+  </View>;
+}
+export function Options({ player, open, onClose, details }: { player: Player; open: boolean; onClose: () => void; details: readonly [boolean, () => void] }) {
   const p = player.playback, s = usePlayback(p), x = s.session, how = x?.mode === 'direct' ? 'Playing the original file' : x?.mode === 'remux' ? 'Playing the original video' : 'Converted for this device';
   return <Sheet open={open} title="Playback" onClose={onClose}>
     {x && x.audio.length > 1 && <><Group title="Audio" />{x.audio.map((a) => <Line key={a.index} label={audioLabel(a)} on={a.index === (x.audioIndex ?? 0)} onPress={() => { onClose(); p.setAudio(a.index); }} />)}</>}
     <Group title="Quality" />{QUALITIES.filter((q) => !q.value || !x?.height || q.value < x.height || q.value === s.quality).map((q) => <Line key={q.value} label={q.label + (!q.value && x?.height ? ` (${x.height}p)` : '')} hint={!q.value ? how : undefined} on={s.quality === q.value} onPress={() => { onClose(); p.setQuality(q.value); }} />)}
     {!x?.live && <><Group title="Speed" />{RATES.map((r) => <Line key={r} label={r === 1 ? 'Normal' : `${r}×`} on={s.rate === r} onPress={() => { onClose(); p.setRate(r); }} />)}</>}
+    <Group title="More" /><Line label="Stream details" hint="Codecs, buffer and dropped frames, over the picture" on={details[0]} onPress={() => { onClose(); details[1](); }} />
   </Sheet>;
 }
 /** Remote keys. Android reports a press when the key is let go, and a held key once as "longRight" and again on release, so holding repeats here. */

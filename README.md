@@ -81,6 +81,10 @@ Settings, Live TV takes an M3U playlist (address or file), an Xtream login, or a
 
 **Recordings** of a programme that is already on include the part that is still in the buffer.
 
+## Stream details in the player
+
+Every app can show the technical side of what is playing, over the picture: Options, Stream details (or the I key in a browser). It lists the source and what the server sends, the decoder, frames dropped, seconds ready to play, times it had to wait, and for a channel how it comes in. What a device does not report is left out: a Roku does not name its decoder, and older ones do not count dropped frames.
+
 ## Discover and requests
 
 Discover shows movies and TV shows that are not on the server yet, in the web app and on Android, Android TV and Roku. Search finds them too, under what you already have. Pressing Request passes a movie to [Radarr](https://radarr.video) or a show, by season, to [Sonarr](https://sonarr.tv). Mako follows it from there: waiting for approval, looking, downloading with a percentage, ready to watch.
@@ -103,7 +107,8 @@ It goes through the server, so nothing has to be paired and the phone does not n
 
 Settings opens on a dashboard: who is watching what, on which device, how it is sent and why it is converted, with buttons to pause it, send a message or stop it. Below that are the open channels and the server's network, processor and memory.
 
-- **Activity:** hours watched per day, by person, title, device and hour of the week, and the full history.
+- **Stream details:** open any stream on the dashboard to see its codecs, resolution and bit rates, what the server makes of it, how much is ready to play on the device, and every wait, dropped frame or lost connection so far.
+- **Activity:** hours watched per day, by person, title, device and hour of the week, and the full history. The quality part shows how often playback had to wait, which titles, channels and devices have trouble, and why videos were converted.
 - **Family:** per person: libraries by age, live TV, recording, requests, use away from home, how many streams at once, and pausing an account.
 - **Devices:** everything that is signed in, with names you can change and a way to sign it out.
 - **Playback:** limits for streams and conversions at the same time.
