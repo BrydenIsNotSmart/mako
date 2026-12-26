@@ -1,5 +1,10 @@
 # Changelog
 
+## Not released yet
+
+- **Roku: signing in happens on the TV.** Roku's store no longer allows codes that are entered on a phone or a website, so the code is gone. Pick who is watching and type or speak the password. A wrong password can be corrected instead of typed again, and "Show password" shows what you typed.
+- **Roku: a new server can be set up from the TV**, without a browser.
+
 ## 0.2.0
 
 The first release with ready-made apps.

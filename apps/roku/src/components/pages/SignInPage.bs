@@ -1,99 +1,71 @@
 import "pkg:/components/lib/device.bs"
 
-' Typing a password with a remote is miserable, so this shows a code to approve on a phone. Password is the other way in.
+' Signing in, and making the owner's account on a new server. Both happen on the TV from start to finish:
+' Roku's store allows no codes, phones or web pages for this (certification 2.2), and asks for its voice keyboards (4.12).
 sub init()
     logoMark(m.top, 40, 28, 28)
     text(m.top, { t: "Mako", s: 19, w: "Wide", x: 78, y: 26, h: 32 })
-    m.title = text(m.top, { s: 36, w: "800", x: 80, y: 120, width: 800, align: "center" })
+    m.title = text(m.top, { s: 36, w: "800", x: 80, y: 112, width: 800, align: "center" })
     m.body = group(m.top)
-    m.mode = "code"
+    m.mode = ""
+    m.busy = false
 end sub
 sub enter()
+    ' Back from another screen: everything is still as it was left.
+    if m.mode <> "" then return
     m.info = m.global.server
-    if m.info.setup = true
-        m.mode = "setup"
-        m.title.text = "Almost there"
-        l = text(m.body, { t: "This server has no owner yet. Open " + address() + " in a browser to set it up, then come back.", c: m.C.soft, x: 270, y: 180, width: 420, align: "center", lines: 4 })
-        row([{ id: "again", label: "Check again", up: true }, { id: "other", label: "Another server", quiet: true }], 190 + heightOf(l) + 12)
-        return
+    if m.info.setup <> true
+        if hasPeople() then showPeople() else showForm()
+    else if m.info.local = false
+        showAway()
+    else
+        showSetup()
     end if
-    showCode()
 end sub
 sub leave()
     m.gone = true
-    never("poll")
 end sub
-function address() as string
-    return m.global.base.replace("http://", "").replace("https://", "")
-end function
 sub wipe()
     m.body.removeChildrenIndex(m.body.getChildCount(), 0)
     m.people = invalid
+    m.fields = []
     m.row = invalid
 end sub
 sub row(items as object, y as dynamic)
     m.row = new Strip(m.body, 0, y, 960)
     m.row.set(items)
     place(m.row.root, (960 - m.row.span + 8) / 2, y)
-    m.row.focus(m.top.isInFocusChain())
 end sub
-
-sub showCode()
-    m.mode = "code"
-    wipe()
-    m.title.text = "Sign in to " + m.info.name
-    l = text(m.body, { t: "On your phone or computer, open " + address() + "/link or choose “Sign in a TV” in the Mako app, then enter this code.", s: 17, c: m.C.soft, x: 200, y: 176, width: 560, align: "center", lines: 3 })
-    y = 176 + heightOf(l) + 26
-    m.digits = []
-    for i = 0 to 5
-        x = 480 - 218 + i * 72 + pick(i > 2, 14, 0)
-        slab(m.body, x, y, 62, 78, 12, m.C.glass)
-        m.digits.push(text(m.body, { s: 42, w: "700", x: x, y: y, width: 62, h: 78, align: "center" }))
-    end for
-    row([{ id: "password", label: "Type a password instead" }, { id: "other", label: "Another server", quiet: true }], y + 78 + 30)
-    m.codeY = y
-    startCode()
-end sub
-sub startCode()
-    if m.mode <> "code" or m.gone = true then return
-    api("POST", "/link/start", { "device": deviceName(), "platform": "tv" }, onCode)
-end sub
-sub onCode(res as object, ctx as dynamic)
-    if m.mode <> "code" or m.gone = true then return
-    if not res.ok
-        toast(res.error)
-        later("poll", 5000, "startCode")
+sub paint()
+    on = m.top.isInFocusChain()
+    if m.mode = "people"
+        for i = 0 to m.people.count() - 1
+            here = on and not m.inRow and i = m.at
+            m.people[i].ring.visible = here
+            m.people[i].g.scale = pick(here, [1.06, 1.06], [1, 1])
+        end for
+        m.row.focus(on and m.inRow)
         return
     end if
-    m.secret = res.data.secret
-    for i = 0 to 5
-        m.digits[i].text = mid(res.data.code, i + 1, 1)
+    for i = 0 to m.fields.count() - 1
+        f = m.fields[i]
+        here = on and i = m.at
+        f.back.blendColor = pick(here, m.C.main, m.C.glass)
+        f.name.color = pick(here, m.C.lift, m.C.soft)
+        f.shown.color = pick(here, m.C.onMain, m.C.text)
     end for
-    later("poll", 2000, "onPoll")
-end sub
-sub onPoll()
-    api("POST", "/link/poll", { "secret": m.secret }, onPolled)
-end sub
-sub onPolled(res as object, ctx as dynamic)
-    if m.mode <> "code" or m.gone = true then return
-    if res.ok and some(res.data.token)
-        m.top.getScene().callFunc("signedIn", res.data.token)
-    else if res.status = 410 or res.status = 404
-        startCode()
-    else
-        later("poll", 2000, "onPoll")
-    end if
+    if m.row <> invalid then m.row.focus(on and m.at = m.fields.count())
 end sub
 
+' ---- Who is watching ----
+
+function hasPeople() as boolean
+    return m.info.users <> invalid and m.info.users.count() > 0
+end function
 sub showPeople()
     m.mode = "people"
-    never("poll")
     wipe()
     list = m.info.users
-    if list = invalid or list.count() = 0
-        typeName()
-        return
-    end if
     m.title.text = "Who is watching?"
     m.people = []
     n = smaller(list.count(), 6)
@@ -109,40 +81,163 @@ sub showPeople()
     end for
     m.at = 0
     m.inRow = false
-    row([{ id: "someone", label: "Someone else", quiet: true }, { id: "code", label: "Use a code instead", quiet: true }], 370)
-    m.row.focus(false)
-    paintPeople()
+    row([{ id: "someone", label: "Someone else", quiet: true }, { id: "other", label: "Another server", quiet: true }], 370)
+    paint()
 end sub
-sub paintPeople()
-    if m.people = invalid then return
-    on = m.top.isInFocusChain()
-    for i = 0 to m.people.count() - 1
-        here = on and not m.inRow and i = m.at
-        m.people[i].ring.visible = here
-        m.people[i].g.scale = pick(here, [1.06, 1.06], [1, 1])
-    end for
-    m.row.focus(on and m.inRow)
-end sub
-sub typeName()
-    askFor({ title: "Your name on " + m.info.name }, onName)
-end sub
-sub onName(t as string)
-    if t.trim() <> "" then askPassword(t.trim())
-end sub
-sub askPassword(name as string)
+' A wrong password comes back here with what was typed, so one wrong letter does not mean typing it all again.
+sub askPassword(name as string, why = "" as string, typed = "" as string)
     m.who = name
-    askFor({ title: "Password for " + name, secret: true }, onPassword)
+    o = { title: "Password for " + name, secret: true, start: typed }
+    if why <> "" then o.text = why
+    askFor(o, onPassword)
 end sub
 sub onPassword(t as string)
     if t = "" then return
-    api("POST", "/login", { "name": m.who, "password": t, "device": deviceName(), "platform": "tv" }, onLogin, invalid, { plain: true })
-end sub
-sub onLogin(res as object, ctx as dynamic)
-    if res.ok then m.top.getScene().callFunc("signedIn", res.data.token) else toast(res.error)
+    login(m.who, t)
 end sub
 
+' ---- Typing it in ----
+
+sub showForm()
+    m.mode = "form"
+    m.title.text = "Sign in to " + m.info.name
+    items = [{ id: "send", label: "Sign in", up: true }]
+    if hasPeople() then items.push({ id: "people", label: "Back", quiet: true }) else items.push({ id: "other", label: "Another server", quiet: true })
+    form("Use the name and password you have on this server.", [{ id: "name", label: "Name", v: "" }, { id: "pass", label: "Password", v: "", secret: true }], items)
+end sub
+sub showSetup()
+    m.mode = "setup"
+    m.title.text = "Set up your server"
+    form("Make the owner account. It lives only on your server, and nothing is sent anywhere else.", [{ id: "name", label: "Your name", v: "" }, { id: "pass", label: "Password", v: "", secret: true, text: "At least 8 characters. There is no reset by email, so keep it somewhere safe." }, { id: "server", label: "Name of this server", v: "Mako", text: "Your family sees this when they sign in." }], [{ id: "send", label: "Create account", up: true }, { id: "other", label: "Another server", quiet: true }])
+end sub
+sub showAway()
+    m.mode = "away"
+    wipe()
+    m.at = 0
+    m.title.text = "Finish setup at home"
+    l = text(m.body, { t: "This server has no owner yet. For safety, the first account can only be made from the same network as the server.", c: m.C.soft, x: 270, y: 180, width: 420, align: "center", lines: 4 })
+    row([{ id: "again", label: "Check again", up: true }, { id: "other", label: "Another server", quiet: true }], 180 + heightOf(l) + 22)
+    paint()
+end sub
+sub form(lead as string, fields as object, items as object)
+    wipe()
+    m.lead = lead
+    m.note = text(m.body, { t: lead, c: m.C.soft, x: 230, y: 164, width: 500, h: 44, align: "center", lines: 2 })
+    y = 222
+    for each f in fields
+        g = group(m.body, 270, y)
+        f.back = slab(g, 0, 0, 420, 58, 14, m.C.glass)
+        f.name = text(g, { t: f.label, s: 13, c: m.C.soft, x: 20, y: 9, width: 380 })
+        f.shown = text(g, { s: 17, w: "700", x: 20, y: 28, width: 380 })
+        m.fields.push(f)
+        y += 68
+    end for
+    m.at = 0
+    row(items, y + 12)
+    show()
+end sub
+sub show()
+    for each f in m.fields
+        f.shown.text = pick(f.v = "", "Not filled in", pick(f.secret = true, string(smaller(len(f.v), 24), "•"), f.v))
+    end for
+    paint()
+end sub
+sub trouble(t as string)
+    m.note.text = pick(t = "", m.lead, t)
+    m.note.color = pick(t = "", m.C.soft, m.C.text)
+end sub
+function value(id as string) as string
+    for each f in m.fields
+        if f.id = id then return f.v
+    end for
+    return ""
+end function
+sub edit()
+    f = m.fields[m.at]
+    o = { title: f.label, start: f.v, secret: f.secret = true }
+    if f.text <> invalid then o.text = f.text
+    askFor(o, onField)
+end sub
+' On to the next thing that is still empty, so nobody has to find their way there.
+sub onField(t as string)
+    f = m.fields[m.at]
+    if f.secret <> true then t = t.trim()
+    f.v = t
+    trouble("")
+    if t <> ""
+        m.at += 1
+        while m.at < m.fields.count() and m.fields[m.at].v <> ""
+            m.at += 1
+        end while
+        m.row.choose("send")
+    end if
+    show()
+    if t = "" then return
+    if m.at < m.fields.count() then edit() else if m.mode = "form" then send()
+end sub
+sub send()
+    for i = 0 to m.fields.count() - 1
+        if m.fields[i].v = ""
+            m.at = i
+            paint()
+            edit()
+            return
+        end if
+    end for
+    if m.mode = "form"
+        login(value("name"), value("pass"))
+        return
+    end if
+    if len(value("pass")) < 8
+        trouble("Use a password of at least 8 characters.")
+        return
+    end if
+    if m.busy then return
+    m.busy = true
+    api("POST", "/setup", { "name": value("name"), "password": value("pass"), "server": value("server"), "device": deviceName(), "platform": "tv" }, onSetup, invalid, { plain: true })
+end sub
+sub onSetup(res as object, ctx as dynamic)
+    m.busy = false
+    if m.gone = true then return
+    if res.ok
+        i = m.info
+        i.setup = false
+        i.name = value("server")
+        m.global.server = i
+        m.top.getScene().callFunc("signedIn", res.data.token)
+        return
+    end if
+    trouble(res.error)
+    ' Somebody may have set it up elsewhere in the meantime.
+    api("GET", "/server", invalid, onLook, invalid, { plain: true })
+end sub
+sub onLook(res as object, ctx as dynamic)
+    if m.gone = true or not res.ok or res.data.setup = true then return
+    toast("This server has just been set up. Sign in with your name.")
+    m.top.getScene().callFunc("findServer")
+end sub
+
+sub login(name as string, password as string)
+    if m.busy then return
+    m.busy = true
+    api("POST", "/login", { "name": name, "password": password, "device": deviceName(), "platform": "tv" }, onLogin, { name: name, password: password }, { plain: true })
+end sub
+sub onLogin(res as object, was as object)
+    m.busy = false
+    if m.gone = true then return
+    if res.ok
+        m.top.getScene().callFunc("signedIn", res.data.token)
+    else if m.mode = "form"
+        trouble(res.error)
+    else
+        askPassword(was.name, res.error, was.password)
+    end if
+end sub
+
+' ---- The remote ----
+
 sub onLit(on as boolean)
-    if m.mode = "people" then paintPeople() else if m.row <> invalid then m.row.focus(on)
+    if m.mode <> "" then paint()
 end sub
 function onKey(k as string, times as integer) as boolean
     if m.mode = "people"
@@ -150,21 +245,31 @@ function onKey(k as string, times as integer) as boolean
             d = pick(k = "left", -1, 1)
             if m.inRow then return m.row.move(d)
             m.at = clamp(m.at + d, 0, m.people.count() - 1)
-            paintPeople()
+            paint()
             return true
         end if
         if k = "up" or k = "down"
             m.inRow = k = "down"
-            paintPeople()
+            paint()
             return true
         end if
         if k = "OK" and not m.inRow
-            askPassword(m.people[m.at].u.name)
+            if not m.busy then askPassword(m.people[m.at].u.name)
             return true
         end if
-        if k = "back"
-            showCode()
+    else
+        if k = "up" or k = "down"
+            m.at = clamp(m.at + pick(k = "up", -1, 1), 0, m.fields.count())
+            paint()
             return true
+        end if
+        if k = "back" and m.mode = "form" and hasPeople()
+            showPeople()
+            return true
+        end if
+        if m.at < m.fields.count()
+            if k = "OK" and not m.busy then edit()
+            return k = "OK"
         end if
     end if
     if m.row = invalid then return false
@@ -172,9 +277,9 @@ function onKey(k as string, times as integer) as boolean
     if k = "right" then return m.row.move(1)
     if k = "OK"
         id = m.row.id()
-        if id = "password" then showPeople()
-        if id = "someone" then typeName()
-        if id = "code" then showCode()
+        if id = "send" then send()
+        if id = "someone" then showForm()
+        if id = "people" then showPeople()
         if id = "again" then m.top.getScene().callFunc("findServer")
         if id = "other" then m.top.getScene().callFunc("forgetServer")
         return true

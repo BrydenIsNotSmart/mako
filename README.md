@@ -234,6 +234,10 @@ ROKU_HOST=192.168.1.30 ROKU_PASSWORD=yours pnpm run install:tv
 
 A Roku keeps one app installed this way at a time.
 
+Signing in happens on the TV itself: pick who is watching and enter the password, or make the owner's account on a new server. There is no code to type on a phone, because [Roku's rules for its store](https://developer.roku.com/docs/developer-program/certification/certification.md) (2.2) forbid any sign-in away from the TV. The password can be typed, spoken letter by letter into the remote, or typed with the keyboard in Roku's own phone app.
+
+Still to do before the app could go in the store: opening a title from outside the app (deep links), and following the Roku's own caption settings.
+
 The server has to be at least as new as the app. Roku only plays converted video in MPEG-TS pieces, which older servers do not make.
 
 ## Working on it

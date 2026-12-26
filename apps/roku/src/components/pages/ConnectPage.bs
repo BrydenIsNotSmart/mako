@@ -100,7 +100,7 @@ function onKey(k as string, times as integer) as boolean
         r = m.rows[m.ix]
         if r.kind = "server" then m.top.getScene().callFunc("connectTo", r.f.base, r.f.info)
         if r.kind = "again" then search()
-        if r.kind = "type" then askFor({ title: "Server address", text: "For example 192.168.1.20 or tv.example.com" }, onTyped)
+        if r.kind = "type" then askFor({ title: "Server address", text: "For example 192.168.1.20 or tv.example.com", spell: true }, onTyped)
         return true
     end if
     return false

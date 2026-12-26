@@ -83,6 +83,7 @@ end function
 ' ---- Typing ----
 
 ' Roku's own keyboard, which also takes voice and the phone app. done gets the text.
+' o: title, text, start, secret for a password, and spell for what is spoken letter by letter.
 sub askFor(o as object, done as dynamic)
     c = m.C
     d = CreateObject("roSGNode", "StandardKeyboardDialog")
@@ -92,7 +93,13 @@ sub askFor(o as object, done as dynamic)
     d.title = o.title
     if o.text <> invalid then d.message = [o.text]
     d.buttons = ["OK", "Cancel"]
-    if o.secret = true then d.textEditBox.secureMode = true
+    ' Without this, a spoken password is written down as words.
+    if o.spell = true then d.keyboardDomain = "alphanumeric"
+    if o.secret = true
+        d.keyboardDomain = "password"
+        d.textEditBox.secureMode = true
+        d.buttons = ["OK", "Show password", "Cancel"]
+    end if
     if o.start <> invalid then d.text = o.start
     d.observeField("buttonSelected", "onTypedButton")
     d.observeField("wasClosed", "onTypedClosed")
@@ -102,10 +109,16 @@ end sub
 sub onTypedButton()
     t = m.typing
     if t = invalid then return
+    if t.d.buttonSelected = 1 and t.d.buttons.count() = 3
+        t.d.textEditBox.secureMode = false
+        return
+    end if
     ok = t.d.buttonSelected = 0
     words = t.d.text
     done = t.done
     m.typing = invalid
+    ' The next question may open before this one has gone.
+    t.d.unobserveField("wasClosed")
     t.d.close = true
     m.top.setFocus(true)
     if ok then done(words)
