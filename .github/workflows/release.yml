@@ -1,0 +1,98 @@
+# Builds every app. A tag like v0.3.0 also publishes them as a release, with that version's part of CHANGELOG.md as the text.
+# Started by hand, it only builds; the results hang on the run.
+name: Release
+on:
+  push: { tags: ["v*"] }
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs: { version: "${{ steps.v.outputs.version }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - id: v
+        run: |
+          v=$(node scripts/version.mjs); echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then echo "The tag is $GITHUB_REF_NAME, but the apps say $v. Run: node scripts/version.mjs"; exit 1; fi
+          if ! grep -q "^## $v\b" CHANGELOG.md; then echo "CHANGELOG.md says nothing about $v."; exit 1; fi
+
+  desktop:
+    needs: version
+    uses: ./.github/workflows/desktop.yml
+
+  arch:
+    needs: [version, desktop]
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: mako-linux, path: linux }
+      # The recipe packs what is inside the deb.
+      - run: |
+          d="apps/desktop/src-tauri/target/release/bundle/deb/Mako_${{ needs.version.outputs.version }}_amd64"; mkdir -p "$d"
+          deb=$(find "$PWD/linux" -name '*.deb'); (cd "$d" && ar x "$deb")
+          useradd -m build && chown -R build . && cd apps/desktop/arch && runuser -u build -- makepkg --nodeps
+      - uses: actions/upload-artifact@v4
+        with: { name: mako-arch, path: "apps/desktop/arch/*.pkg.tar.zst", if-no-files-found: error }
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm install -g pnpm@12.29.0 && pnpm install --frozen-lockfile --filter "@mako/native..."
+      - run: pnpm check && pnpm run prebuild
+        working-directory: apps/native
+      # Signed with Mako's own key. Android only installs an update that carries the same signature.
+      - working-directory: apps/native/android
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/key.p12"
+          ./gradlew assembleRelease --no-daemon -Pandroid.injected.signing.store.file="$RUNNER_TEMP/key.p12" -Pandroid.injected.signing.store.password="$PASSWORD" -Pandroid.injected.signing.key.alias=mako -Pandroid.injected.signing.key.password="$PASSWORD"
+          rm "$RUNNER_TEMP/key.p12"
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$apk" | tee certs
+          grep -q 15bac3c8dbae3ed4ce090bdd2921389a46338437e099c7a38b02939ea8734415 certs
+          mv "$apk" "$RUNNER_TEMP/Mako_${{ needs.version.outputs.version }}_android.apk"
+      - uses: actions/upload-artifact@v4
+        with: { name: mako-android, path: "${{ runner.temp }}/*.apk", if-no-files-found: error }
+
+  roku:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install -g pnpm@12.29.0 && pnpm install --frozen-lockfile --filter "@mako/roku..."
+      - run: pnpm --filter @mako/roku package && mv release/mako-roku.zip "release/Mako_${{ needs.version.outputs.version }}_roku.zip"
+      - uses: actions/upload-artifact@v4
+        with: { name: mako-roku, path: "release/*.zip", if-no-files-found: error }
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [version, desktop, arch, android, roku]
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "mako-*", path: got }
+      - env: { GH_TOKEN: "${{ github.token }}", V: "${{ needs.version.outputs.version }}" }
+        run: |
+          mkdir files && find got -type f -exec mv {} files/ \;
+          (cd files && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          awk -v v="$V" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Mako $V" --notes-file notes.md files/*

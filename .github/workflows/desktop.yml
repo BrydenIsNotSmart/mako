@@ -1,6 +1,8 @@
-# Builds the desktop app for every system and tries it on Windows and macOS. Started by hand; the results hang on the run.
+# Builds the desktop app for every system and tries it on Windows and macOS. Started by hand, when the results hang on the run, or as part of a release.
 name: Desktop app
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:

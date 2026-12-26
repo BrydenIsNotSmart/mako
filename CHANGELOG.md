@@ -1,0 +1,21 @@
+# Changelog
+
+## 0.2.0
+
+The first release with ready-made apps.
+
+**New**
+
+- **Watch together.** Movies and episodes in sync on browsers, computers, Android, Android TV and Roku. Pausing, jumping and the next episode count for everyone, and the others wait for whoever has to load. Others join from their Home page.
+- **Collections.** Films that belong together, in story order, with what is missing and what is not out yet.
+- **Pictures while scrubbing** in every app.
+- **Your year:** what you watched, by month, time of day, title and genre.
+- **Notifications** to Discord, ntfy or a web hook.
+
+**Good to know**
+
+- Update the server first: the apps need one that is at least as new.
+- Android: this APK is signed with Mako's own key. If you had an earlier one, remove it first and sign in again. From here on, updates install over each other.
+- Windows and macOS warn before the first start, because no company vouches for the app: "More info, Run anyway" on Windows, and System Settings, Privacy & Security, "Open Anyway" on a Mac.
+- The Linux app needs mpv, which the packages ask for.
+- Watching together was tested in browsers. The versions for Roku and the desktop app are new and less tried.

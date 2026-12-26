@@ -18,6 +18,20 @@ A media server for your home: movies, TV shows and live TV with a guide, recordi
 | `apps/roku/` | Roku app, with the look of the Android TV app (BrighterScript, SceneGraph) |
 | `packages/core/` | Shared by all of them: API, playback rules, live TV timeline, colours, icons |
 
+## Download the apps
+
+The [latest release](https://github.com/BrydenIsNotSmart/mako/releases/latest) has them all. They need a Mako server; [run that first](#run-it).
+
+| For | File |
+| --- | --- |
+| Android phones, tablets and Android TV | `_android.apk` |
+| Roku | `_roku.zip`, put on [as described below](#the-roku-app) |
+| Windows | `_x64-setup.exe` |
+| macOS, Apple chips | `_aarch64.dmg` |
+| Debian and Ubuntu, Fedora, Arch | `.deb`, `.rpm`, `.pkg.tar.zst` |
+
+What changed is in the [changelog](CHANGELOG.md). Keep the server at least as new as the apps.
+
 ## Run it
 
 ### With Docker
@@ -185,7 +199,7 @@ cd apps/native
 pnpm run apk    # android/app/build/outputs/apk/release/app-release.apk
 ```
 
-Install it with `adb install` or any file manager. On a TV, the app shows a code; enter it in the web app under Settings, Sign in a TV. The APK is signed with the debug key. Use your own key before publishing it anywhere.
+Install it with `adb install` or any file manager. On a TV, the app shows a code; enter it in the web app under Settings, Sign in a TV. An APK you build yourself is signed with the debug key; the ones in the releases carry Mako's own. Android does not install one over the other, so remove the app first when you switch.
 
 ## The desktop app
 
@@ -202,21 +216,22 @@ pnpm run build    # src-tauri/target/release/bundle
 - **Windows**: an installer. Put `libmpv-2.dll` in `src-tauri` first, from the `mpv-dev` download of [these builds](https://github.com/shinchiro/mpv-winbuild-cmake/releases).
 - **macOS**: a dmg. It plays with Safari's engine and not with mpv, so the server converts more.
 
-The workflow "Desktop app" on GitHub builds all three. No company vouches for them, so Windows and macOS warn before the first start: "More info, Run anyway" on Windows, and System Settings, Privacy & Security, "Open Anyway" on a Mac.
+Ready-made ones are in the [releases](https://github.com/BrydenIsNotSmart/mako/releases). No company vouches for them, so Windows and macOS warn before the first start: "More info, Run anyway" on Windows, and System Settings, Privacy & Security, "Open Anyway" on a Mac.
 
 ## The Roku app
 
 The app is not in the Roku store. It goes on over the network, with the Roku in developer mode:
 
 1. On the Roku remote, press Home three times, Up twice, then Right, Left, Right, Left, Right. Choose a password and let it restart.
-2. Build and send the app from a computer on the same network:
+2. Open `http://<the Roku's address>` in a browser, sign in as `rokudev` with that password, and upload the `_roku.zip` from the [latest release](https://github.com/BrydenIsNotSmart/mako/releases/latest).
+
+Or build and send it from a computer on the same network:
 
 ```sh
 cd apps/roku
 ROKU_HOST=192.168.1.30 ROKU_PASSWORD=yours pnpm run install:tv
 ```
 
-Or run `pnpm run package` and upload `release/mako-roku.zip` at `http://<the Roku's address>`, as `rokudev`.
 A Roku keeps one app installed this way at a time.
 
 The server has to be at least as new as the app. Roku only plays converted video in MPEG-TS pieces, which older servers do not make.
@@ -228,6 +243,8 @@ pnpm dev:server   # needs apps/web/dist once: pnpm --filter @mako/web build
 pnpm dev:web      # port 5173, talks to the server on 8470
 pnpm check        # types and tests
 ```
+
+A release: `node scripts/version.mjs 0.3.0`, write what changed in `CHANGELOG.md`, commit, and push the tag `v0.3.0`. GitHub builds every app and publishes them. Running the workflow "Release" by hand builds them without publishing.
 
 ## Not there yet
 
