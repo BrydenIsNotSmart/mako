@@ -60,7 +60,7 @@ jobs:
           PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/key.p12"
-          ./gradlew assembleRelease --no-daemon -Pandroid.injected.signing.store.file="$RUNNER_TEMP/key.p12" -Pandroid.injected.signing.store.password="$PASSWORD" -Pandroid.injected.signing.key.alias=mako -Pandroid.injected.signing.key.password="$PASSWORD"
+          ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86_64 -Pandroid.injected.signing.store.file="$RUNNER_TEMP/key.p12" -Pandroid.injected.signing.store.password="$PASSWORD" -Pandroid.injected.signing.key.alias=mako -Pandroid.injected.signing.key.password="$PASSWORD"
           rm "$RUNNER_TEMP/key.p12"
           apk=app/build/outputs/apk/release/app-release.apk
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$apk" | tee certs

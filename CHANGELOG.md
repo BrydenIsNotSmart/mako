@@ -18,4 +18,4 @@ The first release with ready-made apps.
 - Android: this APK is signed with Mako's own key. If you had an earlier one, remove it first and sign in again. From here on, updates install over each other.
 - Windows and macOS warn before the first start, because no company vouches for the app: "More info, Run anyway" on Windows, and System Settings, Privacy & Security, "Open Anyway" on a Mac.
 - The Linux app needs mpv, which the packages ask for.
-- Watching together was tested in browsers. The versions for Roku and the desktop app are new and less tried.
+- Watching together was tested in browsers and on an Android phone emulator. The versions for Roku, Android TV and the desktop app are new and less tried.

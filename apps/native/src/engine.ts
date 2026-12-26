@@ -11,7 +11,7 @@ export class NativeEngine implements Engine {
   covered = false; onCover?: () => void; private cover(c: boolean) { if (c !== this.covered) { this.covered = c; this.onCover?.(); } }
   constructor(on: EngineEvents) {
     this.on = on; const p = this.player = createVideoPlayer(null);
-    p.timeUpdateEventInterval = 0.25; p.audioMixingMode = 'doNotMix'; p.keepScreenOnWhilePlaying = true;
+    p.timeUpdateEventInterval = 0.25; p.audioMixingMode = 'doNotMix'; p.keepScreenOnWhilePlaying = true; p.preservesPitch = true;
     if (Platform.OS === 'android') p.bufferOptions = { preferredForwardBufferDuration: 50, minBufferForPlayback: 1.2, prioritizeTimeOverSizeThreshold: false };
     this.subs = [
       p.addListener('statusChange', ({ status, error }) => {
@@ -47,9 +47,11 @@ export class NativeEngine implements Engine {
   play() { this.want = true; if (this.placed || !this.src) this.player.play(); }
   pause() { this.want = false; this.player.pause(); }
   seek(t: number) { if (this.src?.live) { if (this.shift === null) return; t -= this.shift; } this.player.currentTime = t; }
-  rate(r: number) { this.player.preservesPitch = true; this.player.playbackRate = r; }
+  /** Never twice within a second. expo-video sets the speed again when it hears that it changed, so two changes at once go back and forth forever and the video stops. */
+  rate(r: number) { this.wish = r; if (this.pacer) return; if (r === this.pace) return; this.pace = this.player.playbackRate = r; this.pacer = setTimeout(() => { this.pacer = undefined; this.rate(this.wish); }, 1000); }
+  private wish = 1; private pace = 1; private pacer?: ReturnType<typeof setTimeout>;
   stop() { clearInterval(this.counter); if (!this.src) return; this.src = null; this.player.pause(); void this.player.replaceAsync(null).catch(() => {}); }
-  release() { this.stop(); for (const s of this.subs) s.remove(); setTimeout(() => this.player.release(), 300); }
+  release() { this.stop(); clearTimeout(this.pacer); this.pacer = undefined; this.wish = this.pace; for (const s of this.subs) s.remove(); setTimeout(() => this.player.release(), 300); }
 }
 export interface Player { playback: Playback; engine: NativeEngine }
 export function createPlayer(api: Api): Player { const playback = new Playback(api, deviceCaps(), prefs), engine = new NativeEngine(playback); playback.engine = engine; return { playback, engine }; }
