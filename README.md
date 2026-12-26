@@ -14,6 +14,7 @@ A media server for your home: movies, TV shows and live TV with a guide, recordi
 | `server/` | Rust server. One program with the web app inside it, one SQLite database |
 | `apps/web/` | Web app (React, Vite) |
 | `apps/native/` | One app for Android phones, tablets and Android TV (React Native, Expo) |
+| `apps/desktop/` | Desktop app for Linux, Windows and macOS: the web app in its own window, with mpv behind it (Tauri) |
 | `apps/roku/` | Roku app, with the look of the Android TV app (BrighterScript, SceneGraph) |
 | `packages/core/` | Shared by all of them: API, playback rules, live TV timeline, colours, icons |
 
@@ -153,6 +154,23 @@ pnpm run apk    # android/app/build/outputs/apk/release/app-release.apk
 
 Install it with `adb install` or any file manager. On a TV, the app shows a code; enter it in the web app under Settings, Sign in a TV. The APK is signed with the debug key. Use your own key before publishing it anywhere.
 
+## The desktop app
+
+The web app in a window of its own, with [mpv](https://mpv.io) for the video. mpv plays files as they are: HEVC, HDR, DTS, TrueHD, 10-bit, interlaced channels, picture subtitles. The server hardly ever has to convert for it. Media keys work, the app remembers the server, and it switches by itself between the address at home and the one away from home.
+
+It needs Rust, Node, pnpm and [what Tauri needs](https://tauri.app/start/prerequisites/):
+
+```sh
+cd apps/desktop
+pnpm run build    # src-tauri/target/release/bundle
+```
+
+- **Linux**: a deb and an rpm. On Arch, `cd arch && makepkg -si` packs the same build. mpv (libmpv2) is required, and so are desktop effects, because the page lies over the video.
+- **Windows**: an installer. Put `libmpv-2.dll` in `src-tauri` first, from the `mpv-dev` download of [these builds](https://github.com/shinchiro/mpv-winbuild-cmake/releases).
+- **macOS**: a dmg. It plays with Safari's engine and not with mpv, so the server converts more.
+
+The workflow "Desktop app" on GitHub builds all three. No company vouches for them, so Windows and macOS warn before the first start: "More info, Run anyway" on Windows, and System Settings, Privacy & Security, "Open Anyway" on a Mac.
+
 ## The Roku app
 
 The app is not in the Roku store. It goes on over the network, with the Roku in developer mode:
@@ -182,6 +200,7 @@ pnpm check        # types and tests
 
 - iOS: the code is shared, but it has never been built or run.
 - Skipping recaps, unless the file has a chapter for them.
+- Desktop: used for real on Linux with an AMD graphics card (Wayland and X11). On Windows and macOS only a short automatic test has run: open, play, pause, jump, full screen. The Mac build is for Apple chips, and the app does not update itself.
 - Roku: mostly tested in a simulator, and on one TCL Roku TV so far.
 - Preview pictures while scrubbing, downloads for offline viewing, music and photos.
 - Teletext and DVB subtitles on live channels.
