@@ -12,8 +12,8 @@ use crate::{app::{App, E, R, S, now}, auth::User, probe::Probe};
 pub const DONE: f64 = 0.93;
 
 #[derive(FromRow, Clone)]
-struct Card { id: i64, kind: String, title: String, year: Option<i64>, poster: Option<String>, backdrop: Option<String>, logo: Option<String>, hue: Option<i64>, genres: String, certificate: Option<String>, runtime: Option<i64>, rating: Option<f64>, overview: String, total: i64, seen: i64, position: Option<f64>, duration: Option<f64> }
-fn cards(user: &User) -> String {
+pub(crate) struct Card { pub id: i64, kind: String, title: String, pub year: Option<i64>, pub poster: Option<String>, pub backdrop: Option<String>, logo: Option<String>, hue: Option<i64>, genres: String, certificate: Option<String>, runtime: Option<i64>, rating: Option<f64>, overview: String, pub total: i64, pub seen: i64, pub position: Option<f64>, duration: Option<f64> }
+pub(crate) fn cards(user: &User) -> String {
     let u = user.id;
     format!("SELECT t.id, t.kind, t.title, t.year, t.poster, t.backdrop, t.logo, t.hue, t.genres, t.certificate, t.runtime, t.rating, t.overview,
       CASE t.kind WHEN 'movie' THEN 1 ELSE (SELECT COUNT(*) FROM episodes e WHERE e.title_id = t.id AND e.season > 0) END AS total,
@@ -22,14 +22,14 @@ fn cards(user: &User) -> String {
 }
 fn list(s: &str) -> Value { serde_json::from_str(s).unwrap_or(json!([])) }
 impl Card {
-    fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         let part = match (self.position, self.duration) { (Some(p), Some(d)) if p > 0.0 && d > 0.0 => Some((p / d).min(1.0)), _ => None };
         json!({ "id": self.id, "kind": self.kind, "title": self.title, "year": self.year, "poster": self.poster, "backdrop": self.backdrop, "logo": self.logo, "hue": self.hue, "genres": list(&self.genres),
             "certificate": self.certificate, "runtime": self.runtime, "rating": self.rating, "watched": self.total > 0 && self.seen >= self.total, "left": self.total - self.seen, "progress": part })
     }
-    fn full(&self) -> Value { let mut v = self.json(); v["overview"] = json!(self.overview); v }
+    pub fn full(&self) -> Value { let mut v = self.json(); v["overview"] = json!(self.overview); v }
 }
-async fn fetch(app: &App, u: &User, tail: &str) -> R<Vec<Card>> { Ok(sqlx::query_as(&format!("{} WHERE {} {tail}", cards(u), u.sees())).fetch_all(&app.db).await?) }
+pub(crate) async fn fetch(app: &App, u: &User, tail: &str) -> R<Vec<Card>> { Ok(sqlx::query_as(&format!("{} WHERE {} {tail}", cards(u), u.sees())).fetch_all(&app.db).await?) }
 
 #[derive(FromRow)]
 struct Ep { id: i64, title_id: i64, season: i64, number: i64, name: String, overview: String, aired: Option<String>, still: Option<String>, runtime: Option<i64>, file: Option<i64>, length: Option<f64>, position: Option<f64>, watched: Option<bool>, updated: Option<i64> }
@@ -81,6 +81,8 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
     let js = |v: &[Card]| v.iter().map(Card::json).collect::<Vec<_>>();
     let mine = fetch(&app, &u, &format!("AND t.id IN (SELECT title_id FROM mylist WHERE user_id = {0}) ORDER BY (SELECT added FROM mylist WHERE user_id = {0} AND title_id = t.id) DESC LIMIT 30", u.id)).await?;
     if !mine.is_empty() { rows.push(row("list", "My list", js(&mine))); }
+    let next = crate::collections::up_next(&app, &u).await?;
+    if !next.is_empty() { rows.push(row("collections", "Next in your collections", next)); }
     let movies = fetch(&app, &u, "AND t.kind = 'movie' ORDER BY t.added DESC, t.id DESC LIMIT 24").await?;
     if !movies.is_empty() { rows.push(row("movies", "New movies", js(&movies))); }
     let shows = fetch(&app, &u, "AND t.kind = 'show' ORDER BY t.added DESC, t.id DESC LIMIT 24").await?;
@@ -148,7 +150,11 @@ pub async fn title(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>
     }
     let more: Vec<Card> = sqlx::query_as(&format!("{} WHERE {} AND t.kind = ?1 AND t.id != ?2 AND (SELECT COUNT(*) FROM json_each(t.genres) a JOIN json_each(?3) b ON a.value = b.value) > 0
         ORDER BY (SELECT COUNT(*) FROM json_each(t.genres) a JOIN json_each(?3) b ON a.value = b.value) DESC, ABS(COALESCE(t.year, 0) - ?4) LIMIT 18", cards(&u), u.sees())).bind(&c.kind).bind(id).bind(&c.genres).bind(c.year.unwrap_or(0)).fetch_all(&app.db).await?;
-    v["similar"] = json!(more.iter().map(Card::json).collect::<Vec<_>>());
+    let set = crate::collections::of_title(&app, &u, id).await?;
+    // What the collection row already shows is not offered again below it.
+    let shown: HashSet<i64> = set.as_ref().and_then(|s| s["items"].as_array()).into_iter().flatten().filter_map(|i| i["id"].as_i64()).collect();
+    v["similar"] = json!(more.iter().filter(|c| !shown.contains(&c.id)).map(Card::json).collect::<Vec<_>>());
+    v["collection"] = json!(set);
     Ok(Json(v))
 }
 

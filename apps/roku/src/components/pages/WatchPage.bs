@@ -21,6 +21,11 @@ sub init()
     m.done = slab(m.track, 0, 11.5, 5, 5, 2.5, m.C.main)
     m.dot = slab(m.track, 0, 7, 14, 14, 7, "0xffffffff")
     m.big = slab(m.track, 0, 4, 20, 20, 10, "0xffffffff")
+    ' The picture of where a jump would land, while the arrows move along the bar.
+    m.shot = group(m.ui, 48, 330)
+    m.shot.visible = false
+    slab(m.shot, -3, -3, 166, 96, 8, "0x000000e6")
+    m.shotPic = add(m.shot, "Poster", { width: 320, height: 180, loadDisplayMode: "scaleToFit" })
     m.row = new Strip(m.ui, 48, 476, 864)
     m.made = ""
     m.skip = new Strip(m.top, 0, 0, 200)
@@ -123,6 +128,16 @@ sub drawBar()
     place(m.dot, at * m.wide - 7, 7)
     place(m.big, at * m.wide - 10, 4)
     s = p.session
+    shots = invalid
+    if s <> invalid then shots = s.previews
+    if shots <> invalid and p.seeking >= 0 and shots.count > 0
+        n = clamp(Int(p.seeking / shots.every + 0.5), 0, shots.count - 1)
+        m.shotPic.uri = m.global.base + shots.url + n.toStr() + ".jpg"
+        place(m.shot, clamp(m.x0 + at * m.wide - 80, 48, 752), 330)
+        m.shot.visible = true
+    else
+        m.shot.visible = false
+    end if
     playing = p.status = "playing" or p.status = "loading"
     has = [playing, s <> invalid and s.next <> invalid, s <> invalid and s.subs.count() > 0, p.subtitle]
     k = FormatJson(has)

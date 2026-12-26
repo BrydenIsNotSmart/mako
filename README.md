@@ -102,6 +102,22 @@ Mako looks at every movie and episode once, in the background, and players then 
 
 Files are not changed. It pauses while the server is converting video for someone. Progress and the switch are under Settings, Playback, and "Find intros and credits again" is in the menu of a title.
 
+## Pictures while scrubbing
+
+Moving along the timeline shows a picture of where you would land, in the web and desktop apps, on Android and Android TV, and on Roku. Mako makes them once per file in the background: one small picture every 5 to 20 seconds, depending on length, taken from keyframes only, so even 4K files go quickly. It waits while the server converts video for someone. A two-hour movie takes about 5 MB, kept under `previews` in Mako's data folder as one BIF file. Nothing is made while that disk has less than 10 GB free. Browsers fetch that file in one go the first time you point at the bar, so scrubbing never waits for a picture. The switch and the progress are under Settings, Playback.
+
+## Collections
+
+Films that belong together, like the parts of a series, are gathered by themselves: from TMDB, or from the `<set>` in NFO files. A collection shows every part in story order, including the ones that are not on the server yet and those that are not out. With requests set up, the missing ones are one tap away, or all of them at once. The page of a film shows the rest of its collection, and the home page has "Next in your collections": the next film after the last one you watched. Movies, Collections lists them all. Age limits apply, and films that are not on the server stay hidden from people with an age limit.
+
+## Your year
+
+Everybody has their own page of what they watched, for any year, under Your year in the account menu: hours, movies, episodes and channels, favourite shows, films, channels and genres, month by month and by time of day, the biggest day, the longest run of episodes in a day, the longest run of days, against the year before, and one word for how you watch. Live TV and recordings count too. It is worked out on your server from what you played there, and only you see yours.
+
+## Notifications
+
+The server can send messages to Discord, to phones through [ntfy](https://ntfy.sh), or to any web hook (JSON with event, title, body, image and link), under Settings, Notifications. Choose per place: what is new on the server, requests (somebody asks, it is ready), finished recordings, and problems (failed recordings, stuck requests, a nearly full disk). New files are told once a copy has been quiet for three minutes, so a season that arrives file by file is one message: "The Bear: 10 new episodes (S3 E1 to E10)". "Send a test" checks the address. With an address for away from home set, messages link to the server.
+
 ## Stream details in the player
 
 Every app can show the technical side of what is playing, over the picture: Options, Stream details (or the I key in a browser). It lists the source and what the server sends, the decoder, frames dropped, seconds ready to play, times it had to wait, and for a channel how it comes in. What a device does not report is left out: a Roku does not name its decoder, and older ones do not count dropped frames.
@@ -208,7 +224,8 @@ pnpm check        # types and tests
 - Skipping recaps, unless the file has a chapter for them.
 - Desktop: used for real on Linux with an AMD graphics card (Wayland and X11). On Windows and macOS only a short automatic test has run: open, play, pause, jump, full screen. The Mac build is for Apple chips, and the app does not update itself.
 - Roku: mostly tested in a simulator, and on one TCL Roku TV so far.
-- Preview pictures while scrubbing, downloads for offline viewing, music and photos.
+- Downloads for offline viewing, music and photos.
+- Watching together, in sync, on several devices.
 - Teletext and DVB subtitles on live channels.
 - NVIDIA, Intel Quick Sync and Apple encoders are chosen automatically if they pass a test clip, but only VAAPI and the processor have been used for real.
 

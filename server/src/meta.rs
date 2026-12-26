@@ -11,6 +11,8 @@ pub struct Meta {
     pub title: Option<String>, pub year: Option<i64>, pub overview: String, pub tagline: String, pub runtime: Option<i64>, pub rating: Option<f64>,
     pub certificate: Option<String>, pub genres: Vec<String>, pub people: Vec<Value>, pub poster: Option<String>, pub backdrop: Option<String>, pub logo: Option<String>,
     pub provider: Option<String>, pub provider_id: Option<String>, pub episodes: Vec<EpMeta>,
+    /// The films it belongs with: a key (`tmdb:` and a number, or `nfo:` and a folded name) and the collection's name.
+    pub set: Option<(String, String)>,
 }
 #[derive(Default, Debug, Clone)]
 pub struct EpMeta { pub season: i64, pub number: i64, pub name: String, pub overview: String, pub aired: Option<String>, pub still: Option<String>, pub runtime: Option<i64> }
@@ -19,7 +21,7 @@ impl Meta {
     pub fn fill(&mut self, o: Meta) {
         macro_rules! opt { ($($f:ident),*) => { $( if self.$f.is_none() { self.$f = o.$f; } )* } }
         macro_rules! val { ($($f:ident),*) => { $( if self.$f.is_empty() { self.$f = o.$f; } )* } }
-        opt!(title, year, runtime, rating, certificate, poster, backdrop, logo, provider, provider_id);
+        opt!(title, year, runtime, rating, certificate, poster, backdrop, logo, provider, provider_id, set);
         val!(overview, tagline, genres, people, episodes);
     }
     pub fn age(&self) -> Option<i64> { self.certificate.as_deref().and_then(age_of) }
@@ -146,9 +148,11 @@ pub fn movie_of(app: &App, v: &Value) -> Meta {
         title: s(&v["title"]), year: year(&v["release_date"]), overview: s(&v["overview"]).unwrap_or_default(), tagline: s(&v["tagline"]).unwrap_or_default(),
         runtime: v["runtime"].as_i64().filter(|r| *r > 0), rating: v["vote_average"].as_f64().filter(|r| *r > 0.0), certificate: cert(app, "movie", &v["release_dates"]["results"]),
         genres: genres(v["genres"].as_array().into_iter().flatten().filter_map(|g| s(&g["name"]))), people: people(&v["credits"]["cast"], &v["credits"]["crew"], |c| s(&c["character"]).unwrap_or_default()),
-        poster: pic("w780", &v["poster_path"]), backdrop: pic("w1280", &v["backdrop_path"]), logo: title_logo(v), ..Default::default()
+        poster: pic("w780", &v["poster_path"]), backdrop: pic("w1280", &v["backdrop_path"]), logo: title_logo(v), set: set_of(&v["belongs_to_collection"]), ..Default::default()
     }
 }
+/// TMDB's `belongs_to_collection`, when there is one.
+pub fn set_of(c: &Value) -> Option<(String, String)> { Some((format!("tmdb:{}", c["id"].as_i64()?), s(&c["name"])?)) }
 pub fn show_of(app: &App, v: &Value) -> Meta {
     Meta {
         title: s(&v["name"]), year: year(&v["first_air_date"]), overview: s(&v["overview"]).unwrap_or_default(), tagline: s(&v["tagline"]).unwrap_or_default(),
@@ -215,7 +219,9 @@ pub fn nfo(path: &Path) -> anyhow::Result<Meta> {
                     (1, "rating") => m.rating = v.parse().ok(), (3, "value") if m.rating.is_none() => m.rating = v.parse().ok(),
                     (1, "mpaa") => m.certificate = Some(v), (1, "genre") => g.push(v), (1, "director") => m.people.push(json!({ "name": v, "role": "Director", "image": null })),
                     (1, "tmdbid") => ids.push(("tmdb".into(), v)), (1, "uniqueid") => ids.push((id_type.clone(), v)),
-                    (2, "name") if stack.last().is_some_and(|s| s == "actor") => actor.0 = v, (2, "role") => actor.1 = v,
+                    (2, "name") if stack.last().is_some_and(|s| s == "actor") => actor.0 = v,
+                    // Kodi writes `<set>Name</set>`, newer tools `<set><name>Name</name></set>`.
+                    (1, "set") | (2, "name") if n == "set" || stack.last().is_some_and(|s| s == "set") => m.set = Some((format!("nfo:{}", fold(&v)), v)), (2, "role") => actor.1 = v,
                     _ => {}
                 }
             }
@@ -255,8 +261,9 @@ mod tests {
     #[test] fn genre_names() { assert_eq!(genres(["Sci-Fi & Fantasy".to_string(), "Science-Fiction".to_string()]), ["Science Fiction", "Fantasy"]); }
     #[test] fn reads_nfo() {
         let p = std::env::temp_dir().join(format!("mako-{}.nfo", crate::app::random_id(8)));
-        std::fs::write(&p, "<?xml version=\"1.0\"?><movie><title>Tom &amp; Co</title><year>2010</year><plot>One.</plot><genre>Drama</genre><mpaa>PG</mpaa><uniqueid type=\"tmdb\">42</uniqueid><ratings><rating name=\"x\"><value>7.5</value></rating></ratings><actor><name>A B</name><role>C</role></actor></movie>").unwrap();
+        std::fs::write(&p, "<?xml version=\"1.0\"?><movie><title>Tom &amp; Co</title><year>2010</year><plot>One.</plot><genre>Drama</genre><mpaa>PG</mpaa><uniqueid type=\"tmdb\">42</uniqueid><ratings><rating name=\"x\"><value>7.5</value></rating></ratings><actor><name>A B</name><role>C</role></actor><set><name>Tom Films</name></set></movie>").unwrap();
         let m = nfo(&p).unwrap(); std::fs::remove_file(p).unwrap();
+        assert_eq!(m.set, Some(("nfo:tom films".into(), "Tom Films".into())));
         assert_eq!((m.title.as_deref(), m.year, m.age(), m.rating, m.provider_id.as_deref(), m.people.len()), (Some("Tom & Co"), Some(2010), Some(10), Some(7.5), Some("42"), 1));
     }
 }

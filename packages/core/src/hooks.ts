@@ -5,7 +5,7 @@ import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, type Facts } from './details.ts';
 import { STYLE, styleOf, type Style } from './theme.ts';
 import type { Playback } from './playback.ts';
-import type { Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
+import type { Collection, CollectionPage, Recap, Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 const Ctx = createContext<Api | null>(null);
@@ -18,6 +18,9 @@ export const useServer = () => useGet<ServerInfo>(['server'], '/server');
 export const useMe = () => useGet<Me>(['me'], '/me', { calm: true });
 export const useHome = () => useGet<Home>(['home'], '/home', { stale: 5_000 });
 export const useOnNow = (on: boolean) => useGet<OnNow[]>(['now'], on ? '/live/now' : null, { poll: 60_000 });
+export const useRecap = (year?: number) => useGet<Recap>(['recap', year], `/me/recap${query({ year, tz: -new Date().getTimezoneOffset() })}`, { keep: true });
+export const useCollections = () => useGet<Collection[]>(['collections'], '/collections');
+export const useCollection = (id: number) => useGet<CollectionPage>(['collection', id], `/collections/${id}`, { stale: 2_000 });
 export const useTitle = (id: number) => useGet<Title>(['title', id], `/titles/${id}`, { stale: 2_000 });
 export const useRecordings = () => { const q = useGet<Recordings>(['recordings'], '/recordings', { poll: 15_000, stale: 2_000 }), busy = q.data?.recordings.some((r) => r.state === 'saving'), { refetch } = q; useEffect(() => { if (!busy) return; const t = setInterval(() => void refetch(), 1_500); return () => clearInterval(t); }, [busy, refetch]);
   // An older server knows nothing about libraries, commercials and so on.

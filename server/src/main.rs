@@ -1,4 +1,4 @@
-mod admin; mod ads; mod app; mod arr; mod auth; mod catalog; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod look; mod marks; mod meta; mod parse; mod plan; mod probe; mod quality; mod remote; mod requests; mod stream; mod tuner;
+mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod look; mod marks; mod meta; mod parse; mod plan; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod stream; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -21,13 +21,13 @@ async fn web(uri: Uri) -> Response {
 fn router(app: Arc<app::App>) -> Router {
     let api = Router::new()
         .route("/server", get(auth::server)).route("/setup", post(auth::setup)).route("/login", post(auth::login)).route("/logout", post(auth::logout))
-        .route("/me", get(auth::me).patch(auth::edit_me)).route("/me/face", post(look::photo)).route("/face/{id}", get(look::picture)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
+        .route("/me", get(auth::me).patch(auth::edit_me)).route("/me/face", post(look::photo)).route("/me/recap", get(recap::mine)).route("/face/{id}", get(look::picture)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
         .route("/tv/listen", post(control::listen)).route("/tv/state", post(control::report)).route("/tvs", get(control::list)).route("/tvs/{id}", get(control::watch).post(control::order)).route("/announce", post(control::announce))
         .route("/link/start", post(auth::link_start)).route("/link/poll", post(auth::link_poll)).route("/link/approve", post(auth::link_approve))
         .route("/invites", get(auth::invites).post(auth::invite)).route("/invites/{code}", delete(auth::drop_invite)).route("/invite/{code}", get(auth::see_invite).post(auth::accept_invite))
         .route("/users", get(auth::users)).route("/users/{id}", patch(auth::edit_user).delete(auth::drop_user))
         .route("/libraries", get(library::list).post(library::create)).route("/libraries/{id}", patch(library::edit).delete(library::remove)).route("/libraries/{id}/scan", post(library::rescan)).route("/folders", get(library::browse))
-        .route("/home", get(catalog::home)).route("/titles", get(catalog::titles)).route("/titles/{id}", get(catalog::title)).route("/titles/{id}/list", post(catalog::set_listed))
+        .route("/home", get(catalog::home)).route("/titles", get(catalog::titles)).route("/titles/{id}", get(catalog::title)).route("/titles/{id}/list", post(catalog::set_listed)).route("/collections", get(collections::list)).route("/collections/{id}", get(collections::one))
         .route("/titles/{id}/marks", post(marks::again)).route("/titles/{id}/matches", get(library::matches).post(library::set_match)).route("/watched", post(catalog::set_watched)).route("/search", get(catalog::search)).route("/image", get(images::get))
         .route("/play", post(stream::play)).route("/play/{id}", post(stream::ping).get(stream::look).delete(stream::stop)).route("/streams", get(stream::active)).route("/streams/{id}/end", post(stream::end_for))
         .route("/live", get(live::lineup)).route("/live/epg", get(live::epg)).route("/live/now", get(live::on_now)).route("/live/programmes/{id}", get(live::programme))
@@ -37,7 +37,7 @@ fn router(app: Arc<app::App>) -> Router {
         .route("/discover", get(discover::front)).route("/discover/list", get(discover::list)).route("/discover/search", get(discover::search)).route("/discover/{kind}/{id}", get(discover::about))
         .route("/requests", get(requests::list).post(requests::add)).route("/requests/{id}", post(requests::answer).delete(requests::remove))
         .route("/apps", get(arr::list)).route("/apps/find", get(arr::find)).route("/apps/{name}", post(arr::edit).delete(arr::remove))
-        .route("/status", get(admin::status)).route("/settings", get(admin::settings).patch(admin::edit)).route("/remote/retry", post(remote::retry))
+        .route("/status", get(admin::status)).route("/settings", get(admin::settings).patch(admin::edit)).route("/remote/retry", post(remote::retry)).route("/alerts/test", post(alerts::test))
         .route("/health", get(insight::health)).route("/storage", get(insight::storage)).route("/stats", get(insight::stats)).route("/history", get(insight::history).delete(insight::clear)).route("/log", get(insight::log)).route("/backup", get(insight::backup)).route("/restart", post(insight::restart))
         .layer(DefaultBodyLimit::max(64 << 20));
     let csp = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -65,7 +65,7 @@ async fn main() -> anyhow::Result<()> {
     let l = tokio::net::TcpListener::bind(("0.0.0.0", app.cfg.port)).await?;
     tracing::info!("Mako is on http://localhost:{}{}", app.cfg.port, remote::lan_ip().map(|i| format!(" and http://{i}:{}", app.cfg.port)).unwrap_or_default());
     { let a = app.clone(); tokio::spawn(async move { stream::detect(&a).await }); }
-    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(marks::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone()));
+    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(marks::run(app.clone())); tokio::spawn(collections::run(app.clone())); tokio::spawn(previews::run(app.clone())); tokio::spawn(alerts::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone()));
     tokio::spawn(remote::serve_tls(app.clone(), r.clone()));
     let _mdns = remote::announce(&app);
     let quit = async {

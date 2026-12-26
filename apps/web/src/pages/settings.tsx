@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router';
-import { accentOf, ago, avatar, BACK_NAMES, BACKS, bytes, CORNER_NAMES, CORNERS, faces, GENRES, genreHex, HUE, HUE_NAMES, HUES, LOGO_NAMES, LOGOS, palette, STYLE, plural, SKIP_LINES, span, useAct, useApi, useApps, useDevices, useInvites, useLibraries, useMe, useRecordings, useSend, useServer, useSettings, useSources, useStatus, useStyle, useUsers, type Access, type Asking, type GetApp, type IconName, type Library, type RemoteStatus, type Settings as Conf, type Step, type Style, type User } from '@mako/core';
+import { accentOf, ago, avatar, BACK_NAMES, BACKS, bytes, CORNER_NAMES, CORNERS, faces, GENRES, genreHex, HUE, HUE_NAMES, HUES, LOGO_NAMES, LOGOS, palette, STYLE, plural, SKIP_LINES, span, useAct, useApi, useApps, useDevices, useInvites, useLibraries, useMe, useRecordings, useSend, useServer, useSettings, useSources, useStatus, useStyle, useUsers, type Access, type Alert, type AlertEvent, type AlertKind, type Asking, type GetApp, type IconName, type Library, type RemoteStatus, type Settings as Conf, type Step, type Style, type User } from '@mako/core';
 import { attempt, Avatar, Bar, Dialog, Field, I, Pop, prefs, Select, toast, useTitleTag } from '../ui.tsx';
 import { Activity, Confirm, Devices, Log, Overview, Pane, Wait } from './admin.tsx';
 import { ArrForm, FolderPicker, LibraryForm, SourceForm, TmdbForm } from './forms.tsx';
 
-const PAGES: [string, IconName, string, () => React.ReactNode][] = [['overview', 'home', 'Overview', Overview], ['activity', 'chart', 'Activity', Activity], ['libraries', 'folder', 'Libraries', Libraries], ['live', 'guide', 'Live TV', LiveTv], ['family', 'people', 'Family', Family], ['requests', 'compass', 'Requests', Asks], ['devices', 'tv', 'Devices', Devices], ['remote', 'globe', 'Away from home', Remote], ['playback', 'sliders', 'Playback', Playing], ['general', 'gear', 'General', General], ['log', 'list', 'Log', Log]];
+const PAGES: [string, IconName, string, () => React.ReactNode][] = [['overview', 'home', 'Overview', Overview], ['activity', 'chart', 'Activity', Activity], ['libraries', 'folder', 'Libraries', Libraries], ['live', 'guide', 'Live TV', LiveTv], ['family', 'people', 'Family', Family], ['requests', 'compass', 'Requests', Asks], ['devices', 'tv', 'Devices', Devices], ['remote', 'globe', 'Away from home', Remote], ['playback', 'sliders', 'Playback', Playing], ['alerts', 'bell', 'Notifications', Alerts], ['general', 'gear', 'General', General], ['log', 'list', 'Log', Log]];
 const MINE: typeof PAGES = [['profile', 'user', 'Profile', Profile], ['look', 'brush', 'Appearance', Appearance], ['link', 'plus', 'Sign in a TV', LinkTv]];
 export default function Settings() {
   const me = useMe().data!, { tab = me.admin ? 'overview' : 'profile' } = useParams(), all = me.admin ? [...PAGES, ...MINE] : MINE, page = all.find((p) => p[0] === tab); useTitleTag(page?.[2] ?? 'Settings');
@@ -137,16 +137,47 @@ function RemoteState({ s, c, retry }: { s: RemoteStatus; c: Conf; retry: () => v
 }
 const Skip = ({ k, name }: { k: string; name: string }) => { const [on, set] = useState(() => prefs.get(k, false)); return <Switch title={name} on={on} set={(v) => { prefs.set(k, v); set(v); }} />; };
 function Playing() {
-  const q = useSettings(), save = useSave(), st = useStatus(4000).data, enc = st?.encoder, marks = st?.marks, c = q.data, [auto, setAuto] = useState(() => prefs.get('autoplay', true)); if (!c) return <Wait q={q} />;
+  const q = useSettings(), save = useSave(), st = useStatus(4000).data, enc = st?.encoder, marks = st?.marks, shots = st?.previews, c = q.data, [auto, setAuto] = useState(() => prefs.get('autoplay', true)); if (!c) return <Wait q={q} />;
   return <Pane title="Playback" lead="Mako sends the original file whenever a device can play it, and converts only when it cannot.">
     <section className="group"><label className="line"><span className="grow"><b>Convert video with</b><p>{enc === 'Software' ? 'Using the processor right now.' : enc ? `Using the graphics card right now (${enc}).` : ''}</p></span><Select label="Convert video with" value={c.hardware} onChange={(e) => save({ hardware: e.target.value })}><option value="auto">Best available</option><option value="off">Processor only</option><option value="nvenc">NVIDIA</option><option value="vaapi">AMD or Intel (VAAPI)</option><option value="qsv">Intel Quick Sync</option><option value="videotoolbox">Apple</option></Select></label></section>
     <section className="group"><h2>Intros and credits</h2><Switch title="Find intros and credits" hint="Players then offer to skip them. Mako listens to and looks at each file once, in quiet moments. Your files are not changed." on={c.findMarks} set={(v) => save({ findMarks: v })} />
       {c.findMarks && marks && marks.done < marks.all && <div className="group" style={{ gap: 6 }}><p className="soft small">{marks.done.toLocaleString()} of {plural(marks.all, 'file')} looked at{marks.now ? `. Now: ${marks.now}` : ''}</p><Bar at={marks.done / marks.all} /></div>}</section>
+    {c.previews !== undefined && <section className="group"><h2>Pictures for scrubbing</h2><Switch title="Show pictures while scrubbing" hint="Moving along the timeline then shows where you would land, in every app. Mako makes a small picture every few seconds of each file, once, while nobody needs the processor. They take about 5 MB for a two-hour movie." on={c.previews} set={(v) => save({ previews: v })} />
+      {c.previews && shots && shots.done < shots.all && <div className="group" style={{ gap: 6 }}><p className="soft small">{shots.done.toLocaleString()} of {plural(shots.all, 'file')} done{shots.now ? `. Now: ${shots.now}` : ''}</p><Bar at={shots.done / shots.all} /></div>}</section>}
     <section className="group"><h2>Limits</h2><p className="soft">For everyone but owners. Useful when the computer or the internet connection cannot keep up.</p>
       <label className="line"><b className="grow">Devices watching at once</b><Select label="Devices watching at once" value={c.maxStreams} onChange={(e) => save({ maxStreams: Number(e.target.value) })}>{[...new Set([0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20, c.maxStreams])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n || 'Any number'}</option>)}</Select></label>
       <label className="line"><span className="grow"><b>Videos converted at once</b><p>Converting is the hard work. Playing originals never counts.</p></span><Select label="Videos converted at once" value={c.maxConverts} onChange={(e) => save({ maxConverts: Number(e.target.value) })}>{[...new Set([0, 1, 2, 3, 4, 5, 6, 8, 10, c.maxConverts])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n || 'Any number'}</option>)}</Select></label></section>
     <section className="group"><h2>In this browser</h2><Switch title="Play the next episode automatically" on={auto} set={(v) => { prefs.set('autoplay', v); setAuto(v); }} />{SKIP_LINES.map(([k, name]) => <Skip key={k} k={k} name={name} />)}</section>
   </Pane>;
+}
+const EVENT_NAMES: [AlertEvent, string, string][] = [['added', 'New on the server', 'Movies and episodes, in one message once a copy has finished'], ['requests', 'Requests', 'Someone asks for something, and when it is ready'], ['recordings', 'Recordings', 'Each finished recording'], ['problems', 'Problems', 'Failed recordings, stuck requests, a nearly full disk']];
+const KIND_NAMES: Record<AlertKind, [string, string, string]> = {
+  discord: ['Discord', 'https://discord.com/api/webhooks/…', 'In Discord: the channel’s settings, Integrations, Webhooks, New Webhook, then Copy Webhook URL.'],
+  ntfy: ['ntfy', 'https://ntfy.sh/your-topic', 'Phone notifications without an account: install the ntfy app, subscribe to a topic with a name nobody would guess, and enter its address. Your own ntfy server works too.'],
+  webhook: ['Web hook', 'https://…', 'Mako sends a JSON POST with event, title, body, image, link and server. For Home Assistant, Gotify bridges, n8n and the like.'],
+};
+function Alerts() {
+  const q = useSettings(), save = useSave(), c = q.data, [open, setOpen] = useState<Alert | 'new' | null>(null); if (!c) return <Wait q={q} />;
+  if (!c.alerts) return <Pane title="Notifications"><p className="soft">This server is too old for notifications. Update it first.</p></Pane>;
+  const list = c.alerts, put = (a: Alert) => save({ alerts: list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? a : x)) : [...list, a] }, 'Saved');
+  return <Pane title="Notifications" lead="Mako can tell you what happens on the server, in Discord, as a phone notification through ntfy, or to anything that takes a web hook. New episodes come as one message per batch, not one per file.">
+    <section className="group">{list.length > 0 && <ul className="list">{list.map((a) => <li key={a.id}><div className="line"><I n="bell" /><div className="grow"><b>{a.name || KIND_NAMES[a.kind][0]}</b><p>{a.events.length ? a.events.map((e) => EVENT_NAMES.find((x) => x[0] === e)?.[1]).join(', ') : 'Nothing chosen yet'}</p></div>
+      <Pop button={(p) => <button className="icon-btn" aria-label={`Options for ${a.name || KIND_NAMES[a.kind][0]}`} {...p}><I n="more" /></button>}>{(x) => <><button onClick={() => { x(); setOpen(a); }}><I n="sliders" />Change</button><button onClick={() => { x(); save({ alerts: list.filter((y) => y.id !== a.id) }, 'Removed'); }}><I n="trash" />Remove</button></>}</Pop></div></li>)}</ul>}
+      <div><button className="btn main" onClick={() => setOpen('new')}><I n="plus" />Add a place</button></div></section>
+    {open && <Dialog title={open === 'new' ? 'Send messages to' : `Change ${open.name || KIND_NAMES[open.kind][0]}`} onClose={() => setOpen(null)}><AlertForm a={open === 'new' ? undefined : open} done={(a) => { put(a); setOpen(null); }} /></Dialog>}
+  </Pane>;
+}
+function AlertForm({ a, done }: { a?: Alert; done: (a: Alert) => void }) {
+  const api = useApi(), [kind, setKind] = useState<AlertKind>(a?.kind ?? 'discord'), [url, setUrl] = useState(a?.url ?? ''), [name, setName] = useState(a?.name ?? ''), [events, setEvents] = useState<AlertEvent[]>(a?.events ?? ['added', 'requests', 'problems']);
+  const test = useSend(() => api.post('/alerts/test', { kind, url: url.trim() }), () => toast('Sent. Have a look.')), [k, hint, how] = [KIND_NAMES[kind][0], KIND_NAMES[kind][1], KIND_NAMES[kind][2]];
+  return <form className="group" onSubmit={(e) => { e.preventDefault(); done({ id: a?.id ?? '', kind, url: url.trim(), name: name.trim(), events }); }}>
+    <div className="chips" role="group" aria-label="Where">{(Object.keys(KIND_NAMES) as AlertKind[]).map((x) => <button type="button" key={x} className="chip" aria-pressed={x === kind} onClick={() => setKind(x)}>{KIND_NAMES[x][0]}</button>)}</div>
+    <label className="field">{k} address<input className="input" type="url" required value={url} placeholder={hint} onChange={(e) => { setUrl(e.target.value); test.clear(); }} spellCheck={false} /><small>{how}</small></label>
+    <label className="field">Name<input className="input" value={name} maxLength={60} placeholder={k} onChange={(e) => setName(e.target.value)} /><small>Only for you, to tell them apart.</small></label>
+    <fieldset className="group" style={{ gap: 0, border: 0, padding: 0 }}><legend className="small soft" style={{ marginBottom: 6 }}>What to send</legend>{EVENT_NAMES.map(([e, t, h]) => <label key={e} className="line"><span className="grow"><b>{t}</b><p>{h}</p></span><input type="checkbox" role="switch" className="switch" checked={events.includes(e)} onChange={(x) => setEvents(x.target.checked ? [...events, e] : events.filter((y) => y !== e))} /></label>)}</fieldset>
+    {test.error && <p className="err">{test.error}</p>}
+    <div className="acts"><button className="btn main" disabled={!url.trim()}>Save</button><button type="button" className="btn" disabled={!url.trim() || test.busy} onClick={() => test.send()}><I n="bell" />Send a test</button></div>
+  </form>;
 }
 function General() {
   const q = useSettings(), save = useSave(), c = q.data; if (!c) return <Wait q={q} />;

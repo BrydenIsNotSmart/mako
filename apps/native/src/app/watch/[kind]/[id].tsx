@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { BackHandler, PanResponder, Pressable, StyleSheet, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
+import { BackHandler, Image, PanResponder, Pressable, StyleSheet, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useKeepAwake } from 'expo-keep-awake';
 import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { clock, episodeCode, SKIP_NAMES, useAct, useApi, usePlayback, type PlayKind } from '@mako/core';
+import { clock, episodeCode, previewIndex, SKIP_NAMES, useAct, useApi, usePlayback, type PlayKind } from '@mako/core';
 import { createPlayer, type Player } from '../../../engine.ts';
 import { Art, Big, Btn, Icon, st, T, Tap, TV, useC } from '../../../kit.tsx';
 import { onStage } from '../../../link.tsx';
@@ -66,10 +66,12 @@ function Track({ player, focus, hold, first }: { player: Player; focus: (f: bool
   const p = player.playback, s = usePlayback(p), C = useC(), [f, setF] = useState(false), [drag, setDrag] = useState<number | null>(null), w = useRef(1), start = useRef(0), len = s.duration || 1, at = drag ?? s.position, pct = (t: number) => `${Math.min(100, Math.max(0, (t / len) * 100))}%` as const;
   const live = useRef({ p, len: 1 }); live.current = { p, len };
   const [pan] = useState(() => PanResponder.create({ onStartShouldSetPanResponder: () => !TV, onMoveShouldSetPanResponder: () => !TV, onPanResponderTerminationRequest: () => false, onPanResponderGrant: (e) => { start.current = e.nativeEvent.locationX; hold(true); setDrag((start.current / w.current) * live.current.len); }, onPanResponderMove: (_, g) => setDrag(Math.max(0, Math.min(1, (start.current + g.dx) / w.current)) * live.current.len), onPanResponderRelease: (_, g) => { live.current.p.seek(Math.max(0, Math.min(1, (start.current + g.dx) / w.current)) * live.current.len); setDrag(null); hold(false); }, onPanResponderTerminate: () => { setDrag(null); hold(false); } }));
-  const h = f || drag !== null ? 8 : 5;
+  const h = f || drag !== null ? 8 : 5, api = useApi(), shots = s.session?.previews, look = drag ?? (TV ? s.seeking : null);
+  const shot = shots && look !== null ? api.url(`${shots.url}${previewIndex(shots, look)}.jpg`) : null, sw = TV ? 240 : 200;
   return <View {...pan.panHandlers} style={{ flex: 1 }} onLayout={(e) => { w.current = e.nativeEvent.layout.width; }}><TVFocusGuideView trapFocusLeft trapFocusRight><Tap first={first} focusable={TV} accessibilityRole="adjustable" accessibilityLabel="Position" accessibilityValue={{ text: `${clock(at)} of ${clock(len)}` }} pointerEvents={TV ? 'auto' : 'none'} onFocus={() => { setF(true); focus(true); }} onBlur={() => { setF(false); focus(false); }} onPress={() => p.toggle()} style={{ height: TV ? 28 : 40, justifyContent: 'center' }}>
     <View style={{ height: h, borderRadius: 9, backgroundColor: '#ffffff40', overflow: 'hidden' }}><View style={{ position: 'absolute', height: h, width: pct(s.buffered), backgroundColor: '#ffffff40' }} /><View style={{ position: 'absolute', height: h, width: pct(at), backgroundColor: C.main }} /></View>
     <View style={{ position: 'absolute', left: pct(at), marginLeft: f ? -10 : -7, width: f ? 20 : 14, height: f ? 20 : 14, borderRadius: 99, backgroundColor: '#fff' }} />
+    {shot && <View pointerEvents="none" style={{ position: 'absolute', bottom: drag !== null ? 72 : 34, left: Math.max(0, Math.min(w.current - sw - 6, (look! / len) * w.current - sw / 2 - 3)), padding: 3, borderRadius: C.r(10), backgroundColor: '#000000e6' }}><Image source={{ uri: shot }} fadeDuration={0} style={{ width: sw, height: (sw * shots!.height) / shots!.width, borderRadius: C.r(7) }} /></View>}
     {drag !== null && <View style={{ position: 'absolute', bottom: 36, left: pct(at), marginLeft: -40, width: 80, alignItems: 'center' }}><View style={{ backgroundColor: C.main, borderRadius: C.r(7), paddingHorizontal: 9, paddingVertical: 3 }}><T w={700} s={14} c={C.onMain}>{clock(drag)}</T></View></View>}
   </Tap></TVFocusGuideView></View>;
 }

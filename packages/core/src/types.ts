@@ -13,12 +13,17 @@ export interface ServerInfo { app: 'mako'; id: string; name: string; version: st
 export interface Card {
   id: number; kind: Kind; title: string; year: number | null; poster: string | null; backdrop: string | null; logo: string | null; hue: number | null;
   genres: string[]; certificate: string | null; runtime: number | null; rating: number | null; watched: boolean; left: number; progress: number | null;
-  overview?: string; episode?: Episode;
+  overview?: string; episode?: Episode; /** On the home row of collections: which one it continues */ partOf?: string;
 }
 export interface Episode { id: number; titleId: number; season: number; number: number; name: string; overview: string; aired: string | null; still: string | null; runtime: number | null; watched: boolean; progress: number | null }
 export interface MediaFile { id: number; size: number; duration: number; path?: string; video: { codec: string; width: number; height: number; hdr: boolean; bits: number } | null; audio: { codec: string; channels: number; lang: string; title: string }[]; subs: { lang: string; title: string }[] }
 export interface Person { name: string; role: string; image: string | null }
-export interface Title extends Card { overview: string; tagline: string; people: Person[]; listed: boolean; state: string; files: MediaFile[]; similar: Card[]; /** Where Discover has this show, to ask for more of it */ find?: string | null; position?: number; next?: Episode | null; episodes?: Episode[] }
+export interface Title extends Card { overview: string; tagline: string; people: Person[]; listed: boolean; state: string; files: MediaFile[]; similar: Card[]; /** Where Discover has this show, to ask for more of it */ find?: string | null; position?: number; next?: Episode | null; episodes?: Episode[]; /** The films it belongs with. Older servers leave it out */ collection?: CollectionPage | null }
+/** A film of a collection that is not on the server. `request` is someone's request for it, if any */
+export interface MissingPart { here: false; tmdb: number; title: string; year: number | null; poster: string | null; overview: string; soon: boolean; date: string; request: Pick<Request, 'state' | 'stage' | 'detail' | 'progress' | 'note'> | null }
+export type CollectionItem = (Card & { here: true }) | MissingPart;
+export interface Collection { id: number; name: string; poster: string | null; backdrop: string | null; have: number; total: number; watched: number }
+export interface CollectionPage extends Collection { items: CollectionItem[]; overview?: string; /** Where to carry on */ next?: Card | null; /** May ask for the missing ones */ ask?: boolean }
 export interface Row { id: string; title: string; items: Card[] }
 export interface Home { continue: Card[]; hero: Card[]; rows: Row[]; empty: boolean }
 export interface Page { total: number; items: Card[]; genres: string[] }
@@ -53,7 +58,10 @@ export interface PlaySession {
   id: string; mode: 'direct' | 'remux' | 'transcode'; url: string; hls: boolean; live?: boolean; window?: AirWindow; offset: number; start: number; duration: number; title: string; subtitle: string; titleId?: number | null; art?: string | null;
   audio: AudioTrack[]; audioIndex: number | null; subs: SubTrack[]; markers: Marker[]; chapters: { start: number; end: number; title: string }[]; height: number;
   next?: { id: number; season: number; number: number; name: string; still: string } | null;
+  /** Pictures for scrubbing, once the server has made them */ previews?: Previews | null;
 }
+/** `url` plus a number and `.jpg` is one picture; `bif` is all of them in one file. */
+export interface Previews { every: number; count: number; width: number; height: number; url: string; bif: string }
 
 /** What a player can say about how it is going. Apps differ in what they know; the rest is left out. `buffer` is seconds, `bandwidth` kbit/s. */
 export interface Engaged { buffer?: number; bandwidth?: number; dropped?: number; frames?: number; width?: number; height?: number; fps?: number; decoder?: string; /** Trouble it got over by itself */ recovered?: number }
@@ -74,8 +82,8 @@ export interface Stream { id: string; user: string; kind: PlayKind; item: string
 export interface Tuned { channel: string; name: string; viewers: number; recording: boolean; buffered: number; kbps: number; /** Times the connection broke since it was tuned */ drops: number; /** The longest it sent nothing lately */ silence: number | null; video: string }
 export interface Step { state: '' | 'ok' | 'working' | 'manual' | 'problem'; detail: string }
 export interface RemoteStatus { state: 'off' | 'working' | 'ready' | 'problem' | ''; url: string | null; ip: string | null; router: Step; certificate: Step }
-export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; /** How many files were searched for intros and credits, and what is being looked at */ marks: { all: number; done: number; now: string }; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string; started: number }
-export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; shareTvs: boolean; showNames: boolean; maxStreams: number; maxConverts: number; /** Requests per person a week, 0 is any number */ requestLimit: number; keepDays: number; recordShows: number; recordMovies: number; findAds: boolean; /** The server has what it takes to find commercials */ findsAds: boolean; findMarks: boolean; guideHours: number; tlsPort: number; addresses: Addresses }
+export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; /** How many files were searched for intros and credits, and what is being looked at */ marks: { all: number; done: number; now: string }; /** The same for pictures for scrubbing. Older servers leave it out */ previews?: { all: number; done: number; now: string }; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string; started: number }
+export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; shareTvs: boolean; showNames: boolean; maxStreams: number; maxConverts: number; /** Requests per person a week, 0 is any number */ requestLimit: number; /** Where messages go. Older servers leave it out */ alerts?: Alert[]; keepDays: number; recordShows: number; recordMovies: number; findAds: boolean; /** The server has what it takes to find commercials */ findsAds: boolean; findMarks: boolean; /** Pictures for scrubbing. Older servers leave it out */ previews?: boolean; guideHours: number; tlsPort: number; addresses: Addresses }
 export interface Device { id: number; device: string; platform: string; ip: string; seen: number; created: number }
 export interface Match { provider: string; id: string; title: string; year: number | null; overview: string; poster: string | null }
 export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; request: Asking; streams: number }
@@ -110,3 +118,17 @@ export interface Request {
 export interface Requests { items: Request[]; /** How many more this week, null is any number */ left: number | null; trouble: string[] }
 /** Radarr or Sonarr, as the owner set it up */
 export type GetApp = { on: false } | { on: true; url: string; version?: string; profile: number; folder: string; error: string | null; profiles: { id: number; name: string }[]; folders: { path: string; free: number | null }[] }
+
+export type AlertKind = 'discord' | 'ntfy' | 'webhook';
+export type AlertEvent = 'added' | 'requests' | 'recordings' | 'problems';
+/** One place the server sends messages to. */
+export interface Alert { id: string; name: string; kind: AlertKind; url: string; events: AlertEvent[] }
+
+export interface RecapTop { title: string; art: string | null; hours: number; times: number; id: number | null; kind: string }
+/** Somebody's own year: hours are hours, shares go from 0 to 1, days are seconds since 1970. */
+export interface Recap {
+  year: number; years: number[]; name: string; hours: number; sittings: number; days: number; streak: number; lastYear: number | null;
+  split: { movies: number; shows: number; live: number; recordings: number }; movies: number; episodes: number; shows: number; channels: number;
+  topShows: RecapTop[]; topMovies: RecapTop[]; topChannels: RecapTop[]; genres: { name: string; hours: number }[];
+  months: number[]; hoursOfDay: number[]; weekdays: number[]; peak: number; busiest: { day: number; hours: number } | null; binge: { title: string; episodes: number } | null; kind: string;
+}

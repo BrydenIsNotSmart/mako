@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KE, type PointerEvent as PE } from 'react';
-import { audioLabel, clock, time, type Air, QUALITIES, RATES, subLabel, useDetails, usePlayback, type Facts, type PlaySession } from '@mako/core';
+import { audioLabel, bifPictures, clock, previewIndex, time, type Air, QUALITIES, RATES, subLabel, useApi, useDetails, usePlayback, type Facts, type PlaySession, type Previews } from '@mako/core';
 import type { Player } from './engine.ts';
 import { I, Pop, prefs } from './ui.tsx';
 
@@ -53,17 +53,35 @@ export function SettingsMenu({ player, onOpen, details }: { player: Player; onOp
 }
 const how = (s: PlaySession) => (s.mode === 'direct' ? 'Playing the original file' : s.mode === 'remux' ? 'Playing the original video' : 'Converted for this device');
 
+/** The picture for a moment while scrubbing. All of them come in one file the first time someone points at the bar; until then they come one by one. */
+function usePictures(p: Previews | null | undefined) {
+  type Got = { pics: Uint8Array[]; urls: (string | undefined)[] };
+  const api = useApi(), [got, setGot] = useState<Got | null>(null), asked = useRef(false), now = useRef(p?.bif); now.current = p?.bif;
+  useEffect(() => { asked.current = false; setGot(null); }, [p?.bif]);
+  useEffect(() => () => got?.urls.forEach((u) => u && URL.revokeObjectURL(u)), [got]);
+  return (t: number) => {
+    if (!p) return null;
+    const n = previewIndex(p, t);
+    if (!asked.current) {
+      asked.current = true; const want = p.bif;
+      void fetch(api.url(want), { headers: api.headers }).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => { const pics = b && bifPictures(b); if (pics && now.current === want) setGot({ pics, urls: [] }); }).catch(() => {});
+    }
+    if (got?.pics[n]) return got.urls[n] ??= URL.createObjectURL(new Blob([got.pics[n] as BlobPart], { type: 'image/jpeg' }));
+    return api.url(`${p.url}${n}.jpg`);
+  };
+}
 export function Scrubber({ player }: { player: Player }) {
   const p = player.playback, s = usePlayback(p), box = useRef<HTMLDivElement>(null), [hover, setHover] = useState<number | null>(null), [drag, setDrag] = useState<number | null>(null);
   const len = s.duration || 1, at = drag ?? s.position, pct = (t: number) => `${Math.min(100, Math.max(0, (t / len) * 100))}%`;
   const where = (e: PE) => { const r = box.current!.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * len; };
   const chapters = s.session?.chapters ?? [], show = drag ?? hover, name = show !== null ? chapters.find((c) => show >= c.start && show < c.end)?.title : undefined;
   const key = (e: KE) => { const d = { ArrowLeft: -10, ArrowRight: 10, PageDown: -60, PageUp: 60 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); p.skip(d); } };
+  const shots = s.session?.previews, picture = usePictures(shots), pic = show !== null ? picture(show) : null;
   return <div ref={box} className="scrub" role="slider" tabIndex={0} aria-label="Position" aria-valuemin={0} aria-valuemax={Math.round(len)} aria-valuenow={Math.round(at)} aria-valuetext={`${clock(at)} of ${clock(len)}`} onKeyDown={key}
     onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); setDrag(where(e)); }} onPointerMove={(e) => { const t = where(e); setHover(t); if (drag !== null) setDrag(t); }}
     onPointerUp={() => { if (drag !== null) p.seek(drag); setDrag(null); }} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)}>
     <div className="track"><i className="buf" style={{ width: pct(s.buffered) }} /><i className="pos" style={{ width: pct(at) }} />{chapters.length < 60 && chapters.slice(1).map((c) => <span key={c.start} className="gap" style={{ left: pct(c.start) }} />)}</div>
-    <span className="knob" style={{ left: pct(at) }} />{show !== null && <span className="tip" style={{ left: pct(show), translate: `-${pct(show)}` }}>{name ? `${name} · ` : ''}{clock(show)}</span>}
+    <span className="knob" style={{ left: pct(at) }} />{show !== null && <span className={pic ? 'tip shot' : 'tip'} style={{ left: pct(show), translate: `-${pct(show)}` }}>{pic && <img src={pic} alt="" style={{ aspectRatio: `${shots!.width} / ${shots!.height}` }} />}<span>{name ? `${name} · ` : ''}{clock(show)}</span></span>}
   </div>;
 }
 /** A live channel's timeline: what aired, how much of it is still here, where live is and where you are. */

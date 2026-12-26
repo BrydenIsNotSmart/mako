@@ -95,3 +95,10 @@ CREATE TABLE IF NOT EXISTS requests (
   title TEXT NOT NULL, year INTEGER, poster TEXT, backdrop TEXT, seasons TEXT, state TEXT NOT NULL DEFAULT 'waiting', stage TEXT NOT NULL DEFAULT '',
   detail TEXT NOT NULL DEFAULT '', progress REAL, note TEXT NOT NULL DEFAULT '', hidden INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS requests_state ON requests(state);
+-- Pictures for scrubbing, in data/previews/<key>.bif. `key` is a file's id, or a recording's made negative. No pictures (`count` 0) means the file could not be read.
+CREATE TABLE IF NOT EXISTS previews (key INTEGER PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL, every REAL NOT NULL, count INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, made INTEGER NOT NULL);
+-- Films that belong together. `key` is `tmdb:` and TMDB's number, or `nfo:` and the folded name from the films' NFO files.
+-- `parts` lists every film in it, also those not on the server, oldest first; NFO collections only have what is here.
+CREATE TABLE IF NOT EXISTS collections (
+  id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, overview TEXT NOT NULL DEFAULT '', poster TEXT, backdrop TEXT,
+  parts TEXT NOT NULL DEFAULT '[]', refreshed INTEGER);

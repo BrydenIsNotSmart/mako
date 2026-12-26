@@ -11,6 +11,8 @@ import { Door, who } from './platform.tsx';
 import { HomePage } from './pages/home.tsx';
 import { LibraryPage } from './pages/library.tsx';
 import { TitlePage } from './pages/title.tsx';
+import { CollectionPage, CollectionsPage } from './pages/collections.tsx';
+import { RecapPage } from './pages/recap.tsx';
 import { DiscoverPage, FindListPage, FoundPage, RequestsPage } from './pages/discover.tsx';
 import { Search } from './pages/search.tsx';
 const Watch = lazy(() => import('./pages/watch.tsx')), Live = lazy(() => import('./pages/live.tsx')), Settings = lazy(() => import('./pages/settings.tsx'));
@@ -49,6 +51,7 @@ function Shell() {
           <Link to="/settings/profile" onClick={close}><I n="user" />Profile and devices</Link>
           <Link to="/settings/look" onClick={close}><I n="brush" />Appearance</Link>
           <Link to="/list" onClick={close}><I n="heart" />My list</Link>
+          <Link to="/recap" onClick={close}><I n="chart" />Your year</Link>
           {(me.discover || me.admin) && <Link to="/requests" onClick={close}><I n="list" />Requests{me.waiting > 0 && <span className="count">{me.waiting}</span>}</Link>}
           <Link to="/link" onClick={close}><I n="tv" />Sign in a TV</Link>
           {me.admin && <Link to="/settings" onClick={close}><I n="gear" />Server settings</Link>}
@@ -65,7 +68,7 @@ const router = createBrowserRouter([{ element: <><ScrollRestoration /><Door api=
   { path: 'watch/:kind/:id', element: <Suspense fallback={<div className="watch" />}><Watch /></Suspense> },
   { element: <Shell />, children: [
     { index: true, element: <HomePage /> }, { path: 'movies', element: <LibraryPage key="movie" kind="movie" /> }, { path: 'shows', element: <LibraryPage key="show" kind="show" /> }, { path: 'list', element: <LibraryPage key="list" kind="" /> },
-    { path: 'title/:id', element: <TitlePage /> }, { path: 'live/:tab?', element: <Live /> },
+    { path: 'title/:id', element: <TitlePage /> }, { path: 'collections', element: <CollectionsPage /> }, { path: 'recap', element: <RecapPage /> }, { path: 'collection/:id', element: <CollectionPage /> }, { path: 'live/:tab?', element: <Live /> },
     { path: 'discover', element: <DiscoverPage /> }, { path: 'discover/list/:row', element: <FindListPage /> }, { path: 'discover/:kind/:id', element: <FoundPage /> }, { path: 'requests', element: <RequestsPage /> }, { path: 'settings/:tab?', element: <Settings /> }, { path: 'link', element: <Navigate to="/settings/link" replace /> },
     { path: '*', element: <Navigate to="/" replace /> },
   ] },

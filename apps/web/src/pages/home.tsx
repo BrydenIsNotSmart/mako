@@ -40,7 +40,7 @@ export function HomePage() {
       <b className="cut">{c.title}</b><small className="cut">{c.episode ? `${episodeCode(c.episode)} · ${c.episode.name}` : c.runtime && c.progress ? `${span(c.runtime * 60 * (1 - c.progress))} left` : c.year}</small>
     </Link></li>)}</Rail>}
     {now.data && now.data.length > 0 && <Rail title="On now" more="/live" width="clamp(230px, 19vw, 290px)" mid="50%">{now.data.map((c) => <li key={c.id}><NowCard c={c} onClick={() => go(`/live?ch=${c.id}`)} /></li>)}</Rail>}
-    {h.rows.map((r) => <Rail key={r.id} title={r.title} more={r.id === 'list' ? '/list' : r.id === 'movies' ? '/movies?sort=added' : r.id === 'shows' ? '/shows?sort=added' : undefined} width="clamp(116px, 11.4vw, 178px)">{r.items.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</Rail>)}
+    {h.rows.map((r) => <Rail key={r.id} title={r.title} more={r.id === 'list' ? '/list' : r.id === 'movies' ? '/movies?sort=added' : r.id === 'shows' ? '/shows?sort=added' : r.id === 'collections' ? '/collections' : undefined} width="clamp(116px, 11.4vw, 178px)">{r.items.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</Rail>)}
   </>;
 }
 function NowCard({ c, onClick }: { c: OnNow; onClick: () => void }) {

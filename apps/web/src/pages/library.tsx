@@ -18,6 +18,7 @@ export function LibraryPage({ kind }: { kind: Kind | '' }) {
   return <>
     <div className="tools">
       <h1>{name}</h1>
+      {kind === 'movie' && <Link className="chip" to="/collections">Collections</Link>}
       <div className="chips" role="group" aria-label="Genre"><button className="chip" aria-pressed={!genre} onClick={() => set('genre', '')}>All</button>{top.genres.map((g) => <button key={g} className="chip" aria-pressed={g === genre} onClick={() => set('genre', g === genre ? '' : g)}>{g}</button>)}</div>
       <label className="check"><input type="checkbox" checked={unwatched} onChange={(e) => set('unwatched', e.target.checked ? '1' : '')} />Unwatched</label>
       <Select label="Sort by" value={sort} onChange={(e) => { prefs.set(`sort.${kind}`, e.target.value); set('sort', e.target.value); }}><option value="title">By name</option><option value="added">Newest first</option><option value="year">By year</option><option value="rating">Best rated</option></Select>

@@ -164,3 +164,16 @@ test('a look follows the person, and artwork only where they want it', () => {
   const grey = colors(null, styleOf({ hue: -1 })).bg; assert.equal(grey.slice(1, 3), grey.slice(3, 5)); assert.equal(colors(null, styleOf({ back: 'black' })).bg, '#000000');
   assert.match(cssVars(mine), /--by:0\.15;--pill:2px/); assert.match(cssVars(), /--main:var\(--text\)/);
 });
+
+test('scrub pictures come out of a BIF file one by one', async () => {
+  const { bifPictures, previewIndex } = await import('../src/previews.ts');
+  const pics = [[0xff, 0xd8, 1], [0xff, 0xd8, 2, 3]], n = pics.length, head = 64 + (n + 1) * 8, b = new Uint8Array(head + 7), v = new DataView(b.buffer);
+  b.set([0x89, 0x42, 0x49, 0x46, 0x0d, 0x0a, 0x1a, 0x0a]); v.setUint32(12, n, true); v.setUint32(16, 10_000, true);
+  let at = head; pics.forEach((p, i) => { v.setUint32(64 + i * 8, i, true); v.setUint32(68 + i * 8, at, true); b.set(p, at); at += p.length; });
+  v.setUint32(64 + n * 8, 0xffffffff, true); v.setUint32(68 + n * 8, at, true);
+  const got = bifPictures(b.buffer)!;
+  assert.deepEqual(got.map((x) => [...x]), pics);
+  assert.equal(bifPictures(new ArrayBuffer(80)), null);
+  const p = { every: 10, count: 2, width: 320, height: 180, url: '', bif: '' };
+  assert.equal(previewIndex(p, 4), 0); assert.equal(previewIndex(p, 6), 1); assert.equal(previewIndex(p, 999), 1);
+});

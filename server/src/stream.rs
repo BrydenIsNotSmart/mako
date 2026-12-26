@@ -48,7 +48,8 @@ impl Note {
     fn new(u: &User, title: &str, sub: &str, title_id: Option<i64>, why: &'static str) -> Note { Note { device: u.device.clone(), platform: u.platform.clone(), hue: u.hue, face: u.face.clone(), title: title.into(), sub: sub.into(), title_id, why, bytes: Default::default(), before: Default::default(), kbps: Default::default(), log: tokio::sync::Mutex::new(Log { row: None, secs: 0.0, last: Instant::now(), told: (0, 0) }) } }
 }
 #[derive(Clone)]
-struct Source { path: PathBuf, probe: Probe, sides: Vec<Side> }
+struct Source { path: PathBuf, probe: Probe, sides: Vec<Side>, /// Where its scrub pictures are
+    previews: i64 }
 struct Seen { at: i64, position: f64, paused: bool }
 /// One ffmpeg and the folder it writes to.
 pub struct Stream { dir: PathBuf, job: Job, child: tokio::sync::Mutex<Option<Child>>, run: Mutex<Run>, live: Option<Air> }
@@ -562,9 +563,10 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
         "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/{}", if mode == "direct" { format!("file.{ext}") } else { "index.m3u8".into() }), "hls": mode != "direct",
         "offset": offset, "start": start, "duration": p.duration, "title": label, "subtitle": sub, "titleId": title_id, "art": art, "next": next,
         "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers, "chapters": p.chapters, "height": v.height,
+        "previews": crate::previews::about(&app, file_id, &pid).await,
     });
     let note = Note::new(&u, &label, &sub, title_id, why);
-    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, over, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), few: !a.caps.whole, note, probe: p, ext, track: audio, diary: Default::default() }));
+    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides, previews: file_id }), stream, duration: p.duration, over, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), few: !a.caps.whole, note, probe: p, ext, track: audio, diary: Default::default() }));
     Ok(Json(res))
 }
 
@@ -699,6 +701,13 @@ pub async fn file(State(app): S, P((id, name)): P<(String, String)>, req: Reques
 }
 async fn piece(app: &App, p: &Play, name: &str, req: Request) -> R<Response> {
     if let Some(n) = name.strip_prefix("sub/") { return subtitle(app, p, n).await; }
+    if name == "previews.bif" || name.starts_with("preview/") {
+        let s = p.source.as_ref().ok_or_else(E::not_found)?; let bif = crate::previews::path(app, s.previews);
+        if name == "previews.bif" { return Ok(ServeFile::new_with_mime(bif, &"application/octet-stream".parse()?).oneshot(req).await?.map(Body::new)); }
+        let n: usize = name.trim_start_matches("preview/").trim_end_matches(".jpg").parse().map_err(|_| E::not_found())?;
+        let b = crate::previews::picture(&bif, n).await.map_err(|_| E::not_found())?;
+        return Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=86400")], b).into_response());
+    }
     if name.starts_with("file.") {
         let s = p.source.as_ref().filter(|_| p.mode == "direct").ok_or_else(E::not_found)?;
         let mut r = ServeFile::new(&s.path).oneshot(req).await?.map(Body::new);

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { bytes, date, episodeCode, facts, hueOf, initials, quality, seasonName, span, useAct, useApi, useMatches, useMe, useSend, useTitle, type Episode, type Title } from '@mako/core';
+import { CollectionRail } from './collections.tsx';
 import { Art, attempt, Bar, Dialog, Field, I, Img, Loading, Pop, PosterCard, Problem, Rail, Spinner, toast, useHue, useTitleTag } from '../ui.tsx';
 
 export function TitlePage() {
@@ -36,6 +37,7 @@ function About({ t }: { t: Title }) {
     </section>
     {t.episodes && t.episodes.length > 0 && <Episodes t={t} />}
     {t.people.length > 0 && <Rail title="Cast" width="clamp(92px, 9vw, 128px)" mid="40%">{t.people.map((p, i) => <li key={i} className="person"><span className="face">{p.image ? <Img src={p.image} w={200} /> : initials(p.name)}</span><b>{p.name}</b><small>{p.role}</small></li>)}</Rail>}
+    {t.collection && <CollectionRail c={t.collection} />}
     {t.similar.length > 0 && <Rail title={movie ? 'More like this' : 'Similar shows'} width="clamp(116px, 11.4vw, 178px)">{t.similar.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</Rail>}
     {fix && <FixMatch t={t} onClose={() => setFix(false)} />}
   </div>;

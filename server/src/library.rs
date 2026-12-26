@@ -165,8 +165,12 @@ pub async fn describe(app: &App, id: i64, pick: Option<(String, String)>) -> any
         None => meta::find(app, &r.kind, m.title.as_deref().unwrap_or(&r.title), m.year.or(r.year), hint.as_deref(), &seasons).await,
     };
     let problem = online.as_ref().err().map(|e| format!("{e:#}"));
+    // TMDB knows the films of a collection that are not here yet, so its collection wins over the name in an NFO.
+    let online_set = online.as_ref().ok().and_then(|o| o.as_ref()).and_then(|o| o.set.clone());
     match online { Ok(Some(o)) if picked => { let l = std::mem::replace(&mut m, o); m.fill(l); } Ok(Some(o)) => m.fill(o), _ => {} }
 
+    if online_set.is_some() { m.set = online_set; }
+    if r.kind != "movie" { m.set = None; }
     if m.backdrop.is_none() { m.backdrop = Some(format!("frame:{first_id}")); }
     let mut hue = None;
     for src in [m.poster.as_deref().filter(|_| m.backdrop.as_deref().is_some_and(|b| b.starts_with("frame:"))), m.backdrop.as_deref(), m.poster.as_deref()].into_iter().flatten() {
@@ -178,9 +182,12 @@ pub async fn describe(app: &App, id: i64, pick: Option<(String, String)>) -> any
     // A failed lookup stays 'new' so the next scan tries again.
     let state = if picked { "fixed" } else if problem.is_some() { "new" } else if m.provider.is_some() { "matched" } else { "local" };
     let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query("UPDATE titles SET title=?, sort=?, year=?, overview=?, tagline=?, runtime=?, rating=?, certificate=?, age=?, genres=?, people=?, poster=?, backdrop=?, logo=?, hue=?, provider=?, provider_id=?, state=? WHERE id=?")
+    // Empty means it was looked up and belongs to none; a failed lookup leaves it unknown for the collections to try again.
+    let set = match &m.set { Some((k, _)) => Some(k.clone()), None if problem.is_none() && r.kind == "movie" => Some(String::new()), None => None };
+    if let Some((k, name)) = &m.set { sqlx::query("INSERT INTO collections (key, name) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET name = CASE WHEN collections.refreshed IS NULL THEN excluded.name ELSE collections.name END").bind(k).bind(name).execute(&mut *tx).await?; }
+    sqlx::query("UPDATE titles SET title=?, sort=?, year=?, overview=?, tagline=?, runtime=?, rating=?, certificate=?, age=?, genres=?, people=?, poster=?, backdrop=?, logo=?, hue=?, provider=?, provider_id=?, state=?, set_key=COALESCE(?, set_key) WHERE id=?")
         .bind(&title).bind(parse::sort_key(&title)).bind(m.year.or(r.year)).bind(&m.overview).bind(&m.tagline).bind(m.runtime).bind(m.rating).bind(&m.certificate).bind(age).bind(json!(m.genres).to_string()).bind(json!(m.people).to_string())
-        .bind(&m.poster).bind(&m.backdrop).bind(&m.logo).bind(hue).bind(&m.provider).bind(&m.provider_id).bind(state).bind(id).execute(&mut *tx).await?;
+        .bind(&m.poster).bind(&m.backdrop).bind(&m.logo).bind(hue).bind(&m.provider).bind(&m.provider_id).bind(state).bind(set).bind(id).execute(&mut *tx).await?;
     for e in &m.episodes {
         sqlx::query("UPDATE episodes SET name = CASE WHEN ? != '' THEN ? ELSE name END, overview = ?, aired = ?, still = ?, runtime = ? WHERE title_id = ? AND season = ? AND number = ?")
             .bind(&e.name).bind(&e.name).bind(&e.overview).bind(&e.aired).bind(&e.still).bind(e.runtime).bind(id).bind(e.season).bind(e.number).execute(&mut *tx).await?;
