@@ -1,6 +1,6 @@
 //! Little pictures along the timeline, shown while someone scrubs. Made once per file in the background, at low priority,
 //! and kept as one BIF file: Roku reads that format by itself, and the other apps ask for one picture at a time.
-use std::{path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::HashSet, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex}, time::Duration};
 
 use serde_json::{Value, json};
 use tokio::process::Command;
@@ -8,7 +8,8 @@ use tokio::process::Command;
 use crate::app::{App, now};
 
 #[derive(Default)]
-pub struct Previews { now: Mutex<String>, pub kick: tokio::sync::Notify }
+pub struct Previews { now: Mutex<String>, pub kick: tokio::sync::Notify, /// Not where they should be, perhaps because a drive is off. Tried again later
+    away: Mutex<HashSet<i64>> }
 
 /// Pictures are this wide; Roku asks for 320 for HD.
 pub const WIDTH: u32 = 320;
@@ -74,6 +75,7 @@ pub async fn run(app: Arc<App>) {
         app.previews.now.lock().unwrap().clear();
         if worked { continue; }
         let _ = tidy(&app).await;
+        app.previews.away.lock().unwrap().clear();
         tokio::select! { _ = app.previews.kick.notified() => {}, _ = tokio::time::sleep(Duration::from_secs(300)) => {} }
     }
 }
@@ -83,9 +85,10 @@ async fn next(app: &App) -> anyhow::Result<bool> {
     while app.plays.converting() { tokio::time::sleep(Duration::from_secs(15)).await; }
     // Recordings and rewinding need the room more; the pictures wait until there is plenty.
     if crate::stream::disk(&app.cfg.data).is_some_and(|d| d.free < 10 << 30) { *app.previews.now.lock().unwrap() = String::new(); return Ok(false); }
-    let file: Option<(i64, String, i64, i64, f64, String)> = sqlx::query_as("SELECT f.id, f.path, f.size, f.mtime, f.duration, t.title FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN previews p ON p.key = f.id WHERE (p.key IS NULL OR p.size != f.size OR p.mtime != f.mtime) AND f.duration > 30 ORDER BY f.added DESC, f.id DESC LIMIT 1").fetch_optional(&app.db).await?;
+    let away = app.previews.away.lock().unwrap().clone();
+    let file: Option<(i64, String, i64, i64, f64, String)> = sqlx::query_as::<_, (i64, String, i64, i64, f64, String)>("SELECT f.id, f.path, f.size, f.mtime, f.duration, t.title FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN previews p ON p.key = f.id WHERE (p.key IS NULL OR p.size != f.size OR p.mtime != f.mtime) AND f.duration > 30 ORDER BY f.added DESC, f.id DESC LIMIT ?").bind(away.len() as i64 + 1).fetch_all(&app.db).await?.into_iter().find(|f| !away.contains(&f.0));
     let rec: Option<(i64, String, f64, String)> = if file.is_some() { None } else {
-        sqlx::query_as("SELECT -r.id, r.path, r.duration, r.title FROM recordings r LEFT JOIN previews p ON p.key = -r.id WHERE r.state = 'done' AND r.path IS NOT NULL AND r.duration > 30 AND p.key IS NULL ORDER BY r.stop DESC LIMIT 1").fetch_optional(&app.db).await?
+        sqlx::query_as::<_, (i64, String, f64, String)>("SELECT -r.id, r.path, r.duration, r.title FROM recordings r LEFT JOIN previews p ON p.key = -r.id WHERE r.state = 'done' AND r.path IS NOT NULL AND r.duration > 30 AND p.key IS NULL ORDER BY r.stop DESC LIMIT ?").bind(away.len() as i64 + 1).fetch_all(&app.db).await?.into_iter().find(|r| !away.contains(&r.0))
     };
     let (key, path, size, mtime, duration, title) = match (file, rec) {
         (Some(f), _) => f,
@@ -94,7 +97,9 @@ async fn next(app: &App) -> anyhow::Result<bool> {
     };
     *app.previews.now.lock().unwrap() = title;
     let every = every(duration);
-    let made = if Path::new(&path).is_file() { make(app, Path::new(&path), key, every).await } else { Err(anyhow::anyhow!("the file is not there")) };
+    if !Path::new(&path).is_file() { app.previews.away.lock().unwrap().insert(key); return Ok(true); }
+    // Broken time stamps can make ffmpeg repeat pictures without end, so there is a most.
+    let made = make(app, Path::new(&path), key, every, (duration / every).ceil() as i64 + 2).await;
     // A file that cannot be read is not tried again until it changes.
     let (count, w, h) = made.unwrap_or_else(|e| { tracing::debug!("no scrub pictures for {path}: {e:#}"); (0, 0, 0) });
     sqlx::query("INSERT INTO previews (key, size, mtime, every, count, width, height, made) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET size = excluded.size, mtime = excluded.mtime, every = excluded.every, count = excluded.count, width = excluded.width, height = excluded.height, made = excluded.made")
@@ -102,12 +107,12 @@ async fn next(app: &App) -> anyhow::Result<bool> {
     Ok(true)
 }
 /// Only whole pictures are decoded, which keeps even 4K quick; each picture is the one nearest its time.
-async fn make(app: &App, file: &Path, key: i64, every: f64) -> anyhow::Result<(i64, i64, i64)> {
+async fn make(app: &App, file: &Path, key: i64, every: f64, most: i64) -> anyhow::Result<(i64, i64, i64)> {
     let tmp = dir(app).join(format!("making-{key}"));
     let _ = tokio::fs::remove_dir_all(&tmp).await; tokio::fs::create_dir_all(&tmp).await?;
     let mut c = if cfg!(unix) { let mut c = Command::new("nice"); c.args(["-n", "19"]).arg(&app.cfg.ffmpeg); c } else { Command::new(&app.cfg.ffmpeg) };
     c.args(["-v", "error", "-nostdin", "-threads", "2", "-protocol_whitelist", "file", "-skip_frame", "nokey", "-i"]).arg(file)
-        .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &format!("fps=1/{every},scale={WIDTH}:-2:flags=fast_bilinear,format=yuvj420p"), "-q:v", "6", "-f", "image2"]).arg(tmp.join("%06d.jpg"))
+        .args(["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", &format!("fps=1/{every},scale={WIDTH}:-2:flags=fast_bilinear,format=yuvj420p"), "-frames:v", &most.to_string(), "-q:v", "6", "-f", "image2"]).arg(tmp.join("%06d.jpg"))
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     let done = tokio::time::timeout(Duration::from_secs(1800), c.status()).await;
     let out = async {

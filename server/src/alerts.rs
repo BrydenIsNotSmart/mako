@@ -125,7 +125,13 @@ pub async fn run(app: Arc<App>) {
     let mut low = false;
     loop {
         tokio::time::sleep(Duration::from_secs(60)).await;
-        if app.settings().alerts.is_empty() { continue; }
+        // Whoever adds the first place wants to hear what happens from then on, not what already did.
+        if app.settings().alerts.is_empty() {
+            since = sqlx::query_scalar("SELECT COALESCE(MAX(added), 0) FROM files").fetch_one(&app.db).await.unwrap_or(since);
+            if let Ok(a) = requests(&app).await { asked = a; }
+            if let Ok(r) = sqlx::query_scalar::<_, i64>("SELECT id FROM recordings WHERE state IN ('done', 'failed')").fetch_all(&app.db).await { recs = r.into_iter().collect(); }
+            continue;
+        }
         // New files, once nothing has arrived for three minutes.
         let rows: Vec<New> = sqlx::query_as("SELECT t.kind, t.title, t.year, t.poster, e.season, e.number, f.added FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE f.added > ? ORDER BY f.added DESC").bind(since).fetch_all(&app.db).await.unwrap_or_default();
         if let Some(last) = rows.iter().map(|r| r.added).max() && last < now() - 180 {
