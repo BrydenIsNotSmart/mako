@@ -1,0 +1,15 @@
+{
+  "name": "@mako/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "ui": "vite build",
+    "icons": "node icons.mjs",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": { "@mako/core": "workspace:*", "@mako/web": "workspace:*", "@tauri-apps/api": "^2.13.0", "@tanstack/react-query": "^5.108.9", "react": "19.3.0", "react-dom": "19.3.0", "react-router": "^8.5.5" },
+  "devDependencies": { "@resvg/resvg-js": "^2.6.2", "@tauri-apps/cli": "^2.13.1", "@types/react": "~19.2.2", "@types/react-dom": "~19.2.2", "@vitejs/plugin-react": "^6", "typescript": "~6.0.3", "vite": "^8.4.5" }
+}

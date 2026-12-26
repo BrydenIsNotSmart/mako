@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { airing, clock, day, Epg, filterChannels, nowS, span, time, useAct, useApi, useLineup, useMe, usePlayback, useAir, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
-import { createPlayer } from '../engine.ts';
 import { Guide } from '../guide.ts';
-import { AirBar, fullscreen, Middle, pip, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
+import { createPlayer, fullscreen, isFull, leaveFull, useFull, useNowPlaying } from '../platform.tsx';
+import { AirBar, Middle, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
 import { attempt, Bar, Dialog, Empty, I, Loading, Logo, prefs, Problem, useTitleTag } from '../ui.tsx';
 import Dvr, { RecordDialog } from './dvr.tsx';
 
@@ -36,8 +36,9 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   useEffect(() => { guide.current?.setData(list, lineup.horizon); if (firstList.current) firstList.current = false; else guide.current?.toTop(); }, [list]);
   const recorded = useMemo(() => new Map(recs?.recordings.filter((r) => r.state !== 'failed').map((r) => [`${r.channelId}:${r.start}`, r.state])), [recs]);
   useEffect(() => { const g = guide.current; if (!g) return; g.currentId = id; g.favorites = new Set(favorites); g.recorded = new Set(recorded.keys()); g.refresh(); }, [id, favorites, recorded]);
-  const full = () => { if (document.fullscreenElement) { void document.exitFullscreen(); } else { setTheater(true); fullscreen(page.current); } };
-  useEffect(() => { const f = () => { if (!document.fullscreenElement) { setTheater(false); setOver(false); } }; document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f); }, []);
+  const full = () => { if (!isFull()) setTheater(true); fullscreen(page.current); }, whole = useFull();
+  useNowPlaying(player, s.session, { title: air?.here?.[3] ?? ch?.name, sub: ch?.name, next: () => zap(1), previous: () => zap(-1) });
+  useEffect(() => { if (!whole) { setTheater(false); setOver(false); } }, [whole]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (typing(e)) return; const k = e.key.toLowerCase(), on = (e.target as HTMLElement).tagName === 'BUTTON';
@@ -49,20 +50,20 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   if (!ch) return <Empty title="No channels"><p>The sources that are connected have no channels in them.</p></Empty>;
   const isF = (f: Filter) => filter.type === f.type && (f.type !== 'group' || filter.type !== 'group' || f.group === filter.group), pick = (f: Filter) => { setFilter(f); prefs.set('filter', f); };
   const chip = (f: Filter, name: string, n?: number) => <button key={name} className="chip" aria-pressed={isF(f)} onClick={() => pick(f)}>{name}{n !== undefined && <small>{n}</small>}</button>;
-  const playing = s.status === 'playing' || (s.status === 'loading' && !player.engine.video.paused) || s.seeking !== null, late = !!air?.behind;
+  const playing = s.status === 'playing' || (s.status === 'loading' && !player.engine.paused) || s.seeking !== null, late = !!air?.behind;
   useEffect(() => { const g = guide.current; if (g) { g.air = air && late ? { from: air.from, edge: air.edge, position: air.position } : null; g.refresh(); } }, [late, air && Math.floor(air.position / 15)]);
   return <div ref={page} className={`live-page${theater ? ' theater' : ''}${tall && !theater ? ' full-guide' : ''}`}>
     <div className="live-stage">
       <div className={`player ${wake.awake ? 'awake' : 'idle'}`} onPointerMove={wake.poke} onPointerLeave={wake.rest}>
         <Screen player={player} onClick={() => { wake.poke(); if (over) setOver(false); }} onDoubleClick={full} /><Captions player={player} /><Middle player={player} /><Unmute player={player} />{details[0] && <StreamDetails player={player} onClose={details[1]} />}
-        {theater && <div className="wtop"><button className="ctl" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); setTheater(false); setOver(false); }} aria-label="Leave theater"><I n="left" /></button><Logo id={ch.id} name={ch.name} has={ch.logo} big /><div className="grow"><b className="cut">{air?.here?.[3] ?? ch.name}</b><span className="cut">{[ch.name, air?.here && `${time(air.here[1])} to ${time(air.here[2])}`, air?.here?.[4]].filter(Boolean).join(' · ')}</span></div></div>}
+        {theater && <div className="wtop"><button className="ctl" onClick={() => { leaveFull(); setTheater(false); setOver(false); }} aria-label="Leave theater"><I n="left" /></button><Logo id={ch.id} name={ch.name} has={ch.logo} big /><div className="grow"><b className="cut">{air?.here?.[3] ?? ch.name}</b><span className="cut">{[ch.name, air?.here && `${time(air.here[1])} to ${time(air.here[2])}`, air?.here?.[4]].filter(Boolean).join(' · ')}</span></div></div>}
         <div className="shade">{air && <AirBar player={player} air={air} />}<div className="ctl-row">
           <button className="ctl keep" onClick={() => p.toggle()} aria-label={playing ? 'Pause' : 'Play'}><I n={playing ? 'pause' : 'play'} /></button><button className="ctl" onClick={() => p.skip(-10)} aria-label="Back 10 seconds" title="Back 10 seconds (←)"><I n="back10" /></button><button className="ctl" disabled={!late} onClick={() => p.skip(30)} aria-label="Forward 30 seconds" title="Forward 30 seconds (→)"><I n="forward30" /></button>
           {air?.restart && <button className="ctl wide" onClick={() => p.seek(p.moment(air.restart!))} aria-label="Start over" title="Start over"><I n="replay" /></button>}<Volume player={player} />
           <button className={late ? 'live-tag late' : 'live-tag'} onClick={() => p.goLive()} title={late ? 'Jump to live (L)' : 'You are watching live'}><i />{late ? 'Go to live' : 'Live'}</button>{late && <span className="times wide">{clock(air!.behind)} behind</span>}<span className="grow" />
           <SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} details={details} />
           {theater && <button className={`ctl${over ? ' lit' : ''}`} onClick={() => setOver(!over)} aria-label="Guide" title="Guide (G)"><I n="guide" /></button>}
-          {document.pictureInPictureEnabled && <button className="ctl wide" onClick={() => pip(player.engine.video)} aria-label="Picture in picture" title="Picture in picture"><I n="pip" /></button>}
+          {player.engine.small && <button className="ctl wide" onClick={player.engine.small} aria-label="Picture in picture" title="Picture in picture"><I n="pip" /></button>}
           <button className="ctl wide" onClick={() => { setTheater(!theater); setOver(false); }} aria-label="Theater" title="Theater (T)"><I n="theater" /></button>
           <button className="ctl keep" onClick={full} aria-label="Full screen" title="Full screen (F)"><I n="full" /></button>
         </div></div>

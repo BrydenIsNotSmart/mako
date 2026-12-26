@@ -12,3 +12,6 @@ apps/native/assets
 media
 apps/roku/src
 apps/roku/build
+apps/desktop/src
+apps/desktop/src-tauri
+apps/desktop/test

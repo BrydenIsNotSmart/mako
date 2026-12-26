@@ -11,3 +11,7 @@ release/
 /media/
 .env
 apps/roku/build/
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/libmpv-2.dll
+*.pkg.tar.zst
+apps/desktop/arch/mako-desktop/

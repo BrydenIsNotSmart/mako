@@ -18,6 +18,8 @@ export class Api {
     let r: Response;
     try {
       r = await fetch(`${this.base}/api${path}`, { method, signal: stop.signal, headers: { ...this.headers, ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+      // The desktop app answers for a server it cannot reach.
+      if (r.headers.has('x-mako-away')) throw new Error();
     } catch { throw new ApiError('The server cannot be reached. Check that it is on and that you are connected.', 0); }
     finally { clearTimeout(timer); end?.removeEventListener('abort', quit); }
     const j = await r.json().catch(() => null);

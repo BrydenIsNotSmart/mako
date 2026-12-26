@@ -37,6 +37,15 @@ test('falls back from file to copy to conversion, keeping the position', async (
   p.failed(false); await wait(5); assert.equal(plays[2].mode, 'transcode');
   p.failed(false); assert.equal(p.state.status, 'error'); p.close();
 });
+test('a player that reads whole files switches sound and draws picture subtitles by itself', async () => {
+  const { p, plays, engine } = rig({ audio: [{ index: 0, lang: 'eng' }, { index: 1, lang: 'spa' }], subs: [{ id: 'b2', index: 2, lang: 'eng', text: false }] }), said: unknown[] = [];
+  Object.assign(engine, { sound: (t: number) => said.push(['sound', t]), picture: (t: number | null) => said.push(['picture', t]) });
+  await p.open({ kind: 'movie', id: 1 }); p.playing(); assert.equal(engine.loads[0].track, 0);
+  p.setAudio(1); await p.setSubtitle('b2'); assert.deepEqual(said, [['sound', 1], ['picture', 2]]); assert.equal(plays.length, 1);
+  await p.setSubtitle(null); assert.deepEqual(said[2], ['picture', null]); await p.setSubtitle('b2');
+  // A converted stream has no such track any more, so the server draws it in.
+  p.failed(false); await wait(10); p.failed(false); await wait(10); const last = plays.at(-1); assert.deepEqual([last.mode, last.burn, last.audio], ['transcode', 2, 1]); p.close();
+});
 test('counts waits, but not the start, jumps or pauses', async () => {
   const { p, engine } = rig({ mode: 'transcode', hls: true }); const said: any[] = []; (p as any).api.post = async (_: string, b: any) => { said.push(b.stats); return {}; };
   (engine as any).stats = () => ({ dropped: 3, frames: 900, recovered: 1 });

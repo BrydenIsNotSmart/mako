@@ -1,0 +1,51 @@
+# Builds the desktop app for every system and tries it on Windows and macOS. Started by hand; the results hang on the run.
+name: Desktop app
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: ubuntu-24.04, name: linux }
+          - { on: windows-2025, name: windows }
+          - { on: macos-15, name: mac }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 60
+    defaults:
+      run: { shell: bash, working-directory: apps/desktop }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install -g pnpm@12.29.0 && pnpm install --frozen-lockfile --filter "@mako/desktop..."
+        working-directory: .
+      - if: matrix.name == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev rpm
+      # The video player. Always the same build, checked against its fingerprint.
+      - if: matrix.name == 'windows'
+        run: |
+          curl -fsSL --retry 3 -o mpv.7z https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z
+          echo "9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5  mpv.7z" | sha256sum -c
+          7z e mpv.7z libmpv-2.dll -osrc-tauri
+      - run: pnpm check && pnpm ui && cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - if: matrix.name != 'linux'
+        run: |
+          cargo build --locked --features drive --manifest-path src-tauri/Cargo.toml
+          node test/smoke.mjs src-tauri/target/debug/mako-desktop${{ matrix.name == 'windows' && '.exe' || '' }} pictures
+      - if: always() && matrix.name != 'linux'
+        uses: actions/upload-artifact@v4
+        with: { name: "pictures-${{ matrix.name }}", path: apps/desktop/pictures, if-no-files-found: ignore }
+      - if: success() || failure()
+        run: pnpm tauri build
+      - if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mako-${{ matrix.name }}
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/deb/*.deb
+            apps/desktop/src-tauri/target/release/bundle/rpm/*.rpm
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg

@@ -6,6 +6,7 @@ COPY packages/core packages/core
 COPY apps/web apps/web
 COPY apps/native/package.json apps/native/
 COPY apps/roku/package.json apps/roku/
+COPY apps/desktop/package.json apps/desktop/
 RUN pnpm install --frozen-lockfile --filter "@mako/web..." && pnpm --filter @mako/web build
 
 FROM rust:1-trixie AS server

@@ -1,0 +1,14 @@
+# Packs what `pnpm tauri build` made, for Arch and everything based on it: cd apps/desktop/arch && makepkg -si
+pkgname=mako-desktop
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Movies, TV shows and live TV from your own Mako server"
+arch=(x86_64 aarch64)
+url="https://github.com/BrydenIsNotSmart/mako"
+license=(AGPL-3.0-only)
+depends=(webkit2gtk-4.1 gtk3 mpv)
+options=(!strip !debug)
+package() {
+  local d; d=$(ls -dt "$startdir"/../src-tauri/target/release/bundle/deb/Mako_"$pkgver"_*/ | head -1)
+  tar xzf "$d/data.tar.gz" -C "$pkgdir"
+}

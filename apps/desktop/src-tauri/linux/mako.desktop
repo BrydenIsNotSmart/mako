@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+Categories=AudioVideo;Video;Player;TV;
+Keywords=movies;shows;live tv;media;
+StartupWMClass=Mako
+Terminal=false

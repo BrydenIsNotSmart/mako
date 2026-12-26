@@ -41,7 +41,7 @@ export interface RecordOptions { library: number; onlyNew: boolean; anywhere: bo
 export interface Rule extends RecordOptions { id: number; userId: number; title: string; channelId: string; channel: string; recorded: number }
 export interface Recordings { recordings: Recording[]; rules: Rule[]; places: { id: number; name: string; kind: Kind; /** Mako may write there */ ready: boolean }[]; defaults: { shows: number; movies: number; early: number; late: number; ads: boolean }; findsAds: boolean }
 
-export interface Caps { containers: string[]; video: string[]; audio: string[]; hdr: boolean; surround: boolean }
+export interface Caps { containers: string[]; video: string[]; audio: string[]; hdr: boolean; surround: boolean; /** Wants MPEG-TS pieces, and a channel's list to begin at the moment it asked for */ ts?: boolean; /** Plays anything in a file by itself: every sound track, 10-bit and interlaced pictures */ whole?: boolean }
 export interface AudioTrack { index: number; lang: string; title: string; codec: string; channels: number; default: boolean }
 export interface SubTrack { id: string; lang: string; title: string; forced: boolean; default: boolean; text: boolean; index?: number; url: string | null }
 export interface Marker { kind: 'intro' | 'recap' | 'credits' | 'ads'; start: number; end: number }

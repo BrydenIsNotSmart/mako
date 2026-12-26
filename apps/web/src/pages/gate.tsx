@@ -3,14 +3,15 @@ import { useNavigate, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, plural, useAct, useApi, useLibraries, useMe, useSend, useSettings, useSources, type ServerInfo } from '@mako/core';
 import { Avatar, Bar, Brand, Empty, Field, I, Loading, prefs, Problem } from '../ui.tsx';
+import { Elsewhere } from '../platform.tsx';
 import { LibraryForm, SourceForm, TmdbForm } from './forms.tsx';
 
-const Frame = ({ children }: { children: ReactNode }) => <div className="gate"><Brand /><main>{children}</main></div>;
+export const Frame = ({ children }: { children: ReactNode }) => <div className="gate"><Brand /><main>{children}</main></div>;
 
 export function SignIn({ server }: { server: ServerInfo }) {
   const api = useApi(), { fresh } = useAct(), [who, setWho] = useState<string | null>(server.users.length === 1 ? server.users[0].name : server.users.length ? null : ''), [name, setName] = useState(''), [pass, setPass] = useState('');
   const go = useSend(() => api.login(who || name, pass), () => void fresh('me')), user = server.users.find((u) => u.name === who);
-  if (who === null) return <Frame><h1>Who is watching?</h1><div className="faces">{server.users.map((u) => <button key={u.name} onClick={() => setWho(u.name)}><Avatar name={u.name} hue={u.hue} />{u.name}</button>)}</div><button className="btn quiet" onClick={() => setWho('')}>Someone else</button></Frame>;
+  if (who === null) return <Frame><h1>Who is watching?</h1><div className="faces">{server.users.map((u) => <button key={u.name} onClick={() => setWho(u.name)}><Avatar name={u.name} hue={u.hue} />{u.name}</button>)}</div><button className="btn quiet" onClick={() => setWho('')}>Someone else</button><Elsewhere /></Frame>;
   return <Frame>
     {user ? <div className="faces"><button onClick={() => server.users.length > 1 && setWho(null)} aria-label={`${user.name}. Choose someone else`}><Avatar name={user.name} hue={user.hue} />{user.name}</button></div> : <h1>Sign in to {server.name}</h1>}
     <form onSubmit={(e) => { e.preventDefault(); go.send(); }}>
@@ -19,6 +20,7 @@ export function SignIn({ server }: { server: ServerInfo }) {
       {go.error && <p className="err" role="alert">{go.error}</p>}
       <button className="btn main" disabled={go.busy}>Sign in</button>
       {user && <button type="button" className="btn quiet" onClick={() => { go.clear(); setPass(''); setWho(server.users.length > 1 ? null : ''); }}>Not {user.name}?</button>}
+      <Elsewhere />
     </form>
   </Frame>;
 }

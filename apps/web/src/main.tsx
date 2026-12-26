@@ -7,6 +7,7 @@ import { RouterProvider } from 'react-router/dom';
 import { Api, ApiError, ApiProvider, cssVars, newQueryClient, useAct, useApi, useMe, useServer } from '@mako/core';
 import { Avatar, Brand, I, Loading, Pop, prefs, Problem, Toasts, attempt } from './ui.tsx';
 import { Join, Setup, SignIn } from './pages/gate.tsx';
+import { Door, who } from './platform.tsx';
 import { HomePage } from './pages/home.tsx';
 import { LibraryPage } from './pages/library.tsx';
 import { TitlePage } from './pages/title.tsx';
@@ -15,10 +16,8 @@ import { Search } from './pages/search.tsx';
 const Watch = lazy(() => import('./pages/watch.tsx')), Live = lazy(() => import('./pages/live.tsx')), Settings = lazy(() => import('./pages/settings.tsx'));
 
 document.head.append(Object.assign(document.createElement('style'), { textContent: cssVars() }));
-const browser = /Edg/.test(navigator.userAgent) ? 'Edge' : /Firefox/.test(navigator.userAgent) ? 'Firefox' : /Chrome/.test(navigator.userAgent) ? 'Chrome' : 'Safari';
-const system = /Android/.test(navigator.userAgent) ? 'Android' : /iPhone|iPad/.test(navigator.userAgent) ? 'iOS' : /Mac/.test(navigator.userAgent) ? 'Mac' : /Windows/.test(navigator.userAgent) ? 'Windows' : 'Linux';
 const queries = newQueryClient();
-const api = new Api({ base: '', device: `${browser} on ${system}`, platform: 'web', onSignedOut: () => { if (queries.getQueryData(['', 'me'])) void queries.resetQueries({ queryKey: ['', 'me'] }); } });
+const api = new Api({ base: '', ...who, onSignedOut: () => { if (queries.getQueryData(['', 'me'])) void queries.resetQueries({ queryKey: ['', 'me'] }); } });
 
 /** Signed in or not decides everything, so it is settled before any page is drawn. */
 function Gate() {
@@ -59,7 +58,7 @@ function Shell() {
     {find && <Search onClose={() => setFind(false)} />}
   </>;
 }
-const router = createBrowserRouter([{ element: <><ScrollRestoration /><Gate /></>, children: [
+const router = createBrowserRouter([{ element: <><ScrollRestoration /><Door api={api}><Gate /></Door></>, children: [
   { path: 'watch/:kind/:id', element: <Suspense fallback={<div className="watch" />}><Watch /></Suspense> },
   { element: <Shell />, children: [
     { index: true, element: <HomePage /> }, { path: 'movies', element: <LibraryPage key="movie" kind="movie" /> }, { path: 'shows', element: <LibraryPage key="show" kind="show" /> }, { path: 'list', element: <LibraryPage key="list" kind="" /> },

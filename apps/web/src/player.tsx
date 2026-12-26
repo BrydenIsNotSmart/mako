@@ -6,7 +6,7 @@ import { I, Pop, prefs } from './ui.tsx';
 /** Puts the player's own video element into the page. */
 export function Screen({ player, onClick, onDoubleClick }: { player: Player; onClick?: () => void; onDoubleClick?: () => void }) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { const b = box.current!, v = player.engine.video; b.append(v); return () => v.remove(); }, [player]);
+  useEffect(() => { const b = box.current!, v = player.engine.view; b.append(v); return () => v.remove(); }, [player]);
   return <div ref={box} style={{ position: 'absolute', inset: 0 }} onClick={onClick} onDoubleClick={onDoubleClick} />;
 }
 export function Captions({ player }: { player: Player }) {
@@ -19,11 +19,11 @@ export function Middle({ player, children }: { player: Player; children?: React.
   useEffect(() => { if (!busy) { set(false); return; } const t = setTimeout(() => set(true), 300); return () => clearTimeout(t); }, [busy]);
   return <div className="mid">{s.status === 'error' ? <div className="fail" role="alert"><b>{s.error}</b><p>{s.item?.kind === 'channel' ? 'Other channels may still work.' : ''}</p><div className="acts"><button className="btn main" onClick={() => player.playback.toggle()}>Try again</button>{children}</div></div> : busy && slow && <div className="spin" role="status" aria-label="Loading" />}</div>;
 }
-export function useMuted(player: Player) { const v = player.engine.video, [s, set] = useState({ muted: v.muted, volume: v.volume }); useEffect(() => { const f = () => set({ muted: v.muted, volume: v.volume }); v.addEventListener('volumechange', f); f(); return () => v.removeEventListener('volumechange', f); }, [v]); return { ...s, off: s.muted || s.volume === 0 }; }
+export function useMuted(player: Player) { const v = player.engine, [s, set] = useState({ muted: v.muted, volume: v.volume }); useEffect(() => { const f = () => set({ muted: v.muted, volume: v.volume }); f(); return v.onSound(f); }, [v]); return { ...s, off: s.muted || s.volume === 0 }; }
 export function Volume({ player }: { player: Player }) {
-  const { off, volume } = useMuted(player), v = player.engine.video;
+  const { off, volume } = useMuted(player);
   return <div className="vol keep"><button className="ctl" onClick={() => player.engine.toggleMute()} aria-label={off ? 'Unmute' : 'Mute'} title={off ? 'Unmute (M)' : 'Mute (M)'}><I n={off ? 'mute' : 'volume'} /></button>
-    <input type="range" min={0} max={1} step={0.02} value={off ? 0 : volume} aria-label="Volume" style={{ '--v': `${(off ? 0 : volume) * 100}%` } as CSSProperties} onChange={(e) => { player.engine.blocked = false; v.muted = false; v.volume = Number(e.target.value); }} /></div>;
+    <input type="range" min={0} max={1} step={0.02} value={off ? 0 : volume} aria-label="Volume" style={{ '--v': `${(off ? 0 : volume) * 100}%` } as CSSProperties} onChange={(e) => player.engine.setVolume(Number(e.target.value))} /></div>;
 }
 export function Unmute({ player }: { player: Player }) { const { muted } = useMuted(player); usePlayback(player.playback); return muted && player.engine.blocked ? <button className="btn main unmute" onClick={() => player.engine.unmute()}><I n="mute" />Turn on sound</button> : null; }
 
@@ -91,9 +91,4 @@ export function useAwake(hold: boolean, ms = 3000) {
   useEffect(() => { poke(); return () => clearTimeout(t.current); }, [hold]);
   return { awake: awake || hold, poke, rest: () => { clearTimeout(t.current); if (!hold) set(false); } };
 }
-export const fullscreen = (el: Element | null) => void (document.fullscreenElement ? document.exitFullscreen() : el?.requestFullscreen?.())?.catch(() => {});
-export const pip = (v: HTMLVideoElement) => void (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture?.())?.catch(() => {});
-export function useFull() { const [f, set] = useState(false); useEffect(() => { const x = () => set(!!document.fullscreenElement); document.addEventListener('fullscreenchange', x); return () => document.removeEventListener('fullscreenchange', x); }, []); return f; }
-/** Tells the server where this stopped, even when the tab is closed mid-play. */
-export function useLastWord(player: Player) { useEffect(() => { const f = () => { const { session: s, position } = player.playback.state; if (s && !s.live) navigator.sendBeacon(`/api/play/${s.id}`, new Blob([JSON.stringify({ position, paused: true, stats: player.playback.measured })], { type: 'application/json' })); }; addEventListener('pagehide', f); return () => removeEventListener('pagehide', f); }, [player]); }
 export const typing = (e: KeyboardEvent) => e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) || !!document.querySelector('dialog[open]');

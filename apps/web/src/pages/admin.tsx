@@ -4,13 +4,14 @@ import { ago, bytes, clock, count, date, day, plural, span, time, useAct, useApi
 import { Art, attempt, Avatar, Bar, Dialog, Field, I, Loading, Logo, Pop, Problem, Select, toast } from '../ui.tsx';
 import { Bars, Ranked, Stack, Trend, Week, type Slot } from '../charts.tsx';
 import { FactList } from '../player.tsx';
+import { saveText } from '../platform.tsx';
 
 export const Pane = ({ title, lead, side, children }: { title: string; lead?: string; side?: React.ReactNode; children: React.ReactNode }) => <div className="pane"><header className={side ? 'with-side' : undefined}><div><h1>{title}</h1>{lead && <p>{lead}</p>}</div>{side}</header>{children}</div>;
 export const Wait = ({ q }: { q: { error: Error | null; refetch: () => unknown } }) => (q.error ? <Problem error={q.error} retry={() => void q.refetch()} /> : <Loading />);
 export function Confirm({ title, text, yes, run, onClose }: { title: string; text: string; yes: string; run: () => Promise<unknown>; onClose: () => void }) { const s = useSend(run, onClose); return <Dialog title={title} onClose={onClose}><p className="soft">{text}</p>{s.error && <p className="err">{s.error}</p>}<div className="acts end"><button className="btn" onClick={onClose}>Cancel</button><button className="btn main" disabled={s.busy} onClick={() => s.send()}>{yes}</button></div></Dialog>; }
 /** Asks for a few words. They may be left out where `optional`. */
 function Words({ title, text, label, start = '', yes, optional, run, onClose }: { title: string; text?: string; label: string; start?: string; yes: string; optional?: boolean; run: (t: string) => Promise<unknown>; onClose: () => void }) { const [v, set] = useState(start), s = useSend(() => run(v.trim()), onClose); return <Dialog title={title} onClose={onClose}><form style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); s.send(); }}>{text && <p className="soft">{text}</p>}<Field label={label} value={v} onChange={(e) => set(e.target.value)} maxLength={200} autoFocus />{s.error && <p className="err">{s.error}</p>}<div className="acts end"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn main" disabled={s.busy || (!optional && !v.trim())}>{yes}</button></div></form></Dialog>; }
-const deviceIcon = (p: string) => (p === 'tv' ? 'tv' : p === 'web' ? 'globe' : 'phone') as 'tv' | 'globe' | 'phone';
+export const deviceIcon = (p: string) => (p === 'tv' ? 'tv' : p === 'web' ? 'globe' : p === 'desktop' ? 'desktop' : 'phone') as 'tv' | 'globe' | 'desktop' | 'phone';
 const HOW = { direct: 'Original file', remux: 'Original quality', transcode: 'Converting' } as const;
 
 /** How well something plays, with a sign when it does not. */
@@ -137,7 +138,7 @@ export function Activity() {
 
 export function Devices() {
   const q = useSessions(10_000), api = useApi(), { fresh } = useAct(), [ask, setAsk] = useState<{ d: SignedIn; what: 'name' | 'say' | 'out' } | null>(null), me = useMe().data!; if (!q.data) return <Wait q={q} />;
-  const groups = [['TVs', q.data.filter((d) => d.platform === 'tv')], ['Phones and tablets', q.data.filter((d) => d.platform !== 'tv' && d.platform !== 'web')], ['Browsers', q.data.filter((d) => d.platform === 'web')]] as const, close = () => setAsk(null);
+  const groups = [['TVs', q.data.filter((d) => d.platform === 'tv')], ['Phones and tablets', q.data.filter((d) => !['tv', 'web', 'desktop'].includes(d.platform))], ['Computers', q.data.filter((d) => d.platform === 'desktop')], ['Browsers', q.data.filter((d) => d.platform === 'web')]] as const, close = () => setAsk(null);
   return <Pane title="Devices" lead="Everything that is signed in to this server, whoever it belongs to.">
     {groups.map(([n, l]) => l.length > 0 && <section key={n} className="group"><h2>{n}</h2><ul className="list">{l.map((d) => <li key={d.id} className="line"><I n={deviceIcon(d.platform)} /><div className="grow"><b>{d.device}</b><p>{[d.user, d.current ? 'This device' : d.on ? 'On now' : `Seen ${ago(d.seen).toLowerCase()}`, d.ip, `Signed in ${date(new Date(d.created * 1000).toISOString())}`].filter(Boolean).join(' · ')}</p></div>{d.on && <span className="dot ok" title="Mako is open" />}
       <Pop button={(p) => <button className="icon-btn" aria-label={`Options for ${d.device}`} {...p}><I n="more" /></button>}>{(c) => <><button onClick={() => { c(); setAsk({ d, what: 'name' }); }}><I n="key" />Rename</button>{d.on && <button onClick={() => { c(); setAsk({ d, what: 'say' }); }}><I n="send" />Send a message</button>}{!d.current && <button onClick={() => { c(); setAsk({ d, what: 'out' }); }}><I n="out" />Sign out</button>}</>}</Pop></li>)}</ul></section>)}
@@ -149,7 +150,7 @@ export function Devices() {
 export function Log() {
   const q = useLog(5000), [bad, setBad] = useState(false), [find, setFind] = useState(''); if (!q.data) return <Wait q={q} />;
   const l = q.data.filter((x) => (!bad || x.level !== 'info') && (!find || x.text.toLowerCase().includes(find.toLowerCase())));
-  const save = () => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([[...l].reverse().map((x) => `${new Date(x.t * 1000).toISOString()} ${x.level} ${x.text}`).join('\n')], { type: 'text/plain' })), download: 'mako-log.txt' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+  const save = () => saveText('mako-log.txt', [...l].reverse().map((x) => `${new Date(x.t * 1000).toISOString()} ${x.level} ${x.text}`).join('\n'));
   return <Pane title="Log" lead="What the server has been doing since it started, newest first. Addresses are left out.">
     <div className="filters-row"><div className="chips"><button className="chip" aria-pressed={!bad} onClick={() => setBad(false)}>Everything</button><button className="chip" aria-pressed={bad} onClick={() => setBad(true)}>Only problems</button></div><input className="input" style={{ width: 220, height: 38 }} placeholder="Find in the log" aria-label="Find in the log" value={find} onChange={(e) => setFind(e.target.value)} /><button className="btn" onClick={save} disabled={!l.length}><I n="save" />Save</button></div>
     {l.length ? <ol className="log">{l.map((x, i) => <li key={`${x.t}${i}`} className={x.level}><time>{new Date(x.t * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time><b>{{ info: 'Info', warn: 'Warning', error: 'Error' }[x.level]}</b><span>{x.text}</span></li>)}</ol> : <p className="soft">{bad ? 'No problems.' : 'Nothing here.'}</p>}

@@ -3,7 +3,7 @@ import { cuesAt, parseVtt, type Cue } from './subtitles.ts';
 import type { AirWindow, Caps, Engaged, Marker, Measured, PlayKind, PlaySession, SubTrack } from './types.ts';
 
 /** What a platform has to provide: hls.js and a video element on the web, ExoPlayer or AVPlayer on native. Times are the engine's own, except on live channels: there they are moments on the channel's timeline, read from the playlist's dates. */
-export interface Engine { load(src: { url: string; hls: boolean; live: boolean; start: number }): void; play(): void; pause(): void; seek(t: number): void; rate(r: number): void; stop(): void; /** Counted since `load` */ stats?(): Engaged }
+export interface Engine { load(src: { url: string; hls: boolean; live: boolean; start: number; /** How long it goes on from its beginning, 0 when nobody knows */ length: number; /** The sound track in the file, when the file itself is played */ track?: number }): void; play(): void; pause(): void; seek(t: number): void; rate(r: number): void; stop(): void; /** Counted since `load` */ stats?(): Engaged; /** Switches the sound without starting over. */ sound?(track: number): void; /** Draws a subtitle that is a picture, from the file itself. Without this the server draws it in. */ picture?(track: number | null): void }
 export interface EngineEvents { time(position: number, buffered: number, seekable: number, first?: number): void; playing(): void; paused(): void; waiting(): void; ended(): void; failed(gone: boolean): void }
 export interface Prefs { get<T>(key: string, or: T): T; set(key: string, value: unknown): void }
 
@@ -32,7 +32,7 @@ export const RATES = [0.75, 1, 1.25, 1.5, 2];
 export class Playback implements EngineEvents {
   state: PlayState; engine!: Engine;
   private api: Api; private caps: Caps; private prefs: Prefs;
-  private listeners = new Set<() => void>(); private run = 0; private mode = ''; private burn?: number; private audio?: number; private cues: Cue[] = [];
+  private listeners = new Set<() => void>(); private run = 0; private mode = ''; private burn?: number; /** The picture subtitle has to be drawn in by the server after all */ private drawn = false; private audio?: number; private cues: Cue[] = [];
   private win: (AirWindow & { at: number }) | null = null; /** How far behind the newest moment a player sits when it is as live as it gets. */ private rest = 10; /** Watching live: nobody paused or went back since. */ private follow = false; private ticker?: ReturnType<typeof setInterval>; private since = 0;
   private pinger?: ReturnType<typeof setInterval>; private seeker?: ReturnType<typeof setTimeout>; private guard?: ReturnType<typeof setTimeout>; private retries = 0; private started = false; private want = true;
   constructor(api: Api, caps: Caps, prefs: Prefs) { this.api = api; this.caps = caps; this.prefs = prefs; this.state = { ...IDLE, quality: prefs.get('quality', 0) }; }
@@ -49,8 +49,8 @@ export class Playback implements EngineEvents {
   private set(p: Partial<PlayState>) { this.state = { ...this.state, ...p }; for (const l of this.listeners) l(); }
 
   /** `start` undefined resumes where this person stopped. */
-  open(item: Item, start?: number) { void this.close(); this.mode = ''; this.burn = undefined; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = 0; this.want = true; this.set({ ...IDLE, quality: this.state.quality, item, position: start ?? 0 }); return this.begin(start); }
-  private async begin(start?: number) {
+  open(item: Item, start?: number) { void this.close(); this.mode = ''; this.burn = undefined; this.drawn = false; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = 0; this.want = true; this.set({ ...IDLE, quality: this.state.quality, item, position: start ?? 0 }); return this.begin(start); }
+  private async begin(start?: number): Promise<void> {
     const run = ++this.run, item = this.state.item; clearTimeout(this.seeker); this.target = null; if (!item) return;
     const old = this.state.session, { stalls, errors } = this.measured;
     // What this stream still has to say has to arrive before it is gone.
@@ -62,12 +62,14 @@ export class Playback implements EngineEvents {
     if (old) await this.api.delete(`/play/${old.id}`).catch(() => {});
     if (run !== this.run) return;
     try {
-      const s = await this.api.play({ ...item, start, caps: this.caps, mode: this.mode, audio: this.audio, lang: this.prefs.get('audio', ''), burn: this.burn, quality: this.state.quality });
+      const s = await this.api.play({ ...item, start, caps: this.caps, mode: this.mode, audio: this.audio, lang: this.prefs.get('audio', ''), burn: this.engine.picture && !this.drawn ? undefined : this.burn, quality: this.state.quality });
       if (run !== this.run) { void this.api.delete(`/play/${s.id}`).catch(() => {}); return; }
+      if (this.burn !== undefined && !this.drawn && this.engine.picture && s.mode !== 'direct') { this.drawn = true; this.state.session = s; return this.begin(start); }
       this.set({ session: s, duration: s.duration, position: s.start, seeking: null, behind: 0 });
       this.since = s.start; clearInterval(this.ticker); this.follow = !!s.live && start === undefined;
       if (s.window) { this.heard(s.window); this.ticker = setInterval(() => this.tick(), 1000); }
-      this.engine.load({ url: this.api.url(s.url), hls: s.hls, live: !!s.live, start: s.live ? 0 : Math.max(0, s.start - s.offset) });
+      this.engine.load({ url: this.api.url(s.url), hls: s.hls, live: !!s.live, start: s.live ? 0 : Math.max(0, s.start - s.offset), length: s.live ? 0 : Math.max(0, s.duration - s.offset), track: s.mode === 'direct' ? s.audioIndex ?? undefined : undefined });
+      if (this.burn !== undefined && !this.drawn) this.engine.picture?.(this.burn);
       if (this.want) this.engine.play();
       this.engine.rate(this.state.rate);
       clearInterval(this.pinger); this.pinger = setInterval(() => this.ping(), 10_000);
@@ -189,24 +191,25 @@ export class Playback implements EngineEvents {
     this.set({ position: edge, seeking: null, behind: 0 });
     if (status !== 'error' && this.started && edge >= this.first && edge <= this.seekable - 1) { this.follow = true; this.settle(); this.moved = Date.now(); this.engine.seek(edge); this.engine.play(); } else void this.begin();
   }
-  setQuality(q: number) { this.prefs.set('quality', q); this.set({ quality: q }); void this.begin(this.here()); }
-  setAudio(i: number) { this.audio = i; const l = this.state.session?.audio.find((a) => a.index === i)?.lang; if (l) this.prefs.set('audio', l); void this.begin(this.here()); }
+  setQuality(q: number) { this.drawn = false; this.prefs.set('quality', q); this.set({ quality: q }); void this.begin(this.here()); }
+  setAudio(i: number) { this.audio = i; const l = this.state.session?.audio.find((a) => a.index === i)?.lang; if (l) this.prefs.set('audio', l); const s = this.state.session; if (s?.mode === 'direct' && this.engine.sound) { this.engine.sound(i); this.set({ session: { ...s, audioIndex: i } }); } else void this.begin(this.here()); }
   setRate(r: number) { this.set({ rate: r }); this.engine.rate(r); }
   private here() { return this.state.session?.live && this.state.behind < LATE ? undefined : this.state.position; }
 
   private autoSubtitle(s: PlaySession) {
-    const lang = this.prefs.get<string | null>('subtitles', null);
-    const pick = lang ? s.subs.find((x) => x.lang === lang && x.text && !x.forced) : s.subs.find((x) => x.forced && x.text && (x.default || x.lang === s.audio[s.audioIndex ?? 0]?.lang));
+    const lang = this.prefs.get<string | null>('subtitles', null), own = s.mode === 'direct' && !!this.engine.picture, find = (f: (x: SubTrack) => boolean) => s.subs.find((x) => x.text && f(x)) ?? s.subs.find((x) => own && f(x));
+    const pick = lang ? find((x) => x.lang === lang && !x.forced) : find((x) => x.forced && (x.default || x.lang === s.audio[s.audioIndex ?? 0]?.lang));
     if (pick) void this.setSubtitle(pick.id, false);
   }
   async setSubtitle(id: string | null, remember = true) {
     const s = this.state.session; if (!s) return;
     const sub: SubTrack | undefined = s.subs.find((x) => x.id === id);
     if (remember) this.prefs.set('subtitles', sub?.lang ?? null);
-    const wasBurned = this.burn !== undefined;
+    const own = s.mode === 'direct' && !!this.engine.picture, wasBurned = this.burn !== undefined && !own;
     this.cues = []; this.burn = sub && !sub.text ? sub.index : undefined;
     this.set({ subtitle: sub ? sub.id : null });
-    if (wasBurned || this.burn !== undefined) { void this.begin(this.here()); if (!sub?.text) return; }
+    if (own) this.engine.picture!(this.burn ?? null); else this.drawn = false;
+    if (wasBurned || (this.burn !== undefined && !own)) { void this.begin(this.here()); if (!sub?.text) return; }
     if (!sub?.url) return;
     this.set({ loadingSubs: true });
     try {

@@ -33,7 +33,8 @@ pub struct Play {
     source: Option<Source>, stream: Option<Arc<Stream>>, duration: f64, /// Where the names begin
     over: Option<f64>, started: i64, state: Mutex<Seen>, /// The last piece this player asked for
     seg: AtomicUsize, /// When the playlist was first asked for
-    opened: OnceLock<Instant>, note: Note, /// What it is made of, its file ending and the sound that was picked
+    opened: OnceLock<Instant>, /// Starts with a short list, see FEW
+    few: bool, note: Note, /// What it is made of, its file ending and the sound that was picked
     probe: Probe, ext: String, track: Option<usize>, diary: Mutex<Diary>,
 }
 /// For the owner: on what, why it is converted, and what goes into the history.
@@ -405,7 +406,8 @@ fn sidecars(video: &Path) -> Vec<Side> {
 
 #[derive(Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase", default)]
-pub struct Caps { containers: Vec<String>, video: Vec<String>, audio: Vec<String>, hdr: bool, surround: bool, ts: bool }
+pub struct Caps { containers: Vec<String>, video: Vec<String>, audio: Vec<String>, hdr: bool, surround: bool, ts: bool, /// Plays anything in a file by itself: every sound track, 10-bit and interlaced pictures
+    whole: bool }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ask {
@@ -430,11 +432,11 @@ fn decide(p: &Probe, ext: &str, a: &Ask, limit: i64) -> Way {
     let Some(v) = &p.video else { return Way::Transcode };
     let quality_ok = a.quality == 0 || v.height <= a.quality + a.quality / 8;
     let rate_ok = limit == 0 || p.kbps <= limit;
-    let video_ok = has(&a.caps.video, &v.codec) && !(v.codec == "h264" && v.bits > 8) && (!v.hdr || a.caps.hdr) && a.burn.is_none() && quality_ok && rate_ok;
+    let video_ok = has(&a.caps.video, &v.codec) && (a.caps.whole || !(v.codec == "h264" && v.bits > 8)) && (!v.hdr || a.caps.hdr) && a.burn.is_none() && quality_ok && rate_ok;
     if !video_ok || a.mode == "transcode" { return Way::Transcode; }
     let container = if p.format.contains("mp4") { "mp4" } else if p.format.contains("matroska") { if ext == "webm" { "webm" } else { "mkv" } } else { "other" };
     let first = p.audio.iter().position(|x| x.default).unwrap_or(0);
-    let audio_ok = p.audio.is_empty() || (has(&a.caps.audio, &p.audio[first.min(p.audio.len() - 1)].codec) && a.audio.is_none_or(|i| i == first));
+    let audio_ok = p.audio.is_empty() || (has(&a.caps.audio, &p.audio[first.min(p.audio.len() - 1)].codec) && (a.caps.whole || a.audio.is_none_or(|i| i == first)));
     if a.mode != "remux" && has(&a.caps.containers, container) && audio_ok { Way::Direct } else { Way::Remux }
 }
 
@@ -521,7 +523,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let why = if way == Way::Transcode { room_to_convert(&app, &u)?; reason(&v, &a, limit, p.kbps) } else { "" };
     let audio = if p.audio.is_empty() { None } else { Some(a.audio.unwrap_or_else(|| p.audio.iter().position(|x| x.default).unwrap_or(0)).min(p.audio.len() - 1)) };
     let codec = audio.map(|i| p.audio[i].codec.as_str()).unwrap_or("");
-    let mut job = Job { input: ["-protocol_whitelist", "file"].iter().chain(crate::probe::quick(&path).await).map(|x| x.to_string()).collect(), src: path.to_string_lossy().into_owned(), seek: None, video: Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1") }, audio, copy_audio: matches!(codec, "aac" | "eac3" | "ac3") && has(&a.caps.audio, codec), surround: a.caps.surround, live: false, ts: a.caps.ts };
+    let mut job = Job { input: ["-protocol_whitelist", "file"].iter().chain(crate::probe::quick(&path).await).map(|x| x.to_string()).collect(), src: path.to_string_lossy().into_owned(), seek: None, video: Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1") }, audio, copy_audio: matches!(codec, "aac" | "eac3" | "ac3") && has(&a.caps.audio, codec), surround: a.caps.surround, live: false, ts: a.caps.ts && !matches!(v.codec.as_str(), "av1" | "vp9" | "vp8") };
     let (mode, offset) = match way {
         Way::Direct => ("direct", 0.0),
         Way::Remux => {
@@ -557,7 +559,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
         "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers, "chapters": p.chapters, "height": v.height,
     });
     let note = Note::new(&u, &label, &sub, title_id, why);
-    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, over, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), note, probe: p, ext, track: audio, diary: Default::default() }));
+    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, over, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), few: !a.caps.whole, note, probe: p, ext, track: audio, diary: Default::default() }));
     Ok(Json(res))
 }
 
@@ -571,7 +573,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let _one = t.gate.lock().await;
     let probe = match c.codecs.as_deref().and_then(|c| serde_json::from_str::<Probe>(c).ok()).filter(|_| a.mode.is_empty()) { Some(p) => p, None => t.probe(app).await? };
     let v = probe.video.clone().ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
-    let copy = has(&a.caps.video, &v.codec) && !v.interlaced && !(v.codec == "h264" && v.bits > 8) && (!v.hdr || a.caps.hdr) && a.mode != "transcode" && limit == 0 && (a.quality == 0 || v.height <= a.quality + a.quality / 8);
+    let copy = has(&a.caps.video, &v.codec) && (a.caps.whole || !v.interlaced && !(v.codec == "h264" && v.bits > 8)) && (!v.hdr || a.caps.hdr) && a.mode != "transcode" && limit == 0 && (a.quality == 0 || v.height <= a.quality + a.quality / 8);
     if !copy { room_to_convert(app, &u)?; }
     let why = if copy { "" } else { reason(&v, &a, limit, i64::MAX) };
     let video = if copy { Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1") } } else {
@@ -589,7 +591,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let pid = random_id(24);
     let mode = if copy { "remux" } else { "transcode" };
     t.about(&v);
-    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, over: None, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new(), note: Note::new(&u, &c.name, "", None, why), probe: probe.clone(), ext: String::new(), track: audio, diary: Default::default() };
+    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, over: None, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new(), few: !a.caps.whole, note: Note::new(&u, &c.name, "", None, why), probe: probe.clone(), ext: String::new(), track: audio, diary: Default::default() };
     if !app.plays.join(&key, at, make) {
         let mark = t.mark(at).ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
         let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, video, audio, copy_audio: false, surround, live: true, ts: a.caps.ts }, Some((key, hold, mark))).await?;
@@ -701,7 +703,7 @@ async fn piece(app: &App, p: &Play, name: &str, req: Request) -> R<Response> {
     let s = p.stream.as_ref().ok_or_else(E::not_found)?;
     if name == "index.m3u8" {
         let mut t = s.ready(app).await?;
-        let few = s.job.ts && p.opened.get_or_init(Instant::now).elapsed() < Duration::from_millis(2500);
+        let few = p.few && s.job.ts && p.opened.get_or_init(Instant::now).elapsed() < Duration::from_millis(2500);
         if let Some(l) = &s.live { t = l.segs.lock().unwrap().playlist(req.uri().query().and_then(|q| q.strip_prefix("at=")).and_then(|t| t.parse().ok()), s.job.ts, few); }
         else if few { t = head(&t); }
         else { t = t.replacen("#EXT-X-PLAYLIST-TYPE:EVENT", "#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES", 1); }
@@ -767,6 +769,8 @@ mod tests {
         assert_eq!(decide(&file("hevc", "aac", mp4), "mp4", &ask(), 0), Way::Transcode);
         assert_eq!(decide(&file("h264", "aac", mp4), "mp4", &ask(), 3000), Way::Transcode);
         assert_eq!(decide(&file("h264", "aac", mp4), "mp4", &Ask { audio: Some(1), ..ask() }, 0), Way::Remux);
+        let whole = Ask { audio: Some(1), caps: Caps { whole: true, ..ask().caps }, ..ask() }; let mut deep = file("h264", "aac", mp4); deep.video.as_mut().unwrap().bits = 10;
+        assert_eq!((decide(&file("h264", "aac", mp4), "mp4", &whole, 0), decide(&deep, "mp4", &whole, 0), decide(&deep, "mp4", &ask(), 0)), (Way::Direct, Way::Direct, Way::Transcode));
         assert_eq!(decide(&file("h264", "aac", mp4), "mp4", &Ask { quality: 720, ..ask() }, 0), Way::Transcode);
         assert_eq!(decide(&file("h264", "aac", mp4), "mp4", &Ask { mode: "remux".into(), ..ask() }, 0), Way::Remux);
     }

@@ -11,11 +11,16 @@ export function browserCaps(): Caps {
   return { containers: ['mp4', 'm4v', 'mov', 'webm'], video: has(video), audio: has(audio), hdr: matchMedia('(dynamic-range: high)').matches, surround: false };
 }
 
+/** What the pages need from whatever draws the video. */
+export interface Viewer extends Engine {
+  /** Goes where the picture should be. */ readonly view: HTMLElement; readonly paused: boolean; readonly volume: number; readonly muted: boolean; /** The browser refused sound until someone clicks. */ blocked: boolean;
+  setVolume(v: number): void; toggleMute(): void; unmute(): void; onSound(fn: () => void): () => void; /** A small window on top of the others, where there is such a thing. */ small?: () => void;
+}
 /** One video element with hls.js in front of it when the stream needs it. */
-export class WebEngine implements Engine {
+export class WebEngine implements Viewer {
   readonly video = document.createElement('video');
-  /** The browser refused sound until someone clicks. */
   blocked = false;
+  small = document.pictureInPictureEnabled ? () => void (document.pictureInPictureElement ? document.exitPictureInPicture() : this.video.requestPictureInPicture?.())?.catch(() => {}) : undefined;
   private on: EngineEvents; private hls: Hls | null = null; private live = false; private recovered = 0; private saved = 0; private clock?: ReturnType<typeof setInterval>;
   constructor(on: EngineEvents) {
     this.on = on; const v = this.video;
@@ -28,6 +33,9 @@ export class WebEngine implements Engine {
     v.onerror = () => { if (!this.hls && v.getAttribute('src')) on.failed(v.error?.code === MediaError.MEDIA_ERR_NETWORK); };
     v.onvolumechange = () => { if (!this.blocked) { prefs.set('volume', v.volume); prefs.set('muted', v.muted); } };
   }
+  get view() { return this.video; } get paused() { return this.video.paused; } get volume() { return this.video.volume; } get muted() { return this.video.muted; }
+  setVolume(v: number) { this.blocked = false; this.video.muted = false; this.video.volume = Math.min(1, Math.max(0, v)); }
+  onSound(fn: () => void) { this.video.addEventListener('volumechange', fn); return () => this.video.removeEventListener('volumechange', fn); }
   /** The dated pieces of a live playlist. They tie the player's own clock to the channel's timeline. */
   private get pieces() { return (this.hls?.latestLevelDetails?.fragments ?? []).filter((f) => f.programDateTime); }
   private air() {
@@ -70,5 +78,5 @@ export class WebEngine implements Engine {
   }
   stop() { clearInterval(this.clock); this.hls?.destroy(); this.hls = null; const v = this.video; if (v.getAttribute('src')) { v.pause(); v.removeAttribute('src'); v.load(); } }
 }
-export interface Player { playback: Playback; engine: WebEngine }
-export function createPlayer(api: Api): Player { const playback = new Playback(api, browserCaps(), prefs), engine = new WebEngine(playback); playback.engine = engine; return { playback, engine }; }
+export interface Player { playback: Playback; engine: Viewer }
+export function createPlayer(api: Api, less: Partial<Caps> = {}): Player { const playback = new Playback(api, { ...browserCaps(), ...less }, prefs), engine = new WebEngine(playback); playback.engine = engine; return { playback, engine }; }
