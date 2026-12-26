@@ -42,6 +42,8 @@ impl Controls {
     pub fn on(&self, session: i64) -> bool { self.find(session).is_some_and(|t| t.on()) }
     /// For a device that was signed out: its next request says so.
     pub fn forget(&self, session: i64) { if let Some(t) = self.tvs.lock().unwrap().remove(&session) { t.orders.notify_waiters(); } }
+    /// Something about the person changed, such as the look they chose.
+    pub fn renew(&self, session: i64) { if let Some(t) = self.find(session).filter(|t| t.on()) { t.send(json!({ "do": "renew" })); } }
     pub fn say(&self, session: i64, text: &str) -> bool { match self.find(session).filter(|t| t.on()) { Some(t) => { t.send(json!({ "do": "say", "text": text })); true } None => false } }
 }
 

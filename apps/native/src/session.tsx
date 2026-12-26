@@ -2,21 +2,21 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState, Platform } from 'react-native';
 import * as Device from 'expo-device';
 import { focusManager, QueryClientProvider } from '@tanstack/react-query';
-import { Api, ApiProvider, newQueryClient, type Addresses, type ServerInfo } from '@mako/core';
+import { Api, ApiProvider, newQueryClient, styleOf, type Me, type ServerInfo, type Style } from '@mako/core';
 import { ask, type Found } from './find.ts';
 import { saved, type Saved } from './store.ts';
 
 type Where = 'loading' | 'connect' | 'signin' | 'lost' | 'in';
-interface Session { where: Where; api: Api | null; server: ServerInfo | null; name: string; connect(f: Found): void; signedIn(): void; signOut(): void; forget(): void; retry(): void; learn(a: Addresses): void }
+interface Session { where: Where; api: Api | null; server: ServerInfo | null; name: string; connect(f: Found): void; signedIn(): void; signOut(): void; forget(): void; retry(): void; learn(me: Me): void; /** How whoever is signed in wants Mako to look */ look: Style }
 const Ctx = createContext<Session | null>(null);
 export const useSession = () => useContext(Ctx)!;
 const device = Device.deviceName ?? Device.modelName ?? (Platform.isTV ? 'TV' : 'Phone');
 
 /** Remembers one server and every address it answers on, and uses whichever works from here. */
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [where, setWhere] = useState<Where>('loading'), [server, setServer] = useState<ServerInfo | null>(null), [api, setApi] = useState<Api | null>(null), keep = useRef<Saved | null>(saved.get()), [queries] = useState(newQueryClient), now = useRef('');
+  const [where, setWhere] = useState<Where>('loading'), [server, setServer] = useState<ServerInfo | null>(null), [api, setApi] = useState<Api | null>(null), keep = useRef<Saved | null>(saved.get()), [queries] = useState(newQueryClient), now = useRef(''), [look, setLook] = useState(() => styleOf(keep.current?.look));
   const store = (s: Saved | null) => { keep.current = s; saved.set(s); };
-  const signedOut = useCallback(() => { if (keep.current?.token) store({ ...keep.current, token: null }); queries.clear(); setWhere('signin'); }, []);
+  const signedOut = useCallback(() => { if (keep.current?.token) store({ ...keep.current, token: null, look: null }); setLook(styleOf(null)); queries.clear(); setWhere('signin'); }, []);
   const use = useCallback((f: Found, token: string | null) => { setServer(f.info); setApi((old) => { if (old?.key === f.info.id && old.token === token) { old.base = f.base; return old; } return new Api({ base: f.base, key: f.info.id, token, device, platform: Platform.isTV ? 'tv' : 'phone', onSignedOut: signedOut }); }); now.current = f.base; setWhere(token ? 'in' : 'signin'); }, []);
   const find = useCallback(async () => {
     const s = keep.current; if (!s) { setWhere('connect'); return; }
@@ -34,9 +34,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     connect(f) { const old = keep.current?.id === f.info.id ? keep.current : null; store({ id: f.info.id, name: f.info.name, addresses: [...new Set([f.base, ...(old?.addresses ?? [])])], token: old?.token ?? null }); use(f, old?.token ?? null); },
     signedIn() { store({ ...keep.current!, token: api!.token }); queries.clear(); setWhere('in'); },
     signOut() { void api?.post('/logout').catch(() => {}); if (api) api.token = null; signedOut(); },
-    forget() { store(null); queries.clear(); setApi(null); setServer(null); setWhere('connect'); },
+    forget() { store(null); queries.clear(); setApi(null); setServer(null); setLook(styleOf(null)); setWhere('connect'); },
     retry() { setWhere('loading'); void find(); },
-    learn(a) { const s = keep.current; if (!s) return; const l = [...new Set([a.lan, a.remote, ...s.addresses].filter((x): x is string => !!x))].slice(0, 5); if (l.join() !== s.addresses.join()) store({ ...s, addresses: l }); },
-  }), [where, api, server]);
+    learn({ addresses: a, look: l0 }) {
+      let s = keep.current; if (!s) return; if (JSON.stringify(l0) !== JSON.stringify(s.look ?? undefined)) { s = { ...s, look: l0 ?? null }; store(s); setLook(styleOf(l0)); }
+      const l = [...new Set([a.lan, a.remote, ...s.addresses].filter((x): x is string => !!x))].slice(0, 5); if (l.join() !== s.addresses.join()) store({ ...s, addresses: l });
+    },
+    look,
+  }), [where, api, server, look]);
   return <Ctx.Provider value={value}><QueryClientProvider client={queries}>{/* Always there: adding it later would build every screen again, and the opening animation would start over. */}<ApiProvider value={api}>{children}</ApiProvider></QueryClientProvider></Ctx.Provider>;
 }

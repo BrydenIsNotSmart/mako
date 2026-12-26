@@ -2,7 +2,7 @@ import "pkg:/components/lib/play.bs"
 
 sub init()
     me = m.global.me
-    avatar(m.top, me.name, me.hue, 182, 36, 52)
+    avatar(m.top, me, 182, 36, 52)
     text(m.top, { t: me.name, s: 24, w: "800", x: 248, y: 36, width: 520 })
     away = left(m.global.base, 5) = "https"
     text(m.top, { t: m.global.server.name + " · " + pick(away, "Away from home", "At home"), s: 14, c: m.C.soft, x: 248, y: 68, width: 520 })
@@ -24,7 +24,7 @@ sub draw()
         if some(me.waiting) then it.hint = me.waiting.toStr() + " waiting for your answer"
         items.push(it)
     end if
-    items.append([{ group: "On this device" }, { id: "auto", icon: "next", label: "Play the next episode automatically", hint: pick(pref("autoplay", true), "On", "Off") }, { id: "skipIntros", icon: "forward30", label: "Skip intros by itself", hint: pick(pref("skipIntros", false), "On", "Off") }, { id: "skipCredits", icon: "forward30", label: "Skip credits by itself", hint: pick(pref("skipCredits", false), "On", "Off") }, { id: "skipAds", icon: "forward30", label: "Skip commercials by itself", hint: pick(pref("skipAds", false), "On", "Off") }, { id: "quality", icon: "sliders", label: "Video quality", hint: name }, { group: "Account" }, { id: "out", icon: "out", label: "Sign out" }, { id: "other", icon: "swap", label: "Use another server" }])
+    items.append([{ id: "face", icon: "image", label: "Profile picture" }, { id: "look", icon: "brush", label: "Appearance", hint: "Colors, corners and the logo" }, { group: "On this device" }, { id: "auto", icon: "next", label: "Play the next episode automatically", hint: pick(pref("autoplay", true), "On", "Off") }, { id: "skipIntros", icon: "forward30", label: "Skip intros by itself", hint: pick(pref("skipIntros", false), "On", "Off") }, { id: "skipCredits", icon: "forward30", label: "Skip credits by itself", hint: pick(pref("skipCredits", false), "On", "Off") }, { id: "skipAds", icon: "forward30", label: "Skip commercials by itself", hint: pick(pref("skipAds", false), "On", "Off") }, { id: "quality", icon: "sliders", label: "Video quality", hint: name }, { group: "Account" }, { id: "out", icon: "out", label: "Sign out" }, { id: "other", icon: "swap", label: "Use another server" }])
     m.menu.set(items)
     m.menu.focus(m.top.isInFocusChain())
 end sub
@@ -38,6 +38,7 @@ function onKey(k as string, times as integer) as boolean
         id = m.menu.id()
         if id = "list" then go("List", {})
         if id = "asks" then go("Requests", {})
+        if id = "look" or id = "face" then go("Look", { what: id })
         if id = "auto"
             setPref("autoplay", not pref("autoplay", true))
             draw()

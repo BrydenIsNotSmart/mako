@@ -1,5 +1,5 @@
 sub init()
-    image(m.top, "mark", 40, 28, 28, 28)
+    logoMark(m.top, 40, 28, 28)
     text(m.top, { t: "Mako", s: 19, w: "Wide", x: 78, y: 26, h: 32 })
     m.title = text(m.top, { t: "Looking for your server", s: 36, w: "800", x: 80, y: 130, width: 800, align: "center" })
     m.body = group(m.top, 270, 196)
@@ -78,11 +78,11 @@ sub paint()
         if r.strip <> invalid
             r.strip.focus(here)
         else
-            r.back.blendColor = pick(here, m.C.text, m.C.glass)
-            r.name.color = pick(here, m.C.bg, m.C.text)
+            r.back.blendColor = pick(here, m.C.main, m.C.glass)
+            r.name.color = pick(here, m.C.onMain, m.C.text)
             r.where.color = pick(here, m.C.lift, m.C.soft)
-            r.face.blendColor = pick(here, m.C.bg, m.C.text)
-            r.arrow.blendColor = pick(here, m.C.bg, m.C.soft)
+            r.face.blendColor = pick(here, m.C.onMain, m.C.text)
+            r.arrow.blendColor = pick(here, m.C.onMain, m.C.soft)
         end if
     end for
 end sub

@@ -1,18 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties, type Ref } from 'react';
 import { Link } from 'react-router';
-import { avatar, calm, HUE, icons, initials, mark, posterColors, useApi, type Card, type IconName } from '@mako/core';
+import { avatar, calm, cssVars, faces, HUE, icons, initials, mark, pageHue, posterColors, STYLE, useApi, type Card, type FaceName, type IconName, type Style, type Who } from '@mako/core';
 
 export const I = ({ n }: { n: IconName }) => <svg className="i" viewBox="0 0 24 24" aria-hidden="true">{icons[n].map((p, i) => <path key={i} d={p.d} className={'fill' in p ? 'f' : undefined} />)}</svg>;
-export const Mark = () => <svg viewBox={mark.box} aria-hidden="true"><path d={mark.glyph} fillRule="evenodd" fill={mark.white} /><path d={mark.water} fill={mark.blue} /></svg>;
+export const Mark = () => <svg viewBox={mark.box} aria-hidden="true"><path d={mark.glyph} fillRule="evenodd" fill={mark.white} /><path d={mark.water} fill="var(--logo)" /></svg>;
 export const Brand = () => <Link className="brand" to="/" aria-label="Mako home"><Mark />Mako</Link>;
 export const Spinner = ({ s }: { s?: boolean }) => <div className={s ? 'spin s' : 'spin'} role="status" aria-label="Loading" />;
 export const Loading = () => { const [on, set] = useState(false); useEffect(() => { const t = setTimeout(() => set(true), 250); return () => clearTimeout(t); }, []); return <div className="center">{on && <Spinner />}</div>; };
-export const Avatar = ({ name, hue }: { name: string; hue: number }) => { const c = avatar(hue); return <span className="avatar" style={{ background: c.back, color: c.ink }} aria-hidden="true">{initials(name)}</span>; };
+/** A person: their photo, the drawing they picked, or the first letters of their name. */
+export function Avatar({ name, hue, face }: Who) {
+  const c = avatar(hue), photo = useApi().photo(face), [bad, set] = useState(''), d = faces[face as FaceName];
+  return <span className="avatar" style={{ background: c.back, color: c.ink }} aria-hidden="true">{photo && bad !== photo ? <img src={photo} alt="" onError={() => set(photo)} /> : d ? <svg viewBox="0 0 24 24"><path d={d[0]} fill={c.ink} />{d[1] && <path d={d[1]} fill={c.back} />}</svg> : initials(name)}</span>;
+}
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => <div className="center"><h1>{title}</h1>{children}</div>;
 export const Problem = ({ error, retry }: { error: Error; retry?: () => void }) => <div className="center"><h1>That did not load</h1><p>{error.message}</p>{retry && <button className="btn" onClick={retry}>Try again</button>}</div>;
 
+let worn = STYLE, art: number | null = null; const sheet = document.head.appendChild(document.createElement('style'));
+const lean = () => { const h = pageHue(worn, art), s = document.documentElement.style; s.setProperty('--hue', String(h < 0 ? HUE : h)); s.setProperty('--calm', String(calm(h))); };
+/** Puts on somebody's look. */
+export function wear(s: Style) { worn = s; sheet.textContent = cssVars(s); document.documentElement.toggleAttribute('data-guide', s.guide); lean(); }
 /** Leans the whole page towards the artwork on it. */
-export function useHue(hue: number | null | undefined) { useEffect(() => { const set = (h: number) => { const s = document.documentElement.style; s.setProperty('--hue', String(h)); s.setProperty('--calm', String(calm(h))); }; set(hue ?? HUE); return () => set(HUE); }, [hue]); }
+export function useHue(hue: number | null | undefined) { useEffect(() => { art = hue ?? null; lean(); return () => { art = null; lean(); }; }, [hue]); }
 export function useTitleTag(t: string | undefined) { useEffect(() => { document.title = t ? `${t} · Mako` : 'Mako'; }, [t]); }
 
 export function Img({ src, w, alt = '', eager }: { src: string; w: number; alt?: string; eager?: boolean }) {

@@ -72,6 +72,7 @@ sub obey(o as object)
         end if
     end if
     if what = "say" then say(o.text, 8)
+    if what = "renew" then freshMe(true)
     if what = "stop" or what = "next" or what = "zap" then page.callFunc("order", what, pick(o.by = invalid, 0, o.by))
     if p.session = invalid and p.status <> "error" then return
     live = p.session <> invalid and p.session.live = true

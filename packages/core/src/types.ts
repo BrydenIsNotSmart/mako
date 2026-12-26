@@ -1,12 +1,14 @@
+import type { Style, Who } from './theme.ts';
+
 export type Kind = 'movie' | 'show';
 export type PlayKind = 'movie' | 'episode' | 'channel' | 'recording';
 
-export interface User { id: number; name: string; admin: boolean; hue: number; maxAge: number | null; live: boolean; libraries: number[] | null; /** Works away from home */ remote: boolean; record: boolean; request: Asking; /** Devices at once, 0 is any number */ streams: number; paused: boolean; seen?: number | null }
+export interface User { id: number; name: string; admin: boolean; hue: number; /** A drawing's name, `photo:…`, or nothing for the first letters. Servers before the looks do not have it. */ face?: string; maxAge: number | null; live: boolean; libraries: number[] | null; /** Works away from home */ remote: boolean; record: boolean; request: Asking; /** Devices at once, 0 is any number */ streams: number; paused: boolean; seen?: number | null }
 /** Discover and requests: 0 is off, 1 needs the owner's yes, 2 starts straight away. */
 export type Asking = 0 | 1 | 2;
-export interface Me extends User { addresses: Addresses; local: boolean; hasLive: boolean; /** Whether there is a Discover page */ discover: boolean; asks: { movie: boolean; show: boolean }; /** Requests the owner has not answered yet */ waiting: number }
+export interface Me extends User { /** How this person wants Mako to look, on every device. Older servers do not have it. */ look?: Partial<Style>; addresses: Addresses; local: boolean; hasLive: boolean; /** Whether there is a Discover page */ discover: boolean; asks: { movie: boolean; show: boolean }; /** Requests the owner has not answered yet */ waiting: number }
 export interface Addresses { lan: string | null; remote: string | null }
-export interface ServerInfo { app: 'mako'; id: string; name: string; version: string; /** Nobody has made the owner account yet. */ setup: boolean; local: boolean; users: { name: string; hue: number }[] }
+export interface ServerInfo { app: 'mako'; id: string; name: string; version: string; /** Nobody has made the owner account yet. */ setup: boolean; local: boolean; users: Who[] }
 
 export interface Card {
   id: number; kind: Kind; title: string; year: number | null; poster: string | null; backdrop: string | null; logo: string | null; hue: number | null;
@@ -68,7 +70,7 @@ export interface Library { id: number; name: string; kind: Kind; paths: string[]
 export interface Folder { path: string; parent: string | null; dirs: string[] }
 export interface Source { id: number; kind: 'playlist' | 'guide' | 'xtream' | 'hdhomerun'; name: string; host: string; shift: number; parent: number | null; count: number; error: string | null; refreshed: number | null; busy: number | null; /** Channels open at once: what the source allows, what the owner said, and what is in use. 0 is unknown. */ streams: number; streamsSet: number | null; used: number }
 export interface Sources { matched: number; channels: number; sources: Source[] }
-export interface Stream { id: string; user: string; kind: PlayKind; item: string; label: string; art: string | null; mode: PlaySession['mode']; local: boolean; position: number; duration: number; paused: boolean; started: number; behind: number | null; session: number; device: string; platform: string; hue: number; /** What made converting necessary */ why: string; kbps: number; height: number | null; /** A TV that messages can be sent to */ on: boolean; facts: Made; /** Null for an app from before it counted */ heard: Measured | null; ahead: number | null }
+export interface Stream { id: string; user: string; kind: PlayKind; item: string; label: string; art: string | null; mode: PlaySession['mode']; local: boolean; position: number; duration: number; paused: boolean; started: number; behind: number | null; session: number; device: string; platform: string; hue: number; face?: string; /** What made converting necessary */ why: string; kbps: number; height: number | null; /** A TV that messages can be sent to */ on: boolean; facts: Made; /** Null for an app from before it counted */ heard: Measured | null; ahead: number | null }
 export interface Tuned { channel: string; name: string; viewers: number; recording: boolean; buffered: number; kbps: number; /** Times the connection broke since it was tuned */ drops: number; /** The longest it sent nothing lately */ silence: number | null; video: string }
 export interface Step { state: '' | 'ok' | 'working' | 'manual' | 'problem'; detail: string }
 export interface RemoteStatus { state: 'off' | 'working' | 'ready' | 'problem' | ''; url: string | null; ip: string | null; router: Step; certificate: Step }
@@ -77,19 +79,19 @@ export interface Settings { name: string; language: string; tmdb: boolean; /** T
 export interface Device { id: number; device: string; platform: string; ip: string; seen: number; created: number }
 export interface Match { provider: string; id: string; title: string; year: number | null; overview: string; poster: string | null }
 export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; request: Asking; streams: number }
-export interface SignedIn extends Device { user: string; hue: number; current: boolean; on: boolean }
+export interface SignedIn extends Device { user: string; hue: number; face?: string; current: boolean; on: boolean }
 export interface Health { every: number; past: { t: number; cpu: number; mem: number; kbps: number }[]; memory: number | null; cores: number; started: number; known: boolean }
 export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: Kind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number }
 export interface Sum { secs: number; plays: number; people: number; converted: number; away: number; bytes: number }
 export interface Stats {
   from: number; days: number; since: number | null; total: Sum; before: Sum; /** Day, kind, seconds */ byDay: [string, PlayKind, number][]; /** Weekday (0 is Sunday), hour, seconds */ hours: [number, number, number][];
   titles: { kind: PlayKind; title: string; titleId: number | null; art: string | null; secs: number; plays: number; people: number }[]; channels: { id: string; title: string; secs: number; plays: number; people: number }[];
-  people: { id: number; name: string; hue: number; secs: number; plays: number; last: number }[]; devices: { name: string; platform: string; secs: number; plays: number }[];
+  people: { id: number; name: string; hue: number; face?: string; secs: number; plays: number; last: number }[]; devices: { name: string; platform: string; secs: number; plays: number }[];
   /** Only what apps reported on. `name` in byDay is the day. */ quality: { total: Well; before: Well; byDay: (Well & { name: string })[]; items: (Well & { name: string })[]; devices: (Well & { name: string })[] };
   /** Name, seconds, plays */ codecs: [string, number, number][]; reasons: [string, number, number][]; modes: [PlaySession['mode'], number, number][];
 }
 export interface Well { plays: number; smooth: number; stalls: number; stalled: number; errors: number; secs: number; dropped: number; frames: number; startup: number | null }
-export interface Watch { id: number; user: string; hue: number; kind: PlayKind; title: string; sub: string; titleId: number | null; device: string; platform: string; local: boolean; mode: PlaySession['mode']; started: number; ended: number; secs: number; duration: number; bytes: number; stalls: number | null; stalled: number | null; errors: number | null; startup: number | null; dropped: number | null; frames: number | null; facts: Made | null; events: Mishap[] | null }
+export interface Watch { id: number; user: string; hue: number; face?: string; kind: PlayKind; title: string; sub: string; titleId: number | null; device: string; platform: string; local: boolean; mode: PlaySession['mode']; started: number; ended: number; secs: number; duration: number; bytes: number; stalls: number | null; stalled: number | null; errors: number | null; startup: number | null; dropped: number | null; frames: number | null; facts: Made | null; events: Mishap[] | null }
 export interface History { total: number; items: Watch[] }
 export interface LogLine { t: number; level: 'info' | 'warn' | 'error'; text: string }
 
@@ -103,7 +105,7 @@ export interface Discover { rows: { id: string; title: string; items: Find[]; mo
 export interface FindPage { title: string; items: Find[]; page: number; pages: number }
 export interface Request {
   id: number; kind: Kind; ref: string; title: string; year: number | null; poster: string | null; backdrop: string | null; seasons: number[]; state: 'waiting' | 'approved' | 'declined' | 'done'; stage: '' | 'looking' | 'soon' | 'downloading' | 'importing' | 'arriving' | 'problem' | 'lost';
-  detail: string; progress: number | null; /** What the owner said when declining */ note: string; created: number; updated: number; user: string; hue: number; mine: boolean; titleId: number | null;
+  detail: string; progress: number | null; /** What the owner said when declining */ note: string; created: number; updated: number; user: string; hue: number; face?: string; mine: boolean; titleId: number | null;
 }
 export interface Requests { items: Request[]; /** How many more this week, null is any number */ left: number | null; trouble: string[] }
 /** Radarr or Sonarr, as the owner set it up */

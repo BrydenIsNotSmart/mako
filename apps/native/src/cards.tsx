@@ -20,7 +20,7 @@ export const Going = memo(function Going({ c, onFocus, first }: { c: Card; onFoc
 });
 export const Now = memo(function Now({ c, onFocus }: { c: OnNow; onFocus?: () => void }) {
   const p = c.programme, n = nowS();
-  return <Tap onFocus={onFocus} ring grow={1.04} onPress={() => router.navigate({ pathname: '/live', params: { ch: c.id } })} style={{ width: WIDE, padding: 12, gap: 8, borderRadius: 12, backgroundColor: genreHex(c.genre) }}><View style={[st.row, { gap: 9 }]}><Logo id={c.id} name={c.name} has={c.logo} w={44} /><T w={600} s={13} numberOfLines={1} style={{ flex: 1 }}>{c.name}</T></View><T w={700} s={15} numberOfLines={2} style={{ minHeight: 40 }}>{p?.title ?? 'Live'}</T>{p && <><T s={12.5} c="#ffffffcc">{span(p.stop - n)} left</T><Bar at={(n - p.start) / (p.stop - p.start)} /></>}</Tap>;
+  const C = useC(); return <Tap onFocus={onFocus} ring grow={1.04} onPress={() => router.navigate({ pathname: '/live', params: { ch: c.id } })} style={{ width: WIDE, padding: 12, gap: 8, borderRadius: C.r(12), backgroundColor: (C.style.guide && genreHex(c.genre)) || (C.style.guide ? C.lift : C.raise) }}><View style={[st.row, { gap: 9 }]}><Logo id={c.id} name={c.name} has={c.logo} w={44} /><T w={600} s={13} numberOfLines={1} style={{ flex: 1 }}>{c.name}</T></View><T w={700} s={15} numberOfLines={2} style={{ minHeight: 40 }}>{p?.title ?? 'Live'}</T>{p && <><T s={12.5} c="#ffffffcc">{span(p.stop - n)} left</T><Bar at={(n - p.start) / (p.stop - p.start)} /></>}</Tap>;
 });
 /** A sideways row. On a TV the focused card slides to the left edge and the row remembers where you were. */
 export function Rail<X>({ title, data, width, render, id, more, high = width * (width > 150 ? 0.5625 : 1.5) }: { title: string; data: X[]; width: number; render: (x: X, i: number) => ReactNode; id: (x: X) => string | number; more?: () => void; /** How tall the last card, See all, is */ high?: number }) {
@@ -29,12 +29,12 @@ export function Rail<X>({ title, data, width, render, id, more, high = width * (
     <View style={[st.row, { paddingHorizontal: PAD, gap: 12 }]}><T w={700} s={TV ? 16 : 18.5}>{title}</T>{more && !TV && <Tap onPress={more} hitSlop={10}><T w={600} s={14} c={C.soft}>See all</T></Tap>}</View>
     <FlatList {...STEPS} snapToItemPadding={PAD} horizontal data={data} keyExtractor={(x) => String(id(x))} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, gap: 14, paddingVertical: 10, paddingRight: TV ? 700 : PAD }} getItemLayout={(_, i) => ({ length: step, offset: PAD + step * i, index: i })} initialNumToRender={TV ? 9 : 5} windowSize={7}
       renderItem={({ item, index }) => <View collapsable={false} scrollSnapAlign="start">{render(item, index)}</View>}
-      ListFooterComponent={TV && more ? <Tap onPress={more} ring lit={{ backgroundColor: C.glassUp }} accessibilityLabel={`See all, ${title}`} style={{ width: 96, height: high, borderRadius: 10, backgroundColor: C.glass, alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon n="right" size={22} /><T w={600} s={13}>See all</T></Tap> : undefined} />
+      ListFooterComponent={TV && more ? <Tap onPress={more} ring lit={{ backgroundColor: C.glassUp }} accessibilityLabel={`See all, ${title}`} style={{ width: 96, height: high, borderRadius: C.r(10), backgroundColor: C.glass, alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon n="right" size={22} /><T w={600} s={13}>See all</T></Tap> : undefined} />
   </TVFocusGuideView>;
 }
 export function Header({ title }: { title?: string }) {
   const safe = useSafeAreaInsets(), me = useMe().data!, tvs = useMyTvs(); if (TV) return null;
-  return <View style={[st.row, { paddingTop: safe.top + 8, paddingBottom: 8, paddingHorizontal: PAD, gap: 14 }]}>{title ? <T w={800} s={28}>{title}</T> : <Brand />}<View style={{ flex: 1 }} />{tvs.length > 0 && <Tap hitSlop={8} onPress={() => router.push('/remote')} accessibilityLabel="TV remote"><Icon n="remote" size={24} /></Tap>}<Tap hitSlop={8} onPress={() => router.push('/search')} accessibilityLabel="Search"><Icon n="search" size={24} /></Tap><Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`}><Avatar name={me.name} hue={me.hue} /></Tap></View>;
+  return <View style={[st.row, { paddingTop: safe.top + 8, paddingBottom: 8, paddingHorizontal: PAD, gap: 14 }]}>{title ? <T w={800} s={28}>{title}</T> : <Brand />}<View style={{ flex: 1 }} />{tvs.length > 0 && <Tap hitSlop={8} onPress={() => router.push('/remote')} accessibilityLabel="TV remote"><Icon n="remote" size={24} /></Tap>}<Tap hitSlop={8} onPress={() => router.push('/search')} accessibilityLabel="Search"><Icon n="search" size={24} /></Tap><Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`}><Avatar name={me.name} hue={me.hue} face={me.face} /></Tap></View>;
 }
 /** The top of Home and Discover on a TV: what the remote is on. The title stays put, whatever arrives below it, and the rows start right under this. */
 export const CROWN = 144;
@@ -56,7 +56,7 @@ export function Stage({ backdrop, head, children, over }: { backdrop: string | n
       {children}
     </ScrollView>
     {over}
-    {!TV && <Tap onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} hitSlop={10} accessibilityLabel="Back" style={{ position: 'absolute', left: 12, top: safe.top + 8, width: 42, height: 42, borderRadius: 99, backgroundColor: C.shade, alignItems: 'center', justifyContent: 'center' }}><Icon n="left" size={22} /></Tap>}
+    {!TV && <Tap onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} hitSlop={10} accessibilityLabel="Back" style={{ position: 'absolute', left: 12, top: safe.top + 8, width: 42, height: 42, borderRadius: C.pill, backgroundColor: C.shade, alignItems: 'center', justifyContent: 'center' }}><Icon n="left" size={22} /></Tap>}
   </View>;
 }
 export const Cast = ({ people }: { people: Person[] }) => (people.length > 0 && !TV ? <Rail title="Cast" data={people} width={86} id={(p) => p.name + p.role} render={(p) => <View style={{ width: 86, alignItems: 'center' }}>{p.image ? <Pic src={p.image} w={200} contentPosition="top" style={{ width: 86, height: 86, borderRadius: 99 }} /> : <Avatar name={p.name} hue={hueOf(p.name)} size={84} />}<T w={600} s={13} center numberOfLines={2} style={{ marginTop: 7 }}>{p.name}</T><T soft s={12} center numberOfLines={1}>{p.role}</T></View>} /> : null);

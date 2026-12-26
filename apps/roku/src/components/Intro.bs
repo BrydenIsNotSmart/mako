@@ -9,7 +9,8 @@ sub init()
     paper = "0x0f1626ff"
     m.all = group(m.top)
     m.all.id = "all"
-    rect(m.all, 0, 0, 960, 540, paper)
+    m.paper = rect(m.all, 0, 0, 960, 540, paper)
+    m.paper.id = "paper"
     m.logo = group(m.all, (960 - size) / 2, (540 - size) / 2)
     m.logo.id = "logo"
     image(m.logo, "intro-play", 0, 0, size, size)
@@ -18,8 +19,8 @@ sub init()
     m.fin.translation = [-9 * unit, 24 * unit]
     swim = group(m.fin)
     swim.id = "swim"
-    image(swim, "intro-fin", 0, 0, size, size)
-    image(m.logo, "intro-water", 0, 0, size, size)
+    image(swim, "intro-fin", 0, 0, size, size, paper).id = "finColor"
+    image(m.logo, "intro-water", 0, 0, size, size, "0x3f86f2ff").id = "waterColor"
     m.word = text(m.all, { t: "Mako", s: 36, w: "Wide", y: 270 + size / 2 - 6, width: 960, align: "center" })
     m.word.id = "word"
     m.word.opacity = 0
@@ -46,6 +47,13 @@ sub init()
         path.push([2.2 * unit * sin(t * 6.28318), 1.1 * unit * sin(t * 6.28318)])
     end for
     move("swim.translation", keys, path, 3, 1.15, "linear", true)
+    ' The splash screen is the same for everybody. On the way it takes on the colours somebody chose.
+    c = colors()
+    if c.bg <> paper
+        move("paper.color", [0, 1], [paper, c.bg], 0.5, 0.95, "linear")
+        move("finColor.blendColor", [0, 1], [paper, c.bg], 0.5, 0.95, "linear")
+    end if
+    if look().logo <> invalid then move("waterColor.blendColor", [0, 1], ["0x3f86f2ff", c.logo], 0.5, 0.95, "linear")
     m.isReady = false
     m.seen = false
     later("least", 2300, "onSeen")
@@ -57,7 +65,9 @@ sub move(field as string, keys as object, values as object, long as float, wait 
     a.delay = wait
     a.easeFunction = ease
     a.repeat = again
-    i = a.createChild(pick(type(values[0]) = "roArray", "Vector2DFieldInterpolator", "FloatFieldInterpolator"))
+    kind = pick(type(values[0]) = "roArray", "Vector2DFieldInterpolator", "FloatFieldInterpolator")
+    if type(values[0]) = "roString" or type(values[0]) = "String" then kind = "ColorFieldInterpolator"
+    i = a.createChild(kind)
     i.key = keys
     i.keyValue = values
     i.fieldToInterp = field

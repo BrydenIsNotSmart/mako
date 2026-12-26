@@ -1,4 +1,4 @@
-mod admin; mod ads; mod app; mod arr; mod auth; mod catalog; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod marks; mod meta; mod parse; mod plan; mod probe; mod quality; mod remote; mod requests; mod stream; mod tuner;
+mod admin; mod ads; mod app; mod arr; mod auth; mod catalog; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod look; mod marks; mod meta; mod parse; mod plan; mod probe; mod quality; mod remote; mod requests; mod stream; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -21,7 +21,7 @@ async fn web(uri: Uri) -> Response {
 fn router(app: Arc<app::App>) -> Router {
     let api = Router::new()
         .route("/server", get(auth::server)).route("/setup", post(auth::setup)).route("/login", post(auth::login)).route("/logout", post(auth::logout))
-        .route("/me", get(auth::me).patch(auth::edit_me)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
+        .route("/me", get(auth::me).patch(auth::edit_me)).route("/me/face", post(look::photo)).route("/face/{id}", get(look::picture)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
         .route("/tv/listen", post(control::listen)).route("/tv/state", post(control::report)).route("/tvs", get(control::list)).route("/tvs/{id}", get(control::watch).post(control::order)).route("/announce", post(control::announce))
         .route("/link/start", post(auth::link_start)).route("/link/poll", post(auth::link_poll)).route("/link/approve", post(auth::link_approve))
         .route("/invites", get(auth::invites).post(auth::invite)).route("/invites/{code}", delete(auth::drop_invite)).route("/invite/{code}", get(auth::see_invite).post(auth::accept_invite))

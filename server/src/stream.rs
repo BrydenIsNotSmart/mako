@@ -38,11 +38,11 @@ pub struct Play {
     probe: Probe, ext: String, track: Option<usize>, diary: Mutex<Diary>,
 }
 /// For the owner: on what, why it is converted, and what goes into the history.
-struct Note { device: String, platform: String, hue: i64, title: String, sub: String, title_id: Option<i64>, why: &'static str, bytes: AtomicU64, before: AtomicU64, kbps: AtomicU64, log: tokio::sync::Mutex<Log> }
+struct Note { device: String, platform: String, hue: i64, face: String, title: String, sub: String, title_id: Option<i64>, why: &'static str, bytes: AtomicU64, before: AtomicU64, kbps: AtomicU64, log: tokio::sync::Mutex<Log> }
 struct Log { row: Option<insight::Row>, secs: f64, last: Instant, /// How many events and waits are written down already
     told: (usize, i64) }
 impl Note {
-    fn new(u: &User, title: &str, sub: &str, title_id: Option<i64>, why: &'static str) -> Note { Note { device: u.device.clone(), platform: u.platform.clone(), hue: u.hue, title: title.into(), sub: sub.into(), title_id, why, bytes: Default::default(), before: Default::default(), kbps: Default::default(), log: tokio::sync::Mutex::new(Log { row: None, secs: 0.0, last: Instant::now(), told: (0, 0) }) } }
+    fn new(u: &User, title: &str, sub: &str, title_id: Option<i64>, why: &'static str) -> Note { Note { device: u.device.clone(), platform: u.platform.clone(), hue: u.hue, face: u.face.clone(), title: title.into(), sub: sub.into(), title_id, why, bytes: Default::default(), before: Default::default(), kbps: Default::default(), log: tokio::sync::Mutex::new(Log { row: None, secs: 0.0, last: Instant::now(), told: (0, 0) }) } }
 }
 #[derive(Clone)]
 struct Source { path: PathBuf, probe: Probe, sides: Vec<Side> }
@@ -682,7 +682,7 @@ pub fn active_list(app: &App) -> Vec<Value> {
     let mut v = app.plays.all();
     v.sort_by_key(|p| p.started);
     let hw = app.plays.hw();
-    v.iter().map(|p| { let facts = p.facts(&hw); let heard = p.diary.lock().unwrap().heard.clone(); let s = p.state.lock().unwrap(); let behind = p.stream.as_ref().and_then(|s| s.live.as_ref()).and_then(|l| Some((l.hold.lock().unwrap().as_ref()?.tuner.steady().edge - s.position).max(0.0))); json!({ "facts": facts, "heard": heard, "ahead": p.ahead(), "behind": behind, "session": p.session, "device": p.note.device, "platform": p.note.platform, "hue": p.note.hue, "why": p.note.why, "kbps": p.note.kbps.load(Relaxed), "on": app.controls.on(p.session), "height": p.probe.video.as_ref().map(|v| v.height), "id": p.id, "user": p.name, "kind": p.kind, "item": p.item, "label": p.label, "art": p.art, "mode": p.mode, "local": p.device_local, "position": s.position, "duration": p.duration, "paused": s.paused, "started": p.started }) }).collect()
+    v.iter().map(|p| { let facts = p.facts(&hw); let heard = p.diary.lock().unwrap().heard.clone(); let s = p.state.lock().unwrap(); let behind = p.stream.as_ref().and_then(|s| s.live.as_ref()).and_then(|l| Some((l.hold.lock().unwrap().as_ref()?.tuner.steady().edge - s.position).max(0.0))); json!({ "facts": facts, "heard": heard, "ahead": p.ahead(), "behind": behind, "session": p.session, "device": p.note.device, "platform": p.note.platform, "hue": p.note.hue, "face": p.note.face, "why": p.note.why, "kbps": p.note.kbps.load(Relaxed), "on": app.controls.on(p.session), "height": p.probe.video.as_ref().map(|v| v.height), "id": p.id, "user": p.name, "kind": p.kind, "item": p.item, "label": p.label, "art": p.art, "mode": p.mode, "local": p.device_local, "position": s.position, "duration": p.duration, "paused": s.paused, "started": p.started }) }).collect()
 }
 
 /// The random play id is the key here: players fetch these without cookies or headers.

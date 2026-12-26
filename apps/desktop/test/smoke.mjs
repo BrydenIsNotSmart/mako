@@ -55,8 +55,10 @@ const times = `document.querySelector('.times')?.textContent`, wake = `document.
 await wait(12_000); shot('1-home');
 const first = await page(`return location.href+' '+document.body.innerText.slice(0,80)`); check('the page is there and signed in', /Home/.test(first), first);
 check('the page does not know the key', !(await page('return JSON.stringify({...localStorage})+document.cookie')).includes('smoke-key') && readFileSync(file, 'utf8').includes('smoke-key'));
-await page(`history.pushState({},'','/watch/movie/1');dispatchEvent(new PopStateEvent('popstate',{state:{}}));`); await wait(6000);
-const a = await page(`${wake}return ${times}`); await wait(300); shot('2-playing'); await wait(2500); const b = await page(`return ${times}`); check('it plays', sec(a) > 0 && sec(b) > sec(a), `${a}, then ${b}, ${mode}`);
+await page(`history.pushState({},'','/watch/movie/1');dispatchEvent(new PopStateEvent('popstate',{state:{}}));`);
+// The first video on a borrowed computer can take a while.
+let a = ''; for (let i = 0; i < 45 && !(sec(a) > 0); i++) { await wait(1000); a = await page(`${wake}return ${times}`); }
+await wait(300); shot('2-playing'); await wait(2500); const b = await page(`return ${times}`); check('it plays', sec(a) > 0 && sec(b) > sec(a), `${a}, then ${b}, ${mode}`);
 await page(`${key(' ')}await new Promise(r=>setTimeout(r,800))`); const c = await page(`return ${times}`); await wait(1500); check('it pauses', sec(c) > 0 && (await page(`return ${times}`)) === c, c);
 await page(`${key('ArrowLeft')}await new Promise(r=>setTimeout(r,1500))`); const d = await page(`return ${times}`); check('it jumps back', sec(d) >= 0 && sec(d) < sec(c), d);
 await page(`${key(' ')}${key('f')}await new Promise(r=>setTimeout(r,2500))`); const w = await page(`return innerWidth+' of '+screen.width`); await page(wake); await wait(300); shot('3-full'); check('full screen', /^(\d+) of \1$/.test(w), w);

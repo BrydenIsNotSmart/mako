@@ -11,9 +11,9 @@ export const Frame = ({ children }: { children: ReactNode }) => <div className="
 export function SignIn({ server }: { server: ServerInfo }) {
   const api = useApi(), { fresh } = useAct(), [who, setWho] = useState<string | null>(server.users.length === 1 ? server.users[0].name : server.users.length ? null : ''), [name, setName] = useState(''), [pass, setPass] = useState('');
   const go = useSend(() => api.login(who || name, pass), () => void fresh('me')), user = server.users.find((u) => u.name === who);
-  if (who === null) return <Frame><h1>Who is watching?</h1><div className="faces">{server.users.map((u) => <button key={u.name} onClick={() => setWho(u.name)}><Avatar name={u.name} hue={u.hue} />{u.name}</button>)}</div><button className="btn quiet" onClick={() => setWho('')}>Someone else</button><Elsewhere /></Frame>;
+  if (who === null) return <Frame><h1>Who is watching?</h1><div className="faces">{server.users.map((u) => <button key={u.name} onClick={() => setWho(u.name)}><Avatar name={u.name} hue={u.hue} face={u.face} />{u.name}</button>)}</div><button className="btn quiet" onClick={() => setWho('')}>Someone else</button><Elsewhere /></Frame>;
   return <Frame>
-    {user ? <div className="faces"><button onClick={() => server.users.length > 1 && setWho(null)} aria-label={`${user.name}. Choose someone else`}><Avatar name={user.name} hue={user.hue} />{user.name}</button></div> : <h1>Sign in to {server.name}</h1>}
+    {user ? <div className="faces"><button onClick={() => server.users.length > 1 && setWho(null)} aria-label={`${user.name}. Choose someone else`}><Avatar name={user.name} hue={user.hue} face={user.face} />{user.name}</button></div> : <h1>Sign in to {server.name}</h1>}
     <form onSubmit={(e) => { e.preventDefault(); go.send(); }}>
       {user ? <input type="text" autoComplete="username" value={user.name} readOnly hidden /> : <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" autoCapitalize="none" autoFocus required />}
       <Field label="Password" type="password" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="current-password" autoFocus={!!user} required />

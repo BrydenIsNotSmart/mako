@@ -27,44 +27,109 @@ function oklch(l as float, c as float, h as float, a = 1.0 as float) as string
     s = cube(l - 0.0894841775 * x - 1.291485548 * y)
     return "0x" + hex2(srgb(4.0767416621 * p - 3.3077115913 * q + 0.2309699292 * s)) + hex2(srgb(-1.2684380046 * p + 2.6097574011 * q - 0.3413193965 * s)) + hex2(srgb(-0.0041960863 * p - 0.7034186147 * q + 1.707614701 * s)) + hex2(cint(a * 255))
 end function
-function colors(hue = invalid as dynamic) as object
+' What this person chose for themselves (packages/core/src/theme.ts, Style). The scene keeps it.
+function look() as object
     g = GetGlobalAA()
-    if g.palettes = invalid then g.palettes = {}
-    t = tokens()
-    if hue = invalid then hue = t.hue
-    k = hue.toStr()
-    if g.palettes[k] <> invalid then return g.palettes[k]
+    if g.look = invalid then g.look = lookOf(g.global.look)
+    return g.look
+end function
+' A look this app can draw, whatever a newer or older server says.
+function lookOf(v as dynamic) as object
+    out = { hue: invalid, accent: invalid, logo: invalid, back: "deep", corners: "round", art: true, guide: false }
+    if v = invalid then return out
+    for each k in out
+        if v[k] <> invalid then out[k] = v[k]
+    end for
+    if tokens().corners[out.corners] = invalid then out.corners = "round"
+    return out
+end function
+' #rrggbb to a Roku colour.
+function fromHex(c as string) as string
+    return "0x" + mid(c, 2) + "ff"
+end function
+function calmOf(hue as dynamic) as float
+    if hue < 0 then return 0
     calm = cos((hue - 65) * 3.14159265 / 180)
     if calm < 0 then calm = 0
-    calm = 1 - 0.5 * calm
+    return 1 - 0.5 * calm
+end function
+' The shared tokens. They are looked at all the time, so they are only made once.
+function tokens() as object
+    g = GetGlobalAA()
+    if g.tokens = invalid then g.tokens = allTokens()
+    return g.tokens
+end function
+' page: the hue of the artwork on a page
+function colors(page = invalid as dynamic) as object
+    g = GetGlobalAA()
+    if g.palettes = invalid then g.palettes = {}
+    s = look()
+    hue = page
+    if hue = invalid or s.art = false then hue = s.hue
+    if hue = invalid then hue = tokens().hue
+    k = hue.toStr()
+    if g.palettes[k] = invalid then g.palettes[k] = paletteOf(s, hue)
+    return g.palettes[k]
+end function
+function paletteOf(s as object, hue as dynamic) as object
+    t = tokens()
+    calm = calmOf(hue)
     out = {}
     for each name in t.palette
         v = t.palette[name]
+        if t.backs[s.back] <> invalid and t.backs[s.back][name] <> invalid then v = t.backs[s.back][name]
         if v[2] = invalid then out[name] = oklch(v[0], v[1] * calm, hue) else out[name] = oklch(v[0], v[1], v[2])
     end for
-    out.tint = oklch(0.42, 0.09, hue)
+    out.tint = oklch(0.42, pick(hue < 0, 0, 0.09), hue)
     out.glass = "0xffffff1a"
     out.glassUp = "0xffffff2b"
     out.bad = "0xff9d92ff"
-    g.palettes[k] = out
+    ' What the remote is on, and the text on that.
+    out.main = out.text
+    out.onMain = out.bg
+    if s.back = "black" then out.onMain = "0x0a0c12ff"
+    if s.accent <> invalid
+        out.main = accentOf(s.accent)
+        out.onMain = oklch(0.2, 0.045, s.accent)
+    end if
+    out.logo = "0x3f86f2ff"
+    if s.logo <> invalid then out.logo = fromHex(s.logo)
     return out
+end function
+function accentOf(hue as dynamic) as string
+    return oklch(0.83, 0.125 * calmOf(hue), hue)
+end function
+' How round a corner is for this person.
+function corner(r as dynamic) as float
+    return r * tokens().corners[look().corners].by
+end function
+' The corners of a button this high.
+function pill(h as dynamic) as float
+    p = tokens().corners[look().corners].pill
+    if p > h / 2 then return h / 2
+    return p
 end function
 ' The same colour, see-through.
 function clear(c as string, alpha as integer) as string
     return left(c, 8) + hex2(alpha)
 end function
+' The colour of a kind of programme, for whoever wants the guide in colours.
 function genreColor(genre as dynamic) as string
     g = GetGlobalAA()
     if g.genres = invalid then g.genres = {}
     k = "other"
     if genre <> invalid and genre <> "" then k = genre
     if g.genres[k] = invalid
-        t = tokens()
-        v = t.genre[k]
-        if v = invalid then v = [0.305, 0.034, t.hue]
-        g.genres[k] = oklch(v[0], v[1], v[2])
+        v = tokens().genre[k]
+        if v = invalid then g.genres[k] = colors().lift else g.genres[k] = oklch(v[0], v[1], v[2])
     end if
     return g.genres[k]
+end function
+' A programme in the guide and on the home page. What is on now is a little lighter than what comes later.
+function showColor(genre as dynamic, airing as boolean) as string
+    if look().guide = true then return genreColor(genre)
+    if airing then return colors().lift
+    return colors().raise
 end function
 function hueOf(name as string) as integer
     ' 32 bit wrap-around, kept in range by hand

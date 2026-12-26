@@ -17,17 +17,33 @@ end sub
 function rect(parent as object, x as dynamic, y as dynamic, w as dynamic, h as dynamic, color as string) as object
     return add(parent, "Rectangle", { translation: [x * 2, y * 2], width: w * 2, height: h * 2, color: color })
 end function
-' A rounded box. The radius has to be one that build.mjs draws.
+' A rounded box. Boxes and buttons follow the corners somebody likes; dots, bars and circles stay round.
 function slab(parent as object, x as dynamic, y as dynamic, w as dynamic, h as dynamic, r as dynamic, color as string) as object
-    return add(parent, "Poster", { uri: "pkg:/images/r" + cint(r * 2).toStr() + ".9.png", translation: [x * 2, y * 2], width: w * 2, height: h * 2, blendColor: color })
+    if r >= 7 and (w <> h or r * 2 < h)
+        if r * 2 >= h then r = pill(h) else r = corner(r)
+    end if
+    return add(parent, "Poster", { uri: shape("r", r, w, h), translation: [x * 2, y * 2], width: w * 2, height: h * 2, blendColor: color })
 end function
+' The picture of a rounded shape. A box too small for its corners gets smaller ones.
+function shape(kind as string, r as dynamic, w = 999 as dynamic, h = 999 as dynamic) as string
+    n = cint(r * 2)
+    if n * 2 + 2 > w * 2 then n = int(w) - 1
+    if n * 2 > h * 2 then n = int(h)
+    if n < 2 then n = 2
+    return "pkg:/images/" + kind + n.toStr() + ".9.png"
+end function
+' The logo, with the water in the colour somebody picked.
+sub logoMark(parent as object, x as dynamic, y as dynamic, s as dynamic)
+    image(parent, "mark", x, y, s, s)
+    image(parent, "mark-water", x, y, s, s, colors().logo)
+end sub
 sub resize(n as object, w as dynamic, h as dynamic)
     n.width = w * 2
     n.height = h * 2
 end sub
 ' The remote is here: a ring around the outside.
 function halo(parent as object, w as dynamic, h as dynamic, r = 10 as dynamic) as object
-    return add(parent, "Poster", { uri: "pkg:/images/ring" + cint((r + 5) * 2).toStr() + ".9.png", translation: [-10, -10], width: w * 2 + 20, height: h * 2 + 20, blendColor: colors().text, visible: false })
+    return add(parent, "Poster", { uri: shape("ring", corner(r) + 5), translation: [-10, -10], width: w * 2 + 20, height: h * 2 + 20, blendColor: colors().main, visible: false })
 end function
 function icon(parent as object, name as string, x as dynamic, y as dynamic, s as dynamic, color as string) as object
     return add(parent, "Poster", { uri: "pkg:/images/icons/" + name + ".png", translation: [x * 2, y * 2], width: s * 2, height: s * 2, loadWidth: s * 2, loadHeight: s * 2, loadDisplayMode: "scaleToFit", blendColor: color })
@@ -146,7 +162,7 @@ class Art
         m.name.translation = [w * 0.18, 0]
         want = pick(wide, 480, 400)
         m.img = pic(m.root, invalid, 0, 0, w, m.h, want)
-        m.mask = add(m.root, "Poster", { uri: "pkg:/images/corner" + (radius * 2).toStr() + ".9.png", width: w * 2, height: m.h * 2, blendColor: colors().bg })
+        m.mask = add(m.root, "Poster", { uri: shape("corner", corner(radius), w, m.h), width: w * 2, height: m.h * 2, blendColor: colors().bg })
     end function
     sub set(title as string, src as dynamic)
         bare = not some(src)
@@ -186,7 +202,7 @@ class Art
             m.bar = group(m.root, 8, m.h - 12)
             slab(m.bar, 0, 0, m.w - 16, 4, 2, "0x00000088")
             slab(m.bar, 0, 0, m.w - 16, 4, 2, "0xffffff3a")
-            m.fill = slab(m.bar, 0, 0, 4, 4, 2, colors().text)
+            m.fill = slab(m.bar, 0, 0, 4, 4, 2, colors().main)
         end if
         m.bar.visible = true
         m.fill.width = larger(4, (m.w - 16) * clamp(at, 0, 1)) * 2
@@ -200,7 +216,7 @@ class Art
         if m.badge = invalid
             m.badge = add(m.root, "Poster", { uri: "pkg:/images/r23.9.png", height: 46, width: 46 })
             m.tick = icon(m.root, sign, 0, 10.5, 14, colors().text)
-            m.badgeText = text(m.root, { s: 12, w: "700", c: colors().bg, y: 6, h: 23, width: 23, align: "center" })
+            m.badgeText = text(m.root, { s: 12, w: "700", c: colors().onMain, y: 6, h: 23, width: 23, align: "center" })
         end if
         w = 23
         if count > 99 then w = 32
@@ -209,7 +225,7 @@ class Art
         place(m.badgeText, m.w - w - 6, 6)
         m.badgeText.width = w * 2
         place(m.tick, m.w - 24.5, 10.5)
-        m.badge.blendColor = pick(watched, "0x0d1424d8", colors().text)
+        m.badge.blendColor = pick(watched, "0x0d1424d8", colors().main)
         m.badge.visible = true
         m.tick.visible = watched
         if watched then m.tick.uri = "pkg:/images/icons/" + sign + ".png"
@@ -233,7 +249,7 @@ class Logo
         m.name = text(m.root, { s: w * 0.24, w: "700", c: colors().soft, width: w, h: h, align: "center" })
         m.img = add(m.root, "Poster", { width: w * 2, height: h * 2, loadWidth: w * 2, loadHeight: h * 2, loadDisplayMode: "scaleToFit" })
         signed(m.img)
-        if back <> "" then m.mask = add(m.root, "Poster", { uri: "pkg:/images/corner14.9.png", width: w * 2, height: h * 2, blendColor: back })
+        if back <> "" then m.mask = add(m.root, "Poster", { uri: shape("corner", corner(7), w, h), width: w * 2, height: h * 2, blendColor: back })
     end function
     sub paper(color as string)
         if m.mask <> invalid then m.mask.blendColor = color
@@ -245,14 +261,33 @@ class Logo
     end sub
 end class
 
-function avatar(parent as object, name as string, hue as dynamic, x as dynamic, y as dynamic, s as integer) as object
-    c = avatarColors(hue)
+' A person { name, hue, face }: their photo, the drawing they picked, or the first letters of their name.
+function avatar(parent as object, who as object, x as dynamic, y as dynamic, s as integer) as object
+    c = avatarColors(who.hue)
     g = group(parent, x, y)
-    r = s / 2
-    if s > 60 then r = 26
-    slab(g, 0, 0, s, s, r, c.back)
-    text(g, { t: initialsOf(name), s: s * 0.38, w: "700", c: c.ink, width: s, h: s, align: "center" })
+    face = ""
+    if some(who.face) then face = who.face
+    if left(face, 6) = "photo:"
+        p = add(g, "Poster", { width: s * 2, height: s * 2, loadWidth: s * 2, loadHeight: s * 2, loadDisplayMode: "scaleToFit" })
+        signed(p)
+        p.uri = GetGlobalAA().global.base + "/api/face/" + mid(face, 7) + "?round=1"
+        return g
+    end if
+    slab(g, 0, 0, s, s, s / 2, c.back)
+    if face <> "" and inFaces(face)
+        k = s * 0.66
+        image(g, "faces/" + face, (s - k) / 2, (s - k) / 2, k, k, c.ink)
+    else
+        text(g, { t: initialsOf(who.name), s: s * 0.38, w: "700", c: c.ink, width: s, h: s, align: "center" })
+    end if
     return g
+end function
+' A drawing that a newer server knows and this app does not is left out.
+function inFaces(name as string) as boolean
+    for each f in choices().faces
+        if f = name then return true
+    end for
+    return false
 end function
 
 class Bar
@@ -263,7 +298,7 @@ class Bar
         m.w = w
         m.root = group(parent, x, y)
         slab(m.root, 0, 0, w, 4, 2, "0xffffff3a")
-        m.fill = slab(m.root, 0, 0, 4, 4, 2, pick(color = "", colors().text, color))
+        m.fill = slab(m.root, 0, 0, 4, 4, 2, pick(color = "", colors().main, color))
     end function
     sub set(at as dynamic)
         m.fill.width = larger(4, m.w * clamp(at, 0, 1)) * 2
@@ -335,7 +370,7 @@ class Strip
         side = pick(m.kind = "chip", 14, pick(m.kind = "tab", 15, 18))
         if it.id = "Search" then fs = 14
         root = group(m.inner, x, 0)
-        back = slab(root, 0, 0, h, h, h / 2, "0x00000000")
+        back = slab(root, 0, 0, h + 1, h, h / 2, "0x00000000")
         at = side
         face = invalid
         label = invalid
@@ -383,8 +418,8 @@ class Strip
                 back = c.glassUp
             end if
             if here
-                back = c.text
-                ink = c.bg
+                back = c.main
+                ink = c.onMain
             end if
             if it.id = "You" then back = "0x00000000"
             b.back.blendColor = back
@@ -497,11 +532,11 @@ class Menu
         for i = 0 to m.drawn.count() - 1
             b = m.drawn[i]
             here = m.lit and i = m.ix
-            b.back.blendColor = pick(here, c.text, "0x00000000")
-            b.label.color = pick(here, c.bg, c.text)
+            b.back.blendColor = pick(here, c.main, "0x00000000")
+            b.label.color = pick(here, c.onMain, c.text)
             if b.hint <> invalid then b.hint.color = pick(here, c.lift, c.soft)
-            if b.face <> invalid then b.face.blendColor = pick(here, c.bg, c.soft)
-            if b.tick <> invalid then b.tick.blendColor = pick(here, c.bg, c.text)
+            if b.face <> invalid then b.face.blendColor = pick(here, c.onMain, c.soft)
+            if b.tick <> invalid then b.tick.blendColor = pick(here, c.onMain, c.text)
         end for
         if m.drawn.count() = 0 then return
         b = m.drawn[m.ix]

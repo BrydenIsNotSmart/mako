@@ -2,7 +2,7 @@ import "pkg:/components/lib/device.bs"
 
 ' Typing a password with a remote is miserable, so this shows a code to approve on a phone. Password is the other way in.
 sub init()
-    image(m.top, "mark", 40, 28, 28, 28)
+    logoMark(m.top, 40, 28, 28)
     text(m.top, { t: "Mako", s: 19, w: "Wide", x: 78, y: 26, h: 32 })
     m.title = text(m.top, { s: 36, w: "800", x: 80, y: 120, width: 800, align: "center" })
     m.body = group(m.top)
@@ -102,8 +102,8 @@ sub showPeople()
         u = list[i]
         g = group(m.body, x + i * 134, 200)
         g.scaleRotateCenter = [112, 96]
-        avatar(g, u.name, u.hue, 8, 0, 96)
-        ring = add(g, "Poster", { uri: "pkg:/images/ring62.9.png", translation: [6, -10], width: 212, height: 212, blendColor: m.C.text, visible: false })
+        avatar(g, u, 8, 0, 96)
+        ring = add(g, "Poster", { uri: "pkg:/images/ring62.9.png", translation: [6, -10], width: 212, height: 212, blendColor: m.C.main, visible: false })
         text(g, { t: u.name, s: 16, w: "600", y: 108, width: 112, align: "center" })
         m.people.push({ g: g, ring: ring, u: u })
     end for

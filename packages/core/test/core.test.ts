@@ -10,7 +10,7 @@ import { Playback, type Engine } from '../src/playback.ts';
 import { TvLink } from '../src/tvs.ts';
 import { requestLine, seasonsLine } from '../src/requests.ts';
 import { cuesAt, parseVtt } from '../src/subtitles.ts';
-import { hex } from '../src/theme.ts';
+import { calm, colors, cssVars, hex, styleOf } from '../src/theme.ts';
 
 test('subtitles', () => {
   const c = parseVtt('WEBVTT\n\n1\n00:01.000 --> 00:04.000\n<i>Hello &amp; bye</i>\nplain\n\n00:03.000 --> 01:00:05.500 line:10%\ntop\n');
@@ -113,7 +113,7 @@ test('jumping while paused stays paused, also when it needs a new stream', async
 test('a TV does what a phone asks, once, and reports what matters', async () => {
   const { p } = rig({ title: 'Heat' }), sent: any[] = [], did: string[] = []; let give: ((v: unknown) => void) | undefined, asked: any;
   const api = { call: (_m: string, _p: string, b: unknown) => { asked = b; return new Promise((r) => { give = r; }); }, post: async (_p: string, b: unknown) => { sent.push(b); return {}; } };
-  const link = new TvLink(api as never, { can: { keys: true, volume: true }, page: () => '/', open: (o) => did.push(`open ${o.id}`), key: (k) => did.push(k), volume() {}, search() {}, say() {} });
+  const link = new TvLink(api as never, { can: { keys: true, volume: true }, page: () => '/', open: (o) => did.push(`open ${o.id}`), key: (k) => did.push(k), volume() {}, search() {}, say() {}, renew() {} });
   link.start(); assert.equal(sent.at(-1).play, null);
   await p.open({ kind: 'movie', id: 1 }, 50); const off = link.enter({ playback: p, stop: () => did.push('stop') }); p.playing(); p.time(50, 60, 60); await wait(200);
   assert.deepEqual([sent.at(-1).play.title, sent.at(-1).play.status, sent.at(-1).play.next], ['Heat', 'playing', false]);
@@ -156,4 +156,11 @@ test('skipping by itself: once, only from the beginning, and credits lead on', a
   p.time(12, 20, 20); assert.equal(p.state.position, 70); assert.equal(seeks.at(-1), 70); await wait(1600);
   p.time(12, 20, 20); assert.equal(p.state.position, 12, 'going back plays it');
   assert.equal(p.upNext, null); p.time(901, 950, 950); assert.equal(p.upNext, 99); assert.equal(on, 1); p.time(902, 950, 950); assert.equal(on, 1); await p.close();
+});
+test('a look follows the person, and artwork only where they want it', () => {
+  const own = colors(); assert.equal(own.bg, hex(0.2, 0.032 * calm(264), 264)); assert.equal(own.main, own.text); assert.equal(own.onMain, own.bg);
+  const mine = styleOf({ hue: 162, accent: 25, corners: 'square' }); assert.equal(mine.back, 'deep'); assert.equal(mine.art, true);
+  assert.equal(colors(null, mine).bg, colors(162).bg); assert.equal(colors(25, mine).bg, colors(25).bg); assert.equal(colors(25, { ...mine, art: false }).bg, colors(162).bg); assert.notEqual(colors(null, mine).main, own.main);
+  const grey = colors(null, styleOf({ hue: -1 })).bg; assert.equal(grey.slice(1, 3), grey.slice(3, 5)); assert.equal(colors(null, styleOf({ back: 'black' })).bg, '#000000');
+  assert.match(cssVars(mine), /--by:0\.15;--pill:2px/); assert.match(cssVars(), /--main:var\(--text\)/);
 });

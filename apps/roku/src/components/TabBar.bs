@@ -3,7 +3,7 @@ import "pkg:/components/lib/ui.bs"
 sub init()
     m.top.focusable = true
     m.top.observeField("focusedChild", "onFocus")
-    image(m.top, "mark", 40, 17, 28, 28)
+    logoMark(m.top, 40, 17, 28)
     text(m.top, { t: "Mako", s: 19, w: "Wide", x: 78, h: 62 })
 end sub
 sub draw()
@@ -16,8 +16,8 @@ sub draw()
         m.top.removeChild(m.ring)
     end if
     m.strip = new Strip(m.top, 160, 13, 760, "tab")
-    m.face = avatar(m.top, me.name, me.hue, 885, 14, 34)
-    m.ring = add(m.top, "Poster", { uri: "pkg:/images/ring44.9.png", translation: [1760, 18], width: 88, height: 88, blendColor: colors().text, visible: false })
+    m.face = avatar(m.top, me, 885, 14, 34)
+    m.ring = add(m.top, "Poster", { uri: "pkg:/images/ring44.9.png", translation: [1760, 18], width: 88, height: 88, blendColor: colors().main, visible: false })
     items = [{ id: "Home", label: "Home" }, { id: "Movies", label: "Movies" }, { id: "Shows", label: "TV shows" }]
     if me.hasLive = true and (me.live = true or me.admin = true) then items.push({ id: "Live", label: "Live TV" })
     if me.discover = true then items.push({ id: "Discover", label: "Discover", count: me.waiting })

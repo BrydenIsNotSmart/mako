@@ -87,7 +87,7 @@ sub drawRequest(r as object, x as object)
     h = 24 + doing(d, x, 800, 14, 1) + 5
     at = 0
     if page.global.me.admin = true
-        avatar(g, x.user, x.hue, 0, h, 18)
+        avatar(g, { name: x.user, hue: x.hue, face: x.face }, 0, h, 18)
         l = text(g, { t: x.user, s: 13, c: page.C.soft, x: 25, y: h })
         at = 25 + widthOf(l) + 12
     end if

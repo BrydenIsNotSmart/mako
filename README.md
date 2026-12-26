@@ -124,6 +124,12 @@ Every person can control the TVs that are signed in with their account, from the
 
 It goes through the server, so nothing has to be paired and the phone does not need to be on the same Wi-Fi. The TV has to have Mako open. At home, the family can also use each other's TVs. The owner can turn that off under Settings, General. People with an age limit only ever see their own.
 
+## Making it your own
+
+Everybody can change how Mako looks to them, under Appearance in the account menu of every app: the color, a deeper, softer or fully black background, how round the corners are, the color of buttons and of what is selected, and the color of the water in the logo. The guide can be colored by kind of program (movies, series, news, sports, kids, music, factual); that is off at first. It belongs to the account, so it is the same on all of somebody's devices, and a TV that is on changes right away.
+
+Under Profile picture there are drawings, the letters of your name, or a photo from a phone or computer. The server keeps a small square of the photo and nothing else that was in the file, such as where it was taken. The apps show these pictures before anyone has signed in, when choosing who is watching.
+
 ## For the owner
 
 Settings opens on a dashboard: who is watching what, on which device, how it is sent and why it is converted, with buttons to pause it, send a message or stop it. Below that are the open channels and the server's network, processor and memory.

@@ -3,6 +3,7 @@ import { keepPreviousData, QueryClient, useInfiniteQuery, useMutation, useQuery,
 import { ApiError, query, type Api } from './api.ts';
 import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, type Facts } from './details.ts';
+import { STYLE, styleOf, type Style } from './theme.ts';
 import type { Playback } from './playback.ts';
 import type { Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
 
@@ -71,6 +72,15 @@ const NONE: string[] = [];
 const ASKED = ['requests', 'found', 'discover', 'finds', 'findlist', 'me'];
 
 /** Sends a change, then refreshes whatever it could have touched. */
+let sending = 0;
+/** The look of this person, and how to change it. It shows at once here, and on their other devices with the next request. */
+export function useStyle() {
+  const api = useApi(), q = useQueryClient(), me = useMe().data, key = [api.key, 'me'];
+  const send = (b: Record<string, unknown>, now: Partial<Me>) => { q.setQueryData<Me>(key, (m) => m && { ...m, ...now }); sending++; return api.patch('/me', b).finally(() => { /* Asked in between, the server would answer with the choice before the last one. */ if (!--sending) void q.invalidateQueries({ queryKey: key }); }); };
+  return { style: styleOf(me?.look), /** The server is new enough to keep it */ able: !!me?.look,
+    change: (b: Partial<Style>) => send({ look: b }, { look: { ...me?.look, ...b } }), reset: () => send({ look: null }, { look: STYLE }), face: (face: string) => send({ face }, { face }), hue: (hue: number) => send({ hue }, { hue }),
+    photo: (picture: string) => api.post<{ face: string }>('/me/face', { picture }).then((r) => { q.setQueryData<Me>(key, (m) => m && { ...m, face: r.face }); }) };
+}
 export function useAct() {
   const api = useApi(), qc = useQueryClient();
   const fresh = (...keys: string[]) => Promise.all(keys.map((k) => qc.invalidateQueries({ queryKey: [api.key, k] })));

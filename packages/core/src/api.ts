@@ -38,6 +38,9 @@ export class Api {
   image(ref: string, width: number) { return `${this.base}/api/image?w=${width}&s=${encodeURIComponent(ref)}`; }
   logo(channel: string) { return `${this.base}/api/live/channels/${channel}/logo`; }
 
+  /** Somebody's photo, or null when they have none. Its random name is the key, so it needs no sign-in. */
+  photo(face: string | undefined) { return face?.startsWith('photo:') ? `${this.base}/api/face/${face.slice(6)}` : null; }
+
   private signedIn(r: { token: string; user: User }) { if (this.base) this.token = r.token; return r; }
   private get me() { return { device: this.device, platform: this.platform }; }
   async login(name: string, password: string) { return this.signedIn(await this.post('/login', { name, password, ...this.me })); }

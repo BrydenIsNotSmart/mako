@@ -30,7 +30,7 @@ export function Unmute({ player }: { player: Player }) { const { muted } = useMu
 export function SubtitleMenu({ player, onOpen }: { player: Player; onOpen?: (o: boolean) => void }) {
   const p = player.playback, s = usePlayback(p), ses = s.session;
   if (!ses?.subs.length) return null;
-  return <Pop onToggle={onOpen} button={(b) => <button className="ctl" {...b} aria-label="Subtitles" title="Subtitles (C)" style={s.subtitle ? { boxShadow: 'inset 0 -3px 0 -1px var(--text)', borderRadius: 10 } : undefined}><I n="captions" /></button>}>{(close) => <><h3>Subtitles</h3>
+  return <Pop onToggle={onOpen} button={(b) => <button className="ctl" {...b} aria-label="Subtitles" title="Subtitles (C)" style={s.subtitle ? { boxShadow: 'inset 0 -3px 0 -1px var(--main)', borderRadius: 10 } : undefined}><I n="captions" /></button>}>{(close) => <><h3>Subtitles</h3>
     <button role="menuitemradio" aria-checked={!s.subtitle} onClick={() => { close(); void p.setSubtitle(null); }}>Off</button>
     {ses.subs.map((x, i) => <button key={x.id} role="menuitemradio" aria-checked={s.subtitle === x.id} onClick={() => { close(); void p.setSubtitle(x.id); }}>{subLabel(x, i)}</button>)}</>}</Pop>;
 }

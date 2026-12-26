@@ -5,9 +5,12 @@ import "pkg:/components/lib/link.bs"
 
 ' Holds the screens, the tabs on top, the panel at the side and the player underneath.
 sub init()
+    m.global.addFields({ base: "", token: "", me: {}, prefs: {}, server: {}, look: {} })
+    old = savedServer()
+    if old <> invalid then m.global.look = lookOf(old.look)
+    m.dressed = 0
     m.top.backgroundUri = ""
     m.top.backgroundColor = colors().bg
-    m.global.addFields({ base: "", token: "", me: {}, prefs: {}, server: {} })
     m.global.addField("signedOut", "boolean", true)
     m.global.addField("net", "node", false)
     m.global.addField("player", "node", false)
@@ -24,14 +27,12 @@ sub init()
 
     m.global.player = m.top.createChild("Player")
     m.pages = m.top.createChild("Group")
-    m.tabs = m.top.createChild("TabBar")
-    m.tabs.visible = false
-    m.tabs.observeField("picked", "onTab")
+    makeTabs()
     m.over = m.top.createChild("Group")
     m.note = group(m.top)
     m.note.visible = false
-    m.noteBack = slab(m.note, 0, 0, 100, 44, 12, colors().text)
-    m.noteText = text(m.note, { s: 14.5, w: "600", c: colors().bg, h: 44, x: 18 })
+    m.noteBack = slab(m.note, 0, 0, 100, 44, 12, colors().main)
+    m.noteText = text(m.note, { s: 14.5, w: "600", c: colors().onMain, h: 44, x: 18 })
     m.noteTimer = m.top.createChild("Timer")
     m.noteTimer.duration = 3.5
     m.noteTimer.observeField("fire", "onNoteEnd")
@@ -45,6 +46,54 @@ sub init()
     m.global.net = CreateObject("roSGNode", "Net")
     m.global.net.observeField("ready", "onReady")
     m.global.net.control = "RUN"
+end sub
+sub makeTabs()
+    at = 2
+    if m.tabs <> invalid
+        at = 0
+        while not m.top.getChild(at).isSameNode(m.tabs)
+            at++
+        end while
+        m.top.removeChild(m.tabs)
+    end if
+    m.tabs = CreateObject("roSGNode", "TabBar")
+    m.top.insertChild(m.tabs, at)
+    m.tabs.visible = false
+    m.tabs.observeField("picked", "onTab")
+end sub
+' Somebody's own colours and corners. Screens that are not in view are drawn anew when they come back.
+sub wear(me as object)
+    m.global.look = lookOf(me.look)
+    m.look = invalid
+    m.palettes = invalid
+    m.dressed++
+    c = colors()
+    m.noteBack.blendColor = c.main
+    m.noteText.color = c.onMain
+    m.noteBack.uri = shape("r", corner(12))
+    s = savedServer()
+    if s <> invalid and FormatJson(s.look) <> FormatJson(me.look)
+        s.look = me.look
+        saveServer(s)
+    end if
+    makeTabs()
+    m.tabs.me = me
+end sub
+sub dress(me as object)
+    onTabs = m.tabs.isInFocusChain()
+    was = m.tabs.visible
+    wear(me)
+    m.tabs.current = m.stack[0].name
+    m.tabs.visible = was
+    p = m.stack.peek()
+    ' Never in the middle of a film or a channel that fills the screen, or while somebody types.
+    if p.name = "Watch" or m.top.dialog <> invalid or (p.name = "Live" and not was)
+        if onTabs then m.tabs.setFocus(true)
+        return
+    end if
+    closeSheet(false)
+    leavePage(p)
+    enter(p, onTabs)
 end sub
 sub onReady()
     findServer()
@@ -118,7 +167,7 @@ sub onMe(res as object, ctx as dynamic)
     end for
     s.addresses = list
     saveServer(s)
-    m.tabs.me = res.data
+    wear(res.data)
     reset("Home")
     linkStart()
 end sub
@@ -197,6 +246,7 @@ function make(name as string, args as object) as object
     p = CreateObject("roSGNode", kind + "Page")
     p.name = name
     p.args = args
+    p.dressed = m.dressed
     m.pages.appendChild(p)
     return p
 end function
@@ -234,6 +284,13 @@ sub showPage(name as string, args = {} as object)
     enter(p, args.tab = true)
 end sub
 sub enter(p as object, onTabs = false as boolean)
+    if p.dressed <> m.dressed
+        old = p
+        p = make(old.name, old.args)
+        m.pages.removeChild(old)
+        m.stack[m.stack.count() - 1] = p
+        if isTab(p.name) then m.kept[p.name] = p
+    end if
     onTop = isTab(p.name)
     if onTop then m.tabs.current = p.name
     m.tabs.visible = onTop
@@ -257,7 +314,11 @@ sub onFreshMe(res as object, ctx as dynamic)
     was = m.global.me
     me = res.data
     m.global.me = me
-    if was.waiting <> me.waiting or was.discover <> me.discover or was.hasLive <> me.hasLive or was.live <> me.live or was.name <> me.name then m.tabs.me = me
+    if FormatJson(was.look) <> FormatJson(me.look) or was.hue <> me.hue or was.face <> me.face or was.name <> me.name
+        dress(me)
+        return
+    end if
+    if was.waiting <> me.waiting or was.discover <> me.discover or was.hasLive <> me.hasLive or was.live <> me.live then m.tabs.me = me
 end sub
 sub goBack()
     if m.stack.count() > 1

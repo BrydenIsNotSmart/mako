@@ -1,7 +1,7 @@
 import "pkg:/components/lib/cards.bs"
 import "pkg:/components/lib/epg.bs"
 
-' The same guide as everywhere: rows are channels, time runs sideways, colour is the genre, white is what you are watching.
+' The same guide as everywhere: rows are channels, time runs sideways, what is on now is lighter, white is what you are watching.
 ' A channel is [id, number, name, quality, group, genre, guide, has a logo].
 ' Six rows of cells exist, and take turns being a channel. Everything sideways hangs in one group, so sliding moves one thing.
 
@@ -29,7 +29,7 @@ sub guideInit(parent as object, y as integer)
     g.cells = group(cells)
     for i = 0 to 5
         r = { ix: -1, side: group(names, 40, 0), line: group(g.cells), cells: {}, spare: [], white: false }
-        r.ring = add(r.side, "Poster", { uri: "pkg:/images/ring18.9.png", translation: [-6, 0], width: 112, height: 78, blendColor: m.C.text, visible: false })
+        r.ring = add(r.side, "Poster", { uri: shape("thin", corner(7) + 2), translation: [-6, 0], width: 112, height: 78, blendColor: m.C.main, visible: false })
         r.logo = new Logo(r.side, 0, 9, 50, m.C.bg)
         r.name = text(r.side, { s: 12.5, w: "600", x: 59, width: 119, lines: 2 })
         r.name.lineSpacing = 1
@@ -40,8 +40,8 @@ sub guideInit(parent as object, y as integer)
     g.red = rect(g.cells, 0, 0, 2, g.high, m.C.live)
     g.cursor = group(g.cells)
     g.cursor.visible = false
-    g.inner = add(g.cursor, "Poster", { uri: "pkg:/images/ring14.9.png", translation: [5, 5], blendColor: m.C.bg })
-    g.outer = add(g.cursor, "Poster", { uri: "pkg:/images/ring14.9.png", blendColor: m.C.text })
+    g.inner = add(g.cursor, "Poster", { uri: shape("ring", corner(7)), translation: [5, 5], blendColor: m.C.onMain })
+    g.outer = add(g.cursor, "Poster", { uri: shape("ring", corner(7)), blendColor: m.C.main })
     g.slideHead = new Slide(m.top, g.head)
     g.slideCells = new Slide(m.top, g.cells)
 end sub
@@ -253,10 +253,12 @@ sub guideCell(cell as object, s as object, c as object, on as boolean, waiting a
     if w < 3 then return
     place(cell.root, x, 1.5)
     cell.back.width = larger(28, w * 2)
+    u = shape("r", corner(7), larger(14, w))
+    if cell.back.uri <> u then cell.back.uri = u
     if p <> invalid
         k = p[5]
         if not some(k) then k = c[5]
-        cell.back.blendColor = pick(white, m.C.text, genreColor(k))
+        cell.back.blendColor = pick(white, m.C.main, showColor(k, airing))
     else
         cell.back.blendColor = "0xffffff09"
     end if
@@ -274,7 +276,7 @@ sub guideCell(cell as object, s as object, c as object, on as boolean, waiting a
             cell.dot.visible = true
             shift = 12
         end if
-        cell.name.setFields({ text: p[3], width: larger(1, room - shift) * 2, color: pick(white, m.C.bg, m.C.text), font: font(pick(airing, "700", "600"), 13.5) })
+        cell.name.setFields({ text: p[3], width: larger(1, room - shift) * 2, color: pick(white, m.C.onMain, m.C.text), font: font(pick(airing, "700", "600"), 13.5) })
         cell.name.translation = [(10 + tuck + shift) * 2, 15]
         cell.more.setFields({ text: more, width: larger(1, room) * 2, color: pick(white, m.C.lift, "0xffffffc4") })
         cell.more.translation = [(10 + tuck) * 2, 51]
@@ -313,7 +315,7 @@ sub guideCursor()
     if not g.cursor.visible then return
     place(g.cursor, s.x, (g.row - g.top) * 50 + 1.5)
     w = larger(28, s.w * 2)
-    g.outer.setFields({ width: w, height: 94 })
+    g.outer.setFields({ width: w, height: 94, uri: shape("ring", corner(7), w / 2) })
     g.inner.visible = s.white and w > 50
     g.inner.setFields({ width: w - 10, height: 84 })
 end sub

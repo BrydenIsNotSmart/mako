@@ -21,7 +21,7 @@ export function Doing({ r, s = 14, ink }: { r: Request; s?: number; ink?: string
 }
 export const Asked = memo(function Asked({ r, onPress, width }: { r: Request; onPress: () => void; width: number }) {
   const C = useC();
-  return <Tap onPress={onPress} ring style={[st.row, { width, gap: 12, padding: 9, borderRadius: 12, backgroundColor: C.glass }]}><Art title={r.title} src={r.poster} width={46} radius={5} /><View style={{ flex: 1, gap: 3 }}><T w={600} s={14.5} numberOfLines={1}>{r.title}</T>{r.seasons.length > 0 && <T soft s={12.5} numberOfLines={1}>{seasonsLine(r.seasons)}</T>}<Doing r={r} s={13} /></View></Tap>;
+  return <Tap onPress={onPress} ring style={[st.row, { width, gap: 12, padding: 9, borderRadius: C.r(12), backgroundColor: C.glass }]}><Art title={r.title} src={r.poster} width={46} radius={5} /><View style={{ flex: 1, gap: 3 }}><T w={600} s={14.5} numberOfLines={1}>{r.title}</T>{r.seasons.length > 0 && <T soft s={12.5} numberOfLines={1}>{seasonsLine(r.seasons)}</T>}<Doing r={r} s={13} /></View></Tap>;
 });
 
 /** Everything that can be done with one request. */

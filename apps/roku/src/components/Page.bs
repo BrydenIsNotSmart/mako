@@ -87,7 +87,7 @@ sub askFor(o as object, done as dynamic)
     c = m.C
     d = CreateObject("roSGNode", "StandardKeyboardDialog")
     p = CreateObject("roSGNode", "RSGPalette")
-    p.colors = { DialogBackgroundColor: c.raise, DialogItemColor: c.text, DialogTextColor: c.text, DialogFocusColor: c.text, DialogFocusItemColor: c.bg, DialogSecondaryTextColor: c.soft, DialogSecondaryItemColor: c.line, DialogInputFieldColor: "0xffffff22", DialogKeyboardColor: "0xffffff14", DialogFootprintColor: c.glassUp }
+    p.colors = { DialogBackgroundColor: c.raise, DialogItemColor: c.text, DialogTextColor: c.text, DialogFocusColor: c.main, DialogFocusItemColor: c.onMain, DialogSecondaryTextColor: c.soft, DialogSecondaryItemColor: c.line, DialogInputFieldColor: "0xffffff22", DialogKeyboardColor: "0xffffff14", DialogFootprintColor: c.glassUp }
     d.palette = p
     d.title = o.title
     if o.text <> invalid then d.message = [o.text]

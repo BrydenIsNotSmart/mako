@@ -123,7 +123,7 @@ pub async fn stats(State(app): S, _: Admin, Query(q): Query<Period>) -> R<Json<V
     // Episodes count towards their show.
     let titles: Vec<Top> = sqlx::query_as(&format!("SELECT w.kind, w.title, w.title_id, COALESCE((SELECT poster FROM titles WHERE id = w.title_id), w.art), SUM(w.secs) s, COUNT(*), COUNT(DISTINCT w.user_id) FROM watches w WHERE {w} AND w.kind != 'channel' GROUP BY COALESCE(w.title_id, w.title) ORDER BY s DESC LIMIT 10")).bind(from).bind(u).fetch_all(&app.db).await?;
     let channels: Vec<(String, String, f64, i64, i64)> = sqlx::query_as(&format!("SELECT w.item, w.title, SUM(w.secs) s, COUNT(*), COUNT(DISTINCT w.user_id) FROM watches w WHERE {w} AND w.kind = 'channel' GROUP BY w.item ORDER BY s DESC LIMIT 10")).bind(from).bind(u).fetch_all(&app.db).await?;
-    let people: Vec<(i64, String, i64, f64, i64, i64)> = sqlx::query_as(&format!("SELECT u.id, u.name, u.hue, SUM(w.secs) s, COUNT(*), MAX(w.ended) FROM watches w JOIN users u ON u.id = w.user_id WHERE {w} GROUP BY u.id ORDER BY s DESC LIMIT 20")).bind(from).bind(u).fetch_all(&app.db).await?;
+    let people: Vec<(i64, String, i64, f64, i64, i64, String)> = sqlx::query_as(&format!("SELECT u.id, u.name, u.hue, SUM(w.secs) s, COUNT(*), MAX(w.ended), u.face FROM watches w JOIN users u ON u.id = w.user_id WHERE {w} GROUP BY u.id ORDER BY s DESC LIMIT 20")).bind(from).bind(u).fetch_all(&app.db).await?;
     let devices: Vec<(String, String, f64, i64)> = sqlx::query_as(&format!("SELECT w.device, w.platform, SUM(w.secs) s, COUNT(*) FROM watches w WHERE {w} GROUP BY w.device ORDER BY s DESC LIMIT 10")).bind(from).bind(u).fetch_all(&app.db).await?;
     // How well it went. Only what an app reported on counts, or old apps would make everything look smooth.
     #[derive(FromRow, Serialize)]
@@ -149,18 +149,18 @@ pub async fn stats(State(app): S, _: Admin, Query(q): Query<Period>) -> R<Json<V
     Ok(Json(json!({ "from": from, "days": days, "since": since, "total": sums(t), "before": sums(before), "byDay": by_day, "hours": hours, "quality": quality, "codecs": codecs, "reasons": reasons, "modes": modes,
         "titles": titles.iter().map(|x| json!({ "kind": x.0, "title": x.1, "titleId": x.2, "art": x.3, "secs": x.4, "plays": x.5, "people": x.6 })).collect::<Vec<_>>(),
         "channels": channels.iter().map(|x| json!({ "id": x.0, "title": x.1, "secs": x.2, "plays": x.3, "people": x.4 })).collect::<Vec<_>>(),
-        "people": people.iter().map(|x| json!({ "id": x.0, "name": x.1, "hue": x.2, "secs": x.3, "plays": x.4, "last": x.5 })).collect::<Vec<_>>(),
+        "people": people.iter().map(|x| json!({ "id": x.0, "name": x.1, "hue": x.2, "face": x.6, "secs": x.3, "plays": x.4, "last": x.5 })).collect::<Vec<_>>(),
         "devices": devices.iter().map(|x| json!({ "name": x.0, "platform": x.1, "secs": x.2, "plays": x.3 })).collect::<Vec<_>>() })))
 }
 #[derive(Deserialize)]
 pub struct Past { #[serde(default)] user: i64, #[serde(default)] offset: i64, /// Only what did not play smoothly
     #[serde(default)] rough: bool }
 #[derive(FromRow, Serialize)]
-struct Watch { id: i64, user: String, hue: i64, kind: String, title: String, sub: String, #[serde(rename = "titleId")] title_id: Option<i64>, device: String, platform: String, local: bool, mode: String, started: i64, ended: i64, secs: f64, duration: f64, bytes: i64, stalls: Option<i64>, stalled: Option<f64>, errors: Option<i64>, startup: Option<f64>, dropped: Option<i64>, frames: Option<i64>,
+struct Watch { id: i64, user: String, hue: i64, face: String, kind: String, title: String, sub: String, #[serde(rename = "titleId")] title_id: Option<i64>, device: String, platform: String, local: bool, mode: String, started: i64, ended: i64, secs: f64, duration: f64, bytes: i64, stalls: Option<i64>, stalled: Option<f64>, errors: Option<i64>, startup: Option<f64>, dropped: Option<i64>, frames: Option<i64>,
     #[serde(serialize_with = "as_json")] facts: Option<String>, #[serde(serialize_with = "as_json")] events: Option<String> }
 fn as_json<S: serde::Serializer>(s: &Option<String>, to: S) -> Result<S::Ok, S::Error> { s.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok()).serialize(to) }
 pub async fn history(State(app): S, _: Admin, Query(q): Query<Past>) -> R<Json<Value>> {
-    let v: Vec<Watch> = sqlx::query_as("SELECT w.id, u.name AS user, u.hue, w.kind, w.title, w.sub, w.title_id, w.device, w.platform, w.local, w.mode, w.started, w.ended, w.secs, w.duration, w.bytes, w.stalls, w.stalled, w.errors, w.startup, w.dropped, w.frames, w.facts, w.events FROM watches w JOIN users u ON u.id = w.user_id WHERE (?1 = 0 OR w.user_id = ?1) AND (NOT ?2 OR w.stalls + w.errors > 0) ORDER BY w.ended DESC LIMIT 50 OFFSET ?3").bind(q.user).bind(q.rough).bind(q.offset.max(0)).fetch_all(&app.db).await?;
+    let v: Vec<Watch> = sqlx::query_as("SELECT w.id, u.name AS user, u.hue, u.face, w.kind, w.title, w.sub, w.title_id, w.device, w.platform, w.local, w.mode, w.started, w.ended, w.secs, w.duration, w.bytes, w.stalls, w.stalled, w.errors, w.startup, w.dropped, w.frames, w.facts, w.events FROM watches w JOIN users u ON u.id = w.user_id WHERE (?1 = 0 OR w.user_id = ?1) AND (NOT ?2 OR w.stalls + w.errors > 0) ORDER BY w.ended DESC LIMIT 50 OFFSET ?3").bind(q.user).bind(q.rough).bind(q.offset.max(0)).fetch_all(&app.db).await?;
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM watches WHERE (?1 = 0 OR user_id = ?1) AND (NOT ?2 OR stalls + errors > 0)").bind(q.user).bind(q.rough).fetch_one(&app.db).await?;
     Ok(Json(json!({ "total": total, "items": v })))
 }

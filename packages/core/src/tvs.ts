@@ -15,13 +15,13 @@ export interface TvPlay {
 }
 export interface TvState { page: string; can: { keys: boolean; volume: boolean }; play: TvPlay | null }
 export interface Tv { id: number; name: string; user: string; mine: boolean; on: boolean; rev: number; /** Milliseconds since the TV said this */ age: number; state: TvState | null; seen?: number }
-export type TvOrder = { do: 'play' | 'pause' | 'toggle' | 'stop' | 'live' | 'next' | 'mute' } | { do: 'skip' | 'zap' | 'volume'; by: number } | { do: 'seek'; to: number } | { do: 'key'; key: TvKey } | { do: 'open'; kind: PlayKind; id: string | number; from?: number } | { do: 'sub'; id: string | null } | { do: 'audio'; id: number } | { do: 'search' | 'say'; text: string };
+export type TvOrder = { do: 'play' | 'pause' | 'toggle' | 'stop' | 'live' | 'next' | 'mute' | /** The person or their look changed */ 'renew' } | { do: 'skip' | 'zap' | 'volume'; by: number } | { do: 'seek'; to: number } | { do: 'key'; key: TvKey } | { do: 'open'; kind: PlayKind; id: string | number; from?: number } | { do: 'sub'; id: string | null } | { do: 'audio'; id: number } | { do: 'search' | 'say'; text: string };
 
 /* ---------- On the TV ---------- */
 
 /** Whatever is playing, and what only its screen knows how to do. */
 export interface Stage { playback: Playback; stop(): void; next?(): void; zap?(by: number): void }
-export interface Hands { can: TvState['can']; page(): string; open(o: { kind: PlayKind; id: string | number; from?: number }): void; key(k: TvKey): void; volume(by: number): void; search(text: string): void; say(text: string): void }
+export interface Hands { can: TvState['can']; page(): string; open(o: { kind: PlayKind; id: string | number; from?: number }): void; key(k: TvKey): void; volume(by: number): void; search(text: string): void; say(text: string): void; renew(): void }
 export class TvLink {
   private api: Api; private hands: Hands; private stage: Stage | null = null; private run = 0; private hold?: AbortController; private timer?: ReturnType<typeof setInterval>; private soon?: ReturnType<typeof setTimeout>; private sent = { what: '', at: 0, position: 0, moving: false };
   constructor(api: Api, hands: Hands) { this.api = api; this.hands = hands; }
@@ -49,7 +49,7 @@ export class TvLink {
   private obey(o: TvOrder) {
     const s = this.stage, p = s?.playback, h = this.hands;
     switch (o.do) {
-      case 'key': h.key(o.key); break; case 'open': h.open(o); break; case 'volume': h.volume(o.by); break; case 'mute': h.volume(0); break; case 'search': h.search(o.text); break; case 'say': h.say(o.text); break;
+      case 'key': h.key(o.key); break; case 'open': h.open(o); break; case 'volume': h.volume(o.by); break; case 'mute': h.volume(0); break; case 'search': h.search(o.text); break; case 'say': h.say(o.text); break; case 'renew': h.renew(); break;
       case 'play': p?.play(); break; case 'pause': p?.pause(); break; case 'toggle': p?.toggle(); break; case 'skip': p?.skip(o.by); break; case 'live': p?.goLive(); break;
       case 'seek': p?.seek(p.state.session?.live ? p.moment(o.to) : o.to); break;
       case 'stop': s?.stop(); break; case 'next': s?.next?.(); break; case 'zap': s?.zap?.(o.by); break;

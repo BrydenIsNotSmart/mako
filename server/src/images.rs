@@ -12,6 +12,8 @@ static WORK: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(6));
 static FRAMES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
 const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/"];
 const WIDTHS: &[u32] = &[96, 200, 400, 780, 1280, 1920];
+/// Waits for its turn, so many pictures at once do not take all the memory.
+pub async fn busy() -> R<tokio::sync::SemaphorePermit<'static>> { Ok(WORK.acquire().await?) }
 const MAX_BYTES: usize = 25_000_000;
 
 /// Added to the address of artwork for things that are not on this server. It is only kept for a while.

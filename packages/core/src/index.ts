@@ -2,6 +2,7 @@ export * from './types.ts';
 export * from './api.ts';
 export * from './theme.ts';
 export * from './icons.ts';
+export * from './faces.ts';
 export * from './format.ts';
 export * from './subtitles.ts';
 export * from './live.ts';

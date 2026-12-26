@@ -126,8 +126,8 @@ class NowCard
     end function
     sub set(c as object)
         m.item = c
-        m.back.blendColor = genreColor(c.genre)
-        m.logo.paper(genreColor(c.genre))
+        m.back.blendColor = showColor(c.genre, false)
+        m.logo.paper(showColor(c.genre, false))
         m.logo.set(c.id, c.name, c.logo)
         m.channel.text = c.name
         p = c.programme

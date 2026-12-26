@@ -9,13 +9,14 @@ use sqlx::FromRow;
 use crate::app::{App, E, R, S, is_private, now, random_id, sha};
 
 #[derive(FromRow, Clone, Debug)]
-pub struct User { pub id: i64, pub name: String, pub admin: bool, pub hue: i64, pub max_age: Option<i64>, pub live: bool, pub libraries: Option<String>, /// Away from home, recording, and how many devices at once (0 is any number)
+pub struct User { pub id: i64, pub name: String, pub admin: bool, pub hue: i64, /// A drawing's name, `photo:…`, or nothing for the first letters of the name
+    pub face: String, pub look: Option<String>, pub max_age: Option<i64>, pub live: bool, pub libraries: Option<String>, /// Away from home, recording, and how many devices at once (0 is any number)
     pub remote: bool, pub record: bool, pub streams: i64, /// Asking for what is not here: 0 no, 1 when the owner agrees, 2 straight away
     pub request: i64, /// Cannot use the server for now
     pub paused: bool, #[sqlx(default)] pub session: i64, #[sqlx(default)] pub device: String, #[sqlx(default)] pub platform: String }
 impl User {
     pub fn json(&self) -> Value {
-        json!({ "id": self.id, "name": self.name, "admin": self.admin, "hue": self.hue, "maxAge": self.max_age, "live": self.live, "libraries": self.libs(), "remote": self.remote, "record": self.record, "streams": self.streams, "request": self.request, "paused": self.paused })
+        json!({ "id": self.id, "name": self.name, "admin": self.admin, "hue": self.hue, "face": self.face, "maxAge": self.max_age, "live": self.live, "libraries": self.libs(), "remote": self.remote, "record": self.record, "streams": self.streams, "request": self.request, "paused": self.paused })
     }
     fn libs(&self) -> Option<Vec<i64>> { self.libraries.as_deref().and_then(|s| serde_json::from_str(s).ok()) }
     /// Whether this person may open a library. 0 stands for none in particular.
@@ -41,7 +42,7 @@ impl User {
         Ok(())
     }
 }
-const COLS: &str = "u.id, u.name, u.admin, u.hue, u.max_age, u.live, u.libraries, u.remote, u.record, u.streams, u.request, u.paused";
+const COLS: &str = "u.id, u.name, u.admin, u.hue, u.face, u.look, u.max_age, u.live, u.libraries, u.remote, u.record, u.streams, u.request, u.paused";
 
 /// Whoever is signed in; extracting `Admin` also requires the admin role.
 pub struct Admin(#[allow(dead_code)] pub User);
@@ -152,10 +153,10 @@ async fn sign_in(app: &App, user: i64, d: &Device, from: Origin) -> R<Response> 
 
 pub async fn server(State(app): S, from: Origin) -> R<Json<Value>> {
     let s = app.settings();
-    let users: Vec<(String, i64)> = sqlx::query_as("SELECT name, hue FROM users ORDER BY id").fetch_all(&app.db).await?;
+    let users: Vec<(String, i64, String)> = sqlx::query_as("SELECT name, hue, face FROM users ORDER BY id").fetch_all(&app.db).await?;
     let setup = users.is_empty();
     // Names are only offered to devices at home. From outside you have to know yours.
-    let names: Vec<Value> = if from.local && s.show_names { users.iter().map(|(n, h)| json!({ "name": n, "hue": h })).collect() } else { vec![] };
+    let names: Vec<Value> = if from.local && s.show_names { users.iter().map(|(n, h, f)| json!({ "name": n, "hue": h, "face": f })).collect() } else { vec![] };
     Ok(Json(json!({ "app": "mako", "id": s.id, "name": s.name, "version": env!("CARGO_PKG_VERSION"), "setup": setup, "users": names, "local": from.local })))
 }
 
@@ -190,17 +191,22 @@ pub async fn logout(State(app): S, u: User) -> R<Response> {
 pub async fn me(State(app): S, u: User, from: Origin) -> R<Json<Value>> {
     let mut v = u.json();
     v["addresses"] = json!(app.remote.addresses(&app));
-    v["local"] = json!(from.local);
+    v["local"] = json!(from.local); v["look"] = json!(crate::look::Look::read(u.look.as_deref()));
     v["hasLive"] = json!(sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM channels)").fetch_one(&app.db).await? == 1);
     v["asks"] = crate::requests::asks(&app, &u); v["discover"] = json!(crate::discover::may(&app, &u));
     v["waiting"] = json!(if u.admin { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM requests WHERE state = 'waiting'").fetch_one(&app.db).await? } else { 0 });
     Ok(Json(v))
 }
 #[derive(Deserialize)]
-pub struct EditMe { name: Option<String>, hue: Option<i64>, password: Option<String>, current: Option<String> }
+pub struct EditMe { name: Option<String>, hue: Option<i64>, face: Option<String>, /// Absent leaves it alone, null goes back to Mako's own
+    #[serde(default, deserialize_with = "given")] look: Option<Value>, password: Option<String>, current: Option<String> }
+fn given<'a, D: serde::Deserializer<'a>>(d: D) -> Result<Option<Value>, D::Error> { Value::deserialize(d).map(Some) }
 pub async fn edit_me(State(app): S, u: User, from: Origin, Json(b): Json<EditMe>) -> R<Json<Value>> {
     if let Some(h) = b.hue { sqlx::query("UPDATE users SET hue = ? WHERE id = ?").bind(h.rem_euclid(360)).bind(u.id).execute(&app.db).await?; }
-    if let Some(n) = b.name { rename(&app, u.id, &n).await?; }
+    if let Some(l) = &b.look { crate::look::edit(&app, &u, l).await?; }
+    if let Some(f) = &b.face { crate::look::face(&app, &u, f).await?; }
+    if let Some(n) = &b.name { rename(&app, u.id, n).await?; }
+    if b.look.is_some() || b.hue.is_some() || b.face.is_some() || b.name.is_some() { crate::look::tell(&app, &u).await?; }
     if let Some(p) = b.password {
         let key = format!("pw:{}:{}", u.id, from.ip);
         app.auth.check(&key)?;
@@ -241,8 +247,8 @@ pub async fn name_device(State(app): S, u: User, Path(id): Path<i64>, Json(b): J
 }
 /// Everything that is signed in to this server.
 pub async fn sessions(State(app): S, a: Admin) -> R<Json<Value>> {
-    let v: Vec<(i64, String, String, String, i64, i64, String, i64)> = sqlx::query_as("SELECT s.id, s.device, s.platform, s.ip, s.seen, s.created, u.name, u.hue FROM sessions s JOIN users u ON u.id = s.user_id ORDER BY s.seen DESC").fetch_all(&app.db).await?;
-    Ok(Json(json!(v.iter().map(|d| json!({ "id": d.0, "device": d.1, "platform": d.2, "ip": d.3, "seen": d.4, "created": d.5, "user": d.6, "hue": d.7, "current": d.0 == a.0.session, "on": app.controls.on(d.0) })).collect::<Vec<_>>())))
+    let v: Vec<(i64, String, String, String, i64, i64, String, i64, String)> = sqlx::query_as("SELECT s.id, s.device, s.platform, s.ip, s.seen, s.created, u.name, u.hue, u.face FROM sessions s JOIN users u ON u.id = s.user_id ORDER BY s.seen DESC").fetch_all(&app.db).await?;
+    Ok(Json(json!(v.iter().map(|d| json!({ "id": d.0, "device": d.1, "platform": d.2, "ip": d.3, "seen": d.4, "created": d.5, "user": d.6, "hue": d.7, "face": d.8, "current": d.0 == a.0.session, "on": app.controls.on(d.0) })).collect::<Vec<_>>())))
 }
 
 /* ---------- Linking a TV: it shows a code, a signed-in phone approves it ---------- */

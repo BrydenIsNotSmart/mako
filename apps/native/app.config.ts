@@ -4,7 +4,7 @@ import type { ExpoConfig } from 'expo/config';
 const config: ExpoConfig = {
   name: 'Mako', slug: 'mako', version: '0.1.0', scheme: 'mako', orientation: 'default', userInterfaceStyle: 'dark', backgroundColor: '#0f1626',
   icon: './assets/icon.png',
-  android: { package: 'app.mako.client', versionCode: 1, adaptiveIcon: { foregroundImage: './assets/icon-front.png', backgroundColor: '#101b36' }, blockedPermissions: ['android.permission.RECORD_AUDIO', 'android.permission.SYSTEM_ALERT_WINDOW'] },
+  android: { package: 'app.mako.client', versionCode: 1, adaptiveIcon: { foregroundImage: './assets/icon-front.png', backgroundColor: '#101b36' }, blockedPermissions: ['android.permission.RECORD_AUDIO', 'android.permission.SYSTEM_ALERT_WINDOW', 'android.permission.CAMERA'] },
   ios: { bundleIdentifier: 'app.mako.client', supportsTablet: true, infoPlist: { NSLocalNetworkUsageDescription: 'Mako looks for your media server on your home network.', NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }, UIBackgroundModes: ['audio'] } },
   plugins: [
     'expo-router', 'expo-secure-store', 'expo-image', 'expo-video',

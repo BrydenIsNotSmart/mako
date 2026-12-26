@@ -11,6 +11,7 @@ pub type R<T> = Result<T, E>;
 pub type S = axum::extract::State<Arc<App>>;
 
 /// An error the client can show to a person.
+#[derive(Debug)]
 pub struct E(pub StatusCode, pub String);
 impl E {
     pub fn bad(m: impl Into<String>) -> Self { E(StatusCode::BAD_REQUEST, m.into()) }
@@ -131,7 +132,7 @@ impl App {
             ("sources", "streams", "INTEGER NOT NULL DEFAULT 0"), ("sources", "streams_set", "INTEGER"),
             ("users", "remote", "INTEGER NOT NULL DEFAULT 1"), ("users", "record", "INTEGER NOT NULL DEFAULT 1"), ("users", "streams", "INTEGER NOT NULL DEFAULT 0"), ("users", "paused", "INTEGER NOT NULL DEFAULT 0"),
             ("invites", "remote", "INTEGER NOT NULL DEFAULT 1"), ("invites", "record", "INTEGER NOT NULL DEFAULT 1"), ("invites", "streams", "INTEGER NOT NULL DEFAULT 0"),
-            ("users", "request", "INTEGER NOT NULL DEFAULT 1"), ("invites", "request", "INTEGER NOT NULL DEFAULT 1"),
+            ("users", "request", "INTEGER NOT NULL DEFAULT 1"), ("users", "look", "TEXT"), ("users", "face", "TEXT NOT NULL DEFAULT ''"), ("invites", "request", "INTEGER NOT NULL DEFAULT 1"),
             // How well it played. Empty where the app did not say.
             ("watches", "stalls", "INTEGER"), ("watches", "stalled", "REAL"), ("watches", "errors", "INTEGER"), ("watches", "startup", "REAL"), ("watches", "dropped", "INTEGER"), ("watches", "frames", "INTEGER"), ("watches", "facts", "TEXT"), ("watches", "events", "TEXT"),
             ("programmes", "season", "INTEGER"), ("programmes", "episode", "INTEGER"), ("programmes", "fresh", "INTEGER"), ("programmes", "movie", "INTEGER NOT NULL DEFAULT 0"), ("programmes", "date", "TEXT NOT NULL DEFAULT ''"), ("programmes", "pid", "TEXT NOT NULL DEFAULT ''"),

@@ -4,8 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createBrowserRouter, NavLink, Navigate, Outlet, ScrollRestoration, useLocation, useNavigate, Link } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
-import { Api, ApiError, ApiProvider, cssVars, newQueryClient, useAct, useApi, useMe, useServer } from '@mako/core';
-import { Avatar, Brand, I, Loading, Pop, prefs, Problem, Toasts, attempt } from './ui.tsx';
+import { Api, ApiError, ApiProvider, newQueryClient, STYLE, styleOf, useAct, useApi, useMe, useServer } from '@mako/core';
+import { Avatar, Brand, I, Loading, Pop, prefs, Problem, Toasts, attempt, wear } from './ui.tsx';
 import { Join, Setup, SignIn } from './pages/gate.tsx';
 import { Door, who } from './platform.tsx';
 import { HomePage } from './pages/home.tsx';
@@ -15,18 +15,20 @@ import { DiscoverPage, FindListPage, FoundPage, RequestsPage } from './pages/dis
 import { Search } from './pages/search.tsx';
 const Watch = lazy(() => import('./pages/watch.tsx')), Live = lazy(() => import('./pages/live.tsx')), Settings = lazy(() => import('./pages/settings.tsx'));
 
-document.head.append(Object.assign(document.createElement('style'), { textContent: cssVars() }));
+// The look of whoever was here last, so nothing changes colour while the page opens.
+wear(styleOf(prefs.get('look', null)));
 const queries = newQueryClient();
 const api = new Api({ base: '', ...who, onSignedOut: () => { if (queries.getQueryData(['', 'me'])) void queries.resetQueries({ queryKey: ['', 'me'] }); } });
 
 /** Signed in or not decides everything, so it is settled before any page is drawn. */
 function Gate() {
-  const server = useServer(), me = useMe(), at = useLocation(), [, again] = useState(0);
+  const server = useServer(), me = useMe(), at = useLocation(), [, again] = useState(0), look = me.data?.look, out = me.error instanceof ApiError && me.error.status === 401;
+  useEffect(() => { if (me.data) { wear(styleOf(look)); prefs.set('look', look ?? null); } else if (out) { wear(STYLE); prefs.set('look', null); } }, [!!me.data, look, out]);
   if (server.error) return <Problem error={server.error} retry={() => void server.refetch()} />;
   if (!server.data || me.isLoading) return <Loading />;
   if (server.data.setup || prefs.get('setup', 0)) return <Setup server={server.data} done={() => again((n) => n + 1)} />;
   if (at.pathname.startsWith('/join/')) return <Join />;
-  if (me.error instanceof ApiError && me.error.status === 401) return <SignIn server={server.data} />;
+  if (out) return <SignIn server={server.data} />;
   if (me.error) return <Problem error={me.error} retry={() => void me.refetch()} />;
   return <Outlet />;
 }
@@ -42,9 +44,10 @@ function Shell() {
       <nav aria-label="Main">{links.map(([to, , name]) => <NavLink key={to} to={to} end={to === '/'} className="chip">{name}{count(to)}</NavLink>)}</nav>
       <div className="top-end">
         <button className="find" onClick={() => setFind(true)} aria-label="Search"><I n="search" /><span>Search</span><kbd>/</kbd></button>
-        <Pop button={(p) => <button {...p} aria-label={`${me.name}, account menu`} style={{ borderRadius: 99, display: 'block' }}><Avatar name={me.name} hue={me.hue} /></button>}>{(close) => <>
+        <Pop button={(p) => <button {...p} aria-label={`${me.name}, account menu`} style={{ borderRadius: 99, display: 'block' }}><Avatar name={me.name} hue={me.hue} face={me.face} /></button>}>{(close) => <>
           <h3>{me.name}</h3>
-          <Link to="/settings/profile" onClick={close}><I n="people" />Profile and devices</Link>
+          <Link to="/settings/profile" onClick={close}><I n="user" />Profile and devices</Link>
+          <Link to="/settings/look" onClick={close}><I n="brush" />Appearance</Link>
           <Link to="/list" onClick={close}><I n="heart" />My list</Link>
           {(me.discover || me.admin) && <Link to="/requests" onClick={close}><I n="list" />Requests{me.waiting > 0 && <span className="count">{me.waiting}</span>}</Link>}
           <Link to="/link" onClick={close}><I n="tv" />Sign in a TV</Link>

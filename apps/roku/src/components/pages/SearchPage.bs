@@ -186,8 +186,8 @@ sub paint()
     ix = keyIx()
     for i = 0 to m.keys.count() - 1
         here = on and m.on = "keys" and i = ix
-        m.keys[i].plate.blendColor = pick(here, m.C.text, m.C.glass)
-        m.keys[i].label.color = pick(here, m.C.bg, m.C.text)
+        m.keys[i].plate.blendColor = pick(here, m.C.main, m.C.glass)
+        m.keys[i].label.color = pick(here, m.C.onMain, m.C.text)
     end for
     for i = 0 to m.blocks.count() - 1
         b = m.blocks[i]

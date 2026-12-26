@@ -27,10 +27,10 @@ function TopBar({ items }: { items: Item[] }) {
   // It floats over the screen so artwork can reach the top. Coming up from below lands on the current tab.
   return <TVFocusGuideView destinations={here ? [here] : undefined} style={[st.row, { position: 'absolute', left: 0, right: 0, top: 0, height: 62, paddingHorizontal: PAD, gap: 4, zIndex: 5 }]}>
     <Brand /><View style={{ width: 22 }} />
-    {items.map((t) => <Tap key={t.key} ref={(n: Node | null) => { nodes.current[t.key] = n; }} onPress={t.go} accessibilityState={{ selected: t.on }} lit={{ backgroundColor: C.text }} style={{ height: 36, paddingHorizontal: 15, borderRadius: 99, backgroundColor: t.on ? C.glassUp : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 7 }}>{(f) => <><T w={600} c={f ? C.bg : t.on ? C.text : C.soft}>{t.name}</T>{t.count > 0 && <Count n={t.count} />}</>}</Tap>)}
+    {items.map((t) => <Tap key={t.key} ref={(n: Node | null) => { nodes.current[t.key] = n; }} onPress={t.go} accessibilityState={{ selected: t.on }} lit={{ backgroundColor: C.main }} style={{ height: 36, paddingHorizontal: 15, borderRadius: C.pill, backgroundColor: t.on ? C.glassUp : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 7 }}>{(f) => <><T w={600} c={f ? C.onMain : t.on ? C.text : C.soft}>{t.name}</T>{t.count > 0 && <Count n={t.count} />}</>}</Tap>)}
     <View style={{ flex: 1 }} />
-    <Tap onPress={() => router.push('/search')} accessibilityLabel="Search" lit={{ backgroundColor: C.text }} style={[st.row, { height: 36, paddingHorizontal: 15, gap: 9, borderRadius: 99, backgroundColor: C.glass }]}>{(f) => <><Icon n="search" size={17} color={f ? C.bg : C.soft} /><T w={600} s={14} c={f ? C.bg : C.soft}>Search</T></>}</Tap>
-    <Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`} ring style={{ borderRadius: 99, marginLeft: 8 }}><Avatar name={me.name} hue={me.hue} /></Tap>
+    <Tap onPress={() => router.push('/search')} accessibilityLabel="Search" lit={{ backgroundColor: C.main }} style={[st.row, { height: 36, paddingHorizontal: 15, gap: 9, borderRadius: C.pill, backgroundColor: C.glass }]}>{(f) => <><Icon n="search" size={17} color={f ? C.onMain : C.soft} /><T w={600} s={14} c={f ? C.onMain : C.soft}>Search</T></>}</Tap>
+    <Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`} ring style={{ borderRadius: 99, marginLeft: 8 }}><Avatar name={me.name} hue={me.hue} face={me.face} /></Tap>
   </TVFocusGuideView>;
 }
 function BottomBar({ items }: { items: (Item & { icon: IconName })[] }) {

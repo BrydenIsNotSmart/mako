@@ -1,0 +1,278 @@
+import "pkg:/components/lib/play.bs"
+
+' What somebody looks like (what: "face"), and what Mako looks like to them (what: "look"). A choice is sent to the server,
+' and the whole app is drawn anew with it, this page too: "at" is where the remote was.
+sub init()
+    m.page = group(m.top)
+    m.slide = new Slide(m.top, m.page)
+    m.rows = []
+    m.r = 0
+    m.i = 0
+end sub
+sub enter()
+    if m.rows.count() > 0 then return
+    m.me = m.global.me
+    isFace = m.top.args.what = "face"
+    if m.me.look = invalid
+        middle({ title: pick(isFace, "Profile picture", "Appearance"), text: "This server is too old to remember how you like Mako to look. Ask its owner to update it." })
+        return
+    end if
+    m.y = 28
+    if isFace then drawFaces() else drawLook()
+    m.total = m.y
+    at = m.top.args.at
+    for r = 0 to m.rows.count() - 1
+        for i = 0 to m.rows[r].count() - 1
+            if at <> invalid and m.rows[r][i].id = at
+                m.r = r
+                m.i = i
+            end if
+        end for
+    end for
+    paint(true)
+end sub
+
+sub heading(t as string, more as string)
+    text(m.page, { t: t, s: 24, w: "800", x: 160, y: m.y, width: 640 })
+    text(m.page, { t: more, s: 14, c: m.C.soft, x: 160, y: m.y + 36, width: 640 })
+    m.y += 74
+end sub
+sub chapter(t as string)
+    text(m.page, { t: t, s: 16.5, w: "700", x: 160, y: m.y })
+    m.y += 32
+end sub
+' Puts things of one size next to each other, and under each other when they do not fit.
+sub spread(items as object, w as integer, h as integer, gap as integer, drawn as function)
+    n = int((640 + gap) / (w + gap))
+    row = []
+    for i = 0 to items.count() - 1
+        if row.count() = n
+            m.rows.push(row)
+            row = []
+            m.y += h + gap
+        end if
+        x = 160 + row.count() * (w + gap)
+        it = items[i]
+        it.root = group(m.page, x, m.y)
+        it.x = x + w / 2
+        it.y = m.y + h / 2
+        drawn(it)
+        row.push(it)
+    end for
+    m.rows.push(row)
+    m.y += h + 24
+end sub
+
+' ---- Something round. The one that is chosen has a ring, and the one the remote is on is larger ----
+
+sub drawDot(it as object)
+    page = GetGlobalAA()
+    s = 34
+    if it.face <> invalid then s = 44
+    it.root.scaleRotateCenter = [s + 10, s + 10]
+    if it.face <> invalid then avatar(it.root, it.face, 5, 5, s) else slab(it.root, 5, 5, s, s, s / 2, it.dot)
+    it.ring = add(it.root, "Poster", { uri: "pkg:/images/ring" + (s + 10).toStr() + ".9.png", width: s * 2 + 20, height: s * 2 + 20, blendColor: page.C.text })
+end sub
+sub dots(kind as string, first as object, now as dynamic, colorOf as function)
+    list = first
+    for each h in choices().hues
+        list.push(h)
+    end for
+    items = []
+    for each h in list
+        id = kind + ":mako"
+        if h <> invalid then id = kind + ":" + h.toStr()
+        b = {}
+        b[kind] = h
+        items.push({ id: id, on: same(h, now), dot: colorOf(h), send: { "look": b } })
+    end for
+    spread(items, 44, 44, 14, drawDot)
+end sub
+function same(a as dynamic, b as dynamic) as boolean
+    if a = invalid or b = invalid then return a = invalid and b = invalid
+    return a = b
+end function
+function hueDot(h as dynamic) as string
+    if h = invalid then h = tokens().hue
+    return oklch(0.6, pick(h < 0, 0, 0.13), h)
+end function
+function accentDot(h as dynamic) as string
+    if h = invalid then return colors().text
+    return accentOf(h)
+end function
+
+' ---- A choice drawn the way it would look ----
+
+' Not a slab: these show corners other than one's own.
+sub shell(parent as object, x as dynamic, y as dynamic, w as dynamic, h as dynamic, r as dynamic, color as string)
+    add(parent, "Poster", { uri: shape("r", r, w, h), translation: [x * 2, y * 2], width: w * 2, height: h * 2, blendColor: color })
+end sub
+sub drawTile(it as object)
+    page = GetGlobalAA()
+    it.root.scaleRotateCenter = [104, 66]
+    slab(it.root, 0, 0, 104, 66, 10, it.paper)
+    if it.back <> invalid
+        c = it.back
+        shell(it.root, 12, 11, 40, 5, 2.5, c.text)
+        shell(it.root, 12, 25, 22, 26, 3, c.lift)
+        shell(it.root, 39, 25, 22, 26, 3, c.raise)
+        shell(it.root, 66, 25, 22, 26, 3, c.raise)
+    else
+        k = it.corners
+        shell(it.root, 13, 12, 30, 38, larger(1, 7 * k.by), "0xffffff38")
+        shell(it.root, 54, 17, 33, 14, larger(1, smaller(k.pill, 7)), page.C.main)
+        shell(it.root, 54, 38, 24, 5, 2.5, "0xffffff38")
+    end if
+    it.edge = add(it.root, "Poster", { uri: shape("thin", corner(10)), width: 208, height: 132, blendColor: "0xffffff24" })
+    it.name = text(it.root, { t: it.label, s: 13, w: "600", c: page.C.soft, y: 73, width: 104, align: "center" })
+end sub
+
+' ---- The two pages ----
+
+sub drawLook()
+    s = look()
+    heading("Appearance", "Only for you, and the same on every device you are signed in on.")
+    chapter("Color")
+    dots("hue", [invalid, -1], s.hue, hueDot)
+    chapter("Background")
+    items = []
+    for each b in choices().backs
+        t = lookOf(s)
+        t.back = b[0]
+        c = paletteOf(t, pick(s.hue = invalid, tokens().hue, s.hue))
+        items.push({ id: "back:" + b[0], label: b[1], on: s.back = b[0], paper: c.bg, back: c, send: { "look": { "back": b[0] } } })
+    end for
+    spread(items, 104, 92, 14, drawTile)
+    chapter("Corners")
+    items = []
+    for each b in choices().corners
+        items.push({ id: "corners:" + b[0], label: b[1], on: s.corners = b[0], paper: m.C.raise, corners: tokens().corners[b[0]], send: { "look": { "corners": b[0] } } })
+    end for
+    spread(items, 104, 92, 14, drawTile)
+    chapter("Buttons and selection")
+    dots("accent", [invalid], s.accent, accentDot)
+    chapter("Logo")
+    items = []
+    list = choices().logos
+    for i = 0 to list.count() - 1
+        c = list[i]
+        now = s.logo
+        if now = invalid then now = list[0]
+        to_ = c
+        if i = 0 then to_ = invalid
+        items.push({ id: "logo:" + c, on: now = c, dot: fromHex(c), send: { "look": { "logo": to_ } } })
+    end for
+    spread(items, 44, 44, 14, drawDot)
+    line({ id: "art", icon: "image", label: "Pages take on the color of their artwork", hint: pick(s.art, "On", "Off") }, { "look": { "art": not s.art } })
+    line({ id: "guide", icon: "guide", label: "Color the guide by kind of program", hint: pick(s.guide, "On", "Off") }, { "look": { "guide": not s.guide } })
+    if s.guide then kinds()
+    if FormatJson(s) <> FormatJson(lookOf(invalid))
+        m.y += 14
+        l = new Strip(m.page, 160, m.y, 640)
+        l.set([{ id: "own", icon: "replay", label: "Back to Mako’s own look" }])
+        m.rows.push([{ id: "own", row: l, x: 200, y: m.y + 18, send: { "look": invalid } }])
+        m.y += 50
+    end if
+    m.y += 20
+end sub
+' A setting that is on or off, over the whole width.
+sub line(it as object, send as object)
+    l = new Menu(m.page, 148, m.y, 664, 57)
+    l.set([it])
+    m.rows.push([{ id: it.id, row: l, x: 480, y: m.y + 28, send: send }])
+    m.y += 59
+end sub
+' What the colours in the guide mean.
+sub kinds()
+    x = 193
+    m.y += 6
+    for each k in choices().genres
+        slab(m.page, x, m.y + 4, 11, 11, 3, genreColor(k[0]))
+        l = text(m.page, { t: k[1], s: 13, c: m.C.soft, x: x + 17, y: m.y })
+        x += 17 + widthOf(l) + 14
+    end for
+    m.y += 26
+end sub
+sub drawFaces()
+    me = m.me
+    heading("Profile picture", "Shown when choosing who is watching, on every device.")
+    avatar(m.page, me, 160, m.y, 84)
+    text(m.page, { t: "To use a photo, open this page in Mako on your phone or computer.", s: 14, c: m.C.soft, x: 264, y: m.y, h: 84, width: 536 })
+    m.y += 108
+    now = ""
+    if some(me.face) then now = me.face
+    chapter("Drawings")
+    items = [{ id: "face:", on: now = "", face: { name: me.name, hue: me.hue, face: "" }, send: { "face": "" } }]
+    for each f in choices().faces
+        items.push({ id: "face:" + f, on: now = f, face: { name: me.name, hue: me.hue, face: f }, send: { "face": f } })
+    end for
+    spread(items, 54, 54, 14, drawDot)
+    chapter("Color")
+    items = []
+    for each h in choices().hues
+        items.push({ id: "own:" + h.toStr(), on: me.hue = h, dot: avatarColors(h).back, send: { "hue": h } })
+    end for
+    spread(items, 44, 44, 14, drawDot)
+end sub
+
+' ---- The remote ----
+
+sub paint(now = false as boolean)
+    if m.rows.count() = 0 then return
+    lit = m.top.isInFocusChain()
+    for r = 0 to m.rows.count() - 1
+        for i = 0 to m.rows[r].count() - 1
+            it = m.rows[r][i]
+            here = lit and r = m.r and i = m.i
+            if it.row <> invalid
+                it.row.focus(here)
+            else if it.ring <> invalid
+                it.ring.visible = here or it.on
+                it.root.scale = pick(here, [1.16, 1.16], [1, 1])
+            else
+                it.edge.uri = shape(pick(here or it.on, "ring", "thin"), corner(10))
+                it.edge.blendColor = pick(here, m.C.text, pick(it.on, m.C.main, "0xffffff24"))
+                it.name.color = pick(here or it.on, m.C.text, m.C.soft)
+                it.root.scale = pick(here, [1.05, 1.05], [1, 1])
+            end if
+        end for
+    end for
+    m.slide.go(0, -clamp(m.rows[m.r][m.i].y - 270, 0, larger(0, m.total - 540)), now)
+end sub
+sub onLit(on as boolean)
+    paint()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.rows.count() = 0 then return false
+    if k = "left" or k = "right"
+        m.i = clamp(m.i + pick(k = "left", -1, 1), 0, m.rows[m.r].count() - 1)
+        paint()
+        return true
+    end if
+    if k = "up" or k = "down"
+        to_ = m.r + pick(k = "up", -1, 1)
+        if to_ < 0 or to_ >= m.rows.count() then return true
+        ' The nearest one in the next row.
+        x = m.rows[m.r][m.i].x
+        m.r = to_
+        m.i = 0
+        for i = 1 to m.rows[to_].count() - 1
+            if abs(m.rows[to_][i].x - x) < abs(m.rows[to_][m.i].x - x) then m.i = i
+        end for
+        paint()
+        return true
+    end if
+    if k = "OK"
+        it = m.rows[m.r][m.i]
+        if it.on = true or m.busy = true then return true
+        m.busy = true
+        m.top.args = { what: m.top.args.what, at: it.id }
+        api("PATCH", "/me", it.send, onSent)
+        return true
+    end if
+    return false
+end function
+sub onSent(res as object, ctx as dynamic)
+    m.busy = false
+    if res.ok then m.top.getScene().callFunc("freshMe", true) else toast(res.error)
+end sub

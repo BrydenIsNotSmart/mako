@@ -9,17 +9,17 @@ use sqlx::FromRow;
 use crate::{app::{App, E, R, S, now}, arr::{self, Known, Queued, Which}, auth::{Admin, User}, discover::{self, Shelf, kind_of, numbers, reference}};
 
 #[derive(FromRow, Clone, Debug)]
-pub struct Req { pub id: i64, pub user_id: i64, pub kind: String, pub tmdb: Option<i64>, pub tvdb: Option<i64>, pub title: String, pub year: Option<i64>, pub poster: Option<String>, pub backdrop: Option<String>, pub seasons: Option<String>, pub state: String, pub stage: String, pub detail: String, pub progress: Option<f64>, pub note: String, pub created: i64, pub updated: i64, #[sqlx(default)] pub who: String, #[sqlx(default)] pub hue: i64 }
+pub struct Req { pub id: i64, pub user_id: i64, pub kind: String, pub tmdb: Option<i64>, pub tvdb: Option<i64>, pub title: String, pub year: Option<i64>, pub poster: Option<String>, pub backdrop: Option<String>, pub seasons: Option<String>, pub state: String, pub stage: String, pub detail: String, pub progress: Option<f64>, pub note: String, pub created: i64, pub updated: i64, #[sqlx(default)] pub who: String, #[sqlx(default)] pub hue: i64, #[sqlx(default)] pub face: String }
 impl Req {
     pub fn is(&self, kind: &str, tmdb: Option<i64>, tvdb: Option<i64>) -> bool { self.kind == kind && ((self.tmdb.is_some() && self.tmdb == tmdb) || (self.tvdb.is_some() && self.tvdb == tvdb)) }
     fn list(&self) -> Vec<i64> { self.seasons.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default() }
     pub fn covers(&self, season: i64) -> bool { self.list().contains(&season) }
     pub fn json(&self, u: &User, title: Option<i64>) -> Value {
         json!({ "id": self.id, "kind": self.kind, "ref": reference(self.tmdb, self.tvdb), "title": self.title, "year": self.year, "poster": self.poster, "backdrop": self.backdrop, "seasons": self.list(), "state": self.state, "stage": self.stage, "detail": if self.stage != "problem" || u.admin { &*self.detail } else { "" }, "progress": self.progress,
-            "note": self.note, "created": self.created, "updated": self.updated, "user": self.who, "hue": self.hue, "mine": self.user_id == u.id, "titleId": title })
+            "note": self.note, "created": self.created, "updated": self.updated, "user": self.who, "hue": self.hue, "face": self.face, "mine": self.user_id == u.id, "titleId": title })
     }
 }
-const ALL: &str = "SELECT r.*, u.name AS who, u.hue FROM requests r JOIN users u ON u.id = r.user_id";
+const ALL: &str = "SELECT r.*, u.name AS who, u.hue, u.face FROM requests r JOIN users u ON u.id = r.user_id";
 /// Those that are still going: waiting for the owner, or being looked for.
 pub async fn open(app: &App) -> anyhow::Result<Vec<Req>> { Ok(sqlx::query_as(&format!("{ALL} WHERE r.state IN ('waiting', 'approved') ORDER BY r.id")).fetch_all(&app.db).await?) }
 /// Which kinds this person can ask for.
@@ -207,7 +207,7 @@ async fn follow(app: &Arc<App>, k: &Known) -> anyhow::Result<bool> {
 mod tests {
     use super::*;
     use crate::arr::{Counts, Movie, Season, Series};
-    fn req(kind: &str, seasons: Option<&str>) -> Req { Req { id: 1, user_id: 1, kind: kind.into(), tmdb: Some(5), tvdb: None, title: "X".into(), year: None, poster: None, backdrop: None, seasons: seasons.map(Into::into), state: "approved".into(), stage: String::new(), detail: String::new(), progress: None, note: String::new(), created: 0, updated: 0, who: String::new(), hue: 0 } }
+    fn req(kind: &str, seasons: Option<&str>) -> Req { Req { id: 1, user_id: 1, kind: kind.into(), tmdb: Some(5), tvdb: None, title: "X".into(), year: None, poster: None, backdrop: None, seasons: seasons.map(Into::into), state: "approved".into(), stage: String::new(), detail: String::new(), progress: None, note: String::new(), created: 0, updated: 0, who: String::new(), face: String::new(), hue: 0 } }
     fn q(id: &str, size: f64, left: f64) -> Queued { Queued { movie_id: 9, series_id: 7, season_number: Some(1), size, sizeleft: left, status: "downloading".into(), tracked_download_state: "downloading".into(), tracked_download_status: "ok".into(), download_id: id.into(), ..Default::default() } }
     fn series(files: i64, aired: i64, monitored: bool) -> Series { Series { id: 7, tmdb_id: 5, tvdb_id: 1, monitored: true, seasons: vec![Season { season_number: 1, monitored, statistics: Counts { episode_file_count: files, episode_count: aired, total_episode_count: 10, next_airing: Some("2030-01-02T00:00:00Z".into()) } }] } }
     #[test] fn movies() {
