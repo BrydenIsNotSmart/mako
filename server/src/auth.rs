@@ -18,6 +18,8 @@ impl User {
         json!({ "id": self.id, "name": self.name, "admin": self.admin, "hue": self.hue, "maxAge": self.max_age, "live": self.live, "libraries": self.libs(), "remote": self.remote, "record": self.record, "streams": self.streams, "request": self.request, "paused": self.paused })
     }
     fn libs(&self) -> Option<Vec<i64>> { self.libraries.as_deref().and_then(|s| serde_json::from_str(s).ok()) }
+    /// Whether this person may open a library. 0 stands for none in particular.
+    pub fn may_open(&self, library: i64) -> bool { library == 0 || self.admin || self.libs().is_none_or(|l| l.contains(&library)) }
     /// SQL that keeps a query on table alias `t` to titles this person may see. Built from integers only.
     pub fn sees(&self) -> String {
         if self.admin { return "1".into(); }

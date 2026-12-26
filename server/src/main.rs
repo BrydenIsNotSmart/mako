@@ -1,4 +1,4 @@
-mod admin; mod app; mod arr; mod auth; mod catalog; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod meta; mod parse; mod probe; mod quality; mod remote; mod requests; mod stream; mod tuner;
+mod admin; mod ads; mod app; mod arr; mod auth; mod catalog; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod marks; mod meta; mod parse; mod plan; mod probe; mod quality; mod remote; mod requests; mod stream; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -28,19 +28,19 @@ fn router(app: Arc<app::App>) -> Router {
         .route("/users", get(auth::users)).route("/users/{id}", patch(auth::edit_user).delete(auth::drop_user))
         .route("/libraries", get(library::list).post(library::create)).route("/libraries/{id}", patch(library::edit).delete(library::remove)).route("/libraries/{id}/scan", post(library::rescan)).route("/folders", get(library::browse))
         .route("/home", get(catalog::home)).route("/titles", get(catalog::titles)).route("/titles/{id}", get(catalog::title)).route("/titles/{id}/list", post(catalog::set_listed))
-        .route("/titles/{id}/matches", get(library::matches).post(library::set_match)).route("/watched", post(catalog::set_watched)).route("/search", get(catalog::search)).route("/image", get(images::get))
+        .route("/titles/{id}/marks", post(marks::again)).route("/titles/{id}/matches", get(library::matches).post(library::set_match)).route("/watched", post(catalog::set_watched)).route("/search", get(catalog::search)).route("/image", get(images::get))
         .route("/play", post(stream::play)).route("/play/{id}", post(stream::ping).get(stream::look).delete(stream::stop)).route("/streams", get(stream::active)).route("/streams/{id}/end", post(stream::end_for))
         .route("/live", get(live::lineup)).route("/live/epg", get(live::epg)).route("/live/now", get(live::on_now)).route("/live/programmes/{id}", get(live::programme))
         .route("/live/channels/{id}/favorite", post(live::set_favorite)).route("/live/channels/{id}/logo", get(live::logo))
         .route("/live/sources", get(live::sources).post(live::add_source)).route("/live/sources/{id}", patch(live::edit_source).delete(live::drop_source)).route("/live/sources/{id}/refresh", post(live::refresh_source))
-        .route("/recordings", get(dvr::list).post(dvr::add)).route("/recordings/{id}", delete(dvr::remove)).route("/rules/{id}", delete(dvr::drop_rule))
+        .route("/recordings", get(dvr::list).post(dvr::add)).route("/recordings/{id}", patch(dvr::edit).delete(dvr::remove)).route("/rules/order", post(dvr::order)).route("/rules/{id}", patch(dvr::edit_rule).delete(dvr::drop_rule))
         .route("/discover", get(discover::front)).route("/discover/list", get(discover::list)).route("/discover/search", get(discover::search)).route("/discover/{kind}/{id}", get(discover::about))
         .route("/requests", get(requests::list).post(requests::add)).route("/requests/{id}", post(requests::answer).delete(requests::remove))
         .route("/apps", get(arr::list)).route("/apps/find", get(arr::find)).route("/apps/{name}", post(arr::edit).delete(arr::remove))
         .route("/status", get(admin::status)).route("/settings", get(admin::settings).patch(admin::edit)).route("/remote/retry", post(remote::retry))
         .route("/health", get(insight::health)).route("/storage", get(insight::storage)).route("/stats", get(insight::stats)).route("/history", get(insight::history).delete(insight::clear)).route("/log", get(insight::log)).route("/backup", get(insight::backup)).route("/restart", post(insight::restart))
         .layer(DefaultBodyLimit::max(64 << 20));
-    let csp = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    let csp = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
     let h = |n, v: &'static str| SetResponseHeaderLayer::if_not_present(n, HeaderValue::from_static(v));
     // Video skips compression: it cannot shrink, and byte ranges must stay exact.
     Router::new().nest("/api", api).fallback(web).layer(CompressionLayer::new())
@@ -58,14 +58,14 @@ async fn main() -> anyhow::Result<()> {
     rustls::crypto::aws_lc_rs::default_provider().install_default().expect("first TLS provider");
     let env = |k: &str, or: &str| std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| or.into());
     let home = std::env::var("XDG_DATA_HOME").map(PathBuf::from).or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".local/share"))).unwrap_or_else(|_| ".".into()).join("mako");
-    let cfg = app::Config { data: std::path::absolute(PathBuf::from(env("MAKO_DATA", &home.to_string_lossy())))?, port: env("MAKO_PORT", "8470").parse()?, tls_port: env("MAKO_TLS_PORT", "8471").parse()?, ffmpeg: env("MAKO_FFMPEG", "ffmpeg"), ffprobe: env("MAKO_FFPROBE", "ffprobe") };
+    let cfg = app::Config { data: std::path::absolute(PathBuf::from(env("MAKO_DATA", &home.to_string_lossy())))?, port: env("MAKO_PORT", "8470").parse()?, tls_port: env("MAKO_TLS_PORT", "8471").parse()?, ffmpeg: env("MAKO_FFMPEG", "ffmpeg"), ffprobe: env("MAKO_FFPROBE", "ffprobe"), comskip: ads::installed(env("MAKO_COMSKIP", "comskip")) };
     if std::process::Command::new(&cfg.ffmpeg).arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_err() { anyhow::bail!("Mako needs ffmpeg. Install it, or set MAKO_FFMPEG to where it is."); }
     let app = app::App::new(cfg).await?;
     let r = router(app.clone());
     let l = tokio::net::TcpListener::bind(("0.0.0.0", app.cfg.port)).await?;
     tracing::info!("Mako is on http://localhost:{}{}", app.cfg.port, remote::lan_ip().map(|i| format!(" and http://{i}:{}", app.cfg.port)).unwrap_or_default());
     { let a = app.clone(); tokio::spawn(async move { stream::detect(&a).await }); }
-    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone()));
+    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(marks::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone()));
     tokio::spawn(remote::serve_tls(app.clone(), r.clone()));
     let _mdns = remote::announce(&app);
     let quit = async {

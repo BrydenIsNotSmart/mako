@@ -60,6 +60,13 @@ pub struct Settings {
     pub max_converts: i64,
     /// Days a finished recording is kept. 0 is forever.
     pub keep_days: i64,
+    /// The libraries recordings go to unless someone picks another. 0 is the recordings folder.
+    pub record_shows: i64,
+    pub record_movies: i64,
+    /// Look for commercials in new recordings.
+    pub find_ads: bool,
+    /// Look for intros and credits in the libraries.
+    pub find_marks: bool,
     pub guide_hours: i64,
     pub radarr: crate::arr::Arr,
     pub sonarr: crate::arr::Arr,
@@ -71,12 +78,13 @@ impl Default for Settings {
         Settings {
             id: random_id(12), name: "Mako".into(), language: "en-US".into(), tmdb_key: String::new(), remote: false, upnp: true, host: String::new(),
             duckdns_token: String::new(), external_port: 443, public_url: String::new(), remote_kbps: 8000, hardware: "auto".into(),
-            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, guide_hours: 12, radarr: Default::default(), sonarr: Default::default(), request_limit: 0,
+            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, record_shows: 0, record_movies: 0, find_ads: false, find_marks: true, guide_hours: 12, radarr: Default::default(), sonarr: Default::default(), request_limit: 0,
         }
     }
 }
 
-pub struct Config { pub data: PathBuf, pub port: u16, pub tls_port: u16, pub ffmpeg: String, pub ffprobe: String }
+pub struct Config { pub data: PathBuf, pub port: u16, pub tls_port: u16, pub ffmpeg: String, pub ffprobe: String, /// Finds commercials. Empty when it is not installed
+    pub comskip: String }
 
 pub struct App {
     pub db: Db,
@@ -92,6 +100,7 @@ pub struct App {
     pub controls: crate::control::Controls,
     pub health: crate::insight::Health,
     pub arr: crate::arr::Watch,
+    pub marks: crate::marks::Marks,
     pub finds: crate::discover::Finds,
     pub started: i64,
     /// Rings when the owner asks for a restart.
@@ -125,15 +134,21 @@ impl App {
             ("users", "request", "INTEGER NOT NULL DEFAULT 1"), ("invites", "request", "INTEGER NOT NULL DEFAULT 1"),
             // How well it played. Empty where the app did not say.
             ("watches", "stalls", "INTEGER"), ("watches", "stalled", "REAL"), ("watches", "errors", "INTEGER"), ("watches", "startup", "REAL"), ("watches", "dropped", "INTEGER"), ("watches", "frames", "INTEGER"), ("watches", "facts", "TEXT"), ("watches", "events", "TEXT"),
+            ("programmes", "season", "INTEGER"), ("programmes", "episode", "INTEGER"), ("programmes", "fresh", "INTEGER"), ("programmes", "movie", "INTEGER NOT NULL DEFAULT 0"), ("programmes", "date", "TEXT NOT NULL DEFAULT ''"), ("programmes", "pid", "TEXT NOT NULL DEFAULT ''"),
+            ("recordings", "season", "INTEGER"), ("recordings", "episode", "INTEGER"), ("recordings", "fresh", "INTEGER"), ("recordings", "movie", "INTEGER NOT NULL DEFAULT 0"), ("recordings", "date", "TEXT NOT NULL DEFAULT ''"), ("recordings", "pid", "TEXT NOT NULL DEFAULT ''"),
+            ("recordings", "library_id", "INTEGER"), ("recordings", "early", "INTEGER"), ("recordings", "late", "INTEGER"), ("recordings", "ads", "INTEGER"), ("recordings", "size", "INTEGER"), ("recordings", "clash", "TEXT"),
         ] {
             let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?").bind(table).bind(column).fetch_one(&db).await?;
             if there == 0 { sqlx::raw_sql(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}")).execute(&db).await?; }
+            // The guide on disk lacks what this column is for, so it is fetched again right away.
+            if there == 0 && (table, column) == ("programmes", "pid") { sqlx::query("UPDATE sources SET refreshed = NULL WHERE kind = 'guide'").execute(&db).await?; }
         }
+        rebuild_rules(&db).await?;
         let saved: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'settings'").fetch_optional(&db).await?;
         let settings: Settings = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
         let plays = crate::stream::Plays::default();
-        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), health: Default::default(), arr: Default::default(), finds: Default::default(), started: now(), again: Default::default() });
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), finds: Default::default(), started: now(), again: Default::default() });
         app.save_settings(settings).await?;
         Ok(app)
     }
@@ -147,6 +162,18 @@ impl App {
         let d = self.settings().record_dir;
         if d.is_empty() { self.cfg.data.join("recordings") } else { PathBuf::from(d) }
     }
+}
+
+/// Before 25 December 2026 a rule was one show on one channel, which the table itself enforced. SQLite cannot drop that, so the table is made anew.
+async fn rebuild_rules(db: &Db) -> anyhow::Result<()> {
+    let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info('rules') WHERE name = 'anywhere'").fetch_one(db).await?;
+    if there > 0 { return Ok(()); }
+    let schema = include_str!("schema.sql"); let from = schema.find("CREATE TABLE IF NOT EXISTS rules (").expect("the rules table"); let to = from + schema[from..].find(";\nCREATE TABLE").expect("its end");
+    let made = schema[from..to].replacen("IF NOT EXISTS rules", "rules_new", 1);
+    // Recordings point at rules; without this the old table would take their links with it.
+    let mut c = db.acquire().await?;
+    sqlx::raw_sql(&format!("PRAGMA foreign_keys = OFF; BEGIN; {made}; INSERT INTO rules_new (id, user_id, channel_id, title, ord) SELECT id, user_id, channel_id, title, id FROM rules; DROP TABLE rules; ALTER TABLE rules_new RENAME TO rules; COMMIT; PRAGMA foreign_keys = ON;")).execute(&mut *c).await?;
+    Ok(())
 }
 
 pub fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64 }

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useApi, useLineup, useMe, usePlayback, useAir, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, span, time, useAct, useApi, useLineup, useMe, usePlayback, useAir, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
 import { createPlayer } from '../engine.ts';
 import { Guide } from '../guide.ts';
 import { AirBar, fullscreen, Middle, pip, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
-import { Art, attempt, Bar, Dialog, Empty, I, Loading, Logo, Pop, prefs, Problem, useTitleTag } from '../ui.tsx';
+import { attempt, Bar, Dialog, Empty, I, Loading, Logo, prefs, Problem, useTitleTag } from '../ui.tsx';
+import Dvr, { RecordDialog } from './dvr.tsx';
 
-export default function Live() { const { tab } = useParams(); return tab === 'recordings' ? <Recorded /> : <Watching />; }
+export default function Live() { const { tab } = useParams(); return tab ? <Dvr tab={tab} /> : <Watching />; }
 
 function Watching() {
   const me = useMe().data!, l = useLineup(me.hasLive); useTitleTag('Live TV');
@@ -71,7 +72,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
     <div className={`guide${over ? ' shown' : ''}`}>
       <div className="filters"><div className="chips" role="group" aria-label="Channels">{chip({ type: 'all' }, 'All', lineup.channels.length)}{favorites.length > 0 && chip({ type: 'favorites' }, 'Favorites', favorites.length)}{recents.length > 0 && chip({ type: 'recent' }, 'Recent')}{lineup.groups.length > 1 && lineup.groups.map((g) => chip({ type: 'group', group: g.name }, g.name, g.count))}</div>
         {lineup.guided < lineup.channels.length && lineup.guided > 0 && <label className="check wide"><input type="checkbox" checked={guided} onChange={(e) => { setGuided(e.target.checked); prefs.set('guided', e.target.checked); }} />With guide</label>}
-        <Link className="btn quiet" to="/live/recordings"><I n="record" /><span className="wide">Recordings</span></Link>
+        <Link className="btn quiet" to="/live/schedule" title="Schedule and recordings"><I n="record" /><span className="wide">Schedule</span></Link>
         <button className="icon-btn wide" onClick={() => { setTall(!tall); prefs.set('tall', !tall); }} aria-pressed={tall} aria-label="Taller guide" title="Taller guide (G)"><I n="expand" /></button></div>
       {!list.length && <div className="none"><h3>Nothing here</h3><p>{filter.type === 'favorites' ? 'Press the heart on a channel to keep it here.' : 'No channels match.'}</p></div>}
       <div ref={box} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }} />
@@ -94,33 +95,15 @@ function OnAir({ ch, epg, air, favorite, recorded, open }: { ch: Channel; epg: E
   </div>;
 }
 function RecordButton({ c, p, on, main }: { c: Channel; p: ShowRow; on?: Recording['state']; main?: boolean }) {
-  const act = useAct();
-  if (on) return <Link className="btn" to="/live/recordings"><I n="record" />{{ scheduled: 'Will record', recording: 'Recording', saving: 'Saving', done: 'Recorded', failed: '' }[on]}</Link>;
-  return <Pop button={(b) => <button className={main ? 'btn main' : 'btn'} {...b}><I n="record" />Record</button>}>{(close) => <><button onClick={() => { close(); attempt(act.record(c.id, p[0], false), p[1] <= nowS() ? `Recording ${p[3]}` : `${p[3]} will be recorded`); }}>Just this one</button><button onClick={() => { close(); attempt(act.record(c.id, p[0], true), `Every showing of ${p[3]} on ${c.name} will be recorded`); }}>Every showing on this channel</button></>}</Pop>;
+  const [ask, setAsk] = useState(false), me = useMe().data!; if (!on && !me.record) return null;
+  if (on) return <Link className="btn" to={on === 'done' ? '/live/recordings' : '/live/schedule'}><I n="record" />{{ scheduled: 'Will record', recording: 'Recording', saving: 'Saving', done: 'Recorded', failed: '' }[on]}</Link>;
+  return <><button className={main ? 'btn main' : 'btn'} onClick={() => setAsk(true)}><I n="record" />Record</button>{ask && <RecordDialog channel={c} programme={{ id: p[0], start: p[1], title: p[3], movie: p[9] === 1, fresh: p[8] == null ? null : p[8] === 1 }} onClose={() => setAsk(false)} />}</>;
 }
 function Showing({ c, p, recorded, onClose, watch, replay, whole }: { c: Channel; p: ShowRow; replay?: () => void; whole?: boolean; recorded?: Recording['state']; onClose: () => void; watch: () => void }) {
-  const full = useProgramme(p[0]), past = p[2] < nowS();
+  const full = useProgramme(p[0]), past = p[2] < nowS(), x = airing(p);
   return <Dialog title={p[3]} onClose={onClose}>
     <div className="who"><Logo id={c.id} name={c.name} has={c.logo} big /><div><b>{c.name}</b><span>{day(p[1])}, {time(p[1])} to {time(p[2])}</span></div></div>
-    {p[4] && <p><b>{p[4]}</b></p>}{full?.desc && <p className="soft">{full.desc}</p>}
+    {(p[4] || x.episode || x.fresh) && <p><b>{[x.episode, p[4]].filter(Boolean).join(' · ')}</b>{x.fresh && <span className="new">New</span>}</p>}{full?.desc && <p className="soft">{full.desc}</p>}
     <div className="acts" style={{ minHeight: 40 }}>{replay && <button className="btn main" onClick={replay}><I n="replay" />{whole ? 'Watch from the start' : 'Watch what is kept'}</button>}{!past && <RecordButton c={c} p={p} on={recorded} main={!replay} />}<button className="btn" onClick={watch}>Watch {c.name}</button></div>
   </Dialog>;
-}
-function Recorded() {
-  const q = useRecordings(), act = useAct(), go = useNavigate(), [drop, setDrop] = useState<Recording | null>(null); useTitleTag('Recordings');
-  if (q.error) return <Problem error={q.error} retry={() => void q.refetch()} />; if (!q.data) return <Loading />;
-  const { recordings: r, rules } = q.data, going = r.filter((x) => x.state === 'recording' || x.state === 'saving'), next = r.filter((x) => x.state === 'scheduled').reverse(), done = r.filter((x) => x.state === 'done' || x.state === 'failed');
-  const row = (x: Recording) => <li key={x.id} className="rec-row">
-    <Art title={x.title} src={x.still} wide />
-    <div className="grow"><b className="cut" style={{ display: 'block' }}>{x.title}</b><p className="soft small cut">{[x.sub, x.channel, `${day(x.start)}, ${time(x.start)}`, x.duration ? span(x.duration) : ''].filter(Boolean).join(' · ')}</p>{x.state === 'saving' && <p className="small soft">Saving</p>}{x.error && <p className="err">{x.error}</p>}{x.state === 'recording' && <p className="small" style={{ color: 'var(--live)', fontWeight: 600 }}>Recording now, {span(x.stop - nowS())} left</p>}</div>
-    {x.state === 'done' && <button className="btn main" onClick={() => go(`/watch/recording/${x.id}`)}><I n="play" />Play</button>}
-    {x.state === 'done' ? <button className="icon-btn" aria-label={`Delete ${x.title}`} title="Delete" onClick={() => setDrop(x)}><I n="trash" /></button> : x.state !== 'saving' && <button className="btn quiet" onClick={() => attempt(act.dropRecording(x.id))}>{x.state === 'recording' ? 'Stop' : x.state === 'failed' ? 'Remove' : 'Cancel'}</button>}
-  </li>;
-  const group = (name: string, l: Recording[]) => l.length > 0 && <section><h2 style={{ fontSize: 17 }}>{name}</h2><ul>{l.map(row)}</ul></section>;
-  return <><div className="tools"><h1>Recordings</h1><span className="grow" /><Link className="btn" to="/live"><I n="guide" />Open the guide</Link></div>
-    {r.length || rules.length ? <div className="recs">{group('Recording now', going)}{group('Recorded', done)}{group('Coming up', next)}
-      {rules.length > 0 && <section><h2 style={{ fontSize: 17 }}>Series</h2><ul className="list">{rules.map((x) => <li key={x.id} className="line"><div className="grow"><b>{x.title}</b><p>Every showing on {x.channel}</p></div><button className="btn quiet" onClick={() => attempt(act.dropRule(x.id), 'No more showings will be recorded')}>Stop recording</button></li>)}</ul></section>}</div>
-      : <Empty title="No recordings yet"><p>Pick any show in the guide and choose Record. It is saved on the server and can be watched on every device.</p></Empty>}
-    {drop && <Dialog title={`Delete ${drop.title}?`} onClose={() => setDrop(null)}><p className="soft">The recording is removed from the server for everyone.</p><div className="acts end"><button className="btn" onClick={() => setDrop(null)}>Keep</button><button className="btn main" onClick={() => { attempt(act.dropRecording(drop.id)); setDrop(null); }}>Delete</button></div></Dialog>}
-  </>;
 }

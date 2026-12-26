@@ -29,17 +29,22 @@ export interface SearchResult { titles: Card[]; episodes: EpisodeHit[]; channels
 /** id, number, name, quality, group index, genre, guide id (0 when none), has a logo */
 export type ChannelRow = [string, number, string, string, number, string, number, 0 | 1];
 /** id, start, stop, title, subtitle, genre */
-export type ShowRow = [number, number, number, string, string, string];
+/** id, start, stop, title, episode name, genre, and from newer servers season, episode, whether it is new (1, 0 or null when the guide does not say) and whether it is a movie */
+export type ShowRow = [number, number, number, string, string, string, (number | null)?, (number | null)?, (number | null)?, number?];
 export interface LineupData { groups: string[]; channels: ChannelRow[]; favorites: string[]; horizon: number | null }
-export interface Programme { id: number; guide: number; start: number; stop: number; title: string; sub: string; desc: string; genre: string; icon: string }
+export interface Programme { id: number; guide: number; start: number; stop: number; title: string; sub: string; desc: string; genre: string; icon: string; season: number | null; episode: number | null; fresh: boolean | null; movie: boolean; date: string }
 export interface OnNow { id: string; num: number; name: string; logo: boolean; genre: string; programme: { id: number; start: number; stop: number; title: string; sub: string } | null }
-export interface Recording { id: number; ruleId: number | null; channelId: string; channel: string; title: string; sub: string; desc: string; genre: string; start: number; stop: number; state: 'scheduled' | 'recording' | 'saving' | 'done' | 'failed'; error: string | null; duration: number; still: string | null }
-export interface Recordings { recordings: Recording[]; rules: { id: number; title: string; channel: string }[] }
+export interface Recording { id: number; ruleId: number | null; channelId: string; channel: string; title: string; sub: string; desc: string; genre: string; start: number; stop: number; state: 'scheduled' | 'recording' | 'saving' | 'done' | 'failed'; error: string | null; duration: number; still: string | null;
+  userId: number | null; season: number | null; episode: number | null; fresh: boolean | null; movie: boolean; date: string; /** Why it will probably be missed */ clash: string | null; library: number; early: number; late: number; ads: boolean; size: number | null; /** Where it is in its library */ play: { kind: 'movie' | 'episode'; id: number } | null; titleId: number | null }
+/** `early` and `late` are seconds, `library` 0 is the recordings folder, and `keep` 0 is every episode. */
+export interface RecordOptions { library: number; onlyNew: boolean; anywhere: boolean; early: number; late: number; keep: number; ads: boolean }
+export interface Rule extends RecordOptions { id: number; userId: number; title: string; channelId: string; channel: string; recorded: number }
+export interface Recordings { recordings: Recording[]; rules: Rule[]; places: { id: number; name: string; kind: Kind; /** Mako may write there */ ready: boolean }[]; defaults: { shows: number; movies: number; early: number; late: number; ads: boolean }; findsAds: boolean }
 
 export interface Caps { containers: string[]; video: string[]; audio: string[]; hdr: boolean; surround: boolean }
 export interface AudioTrack { index: number; lang: string; title: string; codec: string; channels: number; default: boolean }
 export interface SubTrack { id: string; lang: string; title: string; forced: boolean; default: boolean; text: boolean; index?: number; url: string | null }
-export interface Marker { kind: 'intro' | 'recap' | 'credits'; start: number; end: number }
+export interface Marker { kind: 'intro' | 'recap' | 'credits' | 'ads'; start: number; end: number }
 /** What is buffered of a live channel, on its own timeline, and the server's clock at `edge`. */
 export interface AirWindow { from: number; edge: number; now: number }
 export interface PlaySession {
@@ -67,8 +72,8 @@ export interface Stream { id: string; user: string; kind: PlayKind; item: string
 export interface Tuned { channel: string; name: string; viewers: number; recording: boolean; buffered: number; kbps: number; /** Times the connection broke since it was tuned */ drops: number; /** The longest it sent nothing lately */ silence: number | null; video: string }
 export interface Step { state: '' | 'ok' | 'working' | 'manual' | 'problem'; detail: string }
 export interface RemoteStatus { state: 'off' | 'working' | 'ready' | 'problem' | ''; url: string | null; ip: string | null; router: Step; certificate: Step }
-export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string; started: number }
-export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; shareTvs: boolean; showNames: boolean; maxStreams: number; maxConverts: number; /** Requests per person a week, 0 is any number */ requestLimit: number; keepDays: number; guideHours: number; tlsPort: number; addresses: Addresses }
+export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; /** How many files were searched for intros and credits, and what is being looked at */ marks: { all: number; done: number; now: string }; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string; started: number }
+export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; shareTvs: boolean; showNames: boolean; maxStreams: number; maxConverts: number; /** Requests per person a week, 0 is any number */ requestLimit: number; keepDays: number; recordShows: number; recordMovies: number; findAds: boolean; /** The server has what it takes to find commercials */ findsAds: boolean; findMarks: boolean; guideHours: number; tlsPort: number; addresses: Addresses }
 export interface Device { id: number; device: string; platform: string; ip: string; seen: number; created: number }
 export interface Match { provider: string; id: string; title: string; year: number | null; overview: string; poster: string | null }
 export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; request: Asking; streams: number }

@@ -1,0 +1,115 @@
+import "pkg:/components/lib/ui.bs"
+
+' Recordings in words, and the choices for them. The same ones the other apps offer.
+
+' "S14 E9", or the date for a show that is on every day.
+function episodeOf(r as object) as string
+    if some(r.date) and (not some(r.episode) or (some(r.season) and r.season > 1900)) then return dateOf(r.date)
+    if some(r.season) and r.season > 1900 then return ""
+    if some(r.season) and some(r.episode) then return "S" + r.season.toStr() + " E" + r.episode.toStr()
+    if some(r.episode) then return "Episode " + r.episode.toStr()
+    return ""
+end function
+function placeName(d as object, id as dynamic) as string
+    if d.places <> invalid and id <> invalid
+        for each p in d.places
+            if p.id = id then return p.name
+        end for
+    end if
+    return "Recordings folder"
+end function
+function recordingLine(r as object) as string
+    return joined([episodeOf(r), r.sub, r.channel])
+end function
+function ruleLine(d as object, r as object) as string
+    out = [pick(r.onlyNew = true, "New episodes", "New episodes and repeats"), pick(r.anywhere = true, "any channel", r.channel), placeName(d, r.library)]
+    if some(r.keep) then out.push("keeps the latest " + r.keep.toStr())
+    if some(r.recorded) then out.push(timesOf(r.recorded, "recording") + " so far")
+    return joined(out)
+end function
+' What a new recording starts with.
+function startWith(d as object, movie as boolean, knows as boolean) as object
+    x = d.defaults
+    if x = invalid then x = { shows: 0, movies: 0, early: 60, late: 180, ads: false }
+    return { library: pick(movie, x.movies, x.shows), onlyNew: knows, anywhere: false, early: x.early, late: x.late, keep: 0, ads: x.ads }
+end function
+function optionsOf(r as object) as object
+    return { library: r.library, onlyNew: r.onlyNew = true, anywhere: r.anywhere = true, early: r.early, late: r.late, keep: pick(r.keep = invalid, 0, r.keep), ads: r.ads = true }
+end function
+' The answers to one question, as pairs of a value and its words.
+function answers(d as object, id as string, o as object, movie as boolean, channel as string) as object
+    if id = "onlyNew" then return [[true, "New ones only"], [false, "New ones and repeats"]]
+    if id = "anywhere" then return [[false, "Only " + channel], [true, "Any channel"]]
+    if id = "ads" then return [[true, "Find them, to skip"], [false, "Leave them alone"]]
+    out = []
+    if id = "library"
+        if d.places <> invalid
+            for each p in d.places
+                if p.ready = true and p.kind = pick(movie, "movie", "show") then out.push([p.id, p.name])
+            end for
+        end if
+        out.push([0, "Recordings folder"])
+        return out
+    end if
+    steps = [0, 60, 120, 180, 240, 300, 600, 900, 1800, 3600]
+    if id = "keep" then steps = [0, 1, 3, 5, 10, 20, 50]
+    known = false
+    for each s in steps
+        if s = o[id] then known = true
+    end for
+    if not known then steps.push(o[id])
+    for each s in steps
+        if id = "keep"
+            out.push([s, pick(s = 0, "Every episode", "The latest " + s.toStr())])
+        else
+            out.push([s, pick(s = 0, "On time", cint(s / 60).toStr() + " min " + pick(id = "early", "early", "late"))])
+        end if
+    end for
+    return out
+end function
+function askLine(d as object, id as string, o as object, movie as boolean, channel as string) as object
+    labels = { library: "Save in", early: "Start", late: "Stop", ads: "Commercials", onlyNew: "Episodes", anywhere: "Channel", keep: "Keep" }
+    l = answers(d, id, o, movie, channel)
+    words = l[0][1]
+    for each a in l
+        if a[0] = o[id] then words = a[1]
+    end for
+    return { id: "ask:" + id, label: labels[id], hint: words }
+end function
+' The questions as lines for a sheet.
+function askLines(d as object, o as object, movie as boolean, channel as string, series as boolean) as object
+    ids = ["library", "early", "late"]
+    if d.findsAds = true then ids.push("ads")
+    if series then ids = ["onlyNew", "anywhere", "keep"]
+    out = []
+    for each id in ids
+        out.push(askLine(d, id, o, movie, channel))
+    end for
+    return out
+end function
+' Pressing a line moves it to the next answer.
+sub turnAsk(d as object, id as string, o as object, movie as boolean, channel as string)
+    l = answers(d, id, o, movie, channel)
+    at = -1
+    for i = 0 to l.count() - 1
+        if l[i][0] = o[id] then at = i
+    end for
+    o[id] = l[(at + 1) mod l.count()][0]
+end sub
+' Names keep their capitals on the way to the server.
+function optionBody(o as object, series as boolean) as object
+    b = { "library": o.library, "early": o.early, "late": o.late, "ads": o.ads }
+    if series then b.append({ "onlyNew": o.onlyNew, "anywhere": o.anywhere, "keep": o.keep })
+    return b
+end function
+function recordSheet(d as object, title as string, o as object, movie as boolean, channel as string, first as string) as object
+    items = [{ id: "one", icon: "record", label: pick(movie, "Record", "Record this one") }]
+    if not movie then items.push({ id: "all", icon: "list", label: "Record the series" })
+    items.push({ group: "How" })
+    items.append(askLines(d, o, movie, channel, false))
+    if not movie
+        items.push({ group: "For the series" })
+        items.append(askLines(d, o, movie, channel, true))
+    end if
+    return { title: "Record " + title, items: items, first: first }
+end function

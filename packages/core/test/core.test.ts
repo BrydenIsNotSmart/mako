@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Api } from '../src/api.ts';
 import { airline } from '../src/live.ts';
-import { clock, facts, span } from '../src/format.ts';
+import { clock, date, facts, midnight, span } from '../src/format.ts';
+import { episodeOf, finished, moved, playOf, recordForm, ruleLine, schedule, startWith, turn } from '../src/recording.ts';
 import { details, dropped } from '../src/details.ts';
-import type { Look } from '../src/types.ts';
+import type { Look, Recording, Recordings, Rule } from '../src/types.ts';
 import { Playback, type Engine } from '../src/playback.ts';
 import { TvLink } from '../src/tvs.ts';
 import { requestLine, seasonsLine } from '../src/requests.ts';
@@ -26,8 +27,8 @@ test('colours match CSS oklch', () => { assert.equal(hex(1, 0, 0), '#ffffff'); a
 function rig(session: object) {
   const plays: any[] = [], engine = { loads: [] as any[], seeks: [] as number[], load(s: any) { this.loads.push(s); }, play() {}, pause() {}, rate() {}, stop() {}, seek(t: number) { this.seeks.push(t); } };
   const api = { url: (p: string) => p, delete: async () => ({}), post: async () => ({}), play: async (b: any) => { plays.push(b); return { id: 's', mode: 'direct', url: '/f', hls: false, offset: 0, start: b.start ?? 0, duration: 1000, audio: [], audioIndex: 0, subs: [], markers: [], chapters: [], ...session, ...(b.mode && { mode: b.mode, hls: true, offset: b.start ?? 0 }) }; } } as unknown as Api;
-  const p = new Playback(api, {} as never, { get: (_, d) => d, set() {} }); p.engine = engine as unknown as Engine;
-  return { p, plays, engine };
+  const prefs = new Map<string, any>(), p = new Playback(api, {} as never, { get: (k, d) => prefs.get(k) ?? d, set: (k, v) => void prefs.set(k, v) }); p.engine = engine as unknown as Engine;
+  return { p, plays, engine, prefs, seeks: engine.seeks };
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 test('falls back from file to copy to conversion, keeping the position', async () => {
@@ -123,4 +124,27 @@ test('requests are described in words everybody knows', () => {
   assert.equal(seasonsLine([1, 2]), 'Seasons 1 and 2');
   assert.equal(seasonsLine([1, 2, 3, 4]), 'Seasons 1 to 4');
   assert.equal(seasonsLine([1, 3, 5]), 'Seasons 1, 3 and 5');
+});
+test('recordings: the form, the schedule and the order', () => {
+  const rec = (id: number, start: number, more: object = {}) => ({ id, start, stop: start + 3600, state: 'scheduled', title: `T${id}`, sub: '', channel: 'WPIX', season: null, episode: null, date: '', play: null, ...more }) as unknown as Recording;
+  const rule = (id: number, more: object = {}) => ({ id, title: `R${id}`, channel: 'WPIX', onlyNew: true, anywhere: false, library: 3, early: 60, late: 150, keep: 0, ads: false, recorded: 0, ...more }) as unknown as Rule;
+  const noon = midnight(Date.now() / 1000, 1) + 43200, d = { recordings: [rec(2, noon + 86400), rec(1, noon), rec(3, noon + 60), rec(4, noon - 86400 * 3, { state: 'done' })], rules: [rule(1), rule(2), rule(3)], places: [{ id: 3, name: 'DVR', kind: 'show', ready: true }, { id: 4, name: 'Films', kind: 'movie', ready: true }, { id: 5, name: 'Shut', kind: 'show', ready: false }], defaults: { shows: 3, movies: 0, early: 60, late: 180, ads: true }, findsAds: true } as Recordings;
+  assert.deepEqual(schedule(d).map((g) => [g.day, g.list.map((r) => r.id)]), [['Tomorrow', [1, 3]], [schedule(d)[1].day, [2]]]); assert.deepEqual(finished(d).map((r) => r.id), [4]);
+  const f = recordForm(d, { series: true, movie: false, channel: 'WPIX' }, rule(1)); assert.deepEqual(f.map((a) => `${a.label}: ${a.text}`), ['Episodes: New ones only', 'Channel: Only WPIX', 'Save in: DVR', 'Start: 1 min early', 'Stop: 2.5 min late', 'Keep: Every episode', 'Commercials: Leave them alone']);
+  assert.deepEqual(f[2].choices.map((c) => c.label), ['DVR', 'Recordings folder'], 'only places it can go'); assert.equal(turn(f[2]), 0); assert.equal(turn(f[0]), false);
+  const one = startWith(d, true, true); assert.deepEqual([one.library, one.late, one.ads], [0, 180, true]); assert.deepEqual(recordForm(d, { series: false, movie: true, channel: '' }, one).map((a) => a.id), ['library', 'early', 'late', 'ads']);
+  assert.deepEqual(moved(d.rules, 3, -1), [1, 3, 2]); assert.deepEqual(moved(d.rules, 1, -1), [1, 2, 3]);
+  assert.equal(ruleLine(d, rule(1, { keep: 5, recorded: 2, anywhere: true })), 'New episodes · any channel · DVR · keeps the latest 5 · 2 recordings so far');
+  assert.equal(episodeOf({ season: 14, episode: 9 }), 'S14 E9'); assert.equal(episodeOf({ season: 2026, episode: 255, date: '2026-12-25' }), date('2026-12-25')); assert.equal(episodeOf({}), '');
+  assert.deepEqual(playOf(rec(9, 0)), { kind: 'recording', id: 9 }); assert.deepEqual(playOf(rec(9, 0, { play: { kind: 'episode', id: 4 } })), { kind: 'episode', id: 4 });
+});
+test('skipping by itself: once, only from the beginning, and credits lead on', async () => {
+  const markers = [{ kind: 'intro', start: 10, end: 70 }, { kind: 'credits', start: 900, end: 1000 }], next = { id: 2, season: 1, number: 2, name: 'B', still: '' };
+  const { p, prefs, seeks } = rig({ duration: 1000, markers, next }); let on = 0; p.next = () => { on++; };
+  await p.open({ kind: 'episode', id: 1 }, 0); p.playing(); p.time(11, 20, 20); assert.equal(p.marker?.kind, 'intro'); assert.equal(p.state.position, 11, 'nobody asked for it');
+  prefs.set('skipIntros', true); prefs.set('skipCredits', true);
+  p.time(40, 50, 50); assert.equal(p.state.position, 40, 'someone went into the middle of it on purpose');
+  p.time(12, 20, 20); assert.equal(p.state.position, 70); assert.equal(seeks.at(-1), 70); await wait(1600);
+  p.time(12, 20, 20); assert.equal(p.state.position, 12, 'going back plays it');
+  assert.equal(p.upNext, null); p.time(901, 950, 950); assert.equal(p.upNext, 99); assert.equal(on, 1); p.time(902, 950, 950); assert.equal(on, 1); await p.close();
 });

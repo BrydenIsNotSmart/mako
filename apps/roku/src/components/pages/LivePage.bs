@@ -1,3 +1,4 @@
+import "pkg:/components/lib/dvr.bs"
 import "pkg:/components/lib/play.bs"
 import "pkg:/components/lib/guide.bs"
 
@@ -29,7 +30,7 @@ sub init()
 
     m.chips = new Strip(m.desk, 40, 268, 740, "chip")
     m.recs = new Strip(m.desk, 790, 266, 140)
-    m.recs.set([{ id: "recs", icon: "record", label: "Recordings", quiet: true }])
+    m.recs.set([{ id: "recs", icon: "record", label: "Schedule", quiet: true }])
     place(m.recs.root, 920 - m.recs.span + 8, 266)
     guideInit(m.desk, 306)
     m.nothing = text(m.desk, { c: m.C.soft, x: 240, y: 390, width: 480, align: "center", lines: 3 })
@@ -133,6 +134,7 @@ sub onClock()
 end sub
 sub onRecordings(res as object, ctx as dynamic)
     if not res.ok then return
+    m.recData = res.data
     m.g.recorded = {}
     for each r in res.data.recordings
         if r.state <> "failed" then m.g.recorded[r.channelId + ":" + r.start.toStr()] = true
@@ -833,20 +835,29 @@ sub showing(c as object, p as dynamic)
     if p <> invalid
         title = p[3]
         words = [{ t: c[2] + " · " + dayOf(p[1]) + ", " + timeOf(p[1]) + " to " + timeOf(p[2]), soft: true }]
+        said = []
+        if p.count() > 9
+            said.push(episodeOf({ season: p[6], episode: p[7], date: "" }))
+            if p[8] <> invalid and p[8] = 1 then said.push("New")
+        end if
+        if joined(said) <> "" then words.push({ t: joined(said), s: 14 })
         t = about(p)
         if t <> "" then words.push({ t: t, s: 14.5 })
         if p[2] >= nowS()
             if m.g.recorded[c[0] + ":" + p[1].toStr()] = true
-                items.push({ id: "recs", icon: "record", label: "Already being recorded", hint: "Manage it under Recordings" })
-            else
-                items.push({ id: "record", icon: "record", label: "Record this" })
-                items.push({ id: "series", icon: "record", label: "Record every showing" })
+                items.push({ id: "recs", icon: "record", label: "Already being recorded", hint: "See it in the schedule" })
+            else if m.global.me.record <> false
+                items.push({ id: "record", icon: "record", label: "Record", hint: pick(p[9] <> invalid and p[9] = 1, "", "This one or the series") })
             end if
         end if
     end if
     sheet({ title: title, text: words, items: items, first: first })
 end sub
 sub onSheet(id as string)
+    if m.sheetFor = "record"
+        howAnswered(id)
+        return
+    end if
     if m.sheetFor = "options"
         playerAnswer(id)
         if m.full then poke()
@@ -870,18 +881,41 @@ sub onSheet(id as string)
         if m.filter.type = "favorites" then choose(false) else guideRefresh()
         light()
     end if
-    if id = "record" or id = "series" then record(m.sc, m.sp, id = "series")
+    if id = "record" then askHow("one")
     if id = "recs" then go("Recordings", {})
 end sub
-sub record(c as object, p as object, all as boolean)
-    words = pick(all, "Every showing of " + p[3] + " will be recorded", pick(p[1] <= nowS(), "Recording " + p[3], p[3] + " will be recorded"))
-    api("POST", "/recordings", { "channel": c[0], "programme": p[0], "series": all }, onSaved, words)
+' What to record, and how. Pressing a choice moves it on and leaves the panel open.
+sub askHow(first as string)
+    movie = m.sp[9] <> invalid and m.sp[9] = 1
+    if m.sheetFor <> "record"
+        if m.recData = invalid
+            record(m.sc, m.sp, false)
+            return
+        end if
+        m.how = startWith(m.recData, movie, m.sp[8] <> invalid)
+        m.sheetFor = "record"
+    end if
+    sheet(recordSheet(m.recData, m.sp[3], m.how, movie, m.sc[2], first))
+end sub
+sub howAnswered(id as string)
+    if left(id, 4) = "ask:"
+        turnAsk(m.recData, mid(id, 5), m.how, m.sp[9] <> invalid and m.sp[9] = 1, m.sc[2])
+        askHow(id)
+        return
+    end if
+    m.sheetFor = ""
+    if id = "one" or id = "all" then record(m.sc, m.sp, id = "all", optionBody(m.how, id = "all"))
+end sub
+sub record(c as object, p as object, all as boolean, how = {} as object)
+    words = pick(all, p[3] + " is recorded from now on", pick(p[1] <= nowS(), "Recording " + p[3], p[3] + " will be recorded"))
+    api("POST", "/recordings", { "channel": c[0], "programme": p[0], "series": all, "options": how }, onSaved, words)
 end sub
 sub onSaved(res as object, words as string)
     if not res.ok
         toast(res.error)
         return
     end if
+    if res.data <> invalid and some(res.data.clash) then words = "Planned, but it will probably be missed. " + res.data.clash
     if words <> "" then toast(words)
     api("GET", "/recordings", invalid, onRecordings)
 end sub

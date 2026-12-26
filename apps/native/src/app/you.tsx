@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { QUALITIES, useApi, useMe, useSend, type Me } from '@mako/core';
+import { QUALITIES, SKIP_LINES, useApi, useMe, useSend, type Me } from '@mako/core';
 import { Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, STEPS, T, Tap, toast, TV } from '../kit.tsx';
 import { useSession } from '../session.tsx';
 import { prefs } from '../store.ts';
@@ -17,6 +17,7 @@ export default function You() {
     {!TV && <Line icon="tv" label="Sign in a TV" hint="Enter the code the TV shows" onPress={() => setSheet('link')} />}
     <Group title="On this device" />
     <Line icon="next" label="Play the next episode automatically" hint={auto ? 'On' : 'Off'} onPress={() => { prefs.set('autoplay', !auto); setAuto(!auto); }} />
+    {SKIP_LINES.map(([k, name]) => <Skip key={k} k={k} name={name} />)}
     <Line icon="sliders" label="Video quality" hint={QUALITIES.find((x) => x.value === q)?.label} onPress={() => setSheet('quality')} />
     {me.admin && !TV && <><Group title="Server" /><Line icon="gear" label="Server settings" hint="Opens in your browser" onPress={() => void Linking.openURL(`${api.base}/settings`)} /></>}
     <Group title="Account" /><Line icon="out" label="Sign out" onPress={s.signOut} /><Line icon="swap" label="Use another server" onPress={() => setSheet('leave')} />
@@ -25,6 +26,7 @@ export default function You() {
     <Sheet open={sheet === 'link'} title="Sign in a TV" onClose={() => setSheet(null)}><LinkTv me={me} done={() => setSheet(null)} /></Sheet>
   </ScrollView>;
 }
+function Skip({ k, name }: { k: string; name: string }) { const [on, set] = useState(() => prefs.get(k, false)); return <Line icon="forward30" label={name} hint={on ? 'On' : 'Off'} onPress={() => { prefs.set(k, !on); set(!on); }} />; }
 function LinkTv({ me, done }: { me: Me; done: () => void }) {
   const api = useApi(), [code, setCode] = useState(''), go = useSend(() => api.post<{ device: string }>('/link/approve', { code }), (r) => { toast(`${r.device} is signed in`); done(); });
   return <View style={{ paddingHorizontal: 12, gap: 14, paddingBottom: 12 }}><T soft>Open Mako on the TV and enter the six digits it shows. It will be signed in as {me.name}.</T><Input value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoFocus accessibilityLabel="Six digit code" placeholder="000000" style={{ height: 64, fontSize: 30, letterSpacing: 10, textAlign: 'center', fontFamily: 'Archivo-700' }} />{!!go.error && <T c="#ff9d92" s={14}>{go.error}</T>}<Btn main big label="Sign in the TV" disabled={code.length < 6} busy={go.busy} onPress={() => go.send()} /></View>;

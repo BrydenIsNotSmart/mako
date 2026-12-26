@@ -4,7 +4,7 @@ import { ApiError, query, type Api } from './api.ts';
 import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, type Facts } from './details.ts';
 import type { Playback } from './playback.ts';
-import type { Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
+import type { Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 const Ctx = createContext<Api | null>(null);
@@ -18,7 +18,10 @@ export const useMe = () => useGet<Me>(['me'], '/me', { calm: true });
 export const useHome = () => useGet<Home>(['home'], '/home', { stale: 5_000 });
 export const useOnNow = (on: boolean) => useGet<OnNow[]>(['now'], on ? '/live/now' : null, { poll: 60_000 });
 export const useTitle = (id: number) => useGet<Title>(['title', id], `/titles/${id}`, { stale: 2_000 });
-export const useRecordings = () => { const q = useGet<Recordings>(['recordings'], '/recordings', { poll: 15_000, stale: 2_000 }), busy = q.data?.recordings.some((r) => r.state === 'saving'), { refetch } = q; useEffect(() => { if (!busy) return; const t = setInterval(() => void refetch(), 1_500); return () => clearInterval(t); }, [busy, refetch]); return q; };
+export const useRecordings = () => { const q = useGet<Recordings>(['recordings'], '/recordings', { poll: 15_000, stale: 2_000 }), busy = q.data?.recordings.some((r) => r.state === 'saving'), { refetch } = q; useEffect(() => { if (!busy) return; const t = setInterval(() => void refetch(), 1_500); return () => clearInterval(t); }, [busy, refetch]);
+  // An older server knows nothing about libraries, commercials and so on.
+  const data = useMemo(() => q.data && { ...PLAIN, ...q.data }, [q.data]); return { ...q, data }; };
+const PLAIN: Pick<Recordings, 'places' | 'defaults' | 'findsAds'> = { places: [], defaults: { shows: 0, movies: 0, early: 60, late: 180, ads: false }, findsAds: false };
 export const useStatus = (poll = 3_000) => useGet<Status>(['status'], '/status', { poll, stale: 0 });
 export const useLibraries = (poll?: number) => useGet<Library[]>(['libraries'], '/libraries', { poll, stale: 0 });
 export const useSources = (poll?: number) => useGet<Sources>(['sources'], '/live/sources', { poll, stale: 0 });
@@ -82,7 +85,12 @@ export function useAct() {
       qc.setQueryData<LineupData>([api.key, 'lineup'], (d) => d && { ...d, favorites: favorite ? [...d.favorites.filter((x) => x !== id), id] : d.favorites.filter((x) => x !== id) });
       await api.post(`/live/channels/${id}/favorite`, { favorite }); await fresh('now');
     },
-    async record(channel: string, programme: number, series: boolean) { await api.post('/recordings', { channel, programme, series }); await fresh('recordings'); },
+    /** Gives back why it will probably be missed, if so. */
+    async record(channel: string, programme: number, series: boolean, options: Partial<RecordOptions> = {}) { const r = await api.post<{ clash?: string | null }>('/recordings', { channel, programme, series, options }); await fresh('recordings'); return r.clash ?? null; },
+    async editRecording(id: number, o: Partial<RecordOptions>) { await api.patch(`/recordings/${id}`, o); await fresh('recordings'); },
+    async editRule(id: number, o: Partial<RecordOptions>) { await api.patch(`/rules/${id}`, o); await fresh('recordings'); },
+    async orderRules(ids: number[]) { try { await api.post('/rules/order', { ids }); } finally { await fresh('recordings'); } },
+    async remark(id: number) { await api.post(`/titles/${id}/marks`); },
     async dropRecording(id: number) { await api.delete(`/recordings/${id}`); await fresh('recordings'); },
     async ask(f: { kind: Kind; id: string }, seasons?: number[]) { try { return await api.post<Request>('/requests', { kind: f.kind, id: f.id, seasons }); } finally { await fresh(...ASKED); } },
     async answer(id: number, approve: boolean, note = '') { try { await api.post(`/requests/${id}`, { approve, note }); } finally { await fresh(...ASKED); } },

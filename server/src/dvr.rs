@@ -1,65 +1,106 @@
-//! Recordings: one programme, or every airing of a show on a channel.
-use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+//! Recordings: one programme, or a series. What to record is decided in plan.rs; this does it and puts the result where it belongs.
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex}, time::Duration};
 
-use axum::{Json, extract::{Path, State}};
+use axum::{Json, extract::{Path as P, State}};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::FromRow;
 use tokio::{io::AsyncWriteExt, process::Command};
 
-use crate::{app::{App, E, R, S, now}, auth::User, live, probe, tuner::{Why, tune}};
+use crate::{ads, app::{App, E, R, S, now}, auth::{Admin, User}, library::{self, Library}, live, parse, plan::{self, AIRING, Airing, Rule, plan}, probe, stream::redact, tuner::{Why, tune}};
 
 #[derive(FromRow, Clone)]
-struct Rec { id: i64, user_id: Option<i64>, rule_id: Option<i64>, channel_id: String, channel: String, title: String, sub: String, descr: String, genre: String, start: i64, stop: i64, state: String, error: Option<String>, path: Option<String>, duration: f64 }
-const COLS: &str = "id, user_id, rule_id, channel_id, channel, title, sub, descr, genre, start, stop, state, error, path, duration";
-
-/// Turns rules into scheduled recordings. An episode that is already recorded is not recorded again.
-pub async fn plan(app: &App) -> anyhow::Result<()> {
-    sqlx::query("INSERT OR IGNORE INTO recordings (user_id, rule_id, channel_id, channel, title, sub, descr, genre, start, stop)
-        SELECT r.user_id, r.id, c.id, c.name, p.title, p.sub, p.descr, p.genre, p.start, p.stop FROM rules r JOIN channels c ON c.id = r.channel_id JOIN programmes p ON p.ch = c.guide AND p.title = r.title COLLATE NOCASE
-        WHERE p.stop > ?1 AND NOT EXISTS (SELECT 1 FROM recordings x WHERE x.title = p.title AND p.sub != '' AND x.sub = p.sub AND x.state != 'failed') GROUP BY r.id, CASE p.sub WHEN '' THEN p.start ELSE p.sub END HAVING p.start = MIN(p.start)").bind(now()).execute(&app.db).await?;
-    // The guide moved a show that has not started: follow it by dropping the old slot.
-    sqlx::query("DELETE FROM recordings WHERE state = 'scheduled' AND rule_id IS NOT NULL AND start > ?1 AND EXISTS (SELECT 1 FROM channels c JOIN programmes p ON p.ch = c.guide WHERE c.id = channel_id AND p.start <= recordings.start AND p.stop > recordings.start AND p.title != recordings.title)").bind(now()).execute(&app.db).await?;
-    Ok(())
+struct Rec { id: i64, user_id: Option<i64>, rule_id: Option<i64>, channel_id: String, channel: String, title: String, sub: String, descr: String, genre: String, start: i64, stop: i64, state: String, error: Option<String>, path: Option<String>, duration: f64,
+    season: Option<i64>, episode: Option<i64>, fresh: Option<bool>, movie: bool, date: String, size: Option<i64>, clash: Option<String>, library_id: Option<i64>, early: Option<i64>, late: Option<i64>, ads: Option<bool> }
+/// With what the series says filled in where the recording itself says nothing.
+const COLS: &str = "r.id, r.user_id, r.rule_id, r.channel_id, r.channel, r.title, r.sub, r.descr, r.genre, r.start, r.stop, r.state, r.error, r.path, r.duration, r.season, r.episode, r.fresh, r.movie, r.date, r.size, r.clash,
+    COALESCE(r.library_id, u.library_id) AS library_id, COALESCE(r.early, u.early) AS early, COALESCE(r.late, u.late) AS late, COALESCE(r.ads, u.ads) AS ads FROM recordings r LEFT JOIN rules u ON u.id = r.rule_id";
+impl Rec {
+    fn early(&self, app: &App) -> i64 { self.early.unwrap_or(app.settings().pad_before) }
+    fn late(&self, app: &App) -> i64 { self.late.unwrap_or(app.settings().pad_after) }
+    fn ads(&self, app: &App) -> bool { self.ads.unwrap_or(app.settings().find_ads) }
+    /// Which library it goes to. 0 is the recordings folder.
+    fn shelf(&self, app: &App) -> i64 { self.library_id.unwrap_or_else(|| { let s = app.settings(); if self.movie { s.record_movies } else { s.record_shows } }) }
 }
 
+/// Sources that a recording is waiting for. One that is only recording extra minutes makes room.
+static WAITING: Mutex<Vec<(i64, String)>> = Mutex::new(vec![]);
+fn wait_for(source: i64, channel: &str, on: bool) { let mut w = WAITING.lock().unwrap(); w.retain(|x| x.1 != channel); if on { w.push((source, channel.into())); } }
+fn wanted(source: i64, channel: &str) -> bool { WAITING.lock().unwrap().iter().any(|w| w.0 == source && w.1 != channel) }
+
 pub async fn run(app: Arc<App>) {
-    let _ = sqlx::query("UPDATE recordings SET state = 'scheduled' WHERE state IN ('recording', 'saving')").execute(&app.db).await;
-    let mut going: HashMap<i64, tokio::task::JoinHandle<()>> = HashMap::new();
+    // A restart in the middle: these go on, or are at least put together from what there is.
+    let mut cut: Vec<i64> = sqlx::query_scalar("SELECT id FROM recordings WHERE state IN ('recording', 'saving')").fetch_all(&app.db).await.unwrap_or_default();
+    let mut going: HashMap<i64, tokio::task::JoinHandle<()>> = HashMap::new(); let mut planned = 0;
     loop {
         let (t, s) = (now(), app.settings());
         going.retain(|_, h| !h.is_finished());
-        let _ = sqlx::query("UPDATE recordings SET state = 'failed', error = 'The server was off when this aired.' WHERE state = 'scheduled' AND stop + ? <= ?").bind(s.pad_after).bind(t).execute(&app.db).await;
-        let due: Vec<Rec> = sqlx::query_as(&format!("SELECT {COLS} FROM recordings WHERE state = 'scheduled' AND start - ? <= ? AND stop + ? > ?")).bind(s.pad_before).bind(t).bind(s.pad_after).bind(t).fetch_all(&app.db).await.unwrap_or_default();
+        let _ = sqlx::query("UPDATE recordings SET state = 'failed', error = COALESCE(clash, 'The server was off when this aired.') WHERE state = 'scheduled' AND stop + ? <= ?").bind(s.pad_after).bind(t).execute(&app.db).await;
+        // The query casts a wide net; how early or late is up to each recording.
+        let due: Vec<Rec> = sqlx::query_as(&format!("SELECT {COLS} WHERE r.state = 'scheduled' AND r.start - 7200 <= ?1 AND r.stop + 14400 > ?1")).bind(t).fetch_all(&app.db).await.unwrap_or_default();
+        let mut due: Vec<Rec> = due.into_iter().filter(|r| r.start - r.early(&app) <= t && r.stop + r.late(&app) > t && !going.contains_key(&r.id)).collect();
+        for id in cut.drain(..) { due.extend(sqlx::query_as::<_, Rec>(&format!("SELECT {COLS} WHERE r.id = ?")).bind(id).fetch_optional(&app.db).await.ok().flatten()); }
         for r in due {
             let (app, id) = (app.clone(), r.id);
-            let _ = sqlx::query("UPDATE recordings SET state = 'recording', error = NULL WHERE id = ?").bind(id).execute(&app.db).await;
+            let _ = sqlx::query("UPDATE recordings SET state = CASE state WHEN 'saving' THEN state ELSE 'recording' END, error = NULL, clash = NULL WHERE id = ?").bind(id).execute(&app.db).await;
             going.insert(id, tokio::spawn(async move {
-                let end = r.stop + app.settings().pad_after;
-                let res = record(&app, &r, end).await;
-                let q = match res {
-                    Ok((path, p)) => sqlx::query("UPDATE recordings SET state = 'done', error = NULL, path = ?, duration = ?, probe = ? WHERE id = ?").bind(path.to_string_lossy().into_owned()).bind(p.duration).bind(serde_json::to_string(&p).unwrap_or_default()).bind(id),
-                    Err(e) => { tracing::warn!("recording {id}: {}", crate::stream::redact(&format!("{e:#}"))); sqlx::query("UPDATE recordings SET state = 'failed', error = ? WHERE id = ?").bind(crate::stream::redact(&format!("{e:#}"))).bind(id) }
-                };
-                let _ = q.execute(&app.db).await;
+                let res = record(&app, &r).await; wait_for(0, &r.channel_id, false);
+                match res {
+                    Ok(d) => {
+                        let _ = sqlx::query("UPDATE recordings SET state = 'done', error = ?, path = ?, duration = ?, probe = ?, size = ?, library_id = ? WHERE id = ?").bind(d.note).bind(d.path.to_string_lossy().into_owned()).bind(d.probe.duration).bind(serde_json::to_string(&d.probe).unwrap_or_default()).bind(d.size).bind(d.library).bind(id).execute(&app.db).await;
+                        if d.library > 0 { library::scan(&app, d.library); }
+                        if r.ads(&app) { ads::find(app.clone(), d.path); }
+                        if let Some(u) = r.rule_id { trim(&app, u).await; }
+                    }
+                    Err(e) => {
+                        let m = redact(&format!("{e:#}")); tracing::warn!("recording {id}: {m}");
+                        let _ = sqlx::query("UPDATE recordings SET state = 'failed', error = ? WHERE id = ?").bind(m).bind(id).execute(&app.db).await;
+                        // Perhaps it is shown again.
+                        if r.rule_id.is_some() { let _ = plan(&app).await; }
+                    }
+                }
             }));
         }
+        // The guide on disk grows into view by itself, so a look every hour is enough between imports. What is on already
+        // has begun by now: a plan only knows shows that are still to come.
+        if t - planned > 3600 { planned = t; if let Err(e) = plan(&app).await { tracing::error!("recording rules: {e:#}"); } }
         if s.keep_days > 0 {
-            let old: Vec<(i64, Option<String>)> = sqlx::query_as("SELECT id, path FROM recordings WHERE state = 'done' AND stop < ? LIMIT 20").bind(t - s.keep_days * 86400).fetch_all(&app.db).await.unwrap_or_default();
-            for (id, path) in old {
-                tracing::info!("recording {id} is older than {} days and was removed", s.keep_days);
-                erase(&app, path).await; let _ = sqlx::query("DELETE FROM recordings WHERE id = ?").bind(id).execute(&app.db).await;
-            }
+            let old: Vec<Rec> = sqlx::query_as(&format!("SELECT {COLS} WHERE r.state = 'done' AND r.stop < ? AND COALESCE(r.library_id, 0) = 0 LIMIT 20")).bind(t - s.keep_days * 86400).fetch_all(&app.db).await.unwrap_or_default();
+            for r in old { tracing::info!("recording {} is older than {} days and was removed", r.id, s.keep_days); let _ = forget(&app, &r).await; }
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
-/// Only files Mako itself wrote into the recordings folder are ever deleted.
-async fn erase(app: &App, path: Option<String>) {
-    if let Some(p) = path.map(PathBuf::from) && p.starts_with(app.record_dir()) { let _ = tokio::fs::remove_file(&p).await; if let Some(d) = p.parent() { let _ = tokio::fs::remove_dir(d).await; } }
+/// Keeps only the latest of a series, when someone asked for that.
+async fn trim(app: &Arc<App>, rule: i64) {
+    let keep: i64 = sqlx::query_scalar("SELECT keep FROM rules WHERE id = ?").bind(rule).fetch_optional(&app.db).await.ok().flatten().unwrap_or(0); if keep <= 0 { return; }
+    let old: Vec<Rec> = sqlx::query_as(&format!("SELECT {COLS} WHERE r.state = 'done' AND r.rule_id = ? ORDER BY r.start DESC LIMIT -1 OFFSET ?")).bind(rule).bind(keep).fetch_all(&app.db).await.unwrap_or_default();
+    for r in old { let _ = forget(app, &r).await; }
 }
-/// Only a clear answer ends a recording: a database that is busy for a moment does not.
-async fn stopped(app: &App, id: i64) -> bool { sqlx::query_scalar::<_, String>("SELECT state FROM recordings WHERE id = ?").bind(id).fetch_optional(&app.db).await.is_ok_and(|s| s.as_deref() != Some("recording")) }
+/// Deletes a recording. For a series it stays known as had, or the next repeat would be recorded again.
+async fn forget(app: &Arc<App>, r: &Rec) -> anyhow::Result<()> {
+    erase(app, r).await;
+    if r.rule_id.is_some() { sqlx::query("UPDATE recordings SET state = 'skipped', path = NULL, probe = NULL, size = NULL WHERE id = ?").bind(r.id).execute(&app.db).await?; }
+    else { sqlx::query("DELETE FROM recordings WHERE id = ?").bind(r.id).execute(&app.db).await?; }
+    if let Some(l) = r.library_id.filter(|l| *l > 0) { library::scan(app, l); }
+    Ok(())
+}
+async fn libraries(app: &App) -> Vec<Library> { sqlx::query_as("SELECT * FROM libraries ORDER BY id").fetch_all(&app.db).await.unwrap_or_default() }
+/// Only files Mako itself wrote are ever deleted: those in the recordings folder, and in a library those that are still exactly what was saved.
+async fn erase(app: &App, r: &Rec) {
+    let Some(p) = r.path.as_ref().map(PathBuf::from) else { return };
+    let mine = app.record_dir(); let mut stop: HashSet<PathBuf> = libraries(app).await.iter().flat_map(Library::roots).collect();
+    let safe = p.starts_with(&mine) || (stop.iter().any(|d| p.starts_with(d)) && r.size.is_some() && tokio::fs::metadata(&p).await.is_ok_and(|m| Some(m.len() as i64) == r.size));
+    if !safe { return; }
+    stop.insert(mine);
+    let _ = tokio::fs::remove_file(&p).await; let _ = tokio::fs::remove_file(ads::beside(&p)).await;
+    // The season's folder and the show's, if nothing else is in them.
+    for d in p.ancestors().skip(1).take(2) { if stop.contains(d) || tokio::fs::remove_dir(d).await.is_err() { break; } }
+}
+/// Whether to go on, and until when: the guide may have made it longer. A database that is busy for a moment does not end a recording.
+async fn ends(app: &App, r: &Rec, was: i64) -> Option<i64> {
+    match sqlx::query_as::<_, (String, i64)>("SELECT state, stop FROM recordings WHERE id = ?").bind(r.id).fetch_optional(&app.db).await { Ok(Some((s, stop))) if s == "recording" => Some(stop), Ok(_) => None, Err(_) => Some(was) }
+}
 
 /// The stretches of a recording on disk, oldest first. Versions before 24 December 2026 wrote a single one without a number.
 async fn parts(dir: &std::path::Path, stem: &str) -> std::io::Result<Vec<(u32, PathBuf)>> {
@@ -74,28 +115,75 @@ async fn parts(dir: &std::path::Path, stem: &str) -> std::io::Result<Vec<(u32, P
 /// What ffmpeg's concat reader wants.
 fn playlist(parts: &[PathBuf]) -> String { parts.iter().map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\'', "'\\''"))).collect() }
 
+struct Done { path: PathBuf, probe: probe::Probe, size: i64, /// 0 is the recordings folder
+    library: i64, /// Why it is not where it should be
+    note: Option<String> }
+
+fn safe(s: &str) -> String { s.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).take(80).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ").trim_matches('.').trim().to_string() }
+fn local(t: i64) -> chrono::DateTime<chrono::Local> { chrono::DateTime::from_timestamp(t, 0).unwrap_or_default().with_timezone(&chrono::Local) }
+/// Folders and name in a library, the way Mako and others recognise them. `show` is the folder this show already has there.
+fn place(r: &Rec, show: Option<&str>) -> (PathBuf, String) {
+    let title = safe(&r.title); let title = if title.is_empty() { "Recording".into() } else { title };
+    if r.movie { let year = r.date.get(..4).filter(|y| *y > "1890"); let n = year.map_or(title.clone(), |y| format!("{title} ({y})")); return (PathBuf::from(&n), n); }
+    let end = if r.sub.is_empty() { String::new() } else { format!(" - {}", safe(&r.sub)) };
+    let when = local(r.start);
+    // Daily shows count by date, and so does whatever has no number.
+    let (season, number) = match (r.season.filter(|s| *s < 1000), r.episode) { (Some(s), Some(e)) => (format!("Season {s:02}"), format!("S{s:02}E{e:02}")), _ => (format!("Season {}", when.format("%Y")), when.format("%Y-%m-%d").to_string()) };
+    let folder = show.map_or(title.clone(), String::from);
+    (Path::new(&folder).join(season), format!("{folder} - {number}{end}"))
+}
+/// The library folder it goes to and the name it gets there.
+async fn target(app: &App, r: &Rec, lib: &Library) -> anyhow::Result<(PathBuf, String)> {
+    let roots: Vec<PathBuf> = lib.roots().into_iter().filter(|p| library::writable(p)).collect();
+    anyhow::ensure!(!roots.is_empty(), "Mako is not allowed to write to its folder");
+    let name = parse::fold(&r.title);
+    let there: Vec<(String, String)> = if r.movie { vec![] } else { sqlx::query_as("SELECT t.title, f.path FROM titles t JOIN files f ON f.title_id = t.id WHERE t.library_id = ? GROUP BY t.id").bind(lib.id).fetch_all(&app.db).await? };
+    // A show that is there already keeps its folder, whatever year it has in its name.
+    let known = there.iter().filter(|t| parse::fold(&t.0) == name).find_map(|t| roots.iter().find_map(|d| { let rest = Path::new(&t.1).strip_prefix(d).ok()?; if rest.components().count() < 2 { return None; } Some((d.clone(), rest.iter().next()?.to_string_lossy().into_owned())) }));
+    let (root, show) = match known { Some((d, s)) => (d, Some(s)), None => (roots[0].clone(), None) };
+    let (dir, base) = place(r, show.as_deref()); let dir = root.join(dir);
+    tokio::fs::create_dir_all(&dir).await.map_err(|_| anyhow::anyhow!("Mako is not allowed to write to its folder"))?;
+    // Never over something that is there.
+    let name = [base.clone(), format!("{base} [{}]", local(r.start).format("%Y-%m-%d %H.%M"))].into_iter().chain([format!("{base} [{}]", r.id)]).find(|n| !parse::VIDEO.iter().any(|x| dir.join(format!("{n}.{x}")).exists())).ok_or_else(|| anyhow::anyhow!("it is there already"))?;
+    Ok((dir, name))
+}
+/// Joins the stretches into one file that seeks well everywhere. It gets its name once it is whole.
+async fn join(app: &App, list: &Path, dir: &Path, name: &str, r: &Rec) -> anyhow::Result<PathBuf> {
+    let (tmp, out) = (dir.join(format!(".mako-{}.mkv", r.id)), dir.join(format!("{name}.mkv")));
+    let title = format!("title={}", if r.sub.is_empty() { &r.title } else { &r.sub });
+    let ok = Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-y", "-fflags", "+genpts+igndts", "-f", "concat", "-safe", "0", "-i"]).arg(list).args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-metadata", &title]).arg(&tmp).stdin(Stdio::null()).status().await?.success();
+    if !ok { let _ = tokio::fs::remove_file(&tmp).await; anyhow::bail!("it could not be written, perhaps because the disk is full"); }
+    tokio::fs::rename(&tmp, &out).await?;
+    Ok(out)
+}
+
 /// Reads from the same tuner as everyone watching. An outage or a restart begins a new stretch on a clock of its own,
 /// and the stretches are joined at the end, so it costs seconds rather than the recording.
-async fn record(app: &Arc<App>, r: &Rec, end: i64) -> anyhow::Result<(PathBuf, probe::Probe)> {
-    let safe = |s: &str| s.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).take(80).collect::<String>().trim().trim_matches('.').to_string();
-    let when = chrono::DateTime::from_timestamp(r.start, 0).unwrap_or_default().with_timezone(&chrono::Local).format("%Y-%m-%d %H%M");
+async fn record(app: &Arc<App>, r: &Rec) -> anyhow::Result<Done> {
     let title = safe(&r.title); let title = if title.is_empty() { "Recording".into() } else { title };
     let dir = app.record_dir().join(&title);
     tokio::fs::create_dir_all(&dir).await.map_err(|_| anyhow::anyhow!("The recordings folder cannot be written to."))?;
-    let base = format!("{title} - {when}{}", if r.sub.is_empty() { String::new() } else { format!(" - {}", safe(&r.sub)) });
-    let (stem, mkv) = (format!(".{base}.{}.", r.id), dir.join(format!("{base} [{}].mkv", r.id)));
+    let base = format!("{title} - {}{}", local(r.start).format("%Y-%m-%d %H%M"), if r.sub.is_empty() { String::new() } else { format!(" - {}", safe(&r.sub)) });
+    let stem = format!(".{base}.{}.", r.id);
     let mut n = parts(&dir, &stem).await?.last().map_or(0, |p| p.0);
     let mut trouble = "The channel did not send any video.".to_string();
     let mut first = n == 0 && !dir.join(format!("{stem}part")).exists();
-    while now() < end && !stopped(app, r.id).await {
+    let source: i64 = live::channel(app, &r.channel_id).await.map(|c| c.source_id).unwrap_or(0);
+    let (late, mut stop) = (r.late(app), r.stop);
+    // Past the programme itself, someone else's beginning is worth more than these minutes.
+    let over = |stop: i64| { let t = now(); t >= stop + late || (t >= stop && wanted(source, &r.channel_id)) };
+    while !over(stop) {
+        match ends(app, r, stop).await { Some(s) => stop = s, None => break }
         match tune(app, &r.channel_id, Why::Record).await {
-            Err(e) => trouble = e.1,
-            Ok(h) => match h.tuner.ready(0.0).await {
+            Err(e) => { if e.0 == axum::http::StatusCode::CONFLICT { wait_for(source, &r.channel_id, true); }
+                // The rest of that sentence is for people who want to watch.
+                trouble = e.1.split(" You can join").next().unwrap_or_default().to_string() }
+            Ok(h) => { wait_for(source, &r.channel_id, false); match h.tuner.ready(0.0).await {
                 Err(e) => trouble = e.1,
                 Ok(()) => {
                     // If someone has been watching, the part that already aired is still in the buffer.
                     let w = h.tuner.window();
-                    let from = if first { (r.start - app.settings().pad_before) as f64 - w.lag() } else { w.edge };
+                    let from = if first { (r.start - r.early(app)) as f64 - w.lag() } else { w.edge };
                     first = false;
                     let Some(m) = h.tuner.mark(from) else { continue };
                     n += 1;
@@ -103,70 +191,164 @@ async fn record(app: &Arc<App>, r: &Rec, end: i64) -> anyhow::Result<(PathBuf, p
                     let (mut rd, mut check) = (h.tuner.reader(m), now());
                     loop {
                         let b = tokio::time::timeout(Duration::from_secs(5), rd.next()).await;
-                        let t = now();
                         match b { Ok(Some(b)) => out.write_all(&b).await?, Ok(None) => break, Err(_) => {} }
-                        if t >= end { break; }
-                        if t - check >= 5 { check = t; if stopped(app, r.id).await { break; } }
+                        if over(stop) { break; }
+                        if now() - check >= 5 { check = now(); match ends(app, r, stop).await { Some(s) => stop = s, None => { stop = 0; break } } }
                     }
                     out.flush().await?;
                 }
-            }
+            } }
         }
-        if now() < end { tokio::time::sleep(Duration::from_secs(4)).await; }
+        if !over(stop) { tokio::time::sleep(Duration::from_secs(4)).await; }
     }
     let all: Vec<PathBuf> = parts(&dir, &stem).await?.into_iter().map(|p| p.1).collect();
     // One stretch without a picture in it would end the joined video early.
     let mut good = vec![];
     for p in &all { if tokio::fs::metadata(p).await?.len() >= 100_000 && probe::file(&app.cfg.ffprobe, p).await.is_ok_and(|x| x.video.is_some()) { good.push(p.clone()); } }
-    if good.is_empty() { for p in &all { if tokio::fs::metadata(p).await?.len() < 100_000 { let _ = tokio::fs::remove_file(p).await; } } anyhow::bail!("{trouble}"); }
-    // Repackaged so that seeking works everywhere.
+    if good.is_empty() { for p in &all { if tokio::fs::metadata(p).await?.len() < 100_000 { let _ = tokio::fs::remove_file(p).await; } } let _ = tokio::fs::remove_dir(&dir).await; anyhow::bail!("{trouble}"); }
     let list = dir.join(format!("{stem}list"));
     tokio::fs::write(&list, playlist(&good)).await?;
-    let ok = Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-y", "-fflags", "+genpts+igndts", "-f", "concat", "-safe", "0", "-i"]).arg(&list).args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy"]).arg(&mkv).stdin(Stdio::null()).status().await?.success();
+    // Asked again now, because someone may have changed it while it was being recorded.
+    let to = sqlx::query_as::<_, Rec>(&format!("SELECT {COLS} WHERE r.id = ?")).bind(r.id).fetch_optional(&app.db).await.ok().flatten().map_or_else(|| r.shelf(app), |r| r.shelf(app));
+    let (mut library, mut note, mut path) = (0, None, None);
+    if to > 0 {
+        let lib = libraries(app).await.into_iter().find(|l| l.id == to);
+        let res = match &lib { Some(l) => match target(app, r, l).await { Ok((d, name)) => join(app, &list, &d, &name, r).await, Err(e) => Err(e) }, None => Err(anyhow::anyhow!("it was removed from Mako")) };
+        match res { Ok(p) => { library = to; path = Some(p); } Err(e) => { let m = format!("This is in the recordings folder, not in {}: {e:#}.", lib.map_or("its library".into(), |l| l.name)); tracing::warn!("recording {}: {}", r.id, redact(&m)); note = Some(m); } }
+    }
+    let path = match path { Some(p) => p, None => join(app, &list, &dir, &format!("{base} [{}]", r.id), r).await.map_err(|_| anyhow::anyhow!("The recording could not be saved as a video file. The raw copy is still in the recordings folder."))? };
     let _ = tokio::fs::remove_file(&list).await;
-    if !ok { anyhow::bail!("The recording could not be saved as a video file. The raw copy is still in the recordings folder."); }
     for p in &all { let _ = tokio::fs::remove_file(p).await; }
-    let p = probe::file(&app.cfg.ffprobe, &mkv).await?;
-    Ok((mkv, p))
+    if library > 0 { let _ = tokio::fs::remove_dir(&dir).await; }
+    let probe = probe::file(&app.cfg.ffprobe, &path).await?;
+    let size = tokio::fs::metadata(&path).await?.len() as i64;
+    Ok(Done { path, probe, size, library, note })
 }
 
-fn out(r: &Rec) -> Value { json!({ "id": r.id, "ruleId": r.rule_id, "channelId": r.channel_id, "channel": r.channel, "title": r.title, "sub": r.sub, "desc": r.descr, "genre": r.genre, "start": r.start, "stop": r.stop, "state": r.state, "error": r.error, "duration": r.duration, "still": r.path.as_ref().filter(|_| r.state == "done").map(|_| format!("rec:{}", r.id)) }) }
+/* ---------- Requests ---------- */
+
+/// What can be chosen for one recording or a series. What is left out stays as it is, or as the server is set.
+#[derive(Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Options { library: Option<i64>, only_new: Option<bool>, anywhere: Option<bool>, early: Option<i64>, late: Option<i64>, keep: Option<i64>, ads: Option<bool> }
+impl Options {
+    async fn check(&self, app: &App, u: &User, movie: bool) -> R<()> {
+        let Some(id) = self.library.filter(|l| *l > 0) else { return Ok(()) };
+        let l = libraries(app).await.into_iter().find(|l| l.id == id && u.may_open(l.id)).ok_or_else(|| E::bad("That library is not here any more."))?;
+        if (l.kind == "movie") != movie { return Err(E::bad(if movie { "A movie goes in a library for movies." } else { "A show goes in a library for TV shows." })); }
+        if !l.roots().iter().any(|p| library::writable(p)) { return Err(E::bad(format!("Mako is not allowed to write to the folder of {}.", l.name))); }
+        Ok(())
+    }
+    fn early(&self) -> Option<i64> { self.early.map(|x| x.clamp(0, 7200)) }
+    fn late(&self) -> Option<i64> { self.late.map(|x| x.clamp(0, 14400)) }
+}
+
+fn out(r: &Rec, item: Option<&(i64, Option<i64>)>, app: &App) -> Value {
+    json!({ "id": r.id, "ruleId": r.rule_id, "userId": r.user_id, "channelId": r.channel_id, "channel": r.channel, "title": r.title, "sub": r.sub, "desc": r.descr, "genre": r.genre, "start": r.start, "stop": r.stop, "state": r.state, "error": r.error, "duration": r.duration, "still": r.path.as_ref().filter(|_| r.state == "done").map(|_| format!("rec:{}", r.id)),
+        "season": r.season, "episode": r.episode, "fresh": r.fresh, "movie": r.movie, "date": r.date, "clash": r.clash, "library": r.shelf(app), "early": r.early(app), "late": r.late(app), "ads": r.ads(app), "size": r.size,
+        // Watched from its library where it is in one, so that what someone has seen is remembered in one place.
+        "play": item.map(|(t, e)| match e { Some(e) => json!({ "kind": "episode", "id": e }), None => json!({ "kind": "movie", "id": t }) }), "titleId": item.map(|i| i.0) })
+}
 pub async fn list(State(app): S, u: User) -> R<Json<Value>> {
     u.live()?;
-    let r: Vec<Rec> = sqlx::query_as(&format!("SELECT {COLS} FROM recordings WHERE state != 'skipped' ORDER BY start DESC LIMIT 500")).fetch_all(&app.db).await?;
-    let rules: Vec<(i64, String, String)> = sqlx::query_as("SELECT r.id, r.title, COALESCE(c.name, '') FROM rules r LEFT JOIN channels c ON c.id = r.channel_id ORDER BY r.title").fetch_all(&app.db).await?;
-    Ok(Json(json!({ "recordings": r.iter().map(out).collect::<Vec<_>>(), "rules": rules.iter().map(|(i, t, c)| json!({ "id": i, "title": t, "channel": c })).collect::<Vec<_>>() })))
+    let mut r: Vec<Rec> = sqlx::query_as(&format!("SELECT {COLS} WHERE r.state IN ('scheduled', 'recording', 'saving') ORDER BY r.start DESC LIMIT 1000")).fetch_all(&app.db).await?;
+    r.extend(sqlx::query_as::<_, Rec>(&format!("SELECT {COLS} WHERE r.state IN ('done', 'failed') ORDER BY r.start DESC LIMIT 500")).fetch_all(&app.db).await?);
+    // Someone who may not open a library does not see what went into it either.
+    r.retain(|r| u.may_open(r.library_id.unwrap_or(0)));
+    let items: HashMap<String, (i64, Option<i64>)> = sqlx::query_as::<_, (String, i64, Option<i64>)>(&format!("SELECT f.path, t.id, f.episode_id FROM recordings r JOIN files f ON f.path = r.path JOIN titles t ON t.id = f.title_id WHERE r.state = 'done' AND {}", u.sees())).fetch_all(&app.db).await?.into_iter().map(|f| (f.0, (f.1, f.2))).collect();
+    let rules: Vec<Rule> = sqlx::query_as("SELECT * FROM rules ORDER BY ord, id").fetch_all(&app.db).await?;
+    let names: HashMap<String, String> = sqlx::query_as::<_, (String, String)>("SELECT id, name FROM channels WHERE id IN (SELECT channel_id FROM rules)").fetch_all(&app.db).await?.into_iter().collect();
+    let have: HashMap<i64, i64> = sqlx::query_as::<_, (i64, i64)>("SELECT rule_id, COUNT(*) FROM recordings WHERE rule_id IS NOT NULL AND state = 'done' GROUP BY rule_id").fetch_all(&app.db).await?.into_iter().collect();
+    let s = app.settings(); let libs = libraries(&app).await;
+    let may = |id: i64| libs.iter().any(|l| l.id == id && u.may_open(id) && l.roots().iter().any(|p| library::writable(p)));
+    Ok(Json(json!({
+        "recordings": r.iter().map(|r| out(r, r.path.as_ref().and_then(|p| items.get(p)), &app)).collect::<Vec<_>>(),
+        "rules": rules.iter().map(|x| json!({ "id": x.id, "userId": x.user_id, "title": x.title, "channelId": x.channel_id, "channel": names.get(&x.channel_id).cloned().unwrap_or_default(), "anywhere": x.anywhere, "onlyNew": x.only_new, "library": x.library_id.unwrap_or(s.record_shows), "early": x.early.unwrap_or(s.pad_before), "late": x.late.unwrap_or(s.pad_after), "keep": x.keep, "ads": x.ads, "recorded": have.get(&x.id).unwrap_or(&0) })).collect::<Vec<_>>(),
+        "places": libs.iter().filter(|l| u.may_open(l.id)).map(|l| json!({ "id": l.id, "name": l.name, "kind": l.kind, "ready": may(l.id) })).collect::<Vec<_>>(),
+        "defaults": { "shows": if may(s.record_shows) { s.record_shows } else { 0 }, "movies": if may(s.record_movies) { s.record_movies } else { 0 }, "early": s.pad_before, "late": s.pad_after, "ads": s.find_ads },
+        "findsAds": !app.cfg.comskip.is_empty(),
+    })))
 }
 #[derive(Deserialize)]
-pub struct New { channel: String, programme: i64, #[serde(default)] series: bool }
+pub struct New { channel: String, programme: i64, #[serde(default)] series: bool, #[serde(default)] options: Options }
 pub async fn add(State(app): S, u: User, Json(b): Json<New>) -> R<Json<Value>> {
     u.may_record()?;
     let c = live::channel(&app, &b.channel).await?;
-    let p: (String, String, String, String, i64, i64) = sqlx::query_as("SELECT title, sub, descr, genre, start, stop FROM programmes WHERE id = ? AND ch = ?").bind(b.programme).bind(c.guide).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-    if p.5 <= now() { return Err(E::bad("That has already finished.")); }
-    let mut rule = None;
-    if b.series { rule = Some(sqlx::query_scalar::<_, i64>("INSERT INTO rules (user_id, channel_id, title) VALUES (?,?,?) ON CONFLICT(channel_id, title) DO UPDATE SET title = title RETURNING id").bind(u.id).bind(&c.id).bind(&p.0).fetch_one(&app.db).await?); }
-    sqlx::query("INSERT INTO recordings (user_id, rule_id, channel_id, channel, title, sub, descr, genre, start, stop) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(channel_id, start) DO UPDATE SET rule_id = COALESCE(excluded.rule_id, rule_id), state = CASE WHEN state IN ('failed', 'skipped') THEN 'scheduled' ELSE state END, error = NULL")
-        .bind(u.id).bind(rule).bind(&c.id).bind(&c.name).bind(&p.0).bind(&p.1).bind(&p.2).bind(&p.3).bind(p.4).bind(p.5).execute(&app.db).await?;
-    if b.series { plan(&app).await?; }
+    let p: Airing = sqlx::query_as(&format!("SELECT {AIRING} WHERE p.id = ? AND c.id = ?")).bind(b.programme).bind(&c.id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    if p.stop <= now() { return Err(E::bad("That has already finished.")); }
+    let o = &b.options; o.check(&app, &u, p.movie).await?;
+    if b.series && !p.movie {
+        let sid = plan::show_of(&p.pid); let s = app.settings();
+        let old: Option<i64> = sqlx::query_scalar("SELECT id FROM rules WHERE title = ? COLLATE NOCASE AND (sid = ? OR sid = '' OR ? = '') AND (anywhere OR ? OR channel_id = ?)").bind(&p.title).bind(&sid).bind(&sid).bind(o.anywhere.unwrap_or(false)).bind(&c.id).fetch_optional(&app.db).await?;
+        let id = match old { Some(id) => { owns(&app, &u, id).await?; id }, None => sqlx::query("INSERT INTO rules (user_id, channel_id, title, sid, ads, ord) VALUES (?,?,?,?,?, (SELECT COALESCE(MAX(ord), 0) + 1 FROM rules))").bind(u.id).bind(&c.id).bind(&p.title).bind(&sid).bind(s.find_ads).execute(&app.db).await?.last_insert_rowid() };
+        change(&app, id, o).await?;
+        // What someone called off earlier is wanted after all.
+        sqlx::query("DELETE FROM recordings WHERE channel_id = ? AND start = ? AND state IN ('failed', 'skipped')").bind(&c.id).bind(p.start).execute(&app.db).await?;
+    } else {
+        sqlx::query("INSERT INTO recordings (user_id, channel_id, channel, title, sub, descr, genre, start, stop, season, episode, fresh, movie, date, pid, library_id, early, late, ads) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(channel_id, start) DO UPDATE SET state = CASE WHEN state IN ('failed', 'skipped') THEN 'scheduled' ELSE state END, error = NULL, rule_id = CASE WHEN state = 'scheduled' THEN rule_id END, library_id = COALESCE(excluded.library_id, library_id), early = COALESCE(excluded.early, early), late = COALESCE(excluded.late, late), ads = COALESCE(excluded.ads, ads)")
+            .bind(u.id).bind(&c.id).bind(&c.name).bind(&p.title).bind(&p.sub).bind(&p.descr).bind(&p.genre).bind(p.start).bind(p.stop).bind(p.season).bind(p.episode).bind(p.fresh).bind(p.movie).bind(&p.date).bind(&p.pid).bind(o.library).bind(o.early()).bind(o.late()).bind(o.ads).execute(&app.db).await?;
+    }
+    plan(&app).await?;
+    let clash: Option<String> = sqlx::query_scalar("SELECT clash FROM recordings WHERE channel_id = ? AND start = ?").bind(&c.id).bind(p.start).fetch_optional(&app.db).await?.flatten();
+    Ok(Json(json!({ "clash": clash })))
+}
+async fn one(app: &App, u: &User, id: i64) -> R<Rec> {
+    let r: Rec = sqlx::query_as(&format!("SELECT {COLS} WHERE r.id = ?")).bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    if !u.admin && r.user_id != Some(u.id) { return Err(E::denied("Only the person who made this recording, or the owner, can change it.")); }
+    Ok(r)
+}
+/// Changes one recording that has not finished yet.
+pub async fn edit(State(app): S, u: User, P(id): P<i64>, Json(o): Json<Options>) -> R<Json<Value>> {
+    u.may_record()?; let r = one(&app, &u, id).await?;
+    if !["scheduled", "recording"].contains(&r.state.as_str()) { return Err(E::bad("That recording is finished.")); }
+    o.check(&app, &u, r.movie).await?;
+    sqlx::query("UPDATE recordings SET library_id = COALESCE(?, library_id), early = COALESCE(?, early), late = COALESCE(?, late), ads = COALESCE(?, ads) WHERE id = ?").bind(o.library).bind(o.early()).bind(o.late()).bind(o.ads).bind(id).execute(&app.db).await?;
     Ok(Json(json!({})))
 }
 /// Cancels, stops, or deletes, depending on where the recording is.
-pub async fn remove(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>> {
-    let r: Rec = sqlx::query_as(&format!("SELECT {COLS} FROM recordings WHERE id = ?")).bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-    if !u.admin && r.user_id != Some(u.id) { return Err(E::denied("Only the person who made this recording, or the owner, can remove it.")); }
-    if r.state == "recording" { sqlx::query("UPDATE recordings SET state = 'saving' WHERE id = ?").bind(id).execute(&app.db).await?; return Ok(Json(json!({ "stopped": true }))); }
-    // Kept as a marker, or the series rule would schedule it again.
-    if r.state == "scheduled" && r.rule_id.is_some() { sqlx::query("UPDATE recordings SET state = 'skipped' WHERE id = ?").bind(id).execute(&app.db).await?; return Ok(Json(json!({}))); }
-    erase(&app, r.path).await;
-    sqlx::query("DELETE FROM recordings WHERE id = ?").bind(id).execute(&app.db).await?;
+pub async fn remove(State(app): S, u: User, P(id): P<i64>) -> R<Json<Value>> {
+    let r = one(&app, &u, id).await?;
+    match r.state.as_str() {
+        "recording" => { sqlx::query("UPDATE recordings SET state = 'saving' WHERE id = ?").bind(id).execute(&app.db).await?; return Ok(Json(json!({ "stopped": true }))); }
+        "saving" => return Err(E::bad("This recording is being saved. Try again in a moment.")),
+        // Kept as a marker, or the series rule would schedule it again.
+        "scheduled" if r.rule_id.is_some() => { sqlx::query("UPDATE recordings SET state = 'skipped' WHERE id = ?").bind(id).execute(&app.db).await?; }
+        "failed" if r.rule_id.is_some() => { sqlx::query("DELETE FROM recordings WHERE id = ?").bind(id).execute(&app.db).await?; }
+        _ => forget(&app, &r).await?,
+    }
+    // There may be room for something else now.
+    if r.state == "scheduled" { plan(&app).await?; }
     Ok(Json(json!({})))
 }
-pub async fn drop_rule(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>> {
+async fn owns(app: &App, u: &User, id: i64) -> R<()> {
     let owner: i64 = sqlx::query_scalar("SELECT user_id FROM rules WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-    if !u.admin && owner != u.id { return Err(E::denied("Only the person who set this up, or the owner, can stop it.")); }
-    sqlx::query("DELETE FROM recordings WHERE rule_id = ? AND state = 'scheduled'").bind(id).execute(&app.db).await?;
+    if u.admin || owner == u.id { Ok(()) } else { Err(E::denied("Someone else set this series up. Only they, or the owner, can change it.")) }
+}
+async fn change(app: &App, id: i64, o: &Options) -> R<()> {
+    sqlx::query("UPDATE rules SET library_id = COALESCE(?, library_id), only_new = COALESCE(?, only_new), anywhere = COALESCE(?, anywhere), early = COALESCE(?, early), late = COALESCE(?, late), keep = COALESCE(?, keep), ads = COALESCE(?, ads) WHERE id = ?")
+        .bind(o.library).bind(o.only_new).bind(o.anywhere).bind(o.early()).bind(o.late()).bind(o.keep.map(|k| k.clamp(0, 1000))).bind(o.ads).bind(id).execute(&app.db).await?;
+    Ok(())
+}
+pub async fn edit_rule(State(app): S, u: User, P(id): P<i64>, Json(o): Json<Options>) -> R<Json<Value>> {
+    u.may_record()?; owns(&app, &u, id).await?; o.check(&app, &u, false).await?;
+    change(&app, id, &o).await?; plan(&app).await?; if o.keep.is_some() { trim(&app, id).await; }
+    Ok(Json(json!({})))
+}
+#[derive(Deserialize)]
+pub struct Order { ids: Vec<i64> }
+/// Which series wins when there are not enough connections. The first is the most important.
+pub async fn order(State(app): S, _: Admin, Json(b): Json<Order>) -> R<Json<Value>> {
+    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
+    for (i, id) in b.ids.iter().enumerate() { sqlx::query("UPDATE rules SET ord = ? WHERE id = ?").bind(i as i64 + 1).bind(id).execute(&mut *tx).await?; }
+    tx.commit().await?; plan(&app).await?;
+    Ok(Json(json!({})))
+}
+pub async fn drop_rule(State(app): S, u: User, P(id): P<i64>) -> R<Json<Value>> {
+    owns(&app, &u, id).await?;
+    // Markers for what was skipped or deleted go too: whoever sets it up again starts afresh.
+    sqlx::query("DELETE FROM recordings WHERE rule_id = ? AND state IN ('scheduled', 'skipped')").bind(id).execute(&app.db).await?;
     sqlx::query("DELETE FROM rules WHERE id = ?").bind(id).execute(&app.db).await?;
+    plan(&app).await?;
     Ok(Json(json!({})))
 }
 
@@ -180,5 +362,20 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(p.iter().map(|p| p.0).collect::<Vec<_>>(), [0, 2, 10]);
         assert!(playlist(&[p[1].1.clone()]).ends_with("/.It'\\''s on.7.2.part'\n"));
+    }
+    fn rec(title: &str, sub: &str, season: Option<i64>, episode: Option<i64>, movie: bool, date: &str) -> Rec {
+        Rec { id: 7, user_id: None, rule_id: None, channel_id: "c".into(), channel: "C".into(), title: title.into(), sub: sub.into(), descr: String::new(), genre: String::new(), start: 1798225200, stop: 1798228800, state: "scheduled".into(), error: None, path: None, duration: 0.0, season, episode, fresh: None, movie, date: date.into(), size: None, clash: None, library_id: None, early: None, late: None, ads: None }
+    }
+    #[test] fn names_a_library_understands() {
+        let f = |r: &Rec, show| { let (d, n) = place(r, show); (d.to_string_lossy().into_owned(), n) };
+        assert_eq!(f(&rec("Law & Order: Special Victims Unit", "False/Idols", Some(27), Some(7), false, ""), None), ("Law & Order Special Victims Unit/Season 27".into(), "Law & Order Special Victims Unit - S27E07 - False Idols".into()));
+        assert_eq!(f(&rec("Chicago Fire", "", Some(14), Some(9), false, ""), Some("Chicago Fire (2012)")), ("Chicago Fire (2012)/Season 14".into(), "Chicago Fire (2012) - S14E09".into()));
+        assert_eq!(f(&rec("Heat", "", None, None, true, "1995"), None), ("Heat (1995)".into(), "Heat (1995)".into()));
+        // Read back, each is what it was. The news goes by its day.
+        let day = local(1798225200); let n = f(&rec("City 6 News", "", Some(2026), Some(1225), false, ""), None);
+        assert_eq!(n.1, format!("City 6 News - {}", day.format("%Y-%m-%d")));
+        let e = parse::episode(&["City 6 News", &format!("Season {}", day.format("%Y"))], &format!("{} [2026-12-25 18.00]", n.1)).unwrap();
+        use chrono::Datelike; assert_eq!((e.show.title.as_str(), e.season, e.number, e.name.as_str()), ("City 6 News", day.year() as i64, (day.month() * 100 + day.day()) as i64, ""));
+        let e = parse::episode(&["Chicago Fire (2012)", "Season 14"], "Chicago Fire (2012) - S14E09").unwrap(); assert_eq!((e.season, e.number), (14, 9));
     }
 }

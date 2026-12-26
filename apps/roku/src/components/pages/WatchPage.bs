@@ -91,6 +91,7 @@ sub onTick()
         end if
     end if
     offer(nxt, ending)
+    if leap(mark, nxt) then return
     skipper(mark)
     if m.awake then drawBar()
     if st = "ended" and m.finished <> true
@@ -155,13 +156,13 @@ end sub
 
 sub skipper(mark as dynamic)
     want = ""
-    if mark <> invalid and mark.kind <> "credits" and m.card = invalid and m.err = invalid then want = mark.kind
-    if want <> m.skipKind
+    if mark <> invalid and m.card = invalid and m.err = invalid then want = mark.kind
+    if want <> m.skipKind or (want <> "" and m.skipTo <> mark.end)
         m.skipKind = want
         m.skip.root.visible = want <> ""
         if want <> ""
             m.skipTo = mark.end
-            m.skip.set([{ id: want, label: pick(want = "intro", "Skip intro", "Skip recap"), up: true }])
+            m.skip.set([{ id: want, label: skipName(want), up: true }])
             m.on = "skip"
         else if m.on = "skip"
             m.on = "bar"
@@ -170,6 +171,25 @@ sub skipper(mark as dynamic)
     end if
     if want <> "" then place(m.skip.root, 912 - m.skip.span + 8, 540 - pick(m.awake, 130, 40) - 38)
 end sub
+function skipName(kind as string) as string
+    names = { intro: "Skip intro", recap: "Skip recap", ads: "Skip commercials", credits: "Skip credits" }
+    return names[kind]
+end function
+' Skips by itself what this person never wants to see. Once each, so going back to it works.
+function leap(mark as dynamic, nxt as dynamic) as boolean
+    if mark = invalid or m.p.status <> "playing" or m.p.position - mark.start > 6 then return false
+    wants = { intro: "skipIntros", recap: "skipIntros", ads: "skipAds", credits: "skipCredits" }
+    k = mark.kind + cint(mark.start).toStr()
+    if m.leapt = invalid then m.leapt = {}
+    if m.leapt[k] = true or not pref(wants[mark.kind], false) then return false
+    m.leapt[k] = true
+    if mark.kind = "credits" and nxt <> invalid and m.p.duration - mark.end < 20
+        playNext()
+    else
+        m.p.callFunc("seekTo", mark.end)
+    end if
+    return true
+end function
 sub offer(nxt as dynamic, secs as dynamic)
     want = nxt <> invalid and secs <> invalid and not m.stay
     if not want

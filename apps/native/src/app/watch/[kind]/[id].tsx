@@ -6,7 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { clock, episodeCode, useAct, useApi, usePlayback, type PlayKind } from '@mako/core';
+import { clock, episodeCode, SKIP_NAMES, useAct, useApi, usePlayback, type PlayKind } from '@mako/core';
 import { createPlayer, type Player } from '../../../engine.ts';
 import { Art, Big, Btn, Icon, st, T, Tap, TV, useC } from '../../../kit.tsx';
 import { onStage } from '../../../link.tsx';
@@ -20,7 +20,8 @@ export default function Watch() {
   useEffect(() => () => { player.engine.release(); }, []);
   useEffect(() => { setStay(false); void p.open({ kind, id: Number(id) }, from === undefined ? undefined : Number(from)); return () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings')); }; }, [kind, id]);
   useSideways(true);
-  const next = x?.next, left = p.upNext, offer = !!next && left !== null && !stay, playNext = () => next && router.replace(`/watch/episode/${next.id}`), auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && marker.kind !== 'credits' ? marker : null;
+  const next = x?.next, left = p.upNext, offer = !!next && left !== null && !stay, playNext = () => next && router.replace(`/watch/episode/${next.id}`), auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null;
+  p.next = next ? playNext : null;
   useEffect(() => { if (s.status === 'ended' && offer && auto) playNext(); else if (s.status === 'ended' && !offer) router.back(); }, [s.status]);
   useEffect(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => { if (TV && wake.awake && s.status === 'playing' && !offer) { wake.rest(); return true; } return false; }); return () => b.remove(); });
   const forward = useRef(playNext); forward.current = playNext;
@@ -53,7 +54,7 @@ export default function Watch() {
     </View>}
     {/* A phone has no room for both. */}
     {details[0] && (TV || !wake.awake) && <StreamDetails player={player} onClose={details[1]} top={TV ? 84 : safe.top + 64} left={TV ? 48 : safe.left + 16} right={TV ? 48 : safe.right + 16} />}
-    {skip && !offer && <Btn key={skip.kind} first main big label={skip.kind === 'intro' ? 'Skip intro' : 'Skip recap'} onPress={() => p.seek(skip.end)} style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 130 : 40 }} />}
+    {skip && !offer && <Btn key={`${skip.kind}${skip.start}`} first main big label={SKIP_NAMES[skip.kind]} onPress={() => p.seek(skip.end)} style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 130 : 40 }} />}
     {offer && next && <View style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 124 : 32 }}><UpNext next={next} left={auto ? left! : 0} go={playNext} stay={() => setStay(true)} ended={s.status === 'ended'} /></View>}
     <Subtitles player={player} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
   </View>;

@@ -175,9 +175,10 @@ pub async fn set_watched(State(app): S, u: User, Json(b): Json<Watched>) -> R<Js
     tx.commit().await?;
     Ok(Json(json!({})))
 }
-pub async fn save_progress(app: &App, user: i64, kind: &str, id: i64, position: f64, duration: f64) -> R<()> {
+pub async fn save_progress(app: &App, user: i64, kind: &str, id: i64, position: f64, duration: f64, over: Option<f64>) -> R<()> {
     if duration <= 0.0 || !position.is_finite() { return Ok(()); }
-    let done = position / duration >= DONE;
+    // Whoever got to the names has seen it.
+    let done = position / duration >= DONE || over.is_some_and(|t| position >= t);
     // Opening something for a few seconds should not put it in Continue watching.
     let pos = if done || position < 15.0_f64.min(duration * 0.05) { 0.0 } else { position };
     if pos == 0.0 && !done { return Ok(()); }

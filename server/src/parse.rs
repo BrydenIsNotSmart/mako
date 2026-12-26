@@ -98,7 +98,7 @@ pub fn episode(dirs: &[&str], stem: &str) -> Option<Episode> {
     if show.title.is_empty() { return None; }
     let rest = spaced(&stem[end.min(stem.len())..]);
     let cut = JUNK.find(&rest).map(|m| m.start()).unwrap_or(rest.len());
-    let title = tidy(rest[..cut].split(" [").next().unwrap_or("").trim_end_matches(')'));
+    let title = tidy(if rest.starts_with('[') { "" } else { &rest[..cut] }.split(" [").next().unwrap_or("").trim_end_matches(')'));
     Some(Episode { show, season, number, last, name: title })
 }
 

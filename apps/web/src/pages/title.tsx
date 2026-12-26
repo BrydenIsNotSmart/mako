@@ -29,6 +29,7 @@ function About({ t }: { t: Title }) {
         <Pop button={(p) => <button className="icon-btn solid" aria-label="More" {...p}><I n="more" /></button>}>{(close) => <>
           <button onClick={() => { close(); attempt(act.watched(movie ? 'movie' : 'show', t.id, !t.watched), t.watched ? 'Marked as not watched' : 'Marked as watched'); }}><I n="check" />{t.watched ? 'Mark as not watched' : 'Mark as watched'}</button>
           {me.admin && <button onClick={() => { close(); setFix(true); }}><I n="search" />Fix details and artwork</button>}
+          {me.admin && <button onClick={() => { close(); attempt(act.remark(t.id), 'Mako looks for intros and credits again'); }}><I n="refresh" />Find intros and credits again</button>}
         </>}</Pop>
       </div>
       {file && movie && <p className="tech" title={file.path}>{[...quality(file), bytes(file.size), ...(t.files.length > 1 ? [`${t.files.length} versions`] : [])].map((x) => <span key={x}>{x}</span>)}</p>}

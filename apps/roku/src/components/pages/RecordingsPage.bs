@@ -1,11 +1,27 @@
+import "pkg:/components/lib/dvr.bs"
+
+' What is planned, the series, and what was recorded.
 sub init()
-    text(m.top, { t: "Recordings", s: 28, w: "800", x: 40, y: 28 })
+    text(m.top, { t: "Recording", s: 26, w: "800", x: 40, y: 28 })
+    m.tabs = new Strip(m.top, 190, 27, 700, "chip")
+    m.tab = "schedule"
+    m.up = true
     m.clip = group(m.top, 0, 76)
     m.clip.clippingRect = [0, 0, 1920, 928]
     m.page = group(m.clip)
     m.slide = new Slide(m.top, m.page)
     m.rows = []
     m.ix = 0
+    m.editing = invalid
+    names()
+end sub
+sub names()
+    items = []
+    for each x in [["schedule", "Schedule"], ["series", "Series"], ["recordings", "Recordings"]]
+        items.push({ id: x[0], label: x[1], on: m.tab = x[0] })
+    end for
+    m.tabs.set(items)
+    m.tabs.choose(m.tab)
 end sub
 sub enter()
     if m.data = invalid then spin()
@@ -24,7 +40,7 @@ sub onList(res as object, ctx as dynamic)
         end if
         return
     end if
-    clearMiddle()
+    first = m.data = invalid
     m.data = res.data
     busy = false
     for each r in m.data.recordings
@@ -32,83 +48,150 @@ sub onList(res as object, ctx as dynamic)
     end for
     if m.top.visible then later("load", pick(busy, 1500, 15000), "load")
     draw()
+    if first and m.rows.count() > 0
+        m.up = false
+        lightAll()
+    end if
 end sub
 sub draw()
+    clearMiddle()
     was = ""
     if m.rows.count() > 0 then was = m.rows[m.ix].id
     m.page.removeChildrenIndex(m.page.getChildCount(), 0)
     m.rows = []
-    groups = [{ n: "Recording now", l: [] }, { n: "Recorded", l: [] }, { n: "Coming up", l: [] }]
-    for each r in m.data.recordings
-        if r.state = "recording" or r.state = "saving"
-            groups[0].l.push(r)
-        else if r.state = "scheduled"
-            groups[2].l.unshift(r)
-        else
-            groups[1].l.push(r)
-        end if
-    end for
     y = 0
-    for each g in groups
-        if g.l.count() > 0
-            text(m.page, { t: g.n, s: 17, w: "700", x: 40, y: y + 10 })
-            y += 40
-            for each r in g.l
-                m.rows.push(drawRecording(r, y))
-                y += 101
-            end for
+    how = "Hold OK on a show in the guide and choose Record."
+    if m.tab = "series"
+        if m.data.rules.count() > 1
+            text(m.page, { t: "When there is room for only one, the one higher up is recorded.", s: 14, c: m.C.soft, x: 40, y: 8 })
+            y = 36
         end if
-    end for
-    if m.data.rules.count() > 0
-        text(m.page, { t: "Series", s: 17, w: "700", x: 40, y: y + 10 })
-        y += 40
         for each r in m.data.rules
-            g = group(m.page, 32, y)
-            plate = slab(g, 0, 0, 896, 57, 14, "0x00000000")
-            icon(g, "record", 14, 18, 20, m.C.soft)
-            text(g, { t: r.title, s: 15.5, w: "500", x: 48, y: 9, width: 800 })
-            text(g, { t: "Every showing on " + r.channel + ". Press to stop.", s: 13, c: m.C.soft, x: 48, y: 30, width: 800 })
-            m.rows.push({ id: "rule" + r.id.toStr(), rule: r, plate: plate, y: y, h: 57 })
-            y += 59
+            m.rows.push(drawRule(r, y))
+            y += 77
         end for
+        if m.rows.count() = 0 then middle({ title: "No series yet", text: how + " Then pick the series, and new episodes are recorded by themselves." })
+    else if m.tab = "recordings"
+        for each r in m.data.recordings
+            if r.state = "done" or r.state = "failed"
+                m.rows.push(drawDone(r, y))
+                y += 101
+            end if
+        end for
+        if m.rows.count() = 0 then middle({ title: "No recordings yet", text: how + " It can be watched on every device." })
+    else
+        now = []
+        soon = []
+        missed = 0
+        for each r in m.data.recordings
+            if r.state = "recording" or r.state = "saving" then now.push(r)
+            ' The server sends the latest first.
+            if r.state = "scheduled" then soon.unshift(r)
+            if r.state = "scheduled" and some(r.clash) then missed++
+        end for
+        if missed > 0
+            text(m.page, { t: timesOf(missed, "recording") + " will probably be missed, because too many are on at once.", s: 14, c: m.C.soft, x: 40, y: 8 })
+            y = 30
+        end if
+        day = ""
+        for each r in now
+            if day = "" then text(m.page, { t: "Now", s: 17, w: "700", x: 40, y: y + 10 })
+            if day = "" then y += 40
+            day = "Now"
+            m.rows.push(drawPlan(r, y))
+            y += m.rows[m.rows.count() - 1].h + 1
+        end for
+        for each r in soon
+            if dayOf(r.start) <> day
+                day = dayOf(r.start)
+                text(m.page, { t: day, s: 17, w: "700", x: 40, y: y + 10 })
+                y += 40
+            end if
+            m.rows.push(drawPlan(r, y))
+            y += m.rows[m.rows.count() - 1].h + 1
+        end for
+        if m.rows.count() = 0 then middle({ title: "Nothing is planned", text: how + " Everything that is coming up appears here." })
     end if
     m.total = y
     m.ix = clamp(m.ix, 0, larger(0, m.rows.count() - 1))
     for i = 0 to m.rows.count() - 1
         if m.rows[i].id = was then m.ix = i
     end for
-    if m.rows.count() = 0 then middle({ title: "No recordings yet", text: "Hold OK on any show in the guide and choose Record. It can be watched on every device." })
-    paint(true)
+    if m.rows.count() = 0 then m.up = true
+    lightAll()
 end sub
-function drawRecording(r as object, y as dynamic) as object
+function drawPlan(r as object, y as dynamic) as object
+    note = ""
+    tint = m.C.soft
+    if r.state = "recording"
+        extra = 0
+        if r.late <> invalid then extra = r.late
+        note = "Recording now, " + span(r.stop + extra - nowS()) + " left"
+        tint = m.C.live
+    else if r.state = "saving"
+        note = "Saving"
+    else if some(r.clash)
+        note = r.clash
+        tint = "0xffc46bff"
+    end if
+    h = pick(note = "", 58, 78)
+    g = group(m.page, 32, y)
+    plate = slab(g, 0, 0, 896, h, 14, "0x00000000")
+    text(g, { t: timeOf(r.start), s: 14.5, w: "600", x: 8, y: 9, width: 86 })
+    text(g, { t: span(r.stop - r.start), s: 12.5, c: m.C.soft, x: 8, y: 30, width: 86 })
+    n = text(g, { t: r.title, s: 15.5, w: "600", x: 108, y: 8 })
+    w = widthOf(n)
+    if w > 560
+        n.width = 1120
+        n.ellipsizeOnBoundary = true
+        w = 560
+    end if
+    if r.fresh = true then text(g, { t: "New", s: 12, w: "700", c: m.C.soft, x: 118 + w, y: 11 })
+    text(g, { t: recordingLine(r), s: 13, c: m.C.soft, x: 108, y: 31, width: 600 })
+    text(g, { t: placeName(m.data, r.library), s: 13, c: m.C.soft, x: 708, y: 20, width: 176, align: "right" })
+    if note <> "" then text(g, { t: note, s: 13, w: "600", c: tint, x: 108, y: 51, width: 776 })
+    return { id: r.id.toStr(), rec: r, plate: plate, y: y, h: h }
+end function
+function drawRule(r as object, y as dynamic) as object
+    nxt = invalid
+    for each x in m.data.recordings
+        if x.ruleId = r.id and x.state = "scheduled" then nxt = x
+    end for
+    words = "Nothing in the guide right now"
+    if nxt <> invalid then words = joined(["Next: " + dayOf(nxt.start), timeOf(nxt.start), episodeOf(nxt)], ", ")
+    g = group(m.page, 32, y)
+    plate = slab(g, 0, 0, 896, 76, 14, "0x00000000")
+    text(g, { t: r.title, s: 15.5, w: "600", x: 10, y: 8, width: 870 })
+    text(g, { t: ruleLine(m.data, r), s: 13, c: m.C.soft, x: 10, y: 31, width: 870 })
+    text(g, { t: words, s: 13, c: m.C.soft, x: 10, y: 50, width: 870 })
+    return { id: "rule" + r.id.toStr(), rule: r, plate: plate, y: y, h: 76 }
+end function
+function drawDone(r as object, y as dynamic) as object
     g = group(m.page, 32, y)
     plate = slab(g, 0, 0, 896, 100, 14, "0x00000000")
     a = new Art(g, 150, true)
     place(a.root, 8, 8)
     a.set(r.title, r.still)
-    more = [r.sub, r.channel, dayOf(r.start) + ", " + timeOf(r.start)]
-    if some(r.duration) then more.push(span(r.duration))
-    note = ""
-    tint = m.C.soft
-    if r.state = "recording"
-        note = span(r.stop - nowS()) + " left"
-        tint = m.C.live
-    else if r.state = "saving"
-        note = "Saving"
-    end if
-    if some(r.error)
-        note = r.error
-        tint = m.C.bad
-    end if
-    at = pick(note = "", 29, 19)
+    said = [dayOf(r.start) + ", " + timeOf(r.start)]
+    if some(r.duration) then said.push(span(r.duration))
+    if r.state = "done" then said.push(placeName(m.data, r.library))
+    at = pick(some(r.error), 10, 20)
     text(g, { t: r.title, s: 15.5, w: "600", x: 172, y: at, width: 700 })
-    text(g, { t: joined(more), s: 13, c: m.C.soft, x: 172, y: at + 23, width: 700 })
-    if note <> "" then text(g, { t: note, s: 13, w: "600", c: tint, x: 172, y: at + 43, width: 700 })
+    text(g, { t: recordingLine(r), s: 13, c: m.C.soft, x: 172, y: at + 23, width: 700 })
+    text(g, { t: joined(said), s: 13, c: m.C.soft, x: 172, y: at + 42, width: 700 })
+    if some(r.error) then text(g, { t: r.error, s: 13, c: pick(r.state = "failed", m.C.bad, m.C.soft), x: 172, y: at + 61, width: 700 })
     return { id: r.id.toStr(), rec: r, plate: plate, art: a, y: y, h: 100 }
 end function
+sub lightAll()
+    m.tabs.focus(m.up and m.top.isInFocusChain())
+    paint(true)
+end sub
 sub paint(now = false as boolean)
-    if m.rows.count() = 0 then return
-    on = m.top.isInFocusChain()
+    if m.rows.count() = 0
+        m.slide.go(0, 0, true)
+        return
+    end if
+    on = m.top.isInFocusChain() and not m.up
     for i = 0 to m.rows.count() - 1
         r = m.rows[i]
         alpha = pick(on and i = m.ix, 43, 0)
@@ -122,8 +205,9 @@ sub paint(now = false as boolean)
     m.slide.go(0, -y, now)
 end sub
 sub onLit(on as boolean)
+    if m.tabs = invalid then return
     if m.midRow <> invalid then m.midRow.focus(on)
-    paint(true)
+    lightAll()
 end sub
 function onKey(k as string, times as integer) as boolean
     if k = "OK" and m.midRow <> invalid
@@ -131,7 +215,32 @@ function onKey(k as string, times as integer) as boolean
         enter()
         return true
     end if
-    if m.rows.count() = 0 then return false
+    if m.data = invalid then return false
+    if m.up
+        if k = "left" or k = "right"
+            if m.tabs.move(pick(k = "left", -1, 1))
+                m.tab = m.tabs.id()
+                m.ix = 0
+                m.rows = []
+                names()
+                draw()
+            end if
+            return true
+        end if
+        if (k = "down" or k = "OK") and m.rows.count() > 0
+            m.up = false
+            m.tabs.focus(false)
+            paint()
+            return true
+        end if
+        return k = "OK" or k = "down"
+    end if
+    if k = "up" and m.ix = 0
+        m.up = true
+        m.tabs.focus(true)
+        paint()
+        return true
+    end if
     if k = "up" or k = "down"
         m.ix = clamp(m.ix + pick(k = "up", -1, 1), 0, m.rows.count() - 1)
         paint()
@@ -140,9 +249,9 @@ function onKey(k as string, times as integer) as boolean
     r = m.rows[m.ix]
     if k = "OK" or k = "play" or k = "hold"
         if r.rule <> invalid
-            api("DELETE", "/rules/" + r.rule.id.toStr(), invalid, onGone, "No more showings will be recorded")
+            ruleOptions(r.rule)
         else if r.rec.state = "done" and k <> "hold"
-            go("Watch", { kind: "recording", id: r.rec.id })
+            playIt(r.rec)
         else
             options(r.rec)
         end if
@@ -150,19 +259,106 @@ function onKey(k as string, times as integer) as boolean
     end if
     return false
 end function
+sub playIt(r as object)
+    if r.play <> invalid then go("Watch", { kind: r.play.kind, id: r.play.id }) else go("Watch", { kind: "recording", id: r.id })
+end sub
+function mine(x as object) as boolean
+    me = m.global.me
+    if me.record = false then return false
+    return me.admin = true or x.userId = invalid or x.userId = me.id
+end function
 sub options(r as object)
     m.asked = r
+    m.rule = invalid
+    m.editing = invalid
     items = []
+    words = []
     if r.state = "done" then items.push({ id: "play", icon: "play", label: "Play" })
-    if r.state = "done" then items.push({ id: "drop", icon: "trash", label: "Delete", hint: "Removed from the server for everyone" })
-    if r.state = "recording" then items.push({ id: "drop", icon: "close", label: "Stop recording" })
-    if r.state = "failed" then items.push({ id: "drop", icon: "close", label: "Remove" })
-    if r.state = "scheduled" then items.push({ id: "drop", icon: "close", label: "Cancel recording" })
-    if items.count() > 0 then sheet({ title: r.title, items: items })
+    if r.state = "recording" then items.push({ id: "tune", icon: "play", label: "Watch " + r.channel })
+    if mine(r)
+        if r.state = "scheduled" or r.state = "recording" then items.push({ id: "edit", icon: "sliders", label: "Options", hint: "Where it is saved, and extra minutes" })
+        if r.state = "done" then items.push({ id: "drop", icon: "trash", label: "Delete", hint: "Removed from " + placeName(m.data, r.library) + " for everyone" })
+        if r.state = "recording" then items.push({ id: "drop", icon: "close", label: "Stop now", hint: "What was recorded so far is kept" })
+        if r.state = "failed" then items.push({ id: "drop", icon: "close", label: "Remove" })
+        if r.state = "scheduled" then items.push({ id: "drop", icon: "close", label: pick(some(r.ruleId), "Skip this one", "Do not record") })
+    end if
+    if items.count() = 0
+        words.push({ t: "Only the person who made this recording, or the owner, can change it.", soft: true })
+        items.push({ id: "", label: "Close" })
+    end if
+    sheet({ title: r.title, text: words, items: items })
+end sub
+sub ruleOptions(r as object)
+    m.asked = invalid
+    m.rule = r
+    m.editing = invalid
+    at = 0
+    for i = 0 to m.data.rules.count() - 1
+        if m.data.rules[i].id = r.id then at = i
+    end for
+    items = []
+    words = []
+    if mine(r) then items.push({ id: "edit", icon: "sliders", label: "Options", hint: "Which episodes, and where they go" })
+    if m.global.me.admin = true
+        if at > 0 then items.push({ id: "raise", icon: "up", label: "Record this before the one above" })
+        if at < m.data.rules.count() - 1 then items.push({ id: "lower", icon: "down", label: "Let the one below go first" })
+    end if
+    if mine(r) then items.push({ id: "end", icon: "close", label: "Stop recording this series", hint: "Everything recorded so far stays" })
+    if items.count() = 0
+        words.push({ t: "Only the person who set this up, or the owner, can change it.", soft: true })
+        items.push({ id: "", label: "Close" })
+    end if
+    sheet({ title: r.title, text: words, items: items })
+end sub
+' The choices for something that is already planned. They are saved on the way out.
+sub editor(first as string)
+    x = m.asked
+    if x = invalid then x = m.rule
+    items = [{ id: "done", icon: "check", label: "Done" }]
+    if m.rule <> invalid then items.append(askLines(m.data, m.editing, false, x.channel, true))
+    items.append(askLines(m.data, m.editing, x.movie = true, x.channel, false))
+    sheet({ title: x.title, items: items, first: first })
 end sub
 sub onSheet(id as string)
-    if id = "play" then go("Watch", { kind: "recording", id: m.asked.id })
+    if m.editing <> invalid
+        x = m.asked
+        if x = invalid then x = m.rule
+        if left(id, 4) = "ask:"
+            turnAsk(m.data, mid(id, 5), m.editing, x.movie = true, x.channel)
+            editor(id)
+            return
+        end if
+        o = m.editing
+        m.editing = invalid
+        if FormatJson(o) = m.before then return
+        if m.rule <> invalid then api("PATCH", "/rules/" + m.rule.id.toStr(), optionBody(o, true), onGone, "Saved") else api("PATCH", "/recordings/" + m.asked.id.toStr(), optionBody(o, false), onGone, "Saved")
+        return
+    end if
+    if id = "edit"
+        x = m.asked
+        if x = invalid then x = m.rule
+        m.editing = optionsOf(x)
+        m.before = FormatJson(m.editing)
+        editor("done")
+    end if
+    if id = "play" then playIt(m.asked)
+    if id = "tune" then go("Live", { ch: m.asked.channelId })
     if id = "drop" then api("DELETE", "/recordings/" + m.asked.id.toStr(), invalid, onGone, "")
+    if id = "end" then api("DELETE", "/rules/" + m.rule.id.toStr(), invalid, onGone, "No more episodes will be recorded")
+    if id = "raise" or id = "lower"
+        ids = []
+        at = 0
+        for i = 0 to m.data.rules.count() - 1
+            ids.push(m.data.rules[i].id)
+            if m.data.rules[i].id = m.rule.id then at = i
+        end for
+        by = at + pick(id = "raise", -1, 1)
+        if by >= 0 and by < ids.count()
+            ids[at] = ids[by]
+            ids[by] = m.rule.id
+            api("POST", "/rules/order", { "ids": ids }, onGone, "")
+        end if
+    end if
 end sub
 sub onGone(res as object, words as string)
     if not res.ok then toast(res.error) else if words <> "" then toast(words)

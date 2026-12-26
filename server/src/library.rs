@@ -20,7 +20,17 @@ impl Tasks {
 
 #[derive(FromRow, Clone)]
 pub struct Library { pub id: i64, pub name: String, pub kind: String, pub paths: String, pub scanned: Option<i64> }
-impl Library { fn roots(&self) -> Vec<PathBuf> { serde_json::from_str::<Vec<PathBuf>>(&self.paths).unwrap_or_default() } }
+impl Library { pub fn roots(&self) -> Vec<PathBuf> { serde_json::from_str::<Vec<PathBuf>>(&self.paths).unwrap_or_default() } }
+
+/// Whether Mako may put files there. A folder that is shared with a container for reading only says no.
+#[cfg(unix)]
+pub fn writable(p: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: access only reads the path, which is a valid C string.
+    std::ffi::CString::new(p.as_os_str().as_bytes()).is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
+}
+#[cfg(not(unix))]
+pub fn writable(p: &Path) -> bool { std::fs::metadata(p).is_ok_and(|m| !m.permissions().readonly()) }
 
 /// Starts a scan, or asks the running one to go around again.
 pub fn scan(app: &Arc<App>, id: i64) {

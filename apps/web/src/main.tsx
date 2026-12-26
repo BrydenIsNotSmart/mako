@@ -40,7 +40,7 @@ function Shell() {
   return <>
     <header className={over ? 'top over' : 'top'}>
       <Brand />
-      <nav aria-label="Main">{links.map(([to, , name]) => <NavLink key={to} to={to} end className="chip">{name}{count(to)}</NavLink>)}</nav>
+      <nav aria-label="Main">{links.map(([to, , name]) => <NavLink key={to} to={to} end={to === '/'} className="chip">{name}{count(to)}</NavLink>)}</nav>
       <div className="top-end">
         <button className="find" onClick={() => setFind(true)} aria-label="Search"><I n="search" /><span>Search</span><kbd>/</kbd></button>
         <Pop button={(p) => <button {...p} aria-label={`${me.name}, account menu`} style={{ borderRadius: 99, display: 'block' }}><Avatar name={me.name} hue={me.hue} /></button>}>{(close) => <>

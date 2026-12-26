@@ -7,9 +7,10 @@ import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useApi, useDebounced, useLineup, usePlayback, useRecordings, useTick, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useApi, useDebounced, useLineup, useMe, usePlayback, useRecordings, useTick, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow } from '@mako/core';
 import { createPlayer, type Player } from '../../engine.ts';
 import { Guide } from '../../guide.tsx';
+import { RecordSheet } from '../../dvr.tsx';
 import { attempt, Bar, Big, Btn, Chip, Failed, Icon, Line, Logo, Middle, PAD, Sheet, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
 import { onStage } from '../../link.tsx';
 import { useOnTv } from '../../remote.tsx';
@@ -56,7 +57,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
     {!full && <View style={{ height: stage + (TV ? 4 : 0), paddingLeft: TV || wide ? PAD + (stage * 16) / 9 + 24 : 0, paddingRight: PAD }}>{(TV || wide) && <Beside c={ch} epg={epg} show={spot} />}</View>}
     {!full && !TV && !wide && <Air c={ch} epg={epg} small favorite={favs.has(ch.id)} more={() => setInfo({ c: ch, p: epg.at(ch.guide, nowS()) })} />}
     <View style={[{ flex: 1 }, full && { display: 'none' }]}>
-      <TVFocusGuideView autoFocus style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><Filters lineup={lineup} favorites={favorites.length > 0} recents={recents.length > 0} filter={filter} pick={setFilter} /><Btn quiet icon="record" label={TV || wide ? 'Recordings' : undefined} accessibilityLabel="Recordings" onPress={() => router.push('/recordings')} style={{ height: 34 }} /></TVFocusGuideView>
+      <TVFocusGuideView autoFocus style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><Filters lineup={lineup} favorites={favorites.length > 0} recents={recents.length > 0} filter={filter} pick={setFilter} /><Btn quiet icon="record" label="Schedule" accessibilityLabel="Schedule and recordings" onPress={() => router.push('/recordings')} style={{ height: 34 }} /></TVFocusGuideView>
       {list.length ? <Guide key={filter.type === 'group' ? filter.group : filter.type} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
     </View>
     <View style={[box, { backgroundColor: '#000', overflow: 'hidden' }]}>
@@ -112,8 +113,9 @@ function Banner({ c, epg, air, player, using, note, onBar, hold, recorded, zap, 
     </View></View>;
 }
 function Showing({ c, p, replay, whole, favorite, recorded, onClose, watch }: { c: Channel; p?: ShowRow; replay?: () => void; whole: boolean; favorite: boolean; recorded: boolean; onClose: () => void; watch: () => void }) {
-  const tv = useOnTv(), act = useAct(), full = useProgramme(p?.[0]), past = !p || p[2] < nowS(), rec = (all: boolean) => { onClose(); attempt(act.record(c.id, p![0], all), all ? `Every showing of ${p![3]} will be recorded` : p![1] <= nowS() ? `Recording ${p![3]}` : `${p![3]} will be recorded`); };
-  return <Sheet title={p?.[3] ?? c.name} onClose={onClose}><View style={{ paddingHorizontal: 12, paddingBottom: 10, gap: 8 }}><T soft s={14}>{p ? `${c.name} · ${day(p[1])}, ${time(p[1])} to ${time(p[2])}` : `Channel ${c.num}`}</T>{(p?.[4] || full?.desc) && <T s={14.5} numberOfLines={7}>{[p?.[4], full?.desc].filter(Boolean).join('. ')}</T>}</View>
+  const tv = useOnTv(), act = useAct(), full = useProgramme(p?.[0]), past = !p || p[2] < nowS(), me = useMe().data, [ask, setAsk] = useState(false), x = p && airing(p);
+  if (ask && p) return <RecordSheet channel={c} programme={{ id: p[0], start: p[1], title: p[3], movie: p[9] === 1, knows: p[8] != null }} onClose={onClose} />;
+  return <Sheet title={p?.[3] ?? c.name} onClose={onClose}><View style={{ paddingHorizontal: 12, paddingBottom: 10, gap: 8 }}><T soft s={14}>{p ? `${c.name} · ${day(p[1])}, ${time(p[1])} to ${time(p[2])}` : `Channel ${c.num}`}</T>{!!(x?.episode || x?.fresh) && <T s={14} w={600}>{[x.episode, x.fresh ? 'New' : ''].filter(Boolean).join(' · ')}</T>}{(p?.[4] || full?.desc) && <T s={14.5} numberOfLines={7}>{[p?.[4], full?.desc].filter(Boolean).join('. ')}</T>}</View>
     {replay && <Line first icon="replay" label={whole ? 'Watch from the start' : 'Watch what is kept'} onPress={replay} />}<Line first={!replay} icon="play" label={`Watch ${c.name}`} onPress={watch} />{tv.tvs.map((t) => <Line key={t.id} icon="tv" label={`Watch on ${t.name}`} onPress={() => { onClose(); tv.open(t, { kind: 'channel', id: c.id }); }} />)}<Line icon="heart" label={favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={() => { onClose(); attempt(act.favorite(c.id, !favorite)); }} />
-    {!past && (recorded ? <Line icon="record" label="Already being recorded" hint="Manage it under Recordings" onPress={() => { onClose(); router.push('/recordings'); }} /> : <><Line icon="record" label="Record this" onPress={() => rec(false)} /><Line icon="record" label="Record every showing" onPress={() => rec(true)} /></>)}</Sheet>;
+    {!past && (recorded ? <Line icon="record" label="Already being recorded" hint="See it in the schedule" onPress={() => { onClose(); router.push('/recordings'); }} /> : me?.record !== false && <Line icon="record" label="Record" hint={p[9] === 1 ? undefined : 'This one or the series'} onPress={() => setAsk(true)} />)}</Sheet>;
 }

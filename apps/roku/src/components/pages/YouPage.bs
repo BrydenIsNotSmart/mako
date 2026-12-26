@@ -24,7 +24,7 @@ sub draw()
         if some(me.waiting) then it.hint = me.waiting.toStr() + " waiting for your answer"
         items.push(it)
     end if
-    items.append([{ group: "On this device" }, { id: "auto", icon: "next", label: "Play the next episode automatically", hint: pick(pref("autoplay", true), "On", "Off") }, { id: "quality", icon: "sliders", label: "Video quality", hint: name }, { group: "Account" }, { id: "out", icon: "out", label: "Sign out" }, { id: "other", icon: "swap", label: "Use another server" }])
+    items.append([{ group: "On this device" }, { id: "auto", icon: "next", label: "Play the next episode automatically", hint: pick(pref("autoplay", true), "On", "Off") }, { id: "skipIntros", icon: "forward30", label: "Skip intros by itself", hint: pick(pref("skipIntros", false), "On", "Off") }, { id: "skipCredits", icon: "forward30", label: "Skip credits by itself", hint: pick(pref("skipCredits", false), "On", "Off") }, { id: "skipAds", icon: "forward30", label: "Skip commercials by itself", hint: pick(pref("skipAds", false), "On", "Off") }, { id: "quality", icon: "sliders", label: "Video quality", hint: name }, { group: "Account" }, { id: "out", icon: "out", label: "Sign out" }, { id: "other", icon: "swap", label: "Use another server" }])
     m.menu.set(items)
     m.menu.focus(m.top.isInFocusChain())
 end sub
@@ -40,6 +40,10 @@ function onKey(k as string, times as integer) as boolean
         if id = "asks" then go("Requests", {})
         if id = "auto"
             setPref("autoplay", not pref("autoplay", true))
+            draw()
+        end if
+        if left(id, 4) = "skip"
+            setPref(id, not pref(id, false))
             draw()
         end if
         if id = "quality"

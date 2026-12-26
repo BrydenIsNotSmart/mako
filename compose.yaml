@@ -18,6 +18,8 @@ services:
       - mako:/data
       # Change the left side to where your movies and shows are.
       - ${MEDIA:-./media}:/media:ro
+      # To record into a library, give Mako that one folder without :ro.
+      # - /path/to/recordings:/media/recordings
     # Uncomment to convert video on AMD or Intel graphics. The number is the group of /dev/dri/renderD128: `stat -c %g /dev/dri/renderD128`.
     # devices: ["/dev/dri:/dev/dri"]
     # group_add: ["989"]

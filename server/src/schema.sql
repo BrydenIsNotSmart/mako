@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS files (
   episode_id INTEGER REFERENCES episodes(id) ON DELETE CASCADE,
   size INTEGER NOT NULL, mtime INTEGER NOT NULL, duration REAL NOT NULL DEFAULT 0, probe TEXT NOT NULL, added INTEGER NOT NULL,
   UNIQUE (library_id, path));
+-- What can be skipped in a file: a list of kind, start and end. `mates` is how many episodes it was compared with.
+CREATE TABLE IF NOT EXISTS marks (
+  file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, size INTEGER NOT NULL, mtime INTEGER NOT NULL, mates INTEGER NOT NULL DEFAULT 0, found TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS files_title ON files(title_id);
 CREATE INDEX IF NOT EXISTS files_episode ON files(episode_id);
 CREATE TABLE IF NOT EXISTS progress (
@@ -57,19 +60,26 @@ CREATE TABLE IF NOT EXISTS guide_channels (
   UNIQUE (source_id, xid));
 CREATE TABLE IF NOT EXISTS programmes (
   id INTEGER PRIMARY KEY, ch INTEGER NOT NULL REFERENCES guide_channels(id) ON DELETE CASCADE, start INTEGER NOT NULL, stop INTEGER NOT NULL,
-  title TEXT NOT NULL, sub TEXT NOT NULL, descr TEXT NOT NULL, genre TEXT NOT NULL, icon TEXT NOT NULL);
+  title TEXT NOT NULL, sub TEXT NOT NULL, descr TEXT NOT NULL, genre TEXT NOT NULL, icon TEXT NOT NULL,
+  season INTEGER, episode INTEGER, fresh INTEGER, movie INTEGER NOT NULL DEFAULT 0, date TEXT NOT NULL DEFAULT '', pid TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS programmes_ch ON programmes(ch, start);
 CREATE INDEX IF NOT EXISTS programmes_title ON programmes(title COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS favorites (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, channel_id TEXT NOT NULL, added INTEGER NOT NULL, PRIMARY KEY (user_id, channel_id));
 CREATE TABLE IF NOT EXISTS rules (
+  -- `channel_id` is where it was chosen; with `anywhere` other channels count too. `sid` is the show's number in American guides.
+  -- `library_id` is where the videos go: 0 is the recordings folder, and empty is whatever the server is set to. `early` and `late` likewise.
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, channel_id TEXT NOT NULL, title TEXT NOT NULL,
-  UNIQUE (channel_id, title));
+  sid TEXT NOT NULL DEFAULT '', anywhere INTEGER NOT NULL DEFAULT 0, only_new INTEGER NOT NULL DEFAULT 0, library_id INTEGER, early INTEGER, late INTEGER,
+  keep INTEGER NOT NULL DEFAULT 0, ads INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS recordings (
   id INTEGER PRIMARY KEY, user_id INTEGER, rule_id INTEGER REFERENCES rules(id) ON DELETE SET NULL,
   channel_id TEXT NOT NULL, channel TEXT NOT NULL, title TEXT NOT NULL, sub TEXT NOT NULL, descr TEXT NOT NULL, genre TEXT NOT NULL,
   start INTEGER NOT NULL, stop INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'scheduled', error TEXT,
-  path TEXT, duration REAL NOT NULL DEFAULT 0, probe TEXT, thumb TEXT, UNIQUE (channel_id, start));
+  path TEXT, duration REAL NOT NULL DEFAULT 0, probe TEXT, thumb TEXT,
+  season INTEGER, episode INTEGER, fresh INTEGER, movie INTEGER NOT NULL DEFAULT 0, date TEXT NOT NULL DEFAULT '', pid TEXT NOT NULL DEFAULT '',
+  -- Where it goes and how much extra: empty is what the series, or else the server, says. `clash` says why it will probably be missed.
+  library_id INTEGER, early INTEGER, late INTEGER, ads INTEGER, size INTEGER, clash TEXT, UNIQUE (channel_id, start));
 -- What people watched, one row per sitting. Only the owner sees it.
 CREATE TABLE IF NOT EXISTS watches (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, item TEXT NOT NULL, title_id INTEGER,

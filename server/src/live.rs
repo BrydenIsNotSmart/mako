@@ -21,9 +21,9 @@ pub struct Live { queue: tokio::sync::Mutex<()>, busy: std::sync::Mutex<HashMap<
 #[derive(FromRow, Clone)]
 pub struct Source { id: i64, kind: String, name: String, url: String, username: Option<String>, password: Option<String>, shift: f64, parent: Option<i64>, count: i64, error: Option<String>, refreshed: Option<i64>, streams: i64, streams_set: Option<i64> }
 #[derive(FromRow, Clone)]
-pub struct Channel { pub id: String, pub name: String, pub url: String, pub ua: String, pub referer: String, pub codecs: Option<String>, pub guide: Option<i64>, pub logo: String, pub source_id: i64 }
+pub struct Channel { pub id: String, pub name: String, pub url: String, pub ua: String, pub referer: String, pub codecs: Option<String>, pub logo: String, pub source_id: i64 }
 pub async fn channel(app: &App, id: &str) -> R<Channel> {
-    sqlx::query_as("SELECT id, name, url, ua, referer, codecs, guide, logo, source_id FROM channels WHERE id = ? AND stale = 0").bind(id).fetch_optional(&app.db).await?.ok_or_else(|| E(axum::http::StatusCode::NOT_FOUND, "This channel is no longer in your playlist.".into()))
+    sqlx::query_as("SELECT id, name, url, ua, referer, codecs, logo, source_id FROM channels WHERE id = ? AND stale = 0").bind(id).fetch_optional(&app.db).await?.ok_or_else(|| E(axum::http::StatusCode::NOT_FOUND, "This channel is no longer in your playlist.".into()))
 }
 
 macro_rules! re { ($n:ident, $s:expr) => { static $n: LazyLock<Regex> = LazyLock::new(|| Regex::new($s).unwrap()); }; }
@@ -32,6 +32,7 @@ re!(BRACKETS, r"\([^)]*\)|\[[^\]]*\]");
 re!(COUNTRY, r"^\s*[a-z]{2,3}\s*[:|]\s*");
 re!(QUALITY, r"\b(uhd|fhd|hd|sd|4k|hevc|h265|raw|1080p?|720p?)\b");
 re!(RES, r"\((\d{3,4})[pi]\)");
+re!(ONSCREEN, r"(?i)^\s*(?:s(?:eason)?\s*(\d{1,4}))?[\s.,:-]*e(?:p(?:isode)?)?\.?\s*(\d{1,5})");
 re!(TAIL, r"(?i)^(.+?)[\s|_-]+(FHD|UHD|4K|HD)$");
 
 /// "US: Comedy Central HD (1080p) [Geo-blocked]" becomes "comedycentral".
@@ -104,7 +105,15 @@ pub fn xmltv_time(s: &str) -> Option<i64> {
 }
 
 #[derive(Default, Debug, Clone)]
-pub struct Show { pub ch: String, pub start: i64, pub stop: i64, pub title: String, pub sub: String, pub desc: String, pub cats: Vec<String>, pub icon: String }
+pub struct Show { pub ch: String, pub start: i64, pub stop: i64, pub title: String, pub sub: String, pub desc: String, pub cats: Vec<String>, pub icon: String,
+    pub season: Option<i64>, pub episode: Option<i64>, /// Whether this is the first showing. Empty when the guide does not say
+    pub fresh: Option<bool>, /// When it was first shown, "20251102" or just a year
+    pub date: String, /// The number American guides give every programme: EP… for an episode, SH… for a show in general, MV… for a movie
+    pub pid: String }
+impl Show { pub fn movie(&self) -> bool { self.pid.starts_with("MV") || (!self.pid.starts_with("EP") && self.season.is_none() && self.cats.iter().any(|c| { let c = c.to_lowercase(); c == "movie" || c == "movies" || c == "film" || c == "feature film" || c == "spielfilm" })) } }
+/// "2.6." is season 3, episode 7: this format counts from nought.
+fn ns(v: &str) -> (Option<i64>, Option<i64>) { let mut p = v.split('.').map(|x| x.split('/').next().unwrap_or("").trim().parse::<i64>().ok().map(|n| n + 1)); (p.next().flatten(), p.next().flatten()) }
+fn onscreen(v: &str) -> (Option<i64>, Option<i64>) { ONSCREEN.captures(v).map(|c| (c.get(1).and_then(|m| m.as_str().parse().ok()), c[2].parse().ok())).unwrap_or_default() }
 pub enum Xml { Channel { id: String, names: Vec<String> }, Show(Show) }
 /// Streams an XMLTV guide, so a 500 MB file costs no more memory than a small one.
 pub fn xmltv(r: impl BufRead, mut each: impl FnMut(Xml) -> bool) -> anyhow::Result<()> {
@@ -112,7 +121,9 @@ pub fn xmltv(r: impl BufRead, mut each: impl FnMut(Xml) -> bool) -> anyhow::Resu
     let mut r = quick_xml::Reader::from_reader(r);
     r.config_mut().check_end_names = false;
     let attr = |e: &BytesStart, k: &str| e.try_get_attribute(k).ok().flatten().map(|a| a.unescape_value().map(|v| v.into_owned()).unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned())).unwrap_or_default();
-    let (mut buf, mut text) = (vec![], String::new());
+    let (mut buf, mut text, mut system) = (vec![], String::new(), String::new());
+    // Being on for the first time wins from having been shown before: some guides say both.
+    let said = |s: &mut Option<Show>, tag: &[u8]| if let Some(s) = s.as_mut() { match tag { b"new" | b"premiere" | b"live" => s.fresh = Some(true), b"previously-shown" => s.fresh = s.fresh.or(Some(false)), _ => {} } };
     let mut ch: Option<(String, Vec<String>)> = None; let mut show: Option<Show> = None;
     loop {
         buf.clear();
@@ -121,8 +132,10 @@ pub fn xmltv(r: impl BufRead, mut each: impl FnMut(Xml) -> bool) -> anyhow::Resu
             Ok(Start(e)) => { text.clear(); match e.name().as_ref() {
                 b"channel" => ch = Some((attr(&e, "id"), vec![])),
                 b"programme" => show = Some(Show { ch: attr(&e, "channel"), start: xmltv_time(&attr(&e, "start")).unwrap_or(0), stop: xmltv_time(&attr(&e, "stop")).unwrap_or(0), ..Default::default() }),
-                b"icon" => if let Some(s) = show.as_mut() { s.icon = attr(&e, "src"); }, _ => {} } }
-            Ok(Empty(e)) => if e.name().as_ref() == b"icon" && let Some(s) = show.as_mut() { s.icon = attr(&e, "src"); },
+                b"icon" => if let Some(s) = show.as_mut() { s.icon = attr(&e, "src"); },
+                b"episode-num" => system = attr(&e, "system"),
+                n => said(&mut show, n) } }
+            Ok(Empty(e)) => if e.name().as_ref() == b"icon" { if let Some(s) = show.as_mut() { s.icon = attr(&e, "src"); } } else { said(&mut show, e.name().as_ref()) },
             Ok(Text(t)) => text += &t.decode().unwrap_or_else(|_| String::from_utf8_lossy(&t).into_owned().into()),
             Ok(CData(t)) => text += &String::from_utf8_lossy(&t),
             Ok(GeneralRef(t)) => { if let Ok(Some(c)) = t.resolve_char_ref() { text.push(c); } else { text += match &t[..] { b"amp" => "&", b"lt" => "<", b"gt" => ">", b"quot" => "\"", b"apos" => "'", b"nbsp" => " ", _ => "" }; } }
@@ -134,6 +147,12 @@ pub fn xmltv(r: impl BufRead, mut each: impl FnMut(Xml) -> bool) -> anyhow::Resu
                     b"sub-title" => if let Some(s) = show.as_mut() && s.sub.is_empty() { s.sub = v; },
                     b"desc" => if let Some(s) = show.as_mut() && s.desc.is_empty() { s.desc = v; },
                     b"category" => if let Some(s) = show.as_mut() { s.cats.push(v); },
+                    b"date" => if let Some(s) = show.as_mut() { s.date = v.chars().filter(char::is_ascii_digit).take(8).collect(); },
+                    b"episode-num" => if let Some(s) = show.as_mut() { match system.as_str() {
+                        "xmltv_ns" => { let (a, b) = ns(&v); if b.is_some() { (s.season, s.episode) = (a, b); } }
+                        "dd_progid" => s.pid = v.split_whitespace().collect(),
+                        "onscreen" | "SxxExx" | "" => if s.episode.is_none() { (s.season, s.episode) = onscreen(&v); },
+                        _ => {} } },
                     b"channel" => if let Some((id, names)) = ch.take() && !each(Xml::Channel { id, names }) { return Ok(()); },
                     b"programme" => if let Some(s) = show.take() && !each(Xml::Show(s)) { return Ok(()); },
                     _ => {}
@@ -174,7 +193,7 @@ pub fn refresh(app: &Arc<App>, id: i64) -> futures::future::BoxFuture<'_, ()> { 
     if let Err(e) = &r { tracing::warn!("source {id}: {}", crate::stream::redact(&format!("{e:#}"))); }
     let _ = sqlx::query("UPDATE sources SET error = ?, refreshed = ? WHERE id = ?").bind(r.err().map(|e| crate::stream::redact(&format!("{e:#}")))).bind(now()).bind(id).execute(&app.db).await;
     if let Err(e) = link(app).await { tracing::error!("guide matching: {e:#}"); }
-    if let Err(e) = crate::dvr::plan(app).await { tracing::error!("recording rules: {e:#}"); }
+    if let Err(e) = crate::plan::plan(app).await { tracing::error!("recording rules: {e:#}"); }
     app.live.busy.lock().unwrap().remove(&id);
 }) }
 fn most(info: &Value) -> i64 { let m = &info["user_info"]["max_connections"]; m.as_i64().or_else(|| m.as_str()?.trim().parse().ok()).unwrap_or(0) }
@@ -317,8 +336,8 @@ async fn guide(app: &App, s: &Source, path: PathBuf) -> anyhow::Result<()> {
                 chans.insert(id, c); c
             } };
             if let Xml::Show(p) = x {
-                let title = if p.title.is_empty() { "Untitled".to_string() } else { p.title };
-                sqlx::query("INSERT INTO programmes (ch, start, stop, title, sub, descr, genre, icon) VALUES (?,?,?,?,?,?,?,?)").bind(ch).bind(p.start).bind(p.stop).bind(title).bind(p.sub).bind(p.desc).bind(genre(&p.cats.join(" | "))).bind(p.icon).execute(&mut *db).await?;
+                let movie = p.movie(); let title = if p.title.is_empty() { "Untitled".to_string() } else { p.title };
+                sqlx::query("INSERT INTO programmes (ch, start, stop, title, sub, descr, genre, icon, season, episode, fresh, movie, date, pid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(ch).bind(p.start).bind(p.stop).bind(title).bind(p.sub).bind(p.desc).bind(genre(&p.cats.join(" | "))).bind(p.icon).bind(p.season).bind(p.episode).bind(p.fresh).bind(movie).bind(p.date).bind(p.pid).execute(&mut *db).await?;
                 n += 1; if n % 1000 == 0 { count(app, s.id, n); }
             }
         }
@@ -422,8 +441,8 @@ pub async fn lineup(State(app): S, u: User) -> R<Json<Value>> {
     Ok(Json(json!({ "groups": groups, "channels": ch, "favorites": fav, "horizon": horizon })))
 }
 #[derive(FromRow)]
-struct Prog { id: i64, ch: i64, start: i64, stop: i64, title: String, sub: String, genre: String }
-impl Prog { fn row(&self) -> Value { json!([self.id, self.start, self.stop, self.title, self.sub, self.genre]) } }
+struct Prog { id: i64, ch: i64, start: i64, stop: i64, title: String, sub: String, genre: String, season: Option<i64>, episode: Option<i64>, fresh: Option<bool>, movie: bool }
+impl Prog { fn row(&self) -> Value { json!([self.id, self.start, self.stop, self.title, self.sub, self.genre, self.season, self.episode, self.fresh.map(i64::from), self.movie as i64]) } }
 #[derive(Deserialize)]
 pub struct Range { from: i64, to: i64, ch: String }
 pub async fn epg(State(app): S, u: User, Query(q): Query<Range>) -> R<Json<Value>> {
@@ -432,15 +451,16 @@ pub async fn epg(State(app): S, u: User, Query(q): Query<Range>) -> R<Json<Value
     let mut out: HashMap<i64, Vec<Value>> = ids.iter().map(|i| (*i, vec![])).collect();
     if !ids.is_empty() {
         let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        let p: Vec<Prog> = sqlx::query_as(&format!("SELECT id, ch, start, stop, title, sub, genre FROM programmes WHERE ch IN ({list}) AND start < ? AND stop > ? ORDER BY ch, start")).bind(q.to.min(q.from + 2 * 86400)).bind(q.from).fetch_all(&app.db).await?;
+        let p: Vec<Prog> = sqlx::query_as(&format!("SELECT id, ch, start, stop, title, sub, genre, season, episode, fresh, movie FROM programmes WHERE ch IN ({list}) AND start < ? AND stop > ? ORDER BY ch, start")).bind(q.to.min(q.from + 2 * 86400)).bind(q.from).fetch_all(&app.db).await?;
         for x in p { out.entry(x.ch).or_default().push(x.row()); }
     }
     Ok(Json(json!(out)))
 }
 pub async fn programme(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>> {
     u.live()?;
-    let r: (i64, i64, i64, String, String, String, String, String) = sqlx::query_as("SELECT ch, start, stop, title, sub, descr, genre, icon FROM programmes WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-    Ok(Json(json!({ "id": id, "guide": r.0, "start": r.1, "stop": r.2, "title": r.3, "sub": r.4, "desc": r.5, "genre": r.6, "icon": r.7 })))
+    type Row = (i64, i64, i64, String, String, String, String, String, Option<i64>, Option<i64>, Option<bool>, bool, String);
+    let r: Row = sqlx::query_as("SELECT ch, start, stop, title, sub, descr, genre, icon, season, episode, fresh, movie, date FROM programmes WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    Ok(Json(json!({ "id": id, "guide": r.0, "start": r.1, "stop": r.2, "title": r.3, "sub": r.4, "desc": r.5, "genre": r.6, "icon": r.7, "season": r.8, "episode": r.9, "fresh": r.10, "movie": r.11, "date": r.12 })))
 }
 /// What is on now on this person's favourites, for the home page.
 pub async fn on_now(State(app): S, u: User) -> R<Json<Value>> {
@@ -499,6 +519,17 @@ mod tests {
         let Xml::Channel { names, .. } = &out[0] else { panic!() }; assert_eq!(names, &["A & B"]);
         let Xml::Show(s) = &out[1] else { panic!() };
         assert_eq!((s.title.as_str(), s.desc.as_str(), s.icon.as_str(), genre(&s.cats.join("|"))), ("Tom & Jerry's", "x <b> y", "http://i?a=1&b=2", "kids"));
+    }
+    #[test] fn what_the_guide_says() {
+        let x = r#"<tv><programme start="20261226163000" channel="a"><title>A</title><episode-num system="onscreen">S05E07</episode-num><episode-num system="dd_progid">EP04251658.0067</episode-num><episode-num system="xmltv_ns">4.6.0/2</episode-num><date>20250208</date><previously-shown start="2025"/><new /></programme>
+            <programme start="20261226170000" channel="a"><title>B</title><category>Movie</category><episode-num system="onscreen">E12</episode-num><previously-shown></previously-shown><date>1999</date></programme>
+            <programme start="20261226190000" channel="a"><title>C</title><category>Movie</category></programme></tv>"#;
+        let mut out = vec![]; xmltv(x.as_bytes(), |e| { if let Xml::Show(s) = e { out.push(s); } true }).unwrap();
+        let f = |s: &Show| (s.season, s.episode, s.fresh, s.date.clone(), s.pid.clone(), s.movie());
+        assert_eq!(f(&out[0]), (Some(5), Some(7), Some(true), "20250208".into(), "EP04251658.0067".into(), false));
+        assert_eq!(f(&out[1]), (None, Some(12), Some(false), "1999".into(), "".into(), true));
+        assert_eq!(f(&out[2]), (None, None, None, "".into(), "".into(), true));
+        assert_eq!((onscreen("Season 3 Episode 11"), onscreen("Part one")), ((Some(3), Some(11)), (None, None)));
     }
     #[test] fn names() { assert_eq!(norm("US: Comedy Central HD (1080p) [Geo-blocked]"), "comedycentral"); assert_eq!(genre("Science Fiction"), "series"); assert_eq!(genre("Sports, HD"), "sports"); }
 }

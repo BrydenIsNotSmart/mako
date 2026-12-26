@@ -10,3 +10,4 @@ export * from './details.ts';
 export * from './hooks.ts';
 export * from './tvs.ts';
 export * from './requests.ts';
+export * from './recording.ts';

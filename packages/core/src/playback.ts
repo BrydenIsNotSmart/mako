@@ -19,6 +19,10 @@ const IDLE: PlayState = { status: 'idle', error: '', item: null, session: null, 
 export const QUALITIES = [{ value: 0, label: 'Original' }, { value: 1080, label: '1080p' }, { value: 720, label: '720p' }, { value: 480, label: '480p' }];
 /** Seconds behind that still count as watching live. */
 export const LATE = 6;
+/** What can be skipped by itself, and the setting for it on each device. */
+export const SKIPS = { intro: 'skipIntros', recap: 'skipIntros', ads: 'skipAds', credits: 'skipCredits' } as const;
+export const SKIP_NAMES = { intro: 'Skip intro', recap: 'Skip recap', ads: 'Skip commercials', credits: 'Skip credits' } as const;
+export const SKIP_LINES = [['skipIntros', 'Skip intros by itself'], ['skipCredits', 'Skip credits by itself'], ['skipAds', 'Skip commercials by itself']] as const;
 export const RATES = [0.75, 1, 1.25, 1.5, 2];
 
 /**
@@ -45,7 +49,7 @@ export class Playback implements EngineEvents {
   private set(p: Partial<PlayState>) { this.state = { ...this.state, ...p }; for (const l of this.listeners) l(); }
 
   /** `start` undefined resumes where this person stopped. */
-  open(item: Item, start?: number) { void this.close(); this.mode = ''; this.burn = undefined; this.audio = undefined; this.cues = []; this.retries = 0; this.want = true; this.set({ ...IDLE, quality: this.state.quality, item, position: start ?? 0 }); return this.begin(start); }
+  open(item: Item, start?: number) { void this.close(); this.mode = ''; this.burn = undefined; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = 0; this.want = true; this.set({ ...IDLE, quality: this.state.quality, item, position: start ?? 0 }); return this.begin(start); }
   private async begin(start?: number) {
     const run = ++this.run, item = this.state.item; clearTimeout(this.seeker); this.target = null; if (!item) return;
     const old = this.state.session, { stalls, errors } = this.measured;
@@ -116,8 +120,16 @@ export class Playback implements EngineEvents {
       this.hug(t);
       const edge = Math.max(this.newest - this.rest, this.state.from);
       this.set({ position: t, buffered, edge, behind: Math.max(0, edge - t) }); return;
-    } this.set({ position: s.offset + t, buffered: s.offset + buffered });
+    } this.set({ position: s.offset + t, buffered: s.offset + buffered }); this.leap();
   }
+  /** Goes to the next episode. The screen that plays sets it when there is one. */
+  next: (() => void) | null = null;
+  /** Skips by itself what this person never wants to see. Once each, so going back to it works. */
+  private leap() {
+    const m = this.marker; if (!m || this.state.status !== 'playing' || this.state.position - m.start > 6 || this.leapt.has(m.start) || !this.prefs.get(SKIPS[m.kind], false)) return;
+    this.leapt.add(m.start); if (m.kind === 'credits' && this.state.duration - m.end < 20 && this.state.session?.next && this.next) this.next(); else this.seek(m.end);
+  }
+  private leapt = new Set<number>();
   private seekable = 0; private first = 0;
   playing() { if (!this.started && this.want) this.startup = Math.round((Date.now() - this.asked) / 10) / 100; this.settle(); this.started = true; clearTimeout(this.guard); this.set({ status: 'playing' }); }
   /** Also when a jump made while paused has arrived. */
@@ -205,14 +217,15 @@ export class Playback implements EngineEvents {
     finally { this.set({ loadingSubs: false }); }
   }
   get captions(): Cue[] { return this.cues.length ? cuesAt(this.cues, this.state.position) : []; }
-  /** The intro, recap or credits playing right now. */
+  /** The intro, recap, commercials or credits playing right now. */
   get marker(): Marker | null { const p = this.state.position; return this.state.session?.markers.find((m) => p >= m.start && p < m.end - 1) ?? null; }
   /** Seconds until the next episode, once this one is nearly over. */
   get upNext(): number | null {
     const { session: s, position, duration, status } = this.state;
     if (!s?.next || !duration) return null;
     if (status === 'ended') return 0;
-    const left = duration - position, credits = s.markers.find((m) => m.kind === 'credits');
-    return left < 25 || (credits && position >= credits.start) ? left : null;
+    const left = duration - position;
+    // A scene after the credits is still part of it.
+    return left < 25 || this.marker?.kind === 'credits' ? left : null;
   }
 }

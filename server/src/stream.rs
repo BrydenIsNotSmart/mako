@@ -30,7 +30,8 @@ pub struct Plays { map: Mutex<HashMap<String, Arc<Play>>>, hw: Mutex<Option<Hw>>
     halted: Mutex<HashMap<i64, (i64, String)>> }
 pub struct Play {
     pub id: String, user: i64, session: i64, name: String, device_local: bool, pub kind: String, item: String, item_id: i64, label: String, art: Option<String>, mode: &'static str,
-    source: Option<Source>, stream: Option<Arc<Stream>>, duration: f64, started: i64, state: Mutex<Seen>, /// The last piece this player asked for
+    source: Option<Source>, stream: Option<Arc<Stream>>, duration: f64, /// Where the names begin
+    over: Option<f64>, started: i64, state: Mutex<Seen>, /// The last piece this player asked for
     seg: AtomicUsize, /// When the playlist was first asked for
     opened: OnceLock<Instant>, note: Note, /// What it is made of, its file ending and the sound that was picked
     probe: Probe, ext: String, track: Option<usize>, diary: Mutex<Diary>,
@@ -101,6 +102,7 @@ struct Job { input: Vec<String>, src: String, seek: Option<(f64, bool)>, video: 
 impl Plays {
     fn get(&self, id: &str) -> R<Arc<Play>> { self.map.lock().unwrap().get(id).cloned().ok_or(E(StatusCode::GONE, "This stream has ended.".into())) }
     pub fn hw(&self) -> Hw { self.hw.lock().unwrap().clone().unwrap_or(Hw::Off) }
+    pub fn converting(&self) -> bool { self.all().iter().any(|p| p.mode == "transcode") }
     fn all(&self) -> Vec<Arc<Play>> { self.map.lock().unwrap().values().cloned().collect() }
     /// Adds someone to a live stream that already has the moment they want. Done under one lock, so the stream cannot end in between.
     fn join(&self, key: &str, at: f64, make: impl FnOnce(Arc<Stream>, usize) -> Play) -> bool {
@@ -449,17 +451,6 @@ fn first_pts(crc: &str) -> Option<f64> {
     Some(pts * n.parse::<f64>().ok()? / d.parse::<f64>().ok()?)
 }
 
-fn markers(p: &Probe) -> Vec<Value> {
-    let mut out = vec![];
-    for c in &p.chapters {
-        let t = c.title.to_lowercase(); let len = c.end - c.start;
-        let kind = if (5.0..240.0).contains(&len) && c.start < p.duration * 0.4 && (t.contains("intro") || t.contains("opening") || t == "op") { "intro" }
-            else if (5.0..240.0).contains(&len) && (t.contains("recap") || t.contains("previously")) { "recap" }
-            else if c.start > p.duration * 0.6 && (t.contains("credit") || t.contains("ending") || t == "ed") { "credits" } else { continue };
-        out.push(json!({ "kind": kind, "start": c.start, "end": c.end }));
-    }
-    out
-}
 fn describe_audio(p: &Probe) -> Vec<Value> { p.audio.iter().enumerate().map(|(i, a)| json!({ "index": i, "lang": a.lang, "title": a.title, "codec": a.codec, "channels": a.channels, "default": a.default })).collect() }
 
 /// What made converting necessary, in words for the owner.
@@ -501,6 +492,8 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let (mut next, mut saved) = (Value::Null, 0.0);
     if a.kind == "recording" {
         u.live()?;
+        let lib: Option<i64> = sqlx::query_scalar("SELECT library_id FROM recordings WHERE id = ?").bind(id).fetch_optional(&app.db).await?.flatten();
+        if !u.may_open(lib.unwrap_or(0)) { return Err(E::not_found()); }
         (path, probe_json, label, sub) = sqlx::query_as("SELECT path, probe, title, sub FROM recordings WHERE id = ? AND state = 'done'").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
         (file_id, art, title_id) = (-id, Some(format!("rec:{id}")), None);
     } else if a.kind == "movie" || a.kind == "episode" {
@@ -551,15 +544,20 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let pid = random_id(24);
     let mut subs: Vec<Value> = sides.iter().enumerate().map(|(i, s)| json!({ "id": format!("x{i}"), "lang": s.lang, "title": s.title, "forced": s.forced, "default": false, "text": true, "url": format!("/api/stream/{pid}/sub/x{i}.vtt") })).collect();
     subs.extend(p.subs.iter().enumerate().map(|(i, s)| json!({ "id": i.to_string(), "lang": s.lang, "title": s.title, "forced": s.forced, "default": s.default, "text": s.text, "index": i, "url": if s.text { Some(format!("/api/stream/{pid}/sub/{i}.vtt")) } else { None } })));
+    // Commercials are only in recordings, whose list lies next to the video.
+    let mut markers = if a.kind == "recording" { vec![] } else { crate::marks::of(&app, file_id, &p).await };
+    let over = crate::marks::over(&markers, p.duration);
+    // An intro between two commercials often counts as one of them.
+    let own = markers.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>();
+    markers.extend(crate::ads::without(crate::ads::read(&path).await, &own).into_iter().map(|(start, end)| crate::marks::Mark { kind: "ads".into(), start, end }));
     let full = if sub.is_empty() { label.clone() } else { format!("{label} · {sub}") };
     let res = json!({
         "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/{}", if mode == "direct" { format!("file.{ext}") } else { "index.m3u8".into() }), "hls": mode != "direct",
         "offset": offset, "start": start, "duration": p.duration, "title": label, "subtitle": sub, "titleId": title_id, "art": art, "next": next,
-        "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers(&p), "chapters": p.chapters, "height": v.height,
+        "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers, "chapters": p.chapters, "height": v.height,
     });
-    let _ = file_id;
     let note = Note::new(&u, &label, &sub, title_id, why);
-    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), note, probe: p, ext, track: audio, diary: Default::default() }));
+    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides }), stream, duration: p.duration, over, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), note, probe: p, ext, track: audio, diary: Default::default() }));
     Ok(Json(res))
 }
 
@@ -591,7 +589,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let pid = random_id(24);
     let mode = if copy { "remux" } else { "transcode" };
     t.about(&v);
-    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new(), note: Note::new(&u, &c.name, "", None, why), probe: probe.clone(), ext: String::new(), track: audio, diary: Default::default() };
+    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, over: None, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new(), note: Note::new(&u, &c.name, "", None, why), probe: probe.clone(), ext: String::new(), track: audio, diary: Default::default() };
     if !app.plays.join(&key, at, make) {
         let mark = t.mark(at).ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
         let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, video, audio, copy_audio: false, surround, live: true, ts: a.caps.ts }, Some((key, hold, mark))).await?;
@@ -614,7 +612,7 @@ pub async fn ping(State(app): S, u: User, P(id): P<String>, Json(b): Json<Ping>)
     record(&app, &p, !b.paused && !p.state.lock().unwrap().paused).await;
     { let mut s = p.state.lock().unwrap(); *s = Seen { at: now(), position: b.position, paused: b.paused }; }
     if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { return Ok(Json(json!({ "window": l.hold.lock().unwrap().as_ref().map(|h| h.tuner.steady()) }))); }
-    if p.kind == "movie" || p.kind == "episode" { catalog::save_progress(&app, u.id, &p.kind, p.item_id, b.position, p.duration).await?; }
+    if p.kind == "movie" || p.kind == "episode" { catalog::save_progress(&app, u.id, &p.kind, p.item_id, b.position, p.duration, p.over).await?; }
     Ok(Json(json!({})))
 }
 /// Adds the time since the last word from the player to the history.
