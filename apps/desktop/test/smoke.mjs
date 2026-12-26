@@ -32,7 +32,7 @@ const server = createServer(async (q, a) => {
     return say({ id: 's', mode: whole ? 'direct' : 'remux', url: `/api/stream/s/${whole ? 'clip.mkv' : 'index.m3u8'}`, hls: !whole, offset: 0, start: 0, duration: 24, title: 'Green', subtitle: '', art: null, titleId: 1, height: 720, audio: [{ index: 0, lang: 'eng', title: '', codec: 'aac', channels: 1, default: true }], audioIndex: 0, subs: [], markers: [], chapters: [], next: null });
   }
   if (path.startsWith('/api/play/')) { if (body) told.push(JSON.parse(body)); return say({}); }
-  say(path === '/api/titles/1' ? film : path === '/api/home' ? { continue: [], empty: false, hero: [], rows: [] } : { items: [], total: 0 });
+  say(path === '/api/titles/1' ? film : path === '/api/home' ? { continue: [], empty: false, hero: [], rows: [] } : path === '/api/together' ? [] : { items: [], total: 0 });
 }).listen(0, '127.0.0.1'); await new Promise((r) => server.once('listening', r));
 
 /* The app */
