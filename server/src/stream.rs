@@ -14,6 +14,9 @@ use crate::{app::{App, E, R, S, now, random_id, sha}, auth::{Admin, Origin, User
 
 const SEG: f64 = 3.0;
 pub const LIVE_SEG: f64 = 2.0;
+/// Pictures right after the first keyframe can belong before it, and are made from ones that are not there. Copied along, they are a flash of
+/// broken picture wherever somebody starts or skips to, on times that make no sense.
+pub const CLEAN: &str = "noise=drop=lt(pts\\,startpts)*lt(n\\,100)*gt(pts\\,nopts)";
 /// A live conversion stops working this far ahead of the person furthest along.
 const LIVE_AHEAD: f64 = 120.0;
 /// What a live stream keeps behind the person furthest back. Anything older is still in the tuner's buffer.
@@ -170,6 +173,8 @@ fn args(j: &Job, hw: &Hw, dir: &Path) -> Vec<String> {
             Hw::Vaapi(d) if gpu_decode || tone => push!("-init_hw_device", format!("vaapi=gpu:{d}"), "-filter_hw_device", "gpu", "-hwaccel", "vaapi", "-hwaccel_device", "gpu", "-hwaccel_output_format", "vaapi"),
             Hw::Vaapi(d) => push!("-vaapi_device", d),
             Hw::Nvenc if tone => push!("-init_hw_device", "cuda=gpu", "-filter_hw_device", "gpu", "-hwaccel", "cuda", "-hwaccel_device", "gpu", "-hwaccel_output_format", "cuda"),
+            // Interlaced channels are mostly the antenna's, whose damage the processor hides better. It has to take the picture lines apart anyway.
+            Hw::Nvenc if j.live && !gpu_decode => {}
             Hw::Nvenc => push!("-hwaccel", "cuda"),
             Hw::VideoToolbox => push!("-hwaccel", "videotoolbox"),
             _ => {}
@@ -177,7 +182,7 @@ fn args(j: &Job, hw: &Hw, dir: &Path) -> Vec<String> {
     }
     // More threads than this get in each other's way: twelve were slower than four and used far more of the processor.
     push!("-filter_threads", 4, "-filter_complex_threads", 4);
-    if j.live { push!("-fflags", "+genpts+discardcorrupt", "-analyzeduration", "1000000", "-probesize", "3000000"); }
+    if j.live { push!("-fflags", "+genpts", "-analyzeduration", "1000000", "-probesize", "3000000"); }
     if let Some((t, exact)) = j.seek { if !exact { push!("-noaccurate_seek"); } push!("-ss", format!("{t:.3}")); }
     a.extend(j.input.iter().cloned());
     push!("-i", j.src);
@@ -188,7 +193,7 @@ fn args(j: &Job, hw: &Hw, dir: &Path) -> Vec<String> {
         a.extend(j.input.iter().cloned()); push!("-i", j.src);
     }
     match &j.video {
-        Vid::Copy { tag } => { push!("-map", "0:v:0", "-c:v", "copy"); if let Some(t) = tag { push!("-tag:v", t); } }
+        Vid::Copy { tag } => { push!("-map", "0:v:0", "-c:v", "copy", "-bsf:v", CLEAN); if let Some(t) = tag { push!("-tag:v", t); } }
         Vid::Encode { w, h, kbps, hdr, deint, burn } => {
             let mut f: Vec<String> = vec![];
             if *deint { f.push("yadif=deint=interlaced".into()); }

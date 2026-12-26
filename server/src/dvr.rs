@@ -151,7 +151,7 @@ async fn target(app: &App, r: &Rec, lib: &Library) -> anyhow::Result<(PathBuf, S
 async fn join(app: &App, list: &Path, dir: &Path, name: &str, r: &Rec) -> anyhow::Result<PathBuf> {
     let (tmp, out) = (dir.join(format!(".mako-{}.mkv", r.id)), dir.join(format!("{name}.mkv")));
     let title = format!("title={}", if r.sub.is_empty() { &r.title } else { &r.sub });
-    let ok = Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-y", "-fflags", "+genpts+igndts", "-f", "concat", "-safe", "0", "-i"]).arg(list).args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-metadata", &title]).arg(&tmp).stdin(Stdio::null()).status().await?.success();
+    let ok = Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-y", "-fflags", "+genpts+igndts", "-f", "concat", "-safe", "0", "-i"]).arg(list).args(["-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-bsf:v", crate::stream::CLEAN, "-metadata", &title]).arg(&tmp).stdin(Stdio::null()).status().await?.success();
     if !ok { let _ = tokio::fs::remove_file(&tmp).await; anyhow::bail!("it could not be written, perhaps because the disk is full"); }
     tokio::fs::rename(&tmp, &out).await?;
     Ok(out)

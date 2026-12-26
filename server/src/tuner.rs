@@ -208,7 +208,9 @@ impl Tuner {
     }
     async fn pump(&self, app: &App, c: &Channel, w: &mut Writer, log: &PathBuf) -> anyhow::Result<u64> {
         let mut cmd = Command::new(&app.cfg.ffmpeg);
-        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-fflags", "+genpts+discardcorrupt", "-analyzeduration", "1500000", "-probesize", "3000000"]);
+        // Damaged pictures are kept. Leaving one out breaks every picture made from it, up to the next keyframe, and many are only
+        // called damaged because the provider switched between two feeds.
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-fflags", "+genpts", "-analyzeduration", "1500000", "-probesize", "3000000"]);
         if c.url.starts_with("http") {
             cmd.args(probe::net_args(&c.ua, &c.referer));
             // ffmpeg must not reconnect by itself: only the writer can tell what was sent before.
@@ -237,12 +239,14 @@ struct Track { count: u8, /// Decoding time on our clock, 33 bits
     behind: bool }
 /// The start of a new connection, held until its first keyframe is complete.
 #[derive(Default)]
-struct Lead { ts: Ts, all: Vec<u8>, frame: Vec<u8>, at: Option<i64> }
+struct Lead { ts: Ts, all: Vec<u8>, frame: Vec<u8>, at: Option<i64>, /// Decoding time of that keyframe
+    time: i64 }
 
 struct Writer {
     tuner: Arc<Tuner>, ts: Ts, rest: Vec<u8>, file: Option<tokio::fs::File>, n: u64, len: u64, base: Option<f64>, marked: f64, last: f64,
     lead: Option<Lead>, shift: i64, top: Option<i64>, tracks: HashMap<u16, Track>, /// The picture being received
-    held: Vec<u8>, pic: Option<(Picture, i64)>, /// Recent keyframes, to recognise what a new connection sends again
+    held: Vec<u8>, pic: Option<(Picture, i64)>, /// When the first keyframe after a gap is shown. Pictures that belong before it need ones that never came.
+    gap: Option<i64>, gapped: bool, /// Recent keyframes, to recognise what a new connection sends again
     keys: VecDeque<(u64, i64)>, out: Vec<u8>, marks: Vec<Mark>, edge: Option<f64>,
 }
 /// The data in a run of packets of one picture, whatever its timestamps say.
@@ -279,7 +283,7 @@ fn after(a: i64, b: i64) -> i64 { let d = (a - b).rem_euclid(WRAP); if d > WRAP 
 
 impl Writer {
     fn new(tuner: Arc<Tuner>) -> Writer {
-        Writer { tuner, ts: Ts::default(), rest: vec![], file: None, n: 0, len: 0, base: None, marked: 0.0, last: 0.0, lead: Some(Lead::default()), shift: 0, top: None, tracks: HashMap::new(), held: vec![], pic: None, keys: VecDeque::new(), out: vec![], marks: vec![], edge: None }
+        Writer { tuner, ts: Ts::default(), rest: vec![], file: None, n: 0, len: 0, base: None, marked: 0.0, last: 0.0, lead: Some(Lead::default()), shift: 0, top: None, tracks: HashMap::new(), held: vec![], pic: None, gap: None, gapped: true, keys: VecDeque::new(), out: vec![], marks: vec![], edge: None }
     }
     /// A new connection. The picture that was coming in when the last one broke is incomplete, so it goes.
     fn begin(&mut self) {
@@ -308,12 +312,17 @@ impl Writer {
         let video = l.ts.video == Some(((p[1] & 0x1f) as u16) << 8 | p[2] as u16);
         if let (Some(at), Some(_)) = (l.at, &pic) {
             let known = { let h = digest(&l.frame); self.keys.iter().rev().find(|k| k.0 == h && self.top.is_none_or(|t| after(t, k.1) <= REPEAT)).map(|k| k.1) };
-            self.shift = match (known, self.top) { (Some(t), _) => t - at, (_, Some(top)) => top + 3600 - at, _ => 90_000 };
+            self.shift = match (known, self.top) { (Some(t), _) => t - at, (_, Some(top)) => {
+                // Decoded after everything that is there, too, or the keyframe itself would be taken for old.
+                let last = l.ts.video.and_then(|v| self.tracks.get(&v)?.time);
+                (top + 3600 - at).max(last.map_or(i64::MIN, |t| { let new = l.time + top + 3600 - at; top + 3600 - at + (1500 - after(new, t)).max(0) }))
+            }, _ => 90_000 };
+            self.gapped = known.is_none();
             if self.top.is_some() { tracing::debug!("{} is back, {}", self.tuner.name, match known { Some(t) => format!("repeating {:.1} s", (self.top.unwrap() - t) as f64 / 90_000.0), None => "with nothing repeated".into() }); }
             return true;
         }
         // Some channels never flag a keyframe; a rough place to start beats none.
-        if let Some(pic) = pic && l.at.is_none() && (pic.key || l.all.len() > 6 << 20) { l.at = Some(pic.pts); }
+        if let Some(pic) = pic && l.at.is_none() && (pic.key || l.all.len() > 6 << 20) { l.at = Some(pic.pts); l.time = shift(&mut p.to_vec(), 0).unwrap_or(pic.pts); }
         if l.at.is_some() && video { l.frame.extend_from_slice(p); }
         false
     }
@@ -341,6 +350,8 @@ impl Writer {
     /// Writes the picture that has now been received completely.
     async fn release(&mut self, keep: f64) -> anyhow::Result<()> {
         let (Some((pic, time)), held) = (self.pic.take(), std::mem::take(&mut self.held)) else { return Ok(()) };
+        if std::mem::take(&mut self.gapped) { self.gap = Some(pic.pts); }
+        else if let Some(g) = self.gap { if pic.pts < g { return Ok(()); } self.gap = None; }
         let t = pic.pts as f64 / 90_000.0;
         let t = t + *self.base.get_or_insert_with(|| clock() - t);
         if self.file.is_some() && (pic.key || t - self.marked > 10.0) || self.file.is_none() && (pic.key || t - self.last > 10.0 && self.last > 0.0) {
@@ -529,6 +540,27 @@ mod tests {
         assert!(times.windows(2).all(|x| x[1] - x[0] == 3600), "the clock has a seam");
         let sound = got.chunks(PACKET).filter(|p| p[1] & 0x1f == 1 && p[2] == 1).count();
         assert!((sound as i64 - want.len() as i64).abs() < 4, "{sound}");
+    }
+    /// Pictures the way broadcasters send them: decoded in another order than shown, also across keyframes, and long before they are shown.
+    #[tokio::test] async fn a_gap_leaves_no_broken_pictures() {
+        let t = tuner(); let mut w = Writer::new(t.clone());
+        let part = |from: i64, to: i64, clock: i64| -> Vec<u8> { (from..to).flat_map(|i| {
+            let (group, k) = (i / 9 * 9, i % 9); let shown = group + [2, 0, 1, 5, 3, 4, 8, 6, 7][k as usize];
+            let (pts, dts) = (shown * 3600 + 5 * 3600 + clock, i * 3600 + clock);
+            let mut b = vec![0, 0, 1, 0xe0, 0, 0, 0x80, 0xc0, 10];
+            for (v, mark) in [(pts, 0x31u8), (dts, 0x11)] { b.extend([mark | ((v >> 30) as u8 & 7) << 1, (v >> 22) as u8, (v >> 14) as u8 | 1, (v >> 7) as u8, (v << 1) as u8 | 1]); }
+            b.extend((shown as u16).to_be_bytes()); wrap(0x100, true, k == 0, &b)
+        }).collect() };
+        // The second connection has missed a while and begins between two keyframes.
+        for (from, to, clock) in [(0, 99, 1_000_000), (202, 300, 77_000_000)] { w.begin(); w.write(&tables().concat(), 600.0).await.unwrap(); w.write(&part(from, to, clock), 600.0).await.unwrap(); }
+        let mut r = t.reader(t.mark(0.0).unwrap()); let mut got = vec![];
+        while let Ok(Some(b)) = tokio::time::timeout(Duration::from_millis(80), r.next()).await { got.extend(b); }
+        let all: Vec<(i64, i64, i64)> = got.chunks(PACKET).filter(|p| p[1] & 0x1f == 1 && p[2] == 0).map(|p| (u16::from_be_bytes([p[186], p[187]]) as i64, stamp(&p[PACKET - 12..]), stamp(&p[PACKET - 7..]))).collect();
+        assert_eq!(all[..4].iter().map(|x| x.0).collect::<Vec<_>>(), [2, 5, 3, 4]);
+        let at = all.iter().position(|x| x.0 >= 200).unwrap();
+        assert_eq!(all[at..at + 4].iter().map(|x| x.0).collect::<Vec<_>>(), [209, 212, 210, 211], "begins with the keyframe and what is shown after it");
+        assert!(all[at..].iter().all(|x| x.1 > all[..at].iter().map(|y| y.1).max().unwrap()), "shown after everything from before");
+        assert!(all.windows(2).all(|x| x[1].2 > x[0].2), "decoding times go up");
     }
     #[tokio::test] async fn an_old_picture_is_not_a_repeat() {
         let t = tuner(); let mut w = Writer::new(t.clone());
