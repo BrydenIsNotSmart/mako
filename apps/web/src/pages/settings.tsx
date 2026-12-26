@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router';
 import { accentOf, ago, avatar, BACK_NAMES, BACKS, bytes, CORNER_NAMES, CORNERS, faces, GENRES, genreHex, HUE, HUE_NAMES, HUES, LOGO_NAMES, LOGOS, palette, STYLE, plural, SKIP_LINES, span, useAct, useApi, useApps, useDevices, useInvites, useLibraries, useMe, useRecordings, useSend, useServer, useSettings, useSources, useStatus, useStyle, useUsers, type Access, type Alert, type AlertEvent, type AlertKind, type Asking, type GetApp, type IconName, type Library, type RemoteStatus, type Settings as Conf, type Step, type Style, type User } from '@mako/core';
-import { attempt, Avatar, Bar, Dialog, Field, I, Pop, prefs, Select, toast, useTitleTag } from '../ui.tsx';
+import { attempt, Avatar, Bar, Dialog, Field, I, Pop, prefs, Select, toast, useTitleTag, copy } from '../ui.tsx';
 import { Activity, Confirm, Devices, Log, Overview, Pane, Wait } from './admin.tsx';
 import { ArrForm, FolderPicker, LibraryForm, SourceForm, TmdbForm } from './forms.tsx';
 
@@ -86,7 +86,6 @@ function Family() {
     {invite && <Invite onClose={() => { setInvite(false); void fresh('invites'); }} />}{open && <Person u={open} onClose={() => setOpen(null)} />}
   </Pane>;
 }
-const copy = (t: string) => { const done = () => toast('Copied'); if (navigator.clipboard) attempt(navigator.clipboard.writeText(t).then(done)); else { const a = Object.assign(document.createElement('textarea'), { value: t }); (document.querySelector('dialog[open]') ?? document.body).append(a); a.select(); document.execCommand('copy'); a.remove(); done(); } };
 const Copyable = ({ text }: { text: string }) => <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><p className="code grow">{text}</p><button className="icon-btn solid" onClick={() => copy(text)} aria-label="Copy" title="Copy"><I n="copy" /></button></div>;
 function Invite({ onClose }: { onClose: () => void }) {
   const api = useApi(), [a, setA] = useState<Access>({ maxAge: null, live: true, libraries: null, remote: true, record: true, request: 1, streams: 0 }), [got, setGot] = useState<{ code: string; addresses: { lan: string | null; remote: string | null } } | null>(null), go = useSend(() => api.post<NonNullable<typeof got>>('/invites', a), setGot);

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { keepPreviousData, QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, query, type Api } from './api.ts';
 import { airline, lineup, type Air, type Epg } from './live.ts';
@@ -16,7 +16,12 @@ export const useGet = <T,>(key: readonly unknown[], path: string | null, o: { po
 export const useServer = () => useGet<ServerInfo>(['server'], '/server');
 /** Being signed out is an answer, not a failure to try again each time a screen asks. */
 export const useMe = () => useGet<Me>(['me'], '/me', { calm: true });
-export const useHome = () => useGet<Home>(['home'], '/home', { stale: 5_000 });
+export function useHome() {
+  const q = useGet<Home>(['home'], '/home', { stale: 5_000 }), { refetch } = q, t = useGet<{ code: string; id: number }[]>(['together'], '/together', { poll: 15_000, stale: 0 }).data?.map((x) => x.code + x.id).join();
+  // Somebody who starts watching together shows up while others look at this page.
+  const seen = useRef(t); useEffect(() => { if (t !== undefined && seen.current !== t) { if (seen.current !== undefined || t) void refetch(); seen.current = t; } }, [t, refetch]);
+  return q;
+}
 export const useOnNow = (on: boolean) => useGet<OnNow[]>(['now'], on ? '/live/now' : null, { poll: 60_000 });
 export const useRecap = (year?: number) => useGet<Recap>(['recap', year], `/me/recap${query({ year, tz: -new Date().getTimezoneOffset() })}`, { keep: true });
 export const useCollections = () => useGet<Collection[]>(['collections'], '/collections');

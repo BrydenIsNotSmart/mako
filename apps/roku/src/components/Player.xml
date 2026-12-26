@@ -20,9 +20,11 @@
     <field id="quality" type="integer" />
     <field id="audio" type="integer" value="-1" />
     <field id="raised" type="boolean" onChange="drawCaptions" />
+    <field id="did" type="assocarray" alwaysNotify="true" />
     <function name="open" />
     <function name="shut" />
     <function name="toggle" />
+    <function name="quiet" />
     <function name="play" />
     <function name="pause" />
     <function name="skip" />

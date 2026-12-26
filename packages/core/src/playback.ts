@@ -126,16 +126,19 @@ export class Playback implements EngineEvents {
   }
   /** Goes to the next episode. The screen that plays sets it when there is one. */
   next: (() => void) | null = null;
-  /** Skips by itself what this person never wants to see. Once each, so going back to it works. */
+  /** Skips by itself what this person never wants to see. Once each, so going back to it works. Not while others watch along: they may want to see it. */
   private leap() {
-    const m = this.marker; if (!m || this.state.status !== 'playing' || this.state.position - m.start > 6 || this.leapt.has(m.start) || !this.prefs.get(SKIPS[m.kind], false)) return;
+    const m = this.marker; if (!m || this.party || this.state.status !== 'playing' || this.state.position - m.start > 6 || this.leapt.has(m.start) || !this.prefs.get(SKIPS[m.kind], false)) return;
     this.leapt.add(m.start); if (m.kind === 'credits' && this.state.duration - m.end < 20 && this.state.session?.next && this.next) this.next(); else this.seek(m.end);
   }
   private leapt = new Set<number>();
   private seekable = 0; private first = 0;
-  playing() { if (!this.started && this.want) this.startup = Math.round((Date.now() - this.asked) / 10) / 100; this.settle(); this.started = true; clearTimeout(this.guard); this.set({ status: 'playing' }); }
+  playing() { if (!this.started && this.want) this.startup = Math.round((Date.now() - this.asked) / 10) / 100; this.settle(); this.started = true; clearTimeout(this.guard);
+    // Headphones and the system's own controls count too, when others watch along.
+    if (this.party && !this.want && this.state.status === 'paused' && Date.now() - this.hushed > 1000) { this.want = true; this.did('play'); }
+    this.set({ status: 'playing' }); }
   /** Also when a jump made while paused has arrived. */
-  paused() { this.settle(); this.follow = false; const { status } = this.state; if (status === 'loading' && !this.want) { this.started = true; clearTimeout(this.guard); } else if (status !== 'playing') return; this.set({ status: 'paused' }); void this.ping(); }
+  paused() { this.settle(); this.follow = false; const { status } = this.state; if (status === 'loading' && !this.want) { this.started = true; clearTimeout(this.guard); } else if (status !== 'playing') return; if (this.party && this.want) { this.want = false; this.did('pause'); } this.set({ status: 'paused' }); void this.ping(); }
   /** Waiting right after a jump is what a jump looks like. */
   waiting() { if (this.state.status !== 'playing') return; if (Date.now() - this.moved > 1500) this.stuck = Date.now(); this.set({ status: 'loading' }); }
   ended() {
@@ -154,10 +157,20 @@ export class Playback implements EngineEvents {
     this.errors++; void this.ping(); this.engine.stop(); this.set({ status: 'error', error: s.live ? 'The channel stopped sending video.' : 'This device could not play the video.' });
   }
 
+  /* Watching together */
+  /** Hears what this person does, so that the others see the same. */
+  party: ((what: 'play' | 'pause' | 'seek', to?: number) => void) | null = null;
+  private hush = false; private hushed = 0;
+  /** For what the group did, not this person. */
+  quietly(f: () => void) { this.hush = true; this.hushed = Date.now(); try { f(); } finally { this.hush = false; } }
+  private did(what: 'play' | 'pause' | 'seek', to?: number) { if (!this.hush) this.party?.(what, to); }
+  /** Plays, or will as soon as it can. */
+  get wants() { return this.want; }
+
   /* What people do */
   toggle() { if (this.state.status === 'error') { this.mode = ''; this.retries = 0; void this.begin(this.state.item?.kind === 'channel' ? undefined : this.state.position); } else if (this.state.status === 'ended') this.seek(0); else if (this.state.status === 'paused' || !this.want) this.play(); else this.pause(); }
-  play() { this.want = true; this.engine.play(); }
-  pause() { this.settle(); this.want = false; this.follow = false; this.engine.pause(); if (this.state.status !== 'error') this.set({ status: 'paused' }); }
+  play() { this.want = true; this.engine.play(); this.did('play'); }
+  pause() { this.settle(); this.want = false; this.follow = false; this.engine.pause(); if (this.state.status !== 'error') this.set({ status: 'paused' }); this.did('pause'); }
   skip(by: number) {
     if (by > 0 && this.state.session?.live && this.state.behind < LATE) return; // nothing is newer than live
     this.seek((this.state.seeking ?? this.state.position) + by);
@@ -173,7 +186,7 @@ export class Playback implements EngineEvents {
       this.set({ position: t, behind: Math.max(0, edge - t) }); if (near) this.jump(t, t); else { this.set({ seeking: t }); this.seeker = setTimeout(() => void this.begin(t), 350); }
       return;
     }
-    const t = Math.max(0, Math.min(to, s.duration - 1)), rel = t - s.offset;
+    const t = Math.max(0, Math.min(to, s.duration - 1)), rel = t - s.offset; this.did('seek', t);
     if (!s.hls || (rel >= 0 && rel <= this.seekable + 1)) { this.set({ position: t }); this.jump(t, Math.max(0, rel)); if (this.state.status === 'ended') this.play(); return; }
     // Outside what exists: ask for a new stream there, once the person has settled on a spot.
     this.set({ seeking: t, position: t });

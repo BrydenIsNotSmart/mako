@@ -106,6 +106,17 @@ Files are not changed. It pauses while the server is converting video for someon
 
 Moving along the timeline shows a picture of where you would land, in the web and desktop apps, on Android and Android TV, and on Roku. Mako makes them once per file in the background: one small picture every 5 to 20 seconds, depending on length, taken from keyframes only, so even 4K files go quickly. It waits while the server converts video for someone. A two-hour movie takes about 5 MB, kept under `previews` in Mako's data folder as one BIF file. Nothing is made while that disk has less than 10 GB free. Browsers fetch that file in one go the first time you point at the bar, so scrubbing never waits for a picture. The switch and the progress are under Settings, Playback.
 
+## Watching together
+
+Press Watch together in the player (on Android, Android TV and Roku it is under Options). Everyone else with an account who may see the title then finds "Join" on their Home page, or opens the link. From there all of you see the same moment, on any mix of browsers, computers, phones and TVs.
+
+- **Anyone can pause, play, jump and go to the next episode,** and it counts for all. The player says who did it.
+- **Nobody is left behind.** After a jump it goes on when everyone is ready, and when somebody's connection stalls, the others wait for up to 20 seconds. Somebody who joins later catches up without holding the rest up.
+- **Staying together** happens quietly: a player that is a little off runs a few percent faster or slower. In two browsers on one computer that stayed within a third of a second. A Roku cannot change its speed, so it jumps when it is more than 1.5 seconds off.
+- **Everyone keeps their own** quality, sound and subtitles, and their own place in the title.
+
+The server keeps the clock and forgets the group when the last one leaves. It also ends when the server restarts; everybody's player then just carries on.
+
 ## Collections
 
 Films that belong together, like the parts of a series, are gathered by themselves: from TMDB, or from the `<set>` in NFO files. A collection shows every part in story order, including the ones that are not on the server yet and those that are not out. With requests set up, the missing ones are one tap away, or all of them at once. The page of a film shows the rest of its collection, and the home page has "Next in your collections": the next film after the last one you watched. Movies, Collections lists them all. Age limits apply, and films that are not on the server stay hidden from people with an age limit.
@@ -225,7 +236,7 @@ pnpm check        # types and tests
 - Desktop: used for real on Linux with an AMD graphics card (Wayland and X11). On Windows and macOS only a short automatic test has run: open, play, pause, jump, full screen. The Mac build is for Apple chips, and the app does not update itself.
 - Roku: mostly tested in a simulator, and on one TCL Roku TV so far.
 - Downloads for offline viewing, music and photos.
-- Watching together, in sync, on several devices.
+- Watching live TV or recordings together. Movies and episodes work.
 - Teletext and DVB subtitles on live channels.
 - NVIDIA, Intel Quick Sync and Apple encoders are chosen automatically if they pass a test clip, but only VAAPI and the processor have been used for real.
 

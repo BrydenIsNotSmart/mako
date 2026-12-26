@@ -4,7 +4,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { episodeCode, facts, span, useAct, useDebounced, useHome, useMe, useOnNow, useTitle, type Card } from '@mako/core';
 import { Crown, CROWN, CrownArt, Going, Header, Now, Poster, POSTER, Rail, WIDE, watchPath } from '../../cards.tsx';
-import { Art, Bar, Btn, Failed, Middle, PAD, Pic, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
+import { Art, Bar, Btn, Failed, Icon, Middle, PAD, Pic, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
 
 export default function Home() {
   const home = useHome(), me = useMe().data!, now = useOnNow(me.hasLive && (me.live || me.admin)), act = useAct();
@@ -17,11 +17,12 @@ export default function Home() {
 }
 type Props = { h: NonNullable<ReturnType<typeof useHome>['data']>; now: NonNullable<ReturnType<typeof useOnNow>['data']> };
 function Pocket({ h, now, refresh }: Props & { refresh: () => Promise<unknown> }) {
-  const { width, height } = useWindowDimensions(), [busy, setBusy] = useState(false), wide = width > height && width > 700, first = h.continue[0], hero = first ?? h.hero[0], e = hero?.episode, w = wide ? width * 0.55 : width - PAD * 2;
+  const C = useC(), { width, height } = useWindowDimensions(), [busy, setBusy] = useState(false), wide = width > height && width > 700, first = h.continue[0], hero = first ?? h.hero[0], e = hero?.episode, w = wide ? width * 0.55 : width - PAD * 2;
   return <View style={{ flex: 1 }}>
     {hero?.backdrop && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 460, opacity: 0.45 }}><Pic src={hero.backdrop} w={320} blurRadius={60} style={StyleSheet.absoluteFill} /><LinearGradient colors={['transparent', '#0f1626']} style={StyleSheet.absoluteFill} /></View>}
     <Header />
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} refreshControl={<RefreshControl tintColor="#fff" refreshing={busy} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}>
+      {h.rows.find((r) => r.id === 'together')?.items.map((c) => c.together && <Tap key={c.together.code} accessibilityLabel={`Watch ${c.title} with ${c.together.who.join(' and ')}`} onPress={() => router.push({ pathname: '/watch/[kind]/[id]', params: { kind: c.together!.kind, id: String(c.together!.id), with: c.together!.code } })} style={[st.row, { gap: 11, marginHorizontal: PAD, marginBottom: 14, padding: 12, borderRadius: C.r(14), backgroundColor: C.raise }]}><Icon n="people" size={21} /><T w={600} s={14.5} numberOfLines={1} style={{ flex: 1 }}>{c.title} with {c.together.who.join(', ')}</T><T w={700} s={14.5} c={C.main}>Join</T></Tap>)}
       {hero && <View style={[{ paddingHorizontal: PAD, gap: 14 }, wide && { flexDirection: 'row', gap: 24 }]}>
         <Tap onPress={() => router.push(first ? watchPath(hero) : `/title/${hero.id}`)} accessibilityLabel={hero.title}><Art title={hero.title} src={(e?.still?.startsWith('frame:') ? hero.backdrop ?? e.still : e?.still) ?? hero.backdrop} wide width={w} radius={14}>{first && hero.progress ? <Bar at={hero.progress} style={st.under} /> : null}</Art></Tap>
         <View style={{ flex: wide ? 1 : undefined }}><T w={600} s={14} soft>{first ? (hero.progress ? 'Continue watching' : 'Next episode') : 'Recently added'}</T><T w={800} s={30} style={{ marginTop: 4, marginBottom: 6 }}>{hero.title}</T><T w={500} s={14.5} soft>{e ? `${episodeCode(e)} · ${e.name}` : facts(hero).join('   ')}</T>
@@ -29,7 +30,7 @@ function Pocket({ h, now, refresh }: Props & { refresh: () => Promise<unknown> }
       </View>}
       {h.continue.length > 1 && <Rail title="Continue watching" data={h.continue.slice(1)} width={WIDE} id={(c) => c.id} render={(c) => <Going c={c} />} />}
       {now.length > 0 && <Rail title="On now" data={now} width={WIDE} id={(c) => c.id} render={(c) => <Now c={c} />} more={() => router.navigate('/live')} />}
-      {h.rows.map((r) => <Rail key={r.id} title={r.title} data={r.items} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} more={r.id === 'list' ? () => router.push('/list') : r.id === 'movies' ? () => router.navigate('/movies') : r.id === 'shows' ? () => router.navigate('/shows') : undefined} />)}
+      {h.rows.filter((r) => r.id !== 'together').map((r) => <Rail key={r.id} title={r.title} data={r.items} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} more={r.id === 'list' ? () => router.push('/list') : r.id === 'movies' ? () => router.navigate('/movies') : r.id === 'shows' ? () => router.navigate('/shows') : undefined} />)}
     </ScrollView>
   </View>;
 }
@@ -38,7 +39,8 @@ function Couch({ h, now }: Props) {
   // Only the top of the screen changes with the remote. Kept out of here, or every poster would be drawn again on every press.
   const spot = useRef<(c: Card) => void>(() => {}), opening = h.continue[0] ?? h.hero[0] ?? h.rows[0]?.items[0];
   type Row = { id: string; title: string; kind: 'going' | 'now' | 'poster'; items: never[] };
-  const rows: Row[] = [...(h.continue.length ? [{ id: 'going', title: 'Continue watching', kind: 'going' as const, items: h.continue as never[] }] : []), ...h.rows.slice(0, 2).map((r) => ({ id: r.id, title: r.title, kind: 'poster' as const, items: r.items as never[] })), ...(now.length ? [{ id: 'now', title: 'On now', kind: 'now' as const, items: now as never[] }] : []), ...h.rows.slice(2).map((r) => ({ id: r.id, title: r.title, kind: 'poster' as const, items: r.items as never[] }))];
+  const asRow = (r: (typeof h.rows)[number]): Row => ({ id: r.id, title: r.title, kind: 'poster', items: r.items as never[] }), joins = h.rows.filter((r) => r.id === 'together'), rest = h.rows.filter((r) => r.id !== 'together');
+  const rows: Row[] = [...joins.map(asRow), ...(h.continue.length ? [{ id: 'going', title: 'Continue watching', kind: 'going' as const, items: h.continue as never[] }] : []), ...rest.slice(0, 2).map(asRow), ...(now.length ? [{ id: 'now', title: 'On now', kind: 'now' as const, items: now as never[] }] : []), ...rest.slice(2).map(asRow)];
   const start = rows.findIndex((r) => r.kind !== 'now');
   return <View style={{ flex: 1 }}>
     {opening && <Spot first={opening} show={spot} />}

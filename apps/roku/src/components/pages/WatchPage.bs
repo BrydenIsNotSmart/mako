@@ -1,4 +1,5 @@
 import "pkg:/components/lib/play.bs"
+import "pkg:/components/lib/together.bs"
 
 ' A movie, an episode or a recording. OK pauses, the arrows move through it, the buttons are one press down.
 sub init()
@@ -37,11 +38,18 @@ sub enter()
     from = a.from
     if m.was <> invalid then from = m.was
     m.p.callFunc("setBox", 0, 0, 960, 540)
-    m.p.callFunc("open", a.kind, a.id.toStr(), from)
+    ' In a group, what plays and from where comes from the group.
+    if some(a.with)
+        spin()
+        groupStart(a.with)
+    else
+        m.p.callFunc("open", a.kind, a.id.toStr(), from)
+    end if
     detailsShow()
     poke()
 end sub
 sub leave()
+    groupStop()
     m.p.unobserveFieldScoped("tick")
     never("rest")
     detailsHide()
@@ -192,7 +200,7 @@ function skipName(kind as string) as string
 end function
 ' Skips by itself what this person never wants to see. Once each, so going back to it works.
 function leap(mark as dynamic, nxt as dynamic) as boolean
-    if mark = invalid or m.p.status <> "playing" or m.p.position - mark.start > 6 then return false
+    if mark = invalid or m.tg <> invalid or m.p.status <> "playing" or m.p.position - mark.start > 6 then return false
     wants = { intro: "skipIntros", recap: "skipIntros", ads: "skipAds", credits: "skipCredits" }
     k = mark.kind + cint(mark.start).toStr()
     if m.leapt = invalid then m.leapt = {}
@@ -235,6 +243,10 @@ sub offer(nxt as dynamic, secs as dynamic)
 end sub
 sub playNext()
     s = m.p.session
+    if m.tg <> invalid
+        if s <> invalid and s.next <> invalid then groupOpen(s.next.id)
+        return
+    end if
     if s <> invalid and s.next <> invalid then go("Watch", { kind: "episode", id: s.next.id, replace: true })
 end sub
 
@@ -346,7 +358,7 @@ function onKey(k as string, times as integer) as boolean
             if id = "toggle" then p.callFunc("toggle")
             if id = "next" then playNext()
             if id = "subs" then sheet(subtitleSheet())
-            if id = "options" then sheet(optionSheet())
+            if id = "options" then sheet(watchChoices())
         else
             p.callFunc("toggle")
         end if
@@ -355,7 +367,45 @@ function onKey(k as string, times as integer) as boolean
     end if
     return false
 end function
+function watchChoices() as object
+    o = optionSheet()
+    if m.p.kind <> "movie" and m.p.kind <> "episode" then return o
+    o.items.push({ group: "Watch together" })
+    if m.tg = invalid
+        o.items.push({ id: "together", icon: "people", label: "Start watching together", hint: "Others join from their Home page" })
+    else
+        with_ = ""
+        if m.tg.view <> invalid
+            for each x in m.tg.view.people
+                if x.n <> m.tg.view.you then with_ += pick(with_ = "", "Now with ", ", ") + groupName(x.n)
+            end for
+        end if
+        o.items.push({ id: "alone", icon: "close", label: "Carry on alone", hint: pick(with_ = "", "Nobody else yet", with_) })
+    end if
+    return o
+end function
+sub onTogether(res as object, ctx as dynamic)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    a = m.top.args
+    a.with = res.data.code
+    m.top.args = a
+    groupStart(res.data.code)
+    toast("Others can now join from their Home page")
+end sub
 sub onSheet(id as string)
     playerAnswer(id)
+    if id = "together" then api("POST", "/together", { "kind": m.p.kind, "id": val(m.p.itemId, 10), "position": m.p.position, "playing": m.p.status <> "paused" }, onTogether)
+    if id = "alone"
+        ' Somebody who leaves does not wait for the others any more.
+        on = m.tg <> invalid and m.tg.view <> invalid and m.tg.view.playing = true
+        groupStop()
+        a = m.top.args
+        a.with = invalid
+        m.top.args = a
+        if on then m.p.callFunc("play")
+    end if
     poke()
 end sub

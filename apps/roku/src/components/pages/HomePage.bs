@@ -18,6 +18,7 @@ sub enter()
 end sub
 sub leave()
     never("now")
+    never("group")
 end sub
 sub load()
     m.home = invalid
@@ -25,6 +26,7 @@ sub load()
     m.live = me.hasLive = true and (me.live = true or me.admin = true)
     m.now = pick(m.live, m.now, [])
     api("GET", "/home", invalid, onHome)
+    later("group", 15000, "askGroups")
     if m.live then api("GET", "/live/now", invalid, onNow)
 end sub
 sub onHome(res as object, ctx as dynamic)
@@ -37,6 +39,23 @@ sub onHome(res as object, ctx as dynamic)
     end if
     m.home = res.data
     show()
+end sub
+' Somebody who starts watching together shows up while others look at this page.
+sub askGroups()
+    if m.top.visible then api("GET", "/together", invalid, onGroups)
+end sub
+sub onGroups(res as object, ctx as dynamic)
+    if not res.ok or not m.top.visible then return
+    k = ""
+    for each x in res.data
+        k += x.code + x.id.toStr()
+    end for
+    if m.groups = invalid then m.groups = ""
+    if k <> m.groups
+        m.groups = k
+        api("GET", "/home", invalid, onHome)
+    end if
+    later("group", 15000, "askGroups")
 end sub
 sub onNow(res as object, ctx as dynamic)
     m.now = []
@@ -51,12 +70,19 @@ sub show()
     if m.home = invalid or m.now = invalid then return
     h = m.home
     rows = []
+    ' What others are watching right now does not wait, so it comes first.
+    more = []
+    more.append(h.rows)
+    if more.count() > 0 and more[0].id = "together"
+        rows.push({ id: "together", title: h.rows[0].title, kind: "poster", items: h.rows[0].items })
+        more.shift()
+    end if
     if h.continue.count() > 0 then rows.push({ id: "going", title: "Continue watching", kind: "going", items: h.continue })
-    for i = 0 to h.rows.count() - 1
+    for i = 0 to more.count() - 1
         if i = 2 and m.now.count() > 0 then rows.push({ id: "now", title: "On now", kind: "now", items: m.now })
-        if h.rows[i].items.count() > 0 then rows.push({ id: h.rows[i].id, title: h.rows[i].title, kind: "poster", items: h.rows[i].items })
+        if more[i].items.count() > 0 then rows.push({ id: more[i].id, title: more[i].title, kind: "poster", items: more[i].items })
     end for
-    if h.rows.count() < 3 and m.now.count() > 0 then rows.push({ id: "now", title: "On now", kind: "now", items: m.now })
+    if more.count() < 3 and m.now.count() > 0 then rows.push({ id: "now", title: "On now", kind: "now", items: m.now })
     clearMiddle()
     m.top.getScene().callFunc("opened")
     if rows.count() = 0
@@ -193,7 +219,9 @@ function onKey(k as string, times as integer) as boolean
     end if
     c = r.item()
     if k = "OK" or k = "play" or k = "hold"
-        if r.kind = "now"
+        if c.together <> invalid
+            go("Watch", { kind: c.together.kind, id: c.together.id, with: c.together.code })
+        else if r.kind = "now"
             go("Live", { ch: c.id })
         else if r.kind = "going" and k <> "hold"
             watch(c)

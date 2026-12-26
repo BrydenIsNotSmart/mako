@@ -16,7 +16,9 @@ export function HomePage() {
   if (!h) return <Loading />;
   if (h.empty && !me.hasLive) return <Empty title={me.admin ? 'Your server is ready' : 'Nothing to watch yet'}><p>{me.admin ? 'Add a folder of movies or shows, or connect a TV source, and it will appear here.' : 'The owner of this server has not added anything yet.'}</p>{me.admin && <div className="acts"><Link className="btn main" to="/settings/libraries"><I n="plus" />Add a library</Link><Link className="btn" to="/settings/live">Connect live TV</Link></div>}</Empty>;
   const resume = hero && hero === first, e = hero?.episode, left = resume && hero.progress ? ((e?.runtime ?? hero.runtime ?? 0) * 60 * (1 - hero.progress)) : 0;
+  const joins = h.rows.find((r) => r.id === 'together')?.items ?? [];
   return <>
+    {joins.map((c) => c.together && <Link key={c.together.code} className="join" to={`/watch/${c.together.kind}/${c.together.id}?with=${c.together.code}`}><I n="people" /><span className="cut"><b>{c.title}</b> with {c.together.who.join(', ')}</span><span className="btn main">Join</span></Link>)}
     {hero && <section className="stage" aria-label="Featured">
       <div className="glow" aria-hidden="true">{hero.backdrop && <Img key={hero.id} src={hero.backdrop} w={320} eager />}</div>
       <Link className="screen" to={resume ? watchPath(hero) : `/title/${hero.id}`} aria-label={resume ? `Resume ${hero.title}` : hero.title}>
@@ -40,7 +42,7 @@ export function HomePage() {
       <b className="cut">{c.title}</b><small className="cut">{c.episode ? `${episodeCode(c.episode)} · ${c.episode.name}` : c.runtime && c.progress ? `${span(c.runtime * 60 * (1 - c.progress))} left` : c.year}</small>
     </Link></li>)}</Rail>}
     {now.data && now.data.length > 0 && <Rail title="On now" more="/live" width="clamp(230px, 19vw, 290px)" mid="50%">{now.data.map((c) => <li key={c.id}><NowCard c={c} onClick={() => go(`/live?ch=${c.id}`)} /></li>)}</Rail>}
-    {h.rows.map((r) => <Rail key={r.id} title={r.title} more={r.id === 'list' ? '/list' : r.id === 'movies' ? '/movies?sort=added' : r.id === 'shows' ? '/shows?sort=added' : r.id === 'collections' ? '/collections' : undefined} width="clamp(116px, 11.4vw, 178px)">{r.items.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</Rail>)}
+    {h.rows.filter((r) => r.id !== 'together').map((r) => <Rail key={r.id} title={r.title} more={r.id === 'list' ? '/list' : r.id === 'movies' ? '/movies?sort=added' : r.id === 'shows' ? '/shows?sort=added' : r.id === 'collections' ? '/collections' : undefined} width="clamp(116px, 11.4vw, 178px)">{r.items.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</Rail>)}
   </>;
 }
 function NowCard({ c, onClick }: { c: OnNow; onClick: () => void }) {

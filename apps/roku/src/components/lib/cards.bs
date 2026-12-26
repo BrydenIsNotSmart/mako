@@ -57,6 +57,7 @@ class PosterCard
         m.art.progress(c.progress)
         m.name.text = c.title
         if c.year <> invalid then m.year.text = c.year.toStr() else m.year.text = ""
+        if c.together <> invalid then m.year.text = "With " + c.together.who.join(", ")
     end sub
     sub focus(on as boolean)
         m.ring.visible = on

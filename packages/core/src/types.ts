@@ -13,7 +13,7 @@ export interface ServerInfo { app: 'mako'; id: string; name: string; version: st
 export interface Card {
   id: number; kind: Kind; title: string; year: number | null; poster: string | null; backdrop: string | null; logo: string | null; hue: number | null;
   genres: string[]; certificate: string | null; runtime: number | null; rating: number | null; watched: boolean; left: number; progress: number | null;
-  overview?: string; episode?: Episode; /** On the home row of collections: which one it continues */ partOf?: string;
+  overview?: string; episode?: Episode; /** On the home row of collections: which one it continues */ partOf?: string; /** Others are watching this right now */ together?: { code: string; kind: 'movie' | 'episode'; id: number; who: string[] };
 }
 export interface Episode { id: number; titleId: number; season: number; number: number; name: string; overview: string; aired: string | null; still: string | null; runtime: number | null; watched: boolean; progress: number | null }
 export interface MediaFile { id: number; size: number; duration: number; path?: string; video: { codec: string; width: number; height: number; hdr: boolean; bits: number } | null; audio: { codec: string; channels: number; lang: string; title: string }[]; subs: { lang: string; title: string }[] }

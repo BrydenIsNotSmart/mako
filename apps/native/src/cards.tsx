@@ -11,7 +11,8 @@ import { genreHex } from '@mako/core';
 export const watchPath = (c: Card) => (c.kind === 'movie' ? `/watch/movie/${c.id}` : c.episode ? `/watch/episode/${c.episode.id}` : `/title/${c.id}`) as `/${string}`;
 export const POSTER = TV ? 112 : 118, WIDE = TV ? 216 : 236;
 export const Poster = memo(function Poster({ c, width = POSTER, onFocus, first }: { c: Card; width?: number; onFocus?: () => void; first?: boolean }) {
-  return <Tap scrollSnapAlign="start" first={first} onFocus={onFocus} onPress={() => router.push(`/title/${c.id}`)} grow={1.06} accessibilityLabel={`${c.title}${c.year ? `, ${c.year}` : ''}`} style={{ width }}>{(f) => <><Ring on={f}><Art title={c.title} src={c.poster} width={width}><PosterMarks c={c} /></Art></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{c.title}</T><T soft s={12.5}>{c.year ?? ''}</T></>}</Tap>;
+  const t = c.together;
+  return <Tap scrollSnapAlign="start" first={first} onFocus={onFocus} onPress={() => router.push(t ? { pathname: '/watch/[kind]/[id]', params: { kind: t.kind, id: String(t.id), with: t.code } } : `/title/${c.id}`)} grow={1.06} accessibilityLabel={t ? `Watch ${c.title} with ${t.who.join(' and ')}` : `${c.title}${c.year ? `, ${c.year}` : ''}`} style={{ width }}>{(f) => <><Ring on={f}><Art title={c.title} src={c.poster} width={width}><PosterMarks c={c} /></Art></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{c.title}</T><T soft s={12.5} numberOfLines={1}>{t ? `With ${t.who.join(', ')}` : c.year ?? ''}</T></>}</Tap>;
 });
 export const Ring = ({ on, children }: { on: boolean; children: ReactNode }) => <View>{children}{on && <Halo />}</View>;
 export const Going = memo(function Going({ c, onFocus, first }: { c: Card; onFocus?: () => void; first?: boolean }) {

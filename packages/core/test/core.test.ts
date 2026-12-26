@@ -8,6 +8,7 @@ import { details, dropped } from '../src/details.ts';
 import type { Look, Recording, Recordings, Rule } from '../src/types.ts';
 import { Playback, type Engine } from '../src/playback.ts';
 import { TvLink } from '../src/tvs.ts';
+import { Together } from '../src/together.ts';
 import { requestLine, seasonsLine } from '../src/requests.ts';
 import { cuesAt, parseVtt } from '../src/subtitles.ts';
 import { calm, colors, cssVars, hex, styleOf } from '../src/theme.ts';
@@ -176,4 +177,22 @@ test('scrub pictures come out of a BIF file one by one', async () => {
   assert.equal(bifPictures(new ArrayBuffer(80)), null);
   const p = { every: 10, count: 2, width: 320, height: 180, url: '', bif: '' };
   assert.equal(previewIndex(p, 4), 0); assert.equal(previewIndex(p, 6), 1); assert.equal(previewIndex(p, 999), 1);
+});
+
+test('watching together', async () => {
+  const { p, engine } = rig({}) as any, sent: any[] = [], wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  let view: any = { code: 'c', rev: 5, kind: 'movie', id: 1, playing: true, moving: true, position: 100, moved: 3, you: 1, people: [{ n: 1, name: 'Ann', device: 'TV' }, { n: 2, name: 'Ben', device: 'Phone' }], waiting: [], note: null }, answer: any;
+  const api: any = { call: (_m: string, _p: string, b: any) => (b.rev === undefined ? Promise.resolve(view) : new Promise((r) => { answer = r; })), post: async (path: string, b: any) => { sent.push({ path, ...b }); return view; } }, gone: string[] = [], went: number[] = [];
+  const t = new Together(api, p, 'c', { go: (_k, i) => went.push(i), gone: (x) => gone.push(x) });
+  t.start(); await wait(30);
+  assert.deepEqual(went, [1]); assert.ok(Math.abs(engine.loads.at(-1).start - 100) < 0.5, 'starts where the others are');
+  p.playing(); p.time(100.1, 120, 1000); await wait(700);
+  assert.equal(sent.at(-1).ready, true); assert.equal(sent.at(-1).seen, 3);
+  const n = engine.seeks.length; view = { ...view, rev: 7, moved: 7, moving: false, position: 500, waiting: [2], note: { n: 9, by: 2, who: 'Ben', what: 'seek', to: 500 } }; answer(view); await wait(20);
+  assert.deepEqual(engine.seeks.slice(n), [500]); assert.ok(!sent.some((x) => x.do), 'what the group did is not sent back');
+  assert.equal(t.state.line, 'Ben went to 8:20');
+  p.time(500, 520, 1000); await wait(300); assert.equal(p.state.status, 'paused', 'waits for Ben');
+  p.toggle(); await wait(20); assert.ok(sent.some((x) => x.do === 'play'));
+  p.seek(300); p.seek(310); await wait(420); assert.deepEqual(sent.filter((x) => x.do === 'seek').map((x) => x.to), [310], 'quick steps are one jump');
+  t.stop(); assert.equal(p.party, null); assert.ok(sent.at(-1).path.endsWith('/leave')); void p.close();
 });

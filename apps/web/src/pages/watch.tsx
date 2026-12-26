@@ -1,18 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { clock, episodeCode, SKIP_NAMES, useAct, useApi, usePlayback, type PlayKind } from '@mako/core';
+import { clock, episodeCode, SKIP_NAMES, useAct, useApi, usePlayback, useTogether, type PlayKind } from '@mako/core';
 import { createPlayer, fullscreen, leaveFull, useFull, useLastWord, useNowPlaying } from '../platform.tsx';
-import { Captions, Middle, Screen, Scrubber, SettingsMenu, StreamDetails, SubtitleMenu, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
-import { Art, I, prefs, useTitleTag } from '../ui.tsx';
+import { Captions, Middle, Screen, Scrubber, SettingsMenu, StreamDetails, SubtitleMenu, TogetherMenu, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
+import { Art, I, prefs, toast, useTitleTag } from '../ui.tsx';
 
 export default function Watch() {
   const { kind, id } = useParams() as { kind: PlayKind; id: string }, [q] = useSearchParams(), api = useApi(), act = useAct(), go = useNavigate(), at = useLocation();
   const [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), ses = s.session, box = useRef<HTMLDivElement>(null), full = useFull(), details = useStreamDetails();
   const [menu, setMenu] = useState(false), [stay, setStay] = useState(false), wake = useAwake(menu || s.status !== 'playing');
   useLastWord(player); useTitleTag(ses?.title);
-  useEffect(() => { setStay(false); const from = q.get('from'); void p.open({ kind, id: Number(id) }, from === null ? undefined : Number(from)); return () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings')); }; }, [kind, id]);
+  const open = () => { const from = q.get('from'); void p.open({ kind, id: Number(id) }, from === null ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
+  const code = q.get('with'), group = useTogether(p, code, {
+    go: (k, i) => { if (k !== here.current.kind || String(i) !== here.current.id) go(`/watch/${k}/${i}?with=${code}`, { replace: true }); },
+    enter: (c) => go(`/watch/${kind}/${id}?with=${c}`, { replace: true }), gone: (text) => { toast(text); if (!p.state.item) open(); go(`/watch/${here.current.kind}/${here.current.id}`, { replace: true }); },
+  });
+  // In a group, what plays and from where comes from the group.
+  useEffect(() => { setStay(false); if (!code) open(); void act.fresh('home', 'title', 'titles'); }, [kind, id]);
+  useEffect(() => () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings')); }, []);
   const back = () => { leaveFull(); if (at.key !== 'default') go(-1); else go(ses?.titleId ? `/title/${ses.titleId}` : kind === 'recording' ? '/live/recordings' : '/', { replace: true }); };
-  const next = ses?.next, playNext = () => next && go(`/watch/episode/${next.id}`, { replace: true });
+  const next = ses?.next, playNext = () => { if (!next) return; if (group.party) group.party.open('episode', next.id); else go(`/watch/episode/${next.id}`, { replace: true }); };
   const marker = p.marker, left = p.upNext, offer = next && left !== null && !stay;
   p.next = next ? playNext : null;
   useEffect(() => { if (s.status === 'ended' && offer && prefs.get('autoplay', true)) playNext(); }, [s.status]);
@@ -31,7 +38,7 @@ export default function Watch() {
   return <div ref={box} className={`watch ${wake.awake ? 'awake' : 'idle'}`} style={{ containerType: 'inline-size' }} onPointerMove={wake.poke} onPointerDown={wake.poke}>
     <Screen player={player} onClick={() => (matchMedia('(hover: hover)').matches ? p.toggle() : undefined)} onDoubleClick={() => fullscreen(box.current)} />
     <Captions player={player} /><Middle player={player}><button className="btn" onClick={back}>Go back</button></Middle>
-    <div className="wtop"><button className="ctl" onClick={back} aria-label="Back"><I n="left" /></button><div className="grow"><b className="cut">{ses?.title}</b><span className="cut">{ses?.subtitle}</span></div></div>
+    <div className="wtop"><button className="ctl" onClick={back} aria-label="Back"><I n="left" /></button><div className="grow"><b className="cut">{ses?.title}</b><span className="cut">{ses?.subtitle}</span></div>{group.people.length > 1 && <span className="with cut"><I n="people" />{group.people.join(', ')}</span>}</div>{group.line && <p className="group-line" role="status">{group.line}</p>}
     <Unmute player={player} />{details[0] && <StreamDetails player={player} onClose={details[1]} />}
     {marker && !(marker.kind === 'credits' && offer) && <button className="btn main corner-card" style={{ height: 46 }} onClick={() => p.seek(marker.end)}>{SKIP_NAMES[marker.kind]}</button>}
     {offer && <div className="upnext corner-card"><p className="kicker">{left > 0 && prefs.get('autoplay', true) ? `Next episode in ${clock(left)}` : 'Next episode'}</p><Art title={next.name} src={next.still} wide /><b>{episodeCode(next)} · {next.name}</b><div className="acts"><button className="btn main" onClick={playNext}><I n="play" />Play now</button><button className="btn" onClick={() => setStay(true)}>{s.status === 'ended' ? 'Close' : 'Keep watching'}</button></div></div>}
@@ -41,7 +48,7 @@ export default function Watch() {
         <button className="ctl" onClick={() => p.skip(-10)} aria-label="Back 10 seconds" title="Back 10 seconds (←)"><I n="back10" /></button><button className="ctl" onClick={() => p.skip(30)} aria-label="Forward 30 seconds" title="Forward 30 seconds (→)"><I n="forward30" /></button>
         {next && <button className="ctl" onClick={playNext} aria-label="Next episode" title="Next episode (N)"><I n="next" /></button>}
         <Volume player={player} /><span className="times">{clock(s.position)} <span className="soft">/ {clock(s.duration)}</span></span><span className="grow" />
-        <SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} details={details} />
+        {(kind === 'movie' || kind === 'episode') && <TogetherMenu group={group} onOpen={setMenu} leave={() => go(`/watch/${kind}/${id}`, { replace: true })} />}<SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} details={details} />
         {player.engine.small && <button className="ctl wide" onClick={player.engine.small} aria-label="Picture in picture" title="Picture in picture"><I n="pip" /></button>}
         <button className="ctl" onClick={() => fullscreen(box.current)} aria-label={full ? 'Leave full screen' : 'Full screen'} title="Full screen (F)"><I n="full" /></button>
       </div></div>

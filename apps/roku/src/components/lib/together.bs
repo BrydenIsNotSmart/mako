@@ -1,0 +1,254 @@
+' Watching together: the Roku version of Together in packages/core/src/together.ts. Belongs to the Watch page.
+' The server keeps one clock for the group. This Roku follows it by jumping, because it cannot play a little faster or slower.
+
+sub groupStart(code as string)
+    groupStop()
+    if m.groupRun = invalid then m.groupRun = 0
+    m.groupRun += 1
+    m.tg = { run: m.groupRun, code: code, me: "r" + rnd(999999).toStr() + "x" + rnd(999999).toStr(), view: invalid, clock: CreateObject("roTimespan"), got: 0, lag: 0.05, pause: 1000, pending: 0, applied: 0, jumped: -10000, slow: -1, told: "", toldAt: -10000, noted: 0, noteAt: -10000, note: "", lead: 1.5, rest: 8000, caught: false }
+    m.p.observeFieldScoped("did", "onDid")
+    ' The open request has a thread to itself, so nothing else ever waits for it.
+    if m.groupLine = invalid
+        m.groupLine = CreateObject("roSGNode", "Net")
+        m.groupLine.observeField("ready", "groupListen")
+        m.groupLine.control = "RUN"
+    else
+        groupListen()
+    end if
+    later("group", 400, "onGroupTick")
+end sub
+sub groupStop()
+    if m.tg = invalid then return
+    api("POST", "/together/" + m.tg.code + "/leave", { "me": m.tg.me }, invalid)
+    groupEnd()
+end sub
+sub groupEnd()
+    if m.tg = invalid then return
+    forget(m.tg.req)
+    m.p.unobserveFieldScoped("did")
+    never("group")
+    never("groupAgain")
+    m.tg = invalid
+    groupShow("")
+end sub
+sub groupListen()
+    if m.tg = invalid or not m.groupLine.ready then return
+    b = { "me": m.tg.me }
+    if m.tg.view <> invalid then b["rev"] = m.tg.view.rev
+    m.tg.req = api("POST", "/together/" + m.tg.code + "/listen", b, onGroupNews, m.tg.run, { timeout: 40000, over: m.groupLine })
+end sub
+sub onGroupNews(res as object, turn as integer)
+    if m.tg = invalid or m.tg.run <> turn then return
+    if not res.ok
+        if res.status >= 400 and res.status < 500
+            fresh = m.p.itemId = ""
+            groupEnd()
+            toast(pick(res.status = 404, "Watching together has ended.", res.error))
+            a = m.top.args
+            a.with = invalid
+            m.top.args = a
+            if fresh then m.p.callFunc("open", a.kind, a.id.toStr(), a.from)
+            return
+        end if
+        later("groupAgain", m.tg.pause, "groupListen")
+        m.tg.pause = smaller(m.tg.pause * 2, 5000)
+        return
+    end if
+    m.tg.pause = 1000
+    groupHeard(res.data, m.tg.lag)
+    groupListen()
+end sub
+sub groupHeard(v as object, lag as float)
+    g = m.tg
+    if g.view <> invalid and v.rev < g.view.rev then return
+    g.view = v
+    g.got = g.clock.totalMilliseconds() - lag * 1000
+    n = v.note
+    if n <> invalid and n.n > g.noted
+        if n.by <> v.you and (g.noted > 0 or n.what = "pause")
+            g.note = groupWords(n)
+            g.noteAt = g.clock.totalMilliseconds()
+        end if
+        g.noted = n.n
+    else if n = invalid and g.noted = 0
+        g.noted = 1
+    end if
+    groupTick()
+end sub
+function groupName(n as integer, other = "Somebody" as string) as string
+    who = invalid
+    for each x in m.tg.view.people
+        if x.n = n then who = x
+    end for
+    if who = invalid then return other
+    for each x in m.tg.view.people
+        if x.n <> n and x.name = who.name then return who.name + " (" + who.device + ")"
+    end for
+    return who.name
+end function
+function groupWords(n as object) as string
+    who = groupName(n.by, n.who)
+    if n.what = "play" then return who + " pressed play"
+    if n.what = "pause" then return who + " paused"
+    if n.what = "seek" then return who + " went to " + clockOf(n.to)
+    if n.what = "open" then return who + " went to the next episode"
+    if n.what = "join" then return who + " is watching too"
+    return who + " left"
+end function
+' Where everybody is by now.
+function groupTarget() as float
+    v = m.tg.view
+    at = v.position * 1.0
+    if v.moving = true then at += larger(0, m.tg.clock.totalMilliseconds() - m.tg.got) / 1000
+    return at
+end function
+
+' ---- What this person does ----
+
+sub onDid()
+    d = m.p.did
+    if m.tg = invalid or d = invalid then return
+    o = { "do": d.what }
+    if d.what <> "play" then o["to"] = d.at
+    groupOrder(o)
+end sub
+sub groupOpen(id as dynamic)
+    groupOrder({ "do": "open", "kind": "episode", "id": id })
+end sub
+sub groupOrder(o as object)
+    if m.tg = invalid or m.tg.view = invalid then return
+    m.tg.pending += 1
+    groupTell(o)
+end sub
+sub groupTell(o as object)
+    g = m.tg
+    p = m.p
+    ordered = o["do"] <> invalid
+    o["me"] = g.me
+    o["seen"] = g.applied
+    o["ready"] = groupReady()
+    o["on"] = g.view.id
+    if p.session <> invalid and p.status <> "loading" and p.itemId = g.view.id.toStr() then o["position"] = p.position
+    g.toldAt = g.clock.totalMilliseconds()
+    api("POST", "/together/" + g.code, o, onGroupTold, { run: g.run, at: g.toldAt, ordered: ordered })
+end sub
+sub onGroupTold(res as object, c as object)
+    g = m.tg
+    if g = invalid or g.run <> c.run then return
+    if c.ordered then g.pending -= 1
+    if not res.ok
+        g.told = ""
+        return
+    end if
+    g.lag = smaller(0.5, (g.clock.totalMilliseconds() - c.at) / 2000)
+    groupHeard(res.data, g.lag)
+end sub
+
+' ---- Keeping up ----
+
+function groupReady() as boolean
+    g = m.tg
+    p = m.p
+    if p.status = "error" then return true
+    t = g.clock.totalMilliseconds()
+    busy = p.session = invalid or p.status = "loading" or p.seeking >= 0
+    if not busy
+        g.slow = -1
+    else if g.slow < 0
+        g.slow = t
+    end if
+    if t - g.jumped < 400 then return false
+    if not busy then return true
+    ' Very short waits are over before the others could stop.
+    return p.session <> invalid and g.jumped < g.slow and t - g.slow < 1200 and left(g.told, 4) = "true"
+end function
+sub onGroupTick()
+    if m.tg = invalid then return
+    groupTick()
+    later("group", 400, "onGroupTick")
+end sub
+sub groupTick()
+    g = m.tg
+    if g = invalid or g.view = invalid then return
+    v = g.view
+    p = m.p
+    t = g.clock.totalMilliseconds()
+    if g.pending <= 0
+        if p.itemId <> v.id.toStr()
+            g.applied = v.moved
+            g.jumped = t
+            g.caught = false
+            m.stay = false
+            m.leapt = invalid
+            m.was = invalid
+            m.top.args = { kind: v.kind, id: v.id, with: g.code }
+            p.callFunc("open", v.kind, v.id.toStr(), larger(0, groupTarget()))
+        else
+            groupFollow(v, t)
+        end if
+    end if
+    say = pick(groupReady(), "true", "false") + g.applied.toStr()
+    if say <> g.told or t - g.toldAt > 5000
+        g.told = say
+        groupTell({})
+    end if
+    words = ""
+    if t - g.noteAt < 4500
+        words = g.note
+    else
+        for each n in v.waiting
+            if n <> v.you then words += pick(words = "", "Waiting for ", " and ") + groupName(n)
+        end for
+    end if
+    groupShow(words)
+end sub
+sub groupFollow(v as object, t as integer)
+    g = m.tg
+    p = m.p
+    st = p.status
+    if p.session = invalid or st = "error" then return
+    target = smaller(groupTarget(), p.duration)
+    off = target - p.position
+    if v.moved <> g.applied
+        g.applied = v.moved
+        g.caught = false
+        g.rest = 8000
+        if abs(off) > 0.7
+            groupJump(target, t)
+            return
+        end if
+    end if
+    if st = "ended" or p.seeking >= 0 then return
+    if v.moving = true
+        if st = "paused" or st = "loading" then p.callFunc("quiet", "play", 0)
+    else if st = "playing" or v.playing <> true
+        if st <> "paused" then p.callFunc("quiet", "pause", 0)
+    end if
+    ' One person alone sets the clock. At the very end there is nothing left to catch up with.
+    if v.people.count() < 2 or st = "loading" or v.moving <> true or target > p.duration - 5 then return
+    if t - g.jumped < 2000 then return
+    ' Still behind after the last try: this Roku needs a head start.
+    if g.caught
+        g.caught = false
+        g.lead = clamp(g.lead + off, 0, 12)
+    end if
+    if abs(off) > 1.5 and t - g.jumped > g.rest
+        g.rest = smaller(g.rest * 2, 60000)
+        g.caught = true
+        groupJump(smaller(target + g.lead, p.duration - 1), t)
+    end if
+end sub
+sub groupJump(at as float, t as integer)
+    m.tg.jumped = t
+    m.p.callFunc("quiet", "seek", at)
+end sub
+sub groupShow(words as string)
+    if m.groupBox = invalid
+        if words = "" then return
+        m.groupBox = group(m.top, 230, 92)
+        slab(m.groupBox, 0, 0, 500, 36, 18, "0x0a0f1ce0")
+        m.groupWords = text(m.groupBox, { s: 16, w: "600", x: 16, y: 7, width: 468, align: "center" })
+    end if
+    m.groupBox.visible = words <> ""
+    if m.groupWords.text <> words then m.groupWords.text = words
+end sub

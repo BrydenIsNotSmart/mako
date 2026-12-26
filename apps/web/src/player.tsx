@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KE, type PointerEvent as PE } from 'react';
-import { audioLabel, bifPictures, clock, previewIndex, time, type Air, QUALITIES, RATES, subLabel, useApi, useDetails, usePlayback, type Facts, type PlaySession, type Previews } from '@mako/core';
+import { audioLabel, bifPictures, clock, previewIndex, time, type Air, QUALITIES, RATES, subLabel, useApi, useDetails, usePlayback, type useTogether, type Facts, type PlaySession, type Previews } from '@mako/core';
 import type { Player } from './engine.ts';
-import { I, Pop, prefs } from './ui.tsx';
+import { who } from './platform.tsx';
+import { attempt, copy, I, Pop, prefs } from './ui.tsx';
 
 /** Puts the player's own video element into the page. */
 export function Screen({ player, onClick, onDoubleClick }: { player: Player; onClick?: () => void; onDoubleClick?: () => void }) {
@@ -48,8 +49,17 @@ export function SettingsMenu({ player, onOpen, details }: { player: Player; onOp
   return <Pop onToggle={onOpen} button={(b) => <button className="ctl" {...b} aria-label="Playback options" title="Playback options"><I n="sliders" /></button>}>{(close) => <>
     {ses.audio.length > 1 && <><h3>Audio</h3>{ses.audio.map((a) => <button key={a.index} role="menuitemradio" aria-checked={a.index === (ses.audioIndex ?? 0)} onClick={() => { close(); p.setAudio(a.index); }}>{audioLabel(a)}</button>)}</>}
     <h3>Quality</h3>{QUALITIES.filter((q) => !q.value || !ses.height || q.value < ses.height || q.value === s.quality).map((q) => <button key={q.value} role="menuitemradio" aria-checked={s.quality === q.value} onClick={() => { close(); p.setQuality(q.value); }}>{q.label}{!q.value && ses.height ? ` (${ses.height}p)` : ''}</button>)}
-    {!ses.live && <><h3>Speed</h3>{RATES.map((r) => <button key={r} role="menuitemradio" aria-checked={s.rate === r} onClick={() => { close(); p.setRate(r); }}>{r === 1 ? 'Normal' : `${r}×`}</button>)}</>}
+    {!ses.live && !p.party && <><h3>Speed</h3>{RATES.map((r) => <button key={r} role="menuitemradio" aria-checked={s.rate === r} onClick={() => { close(); p.setRate(r); }}>{r === 1 ? 'Normal' : `${r}×`}</button>)}</>}
     <h3>{how(ses)}</h3><button role="menuitemcheckbox" aria-checked={details[0]} onClick={() => { close(); details[1](); }}>Stream details</button></>}</Pop>;
+}
+/** Starts a group, shows who is in it, and leaves it. */
+export function TogetherMenu({ group, leave, onOpen }: { group: ReturnType<typeof useTogether>; leave: () => void; onOpen?: (o: boolean) => void }) {
+  const link = who.platform === 'web';
+  return <Pop onToggle={onOpen} button={(b) => <button className={group.party ? 'ctl lit' : 'ctl'} {...b} aria-label="Watch together" title="Watch together"><I n="people" /></button>}>{(close) => group.party ? <>
+    <h3>Watching together</h3>{group.people.map((x, i) => <p key={i} className="one">{x}</p>)}{group.people.length < 2 && <p className="one">Others see this on their Home page and can join there.</p>}
+    {link && <button onClick={() => { close(); copy(location.href); }}><I n="copy" />Copy link</button>}
+    <button onClick={() => { close(); leave(); }}><I n="close" />Carry on alone</button></> : <>
+    <h3>Watch together</h3><p className="one">Everyone who joins sees the same moment. Pausing and jumping count for all of you.</p><button onClick={() => { close(); attempt(group.begin()); }}><I n="people" />Start watching together</button></>}</Pop>;
 }
 const how = (s: PlaySession) => (s.mode === 'direct' ? 'Playing the original file' : s.mode === 'remux' ? 'Playing the original video' : 'Converted for this device');
 

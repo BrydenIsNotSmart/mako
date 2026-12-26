@@ -38,9 +38,10 @@ export function Art({ title, src, wide, w, children }: { title: string; src: str
 }
 export const Bar = ({ at, busy }: { at?: number; busy?: boolean }) => <span className={busy ? 'bar busy' : 'bar'}><i style={busy ? undefined : { width: `${Math.round((at ?? 0) * 100)}%` }} /></span>;
 export function PosterCard({ c }: { c: Card }) {
-  return <Link className="card" to={`/title/${c.id}`}>
+  const t = c.together;
+  return <Link className="card" to={t ? `/watch/${t.kind}/${t.id}?with=${t.code}` : `/title/${c.id}`} aria-label={t ? `Watch ${c.title} with ${t.who.join(' and ')}` : undefined}>
     <Art title={c.title} src={c.poster}>{c.watched ? <span className="badge seen" title="Watched"><I n="check" /></span> : c.kind === 'show' && c.left > 0 ? <span className="badge" title={`${c.left} to watch`}>{c.left}</span> : null}{c.progress ? <Bar at={c.progress} /> : null}</Art>
-    <b className="cut">{c.title}</b><small>{c.year ?? '\u00a0'}</small>
+    <b className="cut">{c.title}</b><small className="cut">{t ? `With ${t.who.join(', ')}` : c.year ?? '\u00a0'}</small>
   </Link>;
 }
 export function Rail({ title, more, width, mid, children }: { title: string; more?: string; width: string; mid?: string; children: ReactNode }) {
@@ -90,6 +91,7 @@ export function Toasts() {
   return <div className="toasts" role="status" popover="manual" ref={box}>{t.map((x) => <div className="toast" key={x.id}>{x.text}</div>)}</div>;
 }
 /** Runs an action and shows the server's message if it fails. */
+export const copy = (t: string) => { const done = () => toast('Copied'); if (navigator.clipboard) attempt(navigator.clipboard.writeText(t).then(done)); else { const a = Object.assign(document.createElement('textarea'), { value: t }); (document.querySelector('dialog[open]') ?? document.body).append(a); a.select(); document.execCommand('copy'); a.remove(); done(); } };
 export const attempt = (p: Promise<unknown>, ok?: string) => void p.then(() => ok && toast(ok), (e: Error) => toast(e.message));
 
 export const prefs = {

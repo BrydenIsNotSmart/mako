@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, PanResponder, ScrollView, StyleSheet, useTVEventHandler, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as Orientation from 'expo-screen-orientation';
 import { VideoView } from 'expo-video';
-import { audioLabel, clock, QUALITIES, RATES, subLabel, time, useDetails, usePlayback, type Air } from '@mako/core';
+import { audioLabel, clock, QUALITIES, RATES, subLabel, time, useDetails, usePlayback, type Air, type Together, type useTogether } from '@mako/core';
 import type { Player } from './engine.ts';
-import { Btn, Group, Icon, Late, Line, Sheet, Spin, T, Tap, TV, useC } from './kit.tsx';
+import { attempt, Btn, Group, Icon, Late, Line, Sheet, Spin, T, Tap, TV, useC } from './kit.tsx';
 import { prefs } from './store.ts';
 
 export function Screen({ player, style, pip }: { player: Player; style?: StyleProp<ViewStyle>; pip?: boolean }) {
@@ -39,12 +39,13 @@ export function StreamDetails({ player, onClose, top, left, right }: { player: P
     {TV ? body : <><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}><T w={700} s={15}>Stream details</T><Tap onPress={onClose} hitSlop={12} accessibilityLabel="Close stream details"><Icon n="close" size={20} /></Tap></View><ScrollView>{body}</ScrollView></>}
   </View>;
 }
-export function Options({ player, open, onClose, details }: { player: Player; open: boolean; onClose: () => void; details: readonly [boolean, () => void] }) {
+export function Options({ player, open, onClose, details, group, leave }: { player: Player; open: boolean; onClose: () => void; details: readonly [boolean, () => void]; group?: ReturnType<typeof useTogether>; leave?: () => void }) {
   const p = player.playback, s = usePlayback(p), x = s.session, how = x?.mode === 'direct' ? 'Playing the original file' : x?.mode === 'remux' ? 'Playing the original video' : 'Converted for this device';
   return <Sheet open={open} title="Playback" onClose={onClose}>
     {x && x.audio.length > 1 && <><Group title="Audio" />{x.audio.map((a) => <Line key={a.index} label={audioLabel(a)} on={a.index === (x.audioIndex ?? 0)} onPress={() => { onClose(); p.setAudio(a.index); }} />)}</>}
     <Group title="Quality" />{QUALITIES.filter((q) => !q.value || !x?.height || q.value < x.height || q.value === s.quality).map((q) => <Line key={q.value} label={q.label + (!q.value && x?.height ? ` (${x.height}p)` : '')} hint={!q.value ? how : undefined} on={s.quality === q.value} onPress={() => { onClose(); p.setQuality(q.value); }} />)}
-    {!x?.live && <><Group title="Speed" />{RATES.map((r) => <Line key={r} label={r === 1 ? 'Normal' : `${r}×`} on={s.rate === r} onPress={() => { onClose(); p.setRate(r); }} />)}</>}
+    {!x?.live && !p.party && <><Group title="Speed" />{RATES.map((r) => <Line key={r} label={r === 1 ? 'Normal' : `${r}×`} on={s.rate === r} onPress={() => { onClose(); p.setRate(r); }} />)}</>}
+    {group && <><Group title="Watch together" />{group.party ? <Line icon="close" label="Carry on alone" hint={group.people.length > 1 ? `Now with ${group.people.join(', ')}` : 'Nobody else yet. Others can join from their Home page.'} onPress={() => { onClose(); leave?.(); }} /> : <Line icon="people" label="Start watching together" hint="Others join from their Home page and see the same moment" onPress={() => { onClose(); attempt(group.begin(), 'Others can now join from their Home page'); }} />}</>}
     <Group title="More" /><Line label="Stream details" hint="Codecs, buffer and dropped frames, over the picture" on={details[0]} onPress={() => { onClose(); details[1](); }} />
   </Sheet>;
 }
@@ -89,5 +90,8 @@ export function useSideways(on: boolean) {
     return () => { void before.then(async (o) => { const wide = o === Orientation.Orientation.LANDSCAPE_LEFT || o === Orientation.Orientation.LANDSCAPE_RIGHT; if (!wide) { await Orientation.lockAsync(Orientation.OrientationLock.PORTRAIT_UP); await new Promise((r) => setTimeout(r, 600)); } await Orientation.unlockAsync(); }).catch(quiet); };
   }, [on]);
 }
-/** Leaving the app pauses. Coming back carries on, on a live channel as far as its buffer allows. */
-export function useBackground(player: Player) { useEffect(() => { const s = AppState.addEventListener('change', (x) => { const p = player.playback; if (x === 'background') p.pause(); else if (x === 'active' && p.state.session?.live) p.play(); }); return () => s.remove(); }, [player]); }
+/** Leaving the app pauses. Coming back carries on, on a live channel as far as its buffer allows, and in a group where the others are by then. */
+export function useBackground(player: Player, party?: Together | null) {
+  const group = useRef(party); group.current = party;
+  useEffect(() => { const s = AppState.addEventListener('change', (x) => { const p = player.playback, g = group.current; if (x === 'background') { if (g) g.asleep(true); else p.pause(); } else if (x === 'active') { if (g) g.asleep(false); else if (p.state.session?.live) p.play(); } }); return () => s.remove(); }, [player]);
+}

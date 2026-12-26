@@ -466,6 +466,7 @@ sub toggle()
 end sub
 sub play()
     m.want = true
+    did("play", 0)
     if m.top.status = "paused"
         m.top.status = "playing"
         m.video.control = "resume"
@@ -475,6 +476,7 @@ end sub
 sub pause()
     settled()
     m.want = false
+    did("pause", m.top.position)
     ' A video that is still loading cannot be paused; onState does it at the first picture.
     if m.top.status = "playing"
         m.top.status = "paused"
@@ -482,6 +484,24 @@ sub pause()
         ping()
         changed()
     end if
+end sub
+' Tells a group that watches along what this person does.
+sub did(what as string, at as float)
+    if m.hush <> true then m.top.did = { what: what, at: at }
+end sub
+' For what the group did, not this person.
+sub quiet(what as string, at as dynamic)
+    m.hush = true
+    if what = "play" then play()
+    if what = "pause" then pause()
+    if what = "seek" and m.top.session <> invalid
+        never("seek")
+        at = larger(0, smaller(at, m.top.duration - 1))
+        m.top.seeking = at
+        m.top.position = at
+        onSeek()
+    end if
+    m.hush = false
 end sub
 sub skip(by as dynamic)
     t = m.top
@@ -518,6 +538,7 @@ end sub
 sub onSeek()
     at = m.top.seeking
     if at < 0 then return
+    if not m.live then did("seek", at)
     to_ = at - m.offset
     made = 0
     if m.video.duration <> invalid then made = m.video.duration

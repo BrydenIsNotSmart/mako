@@ -6,21 +6,28 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { clock, episodeCode, previewIndex, SKIP_NAMES, useAct, useApi, usePlayback, type PlayKind } from '@mako/core';
+import { clock, episodeCode, previewIndex, SKIP_NAMES, useAct, useApi, usePlayback, useTogether, type PlayKind } from '@mako/core';
 import { createPlayer, type Player } from '../../../engine.ts';
-import { Art, Big, Btn, Icon, st, T, Tap, TV, useC } from '../../../kit.tsx';
+import { Art, Big, Btn, Icon, st, T, Tap, toast, TV, useC } from '../../../kit.tsx';
 import { onStage } from '../../../link.tsx';
 import { Captions, Options, Screen, State, StreamDetails, stride, Subtitles, useAwake, useBackground, useRemote, useSideways, useStreamDetails } from '../../../player.tsx';
 import { prefs } from '../../../store.ts';
 
 export default function Watch() {
-  const { kind, id, from } = useLocalSearchParams<{ kind: PlayKind; id: string; from?: string }>(), api = useApi(), act = useAct(), [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), x = s.session, { height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails();
+  const { kind, id, from, with: code } = useLocalSearchParams<{ kind: PlayKind; id: string; from?: string; with?: string }>(), api = useApi(), act = useAct(), [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), x = s.session, { height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails();
   const [menu, setMenu] = useState<'subs' | 'options' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), wake = useAwake(!!menu || scrub || s.status === 'paused' && (TV || !details[0]) || s.status === 'ended' || s.status === 'error', TV ? 4500 : 3500);
-  useKeepAwake(); useBackground(player);
+  const open = () => { void p.open({ kind, id: Number(id) }, from === undefined ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
+  const group = useTogether(p, code, {
+    go: (k, i) => { if (k !== here.current.kind || String(i) !== here.current.id) router.setParams({ kind: k, id: String(i) }); },
+    enter: (c) => router.setParams({ with: c }), gone: (text) => { toast(text); if (!p.state.item) open(); router.setParams({ with: undefined }); },
+  });
+  useKeepAwake(); useBackground(player, group.party);
   useEffect(() => () => { player.engine.release(); }, []);
-  useEffect(() => { setStay(false); void p.open({ kind, id: Number(id) }, from === undefined ? undefined : Number(from)); return () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings')); }; }, [kind, id]);
+  // In a group, what plays and from where comes from the group.
+  useEffect(() => { setStay(false); if (!code) open(); void act.fresh('home', 'title', 'titles'); }, [kind, id]);
+  useEffect(() => () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings')); }, []);
   useSideways(true);
-  const next = x?.next, left = p.upNext, offer = !!next && left !== null && !stay, playNext = () => next && router.replace(`/watch/episode/${next.id}`), auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null;
+  const next = x?.next, left = p.upNext, offer = !!next && left !== null && !stay, playNext = () => { if (!next) return; if (group.party) group.party.open('episode', next.id); else router.replace(`/watch/episode/${next.id}`); }, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null;
   p.next = next ? playNext : null;
   useEffect(() => { if (s.status === 'ended' && offer && auto) playNext(); else if (s.status === 'ended' && !offer) router.back(); }, [s.status]);
   useEffect(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => { if (TV && wake.awake && s.status === 'playing' && !offer) { wake.rest(); return true; } return false; }); return () => b.remove(); });
@@ -42,7 +49,7 @@ export default function Watch() {
     <State player={player} first={TV}><Btn label="Go back" onPress={() => router.back()} /></State>
     {wake.awake && s.status !== 'error' && <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <LinearGradient pointerEvents="none" colors={['#0a0f1ccc', '#0a0f1c00']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 120 }} /><LinearGradient pointerEvents="none" colors={['#0a0f1c00', '#0a0f1ce6']} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 190 }} />
-      <View style={[st.row, { position: 'absolute', top: TV ? 28 : safe.top + 12, left: TV ? 48 : safe.left + 16, right: TV ? 48 : safe.right + 16, gap: 12 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<View style={{ flex: 1 }}><T w={700} s={TV ? 22 : 17} numberOfLines={1}>{x?.title}</T>{!!x?.subtitle && <T s={14} c="#dfe5f2" numberOfLines={1}>{x.subtitle}</T>}</View></View>
+      <View style={[st.row, { position: 'absolute', top: TV ? 28 : safe.top + 12, left: TV ? 48 : safe.left + 16, right: TV ? 48 : safe.right + 16, gap: 12 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<View style={{ flex: 1 }}><T w={700} s={TV ? 22 : 17} numberOfLines={1}>{x?.title}</T>{!!x?.subtitle && <T s={14} c="#dfe5f2" numberOfLines={1}>{x.subtitle}</T>}</View>{group.people.length > 1 && <View style={[st.row, { gap: 7, maxWidth: '40%' }]}><Icon n="people" size={18} /><T w={600} s={14} numberOfLines={1} style={{ flexShrink: 1 }}>{group.people.join(', ')}</T></View>}</View>
       {!TV && s.status !== 'loading' && s.seeking === null && <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 44 }]}><Big n="back10" label="Back 10 seconds" go={() => { p.skip(-10); wake.poke(); }} /><Big n={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} size={44} go={() => { p.toggle(); wake.poke(); }} /><Big n="forward30" label="Forward 30 seconds" go={() => { p.skip(30); wake.poke(); }} /></View>}
       <View style={{ position: 'absolute', bottom: TV ? 26 : safe.bottom + 10, left: TV ? 48 : safe.left + 18, right: TV ? 48 : safe.right + 18, gap: TV ? 12 : 4 }}>
         <View style={[st.row, { gap: 14 }]}><T w={600} s={14}>{clock(s.position)}</T><Track first={!offer && !skip} player={player} focus={setOnBar} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>
@@ -52,11 +59,12 @@ export default function Watch() {
         </TVFocusGuideView>
       </View>
     </View>}
+    {!!group.line && <View pointerEvents="none" style={{ position: 'absolute', top: TV ? 92 : safe.top + 62, left: 0, right: 0, alignItems: 'center' }}><View style={{ borderRadius: 99, paddingHorizontal: 16, paddingVertical: 7, backgroundColor: '#0a0f1ce0' }}><T w={600} s={TV ? 16 : 14.5} numberOfLines={1}>{group.line}</T></View></View>}
     {/* A phone has no room for both. */}
     {details[0] && (TV || !wake.awake) && <StreamDetails player={player} onClose={details[1]} top={TV ? 84 : safe.top + 64} left={TV ? 48 : safe.left + 16} right={TV ? 48 : safe.right + 16} />}
     {skip && !offer && <Btn key={`${skip.kind}${skip.start}`} first main big label={SKIP_NAMES[skip.kind]} onPress={() => p.seek(skip.end)} style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 130 : 40 }} />}
     {offer && next && <View style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 124 : 32 }}><UpNext next={next} left={auto ? left! : 0} go={playNext} stay={() => setStay(true)} ended={s.status === 'ended'} /></View>}
-    <Subtitles player={player} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
+    <Subtitles player={player} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} group={kind === 'movie' || kind === 'episode' ? group : undefined} leave={() => router.setParams({ with: undefined })} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
   </View>;
 }
 function UpNext({ next, left, go, stay, ended }: { next: { name: string; season: number; number: number; still: string }; left: number; go: () => void; stay: () => void; ended: boolean }) {

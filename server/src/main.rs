@@ -1,4 +1,4 @@
-mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod look; mod marks; mod meta; mod parse; mod plan; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod stream; mod tuner;
+mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod look; mod marks; mod meta; mod parse; mod plan; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod stream; mod together; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -23,6 +23,7 @@ fn router(app: Arc<app::App>) -> Router {
         .route("/server", get(auth::server)).route("/setup", post(auth::setup)).route("/login", post(auth::login)).route("/logout", post(auth::logout))
         .route("/me", get(auth::me).patch(auth::edit_me)).route("/me/face", post(look::photo)).route("/me/recap", get(recap::mine)).route("/face/{id}", get(look::picture)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
         .route("/tv/listen", post(control::listen)).route("/tv/state", post(control::report)).route("/tvs", get(control::list)).route("/tvs/{id}", get(control::watch).post(control::order)).route("/announce", post(control::announce))
+        .route("/together", get(together::list).post(together::start)).route("/together/{code}", post(together::tell)).route("/together/{code}/listen", post(together::listen)).route("/together/{code}/leave", post(together::leave))
         .route("/link/start", post(auth::link_start)).route("/link/poll", post(auth::link_poll)).route("/link/approve", post(auth::link_approve))
         .route("/invites", get(auth::invites).post(auth::invite)).route("/invites/{code}", delete(auth::drop_invite)).route("/invite/{code}", get(auth::see_invite).post(auth::accept_invite))
         .route("/users", get(auth::users)).route("/users/{id}", patch(auth::edit_user).delete(auth::drop_user))
