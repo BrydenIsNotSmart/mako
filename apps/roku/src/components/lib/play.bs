@@ -20,6 +20,14 @@ function subtitleSheet() as object
             items.push({ id: "sub:" + x.id, label: subLabel(x, i), on: p.subtitle = x.id })
         end for
     end if
+    if p.subtitle <> ""
+        items.push({ group: "Show them" })
+        modes = [{ v: "On", t: "Always" }, { v: "Instant replay", t: "After an instant replay" }]
+        if CreateObject("roDeviceInfo").getModelType() = "TV" then modes.push({ v: "When mute", t: "While the TV is muted" })
+        for each x in modes
+            items.push({ id: "cap:" + x.v, label: x.t, on: lcase(p.captions) = lcase(x.v) })
+        end for
+    end if
     return { title: "Subtitles", items: items, first: "sub:" + p.subtitle }
 end function
 function qualities() as object
@@ -58,11 +66,22 @@ function optionSheet() as object
     items.push({ id: "details", label: "Stream details", hint: "Codecs, buffer and dropped frames", on: pref("details", false) })
     return { title: "Playback", items: items }
 end function
+' Nothing lies over the picture: the video gets the remote. free: whether that is so.
+sub giveVideo(free as boolean)
+    p = m.global.player
+    if free
+        if m.top.isInFocusChain() then p.callFunc("hold", m.top)
+    else
+        takeBack()
+    end if
+end sub
 ' True when the answer was one of the above.
 function playerAnswer(id as string) as boolean
     p = m.global.player
     if left(id, 4) = "sub:"
         p.callFunc("setSubtitle", mid(id, 5), true)
+    else if left(id, 4) = "cap:"
+        p.callFunc("setCaptionMode", mid(id, 5))
     else if left(id, 6) = "audio:"
         p.callFunc("setAudio", val(mid(id, 7), 10))
     else if left(id, 8) = "quality:"

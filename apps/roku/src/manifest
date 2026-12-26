@@ -10,3 +10,4 @@ splash_screen_fhd=pkg:/images/splash-fhd.png
 splash_screen_hd=pkg:/images/splash-hd.png
 splash_color=#0f1626
 splash_min_time=0
+supports_input_launch=1

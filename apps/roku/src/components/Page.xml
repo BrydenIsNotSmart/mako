@@ -8,6 +8,7 @@
     <function name="leave" />
     <function name="onSheet" />
     <function name="remote" />
+    <function name="pressed" />
     <function name="order" />
   </interface>
 </component>

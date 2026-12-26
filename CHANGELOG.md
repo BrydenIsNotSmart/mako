@@ -4,6 +4,9 @@
 
 - **Roku: signing in happens on the TV.** Roku's store no longer allows codes that are entered on a phone or a website, so the code is gone. Pick who is watching and type or speak the password. A wrong password can be corrected instead of typed again, and "Show password" shows what you typed.
 - **Roku: a new server can be set up from the TV**, without a browser.
+- **Roku: subtitles follow the Roku's caption settings**, looks included. If yours are gone after the update, captions are off on your Roku: choose them once in Mako and they stay.
+- **Roku: the * button opens the Roku's own menu** during a video, and Mako's options while its buttons show.
+- **Roku: titles can be opened from outside the app**, through deep links.
 
 ## 0.2.0
 

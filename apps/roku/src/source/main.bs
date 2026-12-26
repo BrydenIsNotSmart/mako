@@ -5,10 +5,27 @@ sub main(args as dynamic)
     scene = screen.createScene("MainScene")
     screen.show()
     scene.observeField("leave", port)
+    ' Deep links that arrive while the app is open.
+    input = CreateObject("roInput")
+    input.setMessagePort(port)
+    wish(scene, args)
     scene.signalBeacon("AppLaunchComplete")
     while true
         msg = wait(0, port)
         if type(msg) = "roSGScreenEvent" and msg.isScreenClosed() then return
         if type(msg) = "roSGNodeEvent" and msg.getField() = "leave" then screen.close()
+        if type(msg) = "roInputEvent" and msg.isInput() then wish(scene, msg.getInfo())
     end while
+end sub
+' Something to open right away. One half without the other is a broken link, which the scene answers.
+sub wish(scene as object, args as dynamic)
+    if type(args) <> "roAssociativeArray" then return
+    w = { id: "", media: "" }
+    for each k in args
+        if args[k] <> invalid
+            if lcase(k) = "contentid" then w.id = args[k].toStr()
+            if lcase(k) = "mediatype" then w.media = args[k].toStr()
+        end if
+    end for
+    if w.id <> "" or w.media <> "" then scene.wish = w
 end sub

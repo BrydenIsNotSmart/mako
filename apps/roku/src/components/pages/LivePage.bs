@@ -42,6 +42,7 @@ sub enter()
     m.p.observeFieldScoped("tick", "onTick")
     small()
     m.asked = m.top.args.ch
+    m.linked = m.top.args.linked
     m.top.args = {}
     api("GET", "/recordings", invalid, onRecordings)
     if m.chans = invalid or nowS() - m.loaded > 300
@@ -104,6 +105,11 @@ sub arrive()
     if m.chans.count() = 0 then return
     id = ""
     if some(m.asked) and m.byId[m.asked] <> invalid then id = m.asked
+    if some(m.asked) and id = "" and m.linked = true
+        toast("That channel is not here.")
+        go("Home")
+        return
+    end if
     big = id <> ""
     if id = "" and m.ch <> invalid then id = m.ch[0]
     if id = ""
@@ -321,6 +327,7 @@ end sub
 
 sub small()
     m.full = false
+    takeBack()
     detailsHide()
     m.hud.visible = false
     m.slow = false
@@ -482,6 +489,7 @@ end sub
 sub failure(on as boolean)
     if on = (m.err <> invalid) then return
     if on
+        takeBack()
         m.err = group(m.top)
         text(m.err, { t: m.p.error, s: 17, w: "700", x: 80, y: 225, width: 800, align: "center", lines: 2 })
         m.errRow = new Strip(m.err, 0, 290, 900)
@@ -588,6 +596,7 @@ sub drawHud()
 end sub
 sub poke()
     m.awake = true
+    if m.full then takeBack()
     m.hud.visible = m.full and m.err = invalid
     m.p.raised = m.full
     later("rest", 6000, "onRest")
@@ -607,6 +616,7 @@ sub hide()
     m.part = "bar"
     m.hud.visible = false
     m.p.raised = false
+    if m.full then giveVideo(m.err = invalid)
 end sub
 sub say(t as string)
     m.noteText = t
@@ -628,6 +638,7 @@ sub skip(k as string, times as integer)
         say("You are watching live")
     else
         m.noteText = ""
+        if k = "replay" then p.callFunc("replayed")
         p.callFunc("skip", by)
     end if
     poke()

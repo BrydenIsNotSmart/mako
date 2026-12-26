@@ -31,6 +31,7 @@ sub init()
     m.made = ""
     m.skip = new Strip(m.top, 0, 0, 200)
     m.skip.root.visible = false
+    m.skipKind = ""
 end sub
 sub enter()
     a = m.top.args
@@ -75,6 +76,7 @@ sub onTick()
         m.wide = 864 - 2 * (w + 14)
         place(m.track, m.x0, 436)
         m.back.width = m.wide * 2
+        whose()
     end if
     busy = st = "loading" or p.seeking >= 0
     if busy and st <> "error" then spin() else stopSpin()
@@ -160,7 +162,14 @@ sub drawBar()
 end sub
 sub failure(on as boolean)
     if on = (m.err <> invalid) then return
+    if on and m.top.args.linked = true and m.shown = invalid
+        ' Opened from outside with something that is not here.
+        toast(m.p.error)
+        goBack()
+        return
+    end if
     if on
+        takeBack()
         m.err = group(m.top)
         text(m.err, { t: m.p.error, s: 17, w: "700", x: 80, y: 225, width: 800, align: "center", lines: 2 })
         m.errRow = new Strip(m.err, 0, 290, 900)
@@ -191,6 +200,7 @@ sub skipper(mark as dynamic)
             m.on = "bar"
         end if
         light()
+        whose()
     end if
     if want <> "" then place(m.skip.root, 912 - m.skip.span + 8, 540 - pick(m.awake, 130, 40) - 38)
 end sub
@@ -221,6 +231,7 @@ sub offer(nxt as dynamic, secs as dynamic)
             m.card = invalid
             if m.on = "offer" then m.on = "bar"
             light()
+            whose()
         end if
         return
     end if
@@ -237,6 +248,7 @@ sub offer(nxt as dynamic, secs as dynamic)
         m.cardRow.set([{ id: "now", icon: "play", label: "Play now", up: true }, { id: "not", label: "Not yet" }])
         m.on = "offer"
         light()
+        whose()
     end if
     place(m.card, 912 - 290, 540 - pick(m.awake, 124, 32) - 289)
     m.cardTop.text = pick(secs > 0 and pref("autoplay", true), "Next episode in " + clockOf(secs), "Next episode")
@@ -259,6 +271,7 @@ end sub
 
 sub poke()
     m.awake = true
+    takeBack()
     m.ui.visible = m.err = invalid
     m.p.raised = true
     later("rest", 4500, "onRest")
@@ -277,6 +290,10 @@ sub hide()
     m.p.raised = false
     if m.on = "row" then m.on = "bar"
     light()
+    whose()
+end sub
+sub whose()
+    giveVideo(not m.awake and m.err = invalid and m.card = invalid and m.skipKind = "" and m.p.session <> invalid)
 end sub
 sub light()
     on = m.top.isInFocusChain()
@@ -310,6 +327,7 @@ function onKey(k as string, times as integer) as boolean
         return true
     end if
     if k = "rewind" or k = "fastforward" or k = "replay"
+        if k = "replay" then p.callFunc("replayed")
         p.callFunc("skip", stride(k, times))
         poke()
         return true
@@ -351,7 +369,10 @@ function onKey(k as string, times as integer) as boolean
     end if
     if k = "OK" or k = "hold"
         id = ""
-        if m.on = "skip"
+        if k = "hold"
+            sheet(watchChoices())
+            return true
+        else if m.on = "skip"
             p.callFunc("seekTo", m.skipTo)
         else if m.on = "row" and m.awake
             id = m.row.id()

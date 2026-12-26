@@ -40,10 +40,22 @@ function onKeyEvent(k as string, down as boolean) as boolean
 end function
 ' A press that comes from a phone.
 function remote(k as string) as boolean
+    takeBack()
     used = onKeyEvent(k, true)
     onKeyEvent(k, false)
     return used
 end function
+' The remote was with the video (see hold in Player.bs). The page takes it back and uses the press.
+function pressed(k as string, down as boolean) as boolean
+    if down then takeBack()
+    return onKeyEvent(k, down)
+end function
+sub takeBack()
+    if not m.global.player.isInFocusChain() then return
+    ' Not news for the page: it stays as it was.
+    m.isLit = true
+    m.top.setFocus(true)
+end sub
 sub rest()
     m.held = invalid
     if m.repeater <> invalid then m.repeater.control = "stop"

@@ -9,6 +9,8 @@ import "pkg:/components/lib/device.bs"
 sub init()
     m.video = m.top.createChild("Video")
     m.video.enableUI = false
+    ' The video has the remote at times (see hold), but the buttons stay the business of the pages.
+    m.video.enableTrickPlay = false
     m.video.notificationInterval = 0.25
     m.video.observeField("state", "onState")
     m.video.observeField("position", "onPosition")
@@ -71,6 +73,9 @@ sub open(kind as string, id as string, start = invalid as dynamic)
     m.run += 1
     never("seek")
     m.cues = []
+    m.again = invalid
+    m.always = false
+    m.top.captions = ""
     idle()
     m.top.quality = pref("quality", 0)
     m.mode = ""
@@ -188,6 +193,7 @@ sub onPlay(res as object, c as object)
     later("ping", 10000, "onPing")
     later("guard", 45000, "onGuard")
     if m.burn = invalid and m.cues.count() = 0 then autoSubtitle(s)
+    lookAtMode()
     changed()
 end sub
 ' seconds after `base`, from a whole number and its decimals
@@ -222,6 +228,8 @@ sub playContent()
 end sub
 sub shut()
     letGo()
+    m.page = invalid
+    never("mode")
     m.run += 1
     m.waiting = invalid
     for each n in ["tick", "ping", "guard", "seek"]
@@ -589,22 +597,77 @@ end sub
 
 ' ---- Subtitles ----
 
+' Whether captions show is a setting of the Roku, the same one its own menu (the * button) changes: On, Off,
+' Instant replay, or on a TV When mute. Mako follows it, and changes it when somebody chooses subtitles here.
+function captionMode() as string
+    if m.mine <> invalid then return m.mine
+    v = CreateObject("roDeviceInfo").getCaptionsOption("Mode")
+    if some(v) then return v
+    return CreateObject("roDeviceInfo").getCaptionsMode()
+end function
+sub setCaptionMode(v as string)
+    m.mine = invalid
+    CreateObject("roDeviceInfo").setCaptionsMode(v)
+    ' A Roku that did not take it still does here what was asked.
+    if lcase(captionMode()) <> lcase(v) then m.mine = v
+    lookAtMode()
+end sub
+' Foreign parts of a film are not captions: they belong to the picture and always show.
+function captionsNow() as boolean
+    if m.always = true then return true
+    v = lcase(captionMode())
+    if v = "off" then return false
+    if v = "instant replay" then return m.again <> invalid and m.top.position < m.again
+    ' A TV that shows captions while it is mute says so by itself.
+    if v = "when mute" and m.mine = invalid then return lcase(CreateObject("roDeviceInfo").getCaptionsMode()) = "on"
+    return true
+end function
+sub lookAtMode()
+    later("mode", 600, "lookAtMode")
+    s = m.top.session
+    if s = invalid then return
+    v = captionMode()
+    if v <> m.top.captions
+        was = m.top.captions
+        m.top.captions = v
+        if was <> ""
+            if lcase(v) = "off" or lcase(was) = "off" then autoSubtitle(s)
+            changed()
+        end if
+    end if
+    drawCaptions()
+end sub
+' Somebody pressed instant replay: captions stay until a little after where they were, 20 seconds in all.
+sub replayed()
+    if m.top.session <> invalid then m.again = m.top.position + 10
+end sub
+
+' The language chosen last, then the one the Roku is set to, then the one that is spoken, then whatever there is.
 sub autoSubtitle(s as object)
-    want = pref("subtitles", "")
     spoken = ""
     if s.audio.count() > 0
         ix = 0
         if s.audioIndex <> invalid then ix = s.audioIndex
         spoken = s.audio[ix].lang
     end if
+    if lcase(captionMode()) <> "off"
+        own = CreateObject("roDeviceInfo").getPreferredCaptionLanguage()
+        for each want in [pref("subtitles", ""), own, spoken, "*"]
+            for each x in s.subs
+                if some(want) and x.text = true and x.forced <> true and (want = "*" or languageOf(x.lang) = languageOf(want))
+                    setSubtitle(x.id, false)
+                    return
+                end if
+            end for
+        end for
+    end if
     for each x in s.subs
-        if x.text = true
-            if want <> "" and x.lang = want and x.forced <> true or want = "" and x.forced = true and (x.default = true or x.lang = spoken)
-                setSubtitle(x.id, false)
-                return
-            end if
+        if x.text = true and x.forced = true and (x.default = true or x.lang = spoken)
+            setSubtitle(x.id, false)
+            return
         end if
     end for
+    if m.top.subtitle <> "" then setSubtitle("", false)
 end sub
 sub setSubtitle(id as string, remember = true as boolean)
     s = m.top.session
@@ -613,12 +676,19 @@ sub setSubtitle(id as string, remember = true as boolean)
     for each x in s.subs
         if x.id = id then sub_ = x
     end for
-    if remember then setPref("subtitles", pick(sub_ = invalid, "", id))
     if remember and sub_ <> invalid then setPref("subtitles", sub_.lang)
     was = m.burn <> invalid
     m.cues = []
     m.burn = invalid
+    m.always = sub_ <> invalid and sub_.forced = true
     m.top.subtitle = id
+    if remember
+        ' Said before the setting changes, so that the change is not taken for somebody else's.
+        v = pick(sub_ = invalid, "Off", "On")
+        m.top.captions = v
+        if lcase(captionMode()) <> lcase(v) and m.always <> true then setCaptionMode(v)
+        m.top.captions = captionMode()
+    end if
     drawCaptions()
     if sub_ <> invalid and sub_.text <> true then m.burn = sub_.index
     if was or m.burn <> invalid then begin(whereNow())
@@ -634,7 +704,7 @@ sub drawCaptions()
     top = ""
     low = ""
     n = m.cues.count()
-    if n > 0
+    if n > 0 and captionsNow()
         t = m.top.position
         a = 0
         b = n
@@ -649,11 +719,17 @@ sub drawCaptions()
             end if
         end for
     end if
+    st = invalid
     k = top + "|" + low + "|" + pick(m.top.raised, "1", "0")
+    if top <> "" or low <> ""
+        st = captionLook()
+        k += FormatJson(st)
+    end if
     if k = m.shown then return
     m.shown = k
     m.words.removeChildrenIndex(m.words.getChildCount(), 0)
-    s = clamp(m.box[3] * 0.045, 12, 24.3)
+    if st = invalid then return
+    s = clamp(m.box[3] * 0.045, 12, 24.3) * st.size
     h = s * 1.35 + 2
     for each part in [{ t: top, y: m.box[1] + pick(m.top.raised, 80, 24) }, { t: low, y: 0 }]
         if part.t <> ""
@@ -661,8 +737,8 @@ sub drawCaptions()
             y = part.y
             if y = 0 then y = m.box[1] + m.box[3] - pick(m.top.raised, 130, 26) - rows.count() * (h + 3)
             for each r in rows
-                back = slab(m.words, 0, y, 10, h, 5, "0x0a0f1cc8")
-                l = text(m.words, { t: r, s: s, w: "600", y: y, h: h })
+                back = slab(m.words, 0, y, 10, h, 5, st.back)
+                l = text(m.words, { t: r, s: s, w: "600", c: st.ink, y: y, h: h })
                 w = widthOf(l)
                 place(l, m.box[0] + (m.box[2] - w) / 2, y)
                 place(back, m.box[0] + (m.box[2] - w) / 2 - 9, y)
@@ -672,3 +748,39 @@ sub drawCaptions()
         end if
     end for
 end sub
+' How the Roku's own settings want captions to look. "Default" there is Mako's own look here.
+function captionLook() as object
+    if m.lookAt <> invalid and ms() - m.lookAt < 2000 then return m.look
+    m.lookAt = ms()
+    d = CreateObject("roDeviceInfo")
+    sizes = { "extra small": 0.65, "small": 0.8, "large": 1.25, "extra large": 1.5 }
+    size = sizes[lcase(d.getCaptionsOption("Text/Size"))]
+    if size = invalid then size = 1.0
+    back = shade(d.getCaptionsOption("Background/Color"), d.getCaptionsOption("Background/Opacity"), "0a0f1c", "c8")
+    ' Without a background of its own, the window around the words is what lies behind them.
+    if right(back, 2) = "00" then back = shade(d.getCaptionsOption("Window/Color"), d.getCaptionsOption("Window/Opacity"), "0a0f1c", "00")
+    m.look = { size: size, back: back, ink: shade(d.getCaptionsOption("Text/Color"), d.getCaptionsOption("Text/Opacity"), "ffffff", "ff") }
+    return m.look
+end function
+function shade(color as string, opacity as string, usual as string, thick as string) as string
+    names = { "white": "ffffff", "black": "000000", "red": "ff0000", "green": "00ff00", "blue": "0000ff", "yellow": "ffff00", "magenta": "ff00ff", "cyan": "00ffff" }
+    c = names[lcase(color)]
+    if c = invalid then c = usual
+    steps = { "off": "00", "25%": "40", "50%": "80", "75%": "bf", "100%": "ff" }
+    o = steps[lcase(opacity)]
+    if o = invalid then o = thick
+    return "0x" + c + o
+end function
+
+' ---- Whose turn it is with the remote ----
+
+' While nothing lies over a video that fills the screen, the remote belongs to the video itself.
+' Only then does * open the Roku's own menu, as Roku asks. Every other button still goes to the page.
+sub hold(page as object)
+    m.page = page
+    m.video.setFocus(true)
+end sub
+function onKeyEvent(k as string, press as boolean) as boolean
+    if m.page = invalid or k = "options" then return false
+    return m.page.callFunc("pressed", k, press) = true
+end function

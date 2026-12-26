@@ -1,0 +1,60 @@
+' Opening something from outside: a deep link from the Roku, or a request on the home network (ECP).
+' contentId: movie-12, episode-34, show-5, recording-7 or channel-<id>. A bare number means what mediaType says.
+' What Roku wants for each type: https://developer.roku.com/dev/docs/implementing-deep-linking
+
+sub onWish(event as object)
+    m.wish = event.getData()
+    fulfil()
+end sub
+' Waits until somebody is signed in, and then goes on by itself.
+sub fulfil()
+    w = m.wish
+    if w = invalid or m.global.token = "" or m.global.me.id = invalid or m.stack.count() = 0 then return
+    if inList(["Wait", "Lost", "Connect", "SignIn"], m.stack[0].name) then return
+    m.wish = invalid
+    opened()
+    if m.top.dialog <> invalid then m.top.dialog.close = true
+    media = lcase(w.media)
+    kinds = { movie: "movie", shortformvideo: "movie", tvspecial: "movie", episode: "episode", series: "show", season: "show", livefeed: "channel", sportsevent: "channel" }
+    kind = kinds[media]
+    id = w.id
+    at = instr(1, id, "-")
+    if at > 1 and inList(["movie", "episode", "show", "recording", "channel"], lcase(left(id, at - 1)))
+        if kind <> invalid then kind = lcase(left(id, at - 1))
+        id = mid(id, at + 1)
+    end if
+    if kind = invalid or id = "" or (kind <> "channel" and val(id, 10) <= 0)
+        lost()
+    else if kind = "channel"
+        if m.global.me.hasLive = true then showPage("Live", { ch: id, linked: true }) else lost()
+    else if kind = "episode" or kind = "recording"
+        watch(kind, id)
+    else
+        api("GET", "/titles/" + val(id, 10).toStr(), invalid, onWished, { kind: kind, pick: media = "season" })
+    end if
+end sub
+sub onWished(res as object, w as object)
+    if not res.ok or res.data.kind <> w.kind
+        lost()
+        return
+    end if
+    t = res.data
+    id = t.id.toStr()
+    if w.kind = "movie"
+        watch("movie", id)
+    else if w.pick
+        showPage("Title", { id: id })
+    else
+        ' The one they are in, else the next, else the first again.
+        e = t.next
+        if e = invalid and t.episodes <> invalid and t.episodes.count() > 0 then e = t.episodes[0]
+        if e = invalid then showPage("Title", { id: id }) else watch("episode", e.id.toStr())
+    end if
+end sub
+sub watch(kind as string, id as string)
+    showPage("Watch", { kind: kind, id: val(id, 10).toStr(), linked: true, replace: m.stack.peek().name = "Watch" })
+end sub
+sub lost()
+    if m.stack.peek().name <> "Home" then showPage("Home")
+    say("That is not on this server.")
+end sub

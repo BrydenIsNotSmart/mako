@@ -236,7 +236,15 @@ A Roku keeps one app installed this way at a time.
 
 Signing in happens on the TV itself: pick who is watching and enter the password, or make the owner's account on a new server. There is no code to type on a phone, because [Roku's rules for its store](https://developer.roku.com/docs/developer-program/certification/certification.md) (2.2) forbid any sign-in away from the TV. The password can be typed, spoken letter by letter into the remote, or typed with the keyboard in Roku's own phone app.
 
-Still to do before the app could go in the store: opening a title from outside the app (deep links), and following the Roku's own caption settings.
+Subtitles follow the Roku's own caption settings: on, off, after an instant replay, or on a TV while it is muted, with its colours and sizes (not its fonts and edge effects). Choosing subtitles in Mako changes that same setting, so it counts for other apps too. With nothing over the picture, the * button opens the Roku's menu; with Mako's buttons showing, it opens Mako's options.
+
+Titles can be opened from outside, by the Roku or by anything on your network, such as a home automation:
+
+```sh
+curl -d '' "http://192.168.1.30:8060/launch/dev?contentId=movie-12&mediaType=movie"
+```
+
+`contentId` is `movie-12`, `show-5` (with `mediaType=series` it plays the next episode, with `season` it opens the page), `episode-34`, `recording-7` or `channel-<id>` (`mediaType=livefeed`). The number of a movie or show is in its address in the web app. While Mako is open, `input` instead of `launch/dev` does the same without starting it again.
 
 The server has to be at least as new as the app. Roku only plays converted video in MPEG-TS pieces, which older servers do not make.
 

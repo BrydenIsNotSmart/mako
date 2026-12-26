@@ -2,6 +2,7 @@ import "pkg:/components/lib/ui.bs"
 import "pkg:/components/lib/net.bs"
 import "pkg:/components/lib/timers.bs"
 import "pkg:/components/lib/link.bs"
+import "pkg:/components/lib/wish.bs"
 
 ' Holds the screens, the tabs on top, the panel at the side and the player underneath.
 sub init()
@@ -42,6 +43,7 @@ sub init()
 
     m.stack = []
     m.kept = {}
+    m.top.observeField("wish", "onWish")
     m.global.observeField("signedOut", "onSignedOut")
     m.global.net = CreateObject("roSGNode", "Net")
     m.global.net.observeField("ready", "onReady")
@@ -170,6 +172,7 @@ sub onMe(res as object, ctx as dynamic)
     wear(res.data)
     reset("Home")
     linkStart()
+    fulfil()
 end sub
 function inList(list as object, x as string) as boolean
     for each y in list
