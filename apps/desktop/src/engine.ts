@@ -13,7 +13,9 @@ const CAPS: Caps = {
 };
 interface News { n: number; what: 'loaded' | 'playing' | 'paused' | 'waiting' | 'ended' | 'failed' | 'time'; t: number; first: number; end: number; length: number; gone: boolean; why: string; stats: (Engaged & { decoder: string }) | null }
 
-const order = (what: string, more: object = {}) => void invoke('play', { order: { do: what, ...more } });
+/** One after the other: sent together, "play" can overtake "load", and the video then sits there paused. */
+let last: Promise<unknown> = Promise.resolve();
+const order = (what: string, more: object = {}) => { last = last.then(() => invoke('play', { order: { do: what, ...more } })).catch(() => {}); };
 let count = 0, now: MpvEngine | null = null;
 void listen<News>('player', ({ payload }) => now?.hear(payload));
 
