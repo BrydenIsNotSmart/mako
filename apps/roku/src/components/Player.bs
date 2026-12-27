@@ -142,6 +142,7 @@ sub askPlay(c as object)
     if c.where <> invalid then at = c.where.at
     if c.where <> invalid then seen = c.where.seen
     if at <> invalid then b["start"] = "@at"
+    if m.top.kind = "channel" then b["seen"] = 0
     if seen <> invalid then b["seen"] = "@seen"
     body = FormatJson(b)
     if at <> invalid then body = body.replace(chr(34) + "@at" + chr(34), moment(at))

@@ -64,7 +64,7 @@ export class Playback implements EngineEvents {
     if (old) await this.api.delete(`/play/${old.id}`).catch(() => {});
     if (run !== this.run) return;
     try {
-      const s = await this.api.play({ ...item, start, seen, caps: this.prefs.get(STEREO, false) || this.plain ? { ...this.caps, surround: false } : this.caps, mode: this.mode, audio: this.audio, lang: this.prefs.get('audio', ''), burn: this.engine.picture && !this.drawn ? undefined : this.burn, quality: this.state.quality });
+      const s = await this.api.play({ ...item, start, seen: item.kind === 'channel' ? seen ?? 0 : undefined, caps: this.prefs.get(STEREO, false) || this.plain ? { ...this.caps, surround: false } : this.caps, mode: this.mode, audio: this.audio, lang: this.prefs.get('audio', ''), burn: this.engine.picture && !this.drawn ? undefined : this.burn, quality: this.state.quality });
       if (run !== this.run) { void this.api.delete(`/play/${s.id}`).catch(() => {}); return; }
       if (this.burn !== undefined && !this.drawn && this.engine.picture && s.mode !== 'direct') { this.drawn = true; this.state.session = s; return this.begin(start, seen); }
       this.set({ session: s, duration: s.duration, position: s.start, seeking: null, behind: 0 });
