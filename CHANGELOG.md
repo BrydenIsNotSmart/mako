@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 0.3.0
 
 - **Android TV and Roku: Back goes up one step at a time** instead of straight to Home. In the guide it goes to the channel that is playing, then to the categories, then to the tabs, and then to the tab you came from. Movies and TV shows work the same way, and coming back from the schedule or from search puts you where you were.
 - **Roku: signing in happens on the TV.** Roku's store no longer allows codes that are entered on a phone or a website, so the code is gone. Pick who is watching and type or speak the password. A wrong password can be corrected instead of typed again, and "Show password" shows what you typed.
