@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 0.3.1
 
 Playback was tried with about fifty kinds of files and channels in a browser, the desktop app, Android, Android TV and a Roku simulator. Update the server and the apps to get all of this.
 
@@ -12,6 +12,7 @@ Playback was tried with about fifty kinds of files and channels in a browser, th
 - **More files play right:** AAC with 7.1 sound, fragmented MP4 (skipping works now), Dolby Vision without a normal picture, videos turned on their side, files with a cover picture first, and old recordings with wrong or missing color details.
 - **Subtitles drawn into HDR films** are bright enough to read.
 - **Fewer picture glitches from AMD graphics cards** with older drivers, like the one in the Docker image.
+- **Web: the drawing in a profile picture sits in the middle** on the Activity page.
 
 ## 0.3.0
 
