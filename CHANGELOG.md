@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 0.5.0
 
 Update the server first, then the apps. The new parts show up in an app once the server has them.
 
