@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 0.5.1
 
 Update the server first, then the apps.
 
