@@ -5,7 +5,7 @@ import { CollectionRail } from './collections.tsx';
 import { CastRail, PosterCard, POSTERS, PutIn } from '../cards.tsx';
 import { DownloadDialog } from '../downloads.tsx';
 import { who } from '../platform.tsx';
-import { Art, attempt, Bar, Bones, Dialog, I, Img, Pop, Problem, Rail, Spinner, toast, useHue, useTitleTag } from '../ui.tsx';
+import { Art, attempt, Bar, Bones, Chips, Dialog, I, Img, Pop, Problem, Rail, Spinner, toast, useHue, useTitleTag } from '../ui.tsx';
 import { EditTitle } from './edit.tsx';
 
 export function TitlePage() {
@@ -34,9 +34,10 @@ function About({ t }: { t: Title }) {
         {to && <Link className="btn main" to={to}><I n="play" />{label}</Link>}
         {at > 0 && <Link className="btn" to={`${to}?from=0`}><I n="replay" />Start over</Link>}
         {own ? <Link className="btn" to={`/watch/extra/${own.id}`}><I n="film" />Trailer</Link> : web && <a className="btn" href={tube(web.youtube)} target="_blank" rel="noreferrer" onClick={show(web)}><I n="film" />Trailer</a>}
+        {movie && <button className="icon-btn solid seen" aria-pressed={t.watched} aria-label={t.watched ? 'Mark as not watched' : 'Mark as watched'} title={t.watched ? 'Watched. Click to undo.' : 'Mark as watched'} onClick={() => attempt(act.watched('movie', t.id, !t.watched), t.watched ? 'Marked as not watched' : 'Marked as watched')}><I n="check" /></button>}
         <button className="btn" aria-pressed={t.listed} onClick={() => attempt(act.listed(t.id, !t.listed))}><I n="heart" />{t.listed ? 'In my list' : 'My list'}</button>
         <Pop button={(p) => <button className="icon-btn solid" aria-label="More" {...p}><I n="more" /></button>}>{(close) => <>
-          <button onClick={() => { close(); attempt(act.watched(movie ? 'movie' : 'show', t.id, !t.watched), t.watched ? 'Marked as not watched' : 'Marked as watched'); }}><I n="check" />{t.watched ? 'Mark as not watched' : 'Mark as watched'}</button>
+          {!movie && <button onClick={() => { close(); attempt(act.watched('show', t.id, !t.watched), t.watched ? 'Marked as not watched' : 'Marked as watched'); }}><I n="check" />{t.watched ? 'Mark as not watched' : 'Mark as watched'}</button>}
           {able && !movie && (t.episodes?.length ?? 0) > 1 && <button onClick={() => { close(); attempt(act.shuffle(`t${t.id}`).then((p) => go(p))); }}><I n="shuffle" />Shuffle episodes</button>}
           {able && <button onClick={() => { close(); setPut({ kind: t.kind, id: t.id, name: t.title }); }}><I n="queue" />Add to a playlist</button>}
           {me.download && movie && <button onClick={() => { close(); setCopy({ kind: 'movie', id: t.id, name: t.title, height: file?.video?.height }); }}><I n="save" />Download</button>}
@@ -65,8 +66,8 @@ export const Clip = ({ x, onClose }: { x: { youtube: string; name: string }; onC
 function Episodes({ t, able, put, copy }: { t: Title; able: boolean; put: (p: Put) => void; copy?: (c: Copy) => void }) {
   const seasons = [...new Set(t.episodes!.map((e) => e.season))], [s, setS] = useState(t.next?.season ?? seasons[0]), act = useAct(), go = useNavigate();
   const list = t.episodes!.filter((e) => e.season === s), done = list.every((e) => e.watched), left = list.filter((e) => !e.watched).length;
-  return <section className="row-sec"><header className="season-head">
-    {seasons.length > 1 ? <div className="chips" role="group" aria-label="Season">{seasons.map((n) => <button key={n} className="chip" aria-pressed={n === s} onClick={() => setS(n)}>{seasonName(n)}</button>)}</div> : <h2>{seasonName(s)}</h2>}
+  return <section className="row-sec season"><header className="season-head">
+    {seasons.length > 1 ? <Chips label="Season">{seasons.map((n) => <button key={n} className="chip" aria-pressed={n === s} onClick={() => setS(n)}>{seasonName(n)}</button>)}</Chips> : <h2>{seasonName(s)}</h2>}
     <span className="soft small season-left">{done ? 'All watched' : left < list.length ? `${left} of ${list.length} to watch` : `${list.length} ${list.length === 1 ? 'episode' : 'episodes'}`}</span><span className="grow" />
     {t.find && <Link className="btn quiet" to={`/discover/show/${t.find}`}><I n="plus" />More seasons</Link>}
     <Pop button={(p) => <button className="icon-btn" aria-label={`Options for ${seasonName(s)}`} title="Options" {...p}><I n="more" /></button>}>{(c) => <>
@@ -80,7 +81,7 @@ function Ep({ e, next, title, open, put, copy }: { e: Episode; next: boolean; ti
   return <li className={next ? 'ep next' : 'ep'} onClick={open}>
     <Art title={title} src={e.still} wide><span className="hover-play"><I n="play" /></span>{e.watched && <span className="badge seen"><I n="check" /></span>}{e.progress ? <Bar at={e.progress} /> : null}</Art>
     <div><h3><button onClick={(x) => { x.stopPropagation(); open(); }}>{!episodeDay(e) && <span>{e.number}</span>}{e.name}</button></h3><small>{[e.runtime ? span(e.runtime * 60) : '', e.aired && !episodeDay(e) ? date(e.aired) : ''].filter(Boolean).join(' · ')}</small>{e.overview && <p className="clamp">{e.overview}</p>}</div>
-    <div className="ep-acts" onClick={(x) => x.stopPropagation()}><button className="icon-btn" aria-pressed={e.watched} aria-label={e.watched ? `Mark ${e.name} as not watched` : `Mark ${e.name} as watched`} title={e.watched ? 'Mark as not watched' : 'Mark as watched'} onClick={mark}><I n="check" /></button>
+    <div className="ep-acts" onClick={(x) => x.stopPropagation()}><button className="icon-btn seen" aria-pressed={e.watched} aria-label={e.watched ? `Mark ${e.name} as not watched` : `Mark ${e.name} as watched`} title={e.watched ? 'Watched. Click to undo.' : 'Mark as watched'} onClick={mark}><I n="check" /></button>
       {(put || copy) && <Pop button={(p) => <button className="icon-btn" aria-label={`Options for ${e.name}`} title="Options" {...p}><I n="more" /></button>}>{(c) => <>{e.progress ? <Link to={`/watch/episode/${e.id}?from=0`} onClick={c}><I n="replay" />Start over</Link> : null}{put && <button onClick={() => { c(); put(); }}><I n="queue" />Add to a playlist</button>}{copy && <button onClick={() => { c(); copy(); }}><I n="save" />Download</button>}</>}</Pop>}</div>
   </li>;
 }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.2
+
+- **Checkboxes, switches and menus look like the rest of Mako** in the web and desktop apps. Checkboxes got a slim tick and a clear outline when they are off, and "All seasons" shows a dash when only some are chosen.
+- **Drop-down lists are Mako's own** instead of the browser's, also for the day in the guide. They work with the arrow keys, by typing the first letter, and Escape closes only the list.
+- **Jump to a letter** in long libraries, with A to Z at the right side.
+- **Genres and tabs** show arrows where there is more to the side, and the chosen one is always in view.
+- **Mark a movie as watched** right on its page. A watched episode and an unwatched one can now be told apart at a glance.
+- **Recordings that did not work** have their own short list below the ones you can watch, and can be cleared together.
+- Long dialogs keep their title and buttons in view.
+- On phones, the list of recordings has room for its titles, and the buttons above a library stand the same way everywhere.
+- The button for full screen changes when it is on, and very short shows in the guide no longer show cut-off letters.
+
 ## 0.5.1
 
 Update the server first, then the apps.

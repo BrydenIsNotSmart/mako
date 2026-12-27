@@ -100,7 +100,7 @@ function Person({ u, onClose }: { u: User; onClose: () => void }) {
   const done = () => { void fresh('users'); onClose(); }, save = useSend(() => api.patch(`/users/${u.id}`, { access: a, admin, paused: admin ? false : paused, password: pass || undefined }), done), drop = useSend(() => api.delete(`/users/${u.id}`), done);
   return <Dialog title={u.name} onClose={onClose}>{!admin && <><Switch title="Pause this account" hint="Stops what they are watching, and nothing works until you turn this off." on={paused} set={setPaused} /><AccessFields v={a} set={setA} /></>}<Switch title="Owner" hint="Can change every setting on this server and sees everything." on={admin} set={setAdmin} />
     <Field label="New password" type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} minLength={8} hint="Only if they forgot theirs. It signs them out everywhere." />{(save.error || drop.error) && <p className="err">{save.error || drop.error}</p>}
-    <div className="acts"><button className="btn quiet danger" onClick={() => (sure ? drop.send() : setSure(true))}>{sure ? `Yes, remove ${u.name}` : 'Remove'}</button><span className="grow" /><button className="btn main" disabled={save.busy} onClick={() => save.send()}>Save</button></div></Dialog>;
+    <div className="acts foot"><button className="btn quiet danger" onClick={() => (sure ? drop.send() : setSure(true))}>{sure ? `Yes, remove ${u.name}` : 'Remove'}</button><span className="grow" /><button className="btn main" disabled={save.busy} onClick={() => save.send()}>Save</button></div></Dialog>;
 }
 function Asks() {
   const q = useApps(), conf = useSettings().data, save = useSave(), d = q.data, on = d && (d.radarr.on || d.sonarr.on);

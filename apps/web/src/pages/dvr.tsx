@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { bytes, day, episodeOf, finished, moved, nowS, placeName, playOf, plural, recordForm, recordingLine, ruleLine, schedule, span, startWith, time, underway, useAct, useMe, useRecordings, useTick, type Recording, type RecordOptions, type Recordings, type Rule } from '@mako/core';
-import { Art, attempt, Dialog, Empty, I, Loading, Pop, Problem, Select, toast, useTitleTag } from '../ui.tsx';
+import { Art, attempt, Chips, Dialog, Empty, I, Loading, Pop, Problem, Select, toast, useTitleTag } from '../ui.tsx';
 
 const TABS = [['schedule', 'Schedule'], ['series', 'Series'], ['recordings', 'Recordings']] as const;
 export default function Dvr({ tab }: { tab: string }) {
@@ -9,7 +9,7 @@ export default function Dvr({ tab }: { tab: string }) {
   const [edit, setEdit] = useState<Recording | Rule | null>(null), [drop, setDrop] = useState<Recording | Rule | null>(null), act = useAct();
   if (q.error) return <Problem error={q.error} retry={() => void q.refetch()} />; if (!d) return <Loading />;
   const mine = (x: { userId: number | null }) => me.record && (me.admin || x.userId === me.id), p: Page = { d, mine, edit: setEdit, drop: setDrop }, n: Record<string, number> = { schedule: d.recordings.filter((r) => r.state === 'scheduled' || r.state === 'recording').length, series: d.rules.length, recordings: finished(d).length };
-  return <><div className="tools"><h1>Live TV</h1><nav className="chips" aria-label="Live TV"><Link className="chip" to="/live">Guide</Link>{TABS.map(([id, name]) => <Link key={id} className="chip" aria-current={id === now[0] ? 'page' : undefined} to={`/live/${id}`}>{name}{n[id] > 0 && <small>{n[id]}</small>}</Link>)}</nav></div>
+  return <><div className="tools"><h1>Live TV</h1><Chips nav label="Live TV"><Link className="chip" to="/live">Guide</Link>{TABS.map(([id, name]) => <Link key={id} className="chip" aria-current={id === now[0] ? 'page' : undefined} to={`/live/${id}`}>{name}{n[id] > 0 && <small>{n[id]}</small>}</Link>)}</Chips></div>
     <div className="recs">{now[0] === 'schedule' ? <Schedule {...p} /> : now[0] === 'series' ? <Series {...p} admin={me.admin} /> : <Recorded {...p} />}</div>
     {edit && ('ruleId' in edit ? <Edit d={d} title={edit.title} what={{ series: false, movie: edit.movie, channel: edit.channel }} start={{ ...edit, onlyNew: false, anywhere: false, keep: 0 }} save={(o) => act.editRecording(edit.id, { library: o.library, early: o.early, late: o.late, ads: o.ads })} onClose={() => setEdit(null)} />
       : <Edit d={d} title={edit.title} what={{ series: true, movie: false, channel: edit.channel }} start={edit} save={(o) => act.editRule(edit.id, o)} onClose={() => setEdit(null)} />)}
@@ -27,7 +27,7 @@ function Schedule({ d, mine, edit }: Page) {
     <div className="grow"><b className="cut">{x.title}{x.fresh && <span className="new">New</span>}</b><p className="soft small cut">{recordingLine(x)}</p>
       {x.state === 'recording' ? <p className="small rec-now">Recording now, {span(x.stop + x.late - nowS())} left</p> : x.state === 'saving' ? <p className="small soft">Saving</p> : x.clash && <p className="warn small"><I n="clock" />{x.clash}</p>}</div>
     <span className="place wide">{placeName(d, x.library)}</span>
-    {x.state === 'recording' && <Link className="btn" to={`/live?ch=${encodeURIComponent(x.channelId)}`}><I n="play" />Watch</Link>}
+    {x.state === 'recording' && <Link className="btn" to={`/live?ch=${encodeURIComponent(x.channelId)}`} aria-label={`Watch ${x.title}`}><I n="play" /><span className="wide">Watch</span></Link>}
     {mine(x) && x.state !== 'saving' && <Pop button={(b) => <button className="icon-btn" aria-label={`Options for ${x.title}`} {...b}><I n="more" /></button>}>{(c) => <><button onClick={() => { c(); edit(x); }}><I n="sliders" />Options</button><button onClick={() => { c(); attempt(act.dropRecording(x.id), x.state === 'recording' ? 'Saving what was recorded so far' : x.ruleId ? 'This one is skipped. The rest of the series stays.' : undefined); }}><I n="close" />{x.state === 'recording' ? 'Stop now' : x.ruleId ? 'Skip this one' : 'Do not record'}</button></>}</Pop>}
   </li>;
   const missed = d.recordings.filter((r) => r.state === 'scheduled' && r.clash).length;
@@ -44,12 +44,15 @@ function Series({ d, mine, edit, drop, admin }: Page & { admin: boolean }) {
       {mine(r) && <Pop button={(b) => <button className="icon-btn" aria-label={`Options for ${r.title}`} {...b}><I n="more" /></button>}>{(c) => <><button onClick={() => { c(); edit(r); }}><I n="sliders" />Options</button><button onClick={() => { c(); drop(r); }}><I n="close" />Stop recording</button></>}</Pop>}</li>; })}</ul></>;
 }
 function Recorded({ d, mine, drop }: Page) {
-  const go = useNavigate(), act = useAct(), list = finished(d);
+  const go = useNavigate(), act = useAct(), [every, setEvery] = useState(false), list = finished(d), good = list.filter((x) => x.state === 'done'), bad = list.filter((x) => x.state !== 'done'), old = bad.filter(mine), few = every ? bad : bad.slice(0, 3);
   if (!list.length) return <Empty title="No recordings yet"><p>Pick any show in the guide and choose Record. It is saved on the server and can be watched on every device.</p><Link className="btn main" to="/live"><I n="guide" />Open the guide</Link></Empty>;
-  return <ul>{list.map((x) => { const p = playOf(x); return <li key={x.id} className="rec-row"><Art title={x.title} src={x.still} wide />
+  const row = (x: Recording) => { const p = playOf(x); return <li key={x.id} className="rec-row"><Art title={x.title} src={x.still} wide />
     <div className="grow"><b className="cut" style={{ display: 'block' }}>{x.play && x.titleId ? <Link to={`/title/${x.titleId}`}>{x.title}</Link> : x.title}</b><p className="soft small cut">{recordingLine(x)}</p><p className="soft small cut">{[`${day(x.start)}, ${time(x.start)}`, x.duration ? span(x.duration) : '', x.size ? bytes(x.size) : '', x.state === 'done' ? placeName(d, x.library) : ''].filter(Boolean).join(' · ')}</p>{x.error && <p className={x.state === 'failed' ? 'err' : 'soft small'}>{x.error}</p>}</div>
-    {x.state === 'done' && <button className="btn main" onClick={() => go(`/watch/${p.kind}/${p.id}`)}><I n="play" />Play</button>}
-    {mine(x) && (x.state === 'done' ? <button className="icon-btn" aria-label={`Delete ${x.title}`} title="Delete" onClick={() => drop(x)}><I n="trash" /></button> : <button className="btn quiet" onClick={() => attempt(act.dropRecording(x.id))}>Remove</button>)}</li>; })}</ul>;
+    {x.state === 'done' && <button className="btn main" aria-label={`Play ${x.title}`} onClick={() => go(`/watch/${p.kind}/${p.id}`)}><I n="play" /><span className="wide">Play</span></button>}
+    {mine(x) && (x.state === 'done' ? <button className="icon-btn" aria-label={`Delete ${x.title}`} title="Delete" onClick={() => drop(x)}><I n="trash" /></button> : <button className="icon-btn" aria-label={`Remove ${x.title} from this list`} title="Remove from this list" onClick={() => attempt(act.dropRecording(x.id))}><I n="close" /></button>)}</li>; };
+  // What did not work stands apart, so that it does not bury what can be watched.
+  return <>{good.length > 0 && <ul>{good.map(row)}</ul>}
+    {bad.length > 0 && <section><header className="with-side"><h2>Not recorded</h2>{old.length > 1 && <button className="btn quiet" onClick={() => attempt(Promise.all(old.map((x) => act.dropRecording(x.id))), 'The list is clear')}>Clear all {old.length}</button>}</header><ul>{few.map(row)}</ul>{bad.length > few.length && <button className="btn slim" style={{ marginTop: 10 }} onClick={() => setEvery(true)}>Show {bad.length - few.length} more</button>}</section>}</>;
 }
 
 function Form({ d, what, o, set }: { d: Recordings; what: { series: boolean; movie: boolean; channel: string }; o: RecordOptions; set: (o: RecordOptions) => void }) {

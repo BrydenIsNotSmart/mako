@@ -5,7 +5,7 @@ import { airing, clock, day, Epg, filterChannels, nowS, span, tagOf, time, useAc
 import { Guide } from '../guide.ts';
 import { createPlayer, fullscreen, isFull, leaveFull, useFull, useNowPlaying } from '../platform.tsx';
 import { AirBar, Middle, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
-import { attempt, Bar, Dialog, Empty, I, Loading, Logo, prefs, Problem, useTitleTag } from '../ui.tsx';
+import { attempt, Bar, Chips, Dialog, Empty, I, Loading, Logo, prefs, Problem, useTitleTag } from '../ui.tsx';
 import Dvr, { RecordDialog } from './dvr.tsx';
 
 export default function Live() { const { tab } = useParams(); return tab ? <Dvr tab={tab} /> : <Watching />; }
@@ -66,14 +66,14 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
           {theater && <button className={`ctl${over ? ' lit' : ''}`} onClick={() => setOver(!over)} aria-label="Guide" title="Guide (G)"><I n="guide" /></button>}
           {player.engine.small && <button className="ctl wide" onClick={player.engine.small} aria-label="Picture in picture" title="Picture in picture"><I n="pip" /></button>}
           <button className="ctl wide" onClick={() => { setTheater(!theater); setOver(false); }} aria-label="Theater" title="Theater (T)"><I n="theater" /></button>
-          <button className="ctl keep" onClick={full} aria-label="Full screen" title="Full screen (F)"><I n="full" /></button>
+          <button className="ctl keep" onClick={full} aria-label={whole ? 'Leave full screen' : 'Full screen'} title={whole ? 'Leave full screen (F)' : 'Full screen (F)'}><I n={whole ? 'small' : 'full'} /></button>
         </div></div>
       </div>
       <OnAir ch={ch} epg={epg} air={air} favorite={favorites.includes(ch.id)} recorded={recorded} open={(x) => setInfo({ c: ch, p: x })} />
     </div>
     <div className={`guide${over ? ' shown' : ''}`}>
-      <div className="filters"><div className="chips" role="group" aria-label="Channels">{chip({ type: 'all' }, 'All', lineup.channels.length)}{favorites.length > 0 && chip({ type: 'favorites' }, 'Favorites', favorites.length)}{recents.length > 0 && chip({ type: 'recent' }, 'Recent')}{lineup.groups.length > 1 && lineup.groups.map((g) => chip({ type: 'group', group: g.name }, g.name, g.count))}</div>
-        {lineup.guided < lineup.channels.length && lineup.guided > 0 && <label className="check wide"><input type="checkbox" checked={guided} onChange={(e) => { setGuided(e.target.checked); prefs.set('guided', e.target.checked); }} />With guide</label>}
+      <div className="filters"><Chips label="Channels">{chip({ type: 'all' }, 'All', lineup.channels.length)}{favorites.length > 0 && chip({ type: 'favorites' }, 'Favorites', favorites.length)}{recents.length > 0 && chip({ type: 'recent' }, 'Recent')}{lineup.groups.length > 1 && lineup.groups.map((g) => chip({ type: 'group', group: g.name }, g.name, g.count))}</Chips>
+        {lineup.guided < lineup.channels.length && lineup.guided > 0 && <label className="check wide" title="Only channels that have a schedule"><input type="checkbox" className="tick" checked={guided} onChange={(e) => { setGuided(e.target.checked); prefs.set('guided', e.target.checked); }} />With guide</label>}
         <Link className="btn quiet" to="/live/schedule" title="Schedule and recordings"><I n="list" /><span className="wide">Schedule</span></Link>
         <button className="icon-btn wide" onClick={() => { setTall(!tall); prefs.set('tall', !tall); }} aria-pressed={tall} aria-label="Taller guide" title="Taller guide (G)"><I n="expand" /></button></div>
       {!list.length && <div className="none"><h3>Nothing here</h3><p>{filter.type === 'favorites' ? 'Press the heart on a channel to keep it here.' : 'No channels match.'}</p></div>}

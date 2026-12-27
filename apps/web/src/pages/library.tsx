@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { plural, query, useApi, useMe, useTitles, type Browse, type Kind, type Page } from '@mako/core';
 import { PosterCard } from '../cards.tsx';
-import { attempt, Bones, Empty, I, Pop, prefs, Problem, Select, toast, useTitleTag } from '../ui.tsx';
+import { attempt, Bones, Chips, Empty, I, Pop, prefs, Problem, Select, toast, useTitleTag } from '../ui.tsx';
 
 const SORTS = [['title', 'By name'], ['added', 'Newest first'], ['year', 'By year'], ['rating', 'Best rated'], ['runtime', 'Shortest first'], ['random', 'Any order']] as const;
 const SIZES = [['4k', '4K'], ['hd', 'HD'], ['sd', 'SD']] as const;
@@ -21,20 +21,43 @@ export function LibraryPage({ kind }: { kind: Kind | '' }) {
   /** One title out of everything that is shown now, for evenings when nobody can decide. */
   const surprise = () => { setBusy(true); attempt(api.get<Page>(`/titles${query({ ...want, sort: 'random', limit: 1 })}`).then((p) => { if (p.items[0]) go(`/title/${p.items[0].id}`); else toast('Nothing matches.'); }).finally(() => setBusy(false))); };
   return <>
-    <div className="tools">
+    <div className="tools lib">
       <h1>{name}</h1><span className="soft total">{plural(top.total, kind === 'movie' ? 'movie' : kind === 'show' ? 'show' : 'title')}</span>
       {kind === 'movie' && <Link className="btn slim" to="/collections">Collections</Link>}
       <span className="grow" />
       {able && top.total > 1 && <button className="btn slim" onClick={surprise} disabled={busy} title="Pick one of these for me"><I n="shuffle" /><span className="wide">Surprise me</span></button>}
-      <Pop button={(p) => <button className="btn slim" {...p}><I n="filter" />Filter{picked > 0 && <span className="count">{picked}</span>}</button>}>{() => <div className="filter-pop">
+      <Pop button={(p) => <button className="btn slim" {...p}><I n="filter" />Filter{picked > 0 && <span className="count plain">{picked}</span>}</button>}>{() => <div className="filter-pop">
         <label className="line"><b className="grow">Not watched yet</b><input type="checkbox" role="switch" className="switch" checked={unwatched} onChange={(e) => set('unwatched', e.target.checked ? '1' : '')} /></label>
         {!!top.decades?.length && <><h3>From the</h3><div className="wraps">{top.decades.map((d) => <button key={d} className="chip" aria-pressed={d === decade} onClick={() => set('decade', d === decade ? '' : String(d))}>{d}s</button>)}</div></>}
         {able && kind === 'movie' && <><h3>Picture</h3><div className="wraps">{SIZES.map(([k, n]) => <button key={k} className="chip" aria-pressed={k === quality} onClick={() => set('quality', k === quality ? '' : k)}>{n}</button>)}</div></>}
         {picked > 0 && <button onClick={() => setQ((p) => { const n = new URLSearchParams(p); for (const k of ['unwatched', 'decade', 'quality']) n.delete(k); return n; }, { replace: true, preventScrollReset: true })}><I n="close" />Clear these filters</button>}</div>}</Pop>
       <Select label="Sort by" value={sort} onChange={(e) => { if (e.target.value !== 'random') prefs.set(`sort.${kind}`, e.target.value); set('sort', e.target.value); }}>{SORTS.filter(([k]) => able || (k !== 'runtime' && k !== 'random')).filter(([k]) => k !== 'runtime' || kind === 'movie').map(([k, n]) => <option key={k} value={k}>{n}</option>)}</Select>
     </div>
-    {top.genres.length > 1 && <div className="chips genres" role="group" aria-label="Genre"><button className="chip" aria-pressed={!genre} onClick={() => set('genre', '')}>All</button>{top.genres.map((g) => <button key={g} className="chip" aria-pressed={g === genre} onClick={() => set('genre', g === genre ? '' : g)}>{g}</button>)}</div>}
+    {top.genres.length > 1 && <Chips className="genres" label="Genre"><button className="chip" aria-pressed={!genre} onClick={() => set('genre', '')}>All</button>{top.genres.map((g) => <button key={g} className="chip" aria-pressed={g === genre} onClick={() => set('genre', g === genre ? '' : g)}>{g}</button>)}</Chips>}
     {items.length ? <ul className="grid" style={r.isPlaceholderData ? { opacity: 0.5 } : undefined}>{items.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</ul> : <Empty title="Nothing matches"><p>{unwatched ? 'You have watched everything here.' : 'Try fewer filters.'}</p><button className="btn" onClick={() => setQ({}, { replace: true })}>Clear filters</button></Empty>}
+    {!!top.letters?.length && <Letters at={top.letters} more={async () => { const n = await r.fetchNextPage(); return !n.error && n.hasNextPage; }} />}
     <div ref={end} /><p className="sr" role="status">{plural(top.total, 'title')}</p>
   </>;
+}
+const ALPHABET = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+/** Jumps to a letter in a long library. What lies in between is loaded on the way. */
+function Letters({ at, more }: { at: [string, number][]; more: () => Promise<boolean> }) {
+  const [here, setHere] = useState(at[0][0]), [busy, setBusy] = useState(''), rows = () => document.querySelectorAll<HTMLElement>('.grid > li'), run = useRef(0);
+  useEffect(() => {
+    let raf = 0; const look = () => { raf ||= requestAnimationFrame(() => {
+      raf = 0; const l = rows(), top = l[0]?.offsetTop; if (top === undefined) return;
+      let across = 1; while (across < l.length && l[across].offsetTop === top) across++;
+      const high = across < l.length ? l[across].offsetTop - top : 1, n = Math.max(0, Math.floor((90 - l[0].getBoundingClientRect().top + high * 0.1) / high)) * across + across - 1;
+      setHere(at.findLast(([, i]) => i <= n)?.[0] ?? at[0][0]);
+    }); };
+    look(); addEventListener('scroll', look, { passive: true }); addEventListener('resize', look); return () => { cancelAnimationFrame(raf); removeEventListener('scroll', look); removeEventListener('resize', look); };
+  }, [at]);
+  const jump = async (c: string, n: number) => {
+    const mine = ++run.current; setBusy(c);
+    for (let on = true; on && rows().length <= n && mine === run.current;) { on = await more(); await new Promise(requestAnimationFrame); }
+    if (mine !== run.current) return; setBusy(''); const l = rows(); l[Math.min(n, l.length - 1)]?.scrollIntoView({ block: 'start' });
+  };
+  useEffect(() => () => { run.current++; }, []);
+  return <nav className="az" aria-label="Jump to a letter">{ALPHABET.map((c) => { const n = at.find((x) => x[0] === c)?.[1]; return <button key={c} className={busy === c ? 'wait' : undefined} disabled={n === undefined} aria-current={here === c} tabIndex={here === c ? 0 : -1} onClick={() => void jump(c, n!)}
+    onKeyDown={(e) => { const d = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key] as 'nextElementSibling' | undefined; if (!d) return; e.preventDefault(); let x = e.currentTarget[d] as HTMLButtonElement | null; while (x?.disabled) x = x[d] as HTMLButtonElement | null; x?.focus(); }}>{c}</button>; })}</nav>;
 }

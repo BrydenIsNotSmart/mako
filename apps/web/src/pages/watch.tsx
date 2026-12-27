@@ -51,7 +51,7 @@ export default function Watch() {
         <Volume player={player} /><span className="times">{clock(s.position)} <span className="soft">/ {clock(s.duration)}</span></span><span className="grow" />
         {(kind === 'movie' || kind === 'episode') && <TogetherMenu group={group} onOpen={setMenu} leave={() => go(`/watch/${kind}/${id}`, { replace: true })} />}<SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} details={details} />
         {player.engine.small && <button className="ctl wide" onClick={player.engine.small} aria-label="Picture in picture" title="Picture in picture"><I n="pip" /></button>}
-        <button className="ctl" onClick={() => fullscreen(box.current)} aria-label={full ? 'Leave full screen' : 'Full screen'} title="Full screen (F)"><I n="full" /></button>
+        <button className="ctl" onClick={() => fullscreen(box.current)} aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen (F)' : 'Full screen (F)'}><I n={full ? 'small' : 'full'} /></button>
       </div></div>
   </div>;
 }

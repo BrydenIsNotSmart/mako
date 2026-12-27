@@ -15,7 +15,7 @@ pub const DONE: f64 = 0.93;
 pub(crate) struct Card { pub id: i64, pub kind: String, pub title: String, pub year: Option<i64>, pub poster: Option<String>, pub backdrop: Option<String>, logo: Option<String>, hue: Option<i64>, genres: String, certificate: Option<String>, runtime: Option<i64>, rating: Option<f64>, overview: String, pub total: i64, pub seen: i64, pub position: Option<f64>, duration: Option<f64> }
 pub(crate) fn cards(user: &User) -> String {
     let u = user.id;
-    format!("SELECT t.id, t.kind, t.title, t.year, t.poster, t.backdrop, t.logo, t.hue, t.genres, t.certificate, t.runtime, t.rating, t.overview,
+    format!("SELECT t.id, t.kind, t.title, t.sort, t.year, t.poster, t.backdrop, t.logo, t.hue, t.genres, t.certificate, t.runtime, t.rating, t.overview,
       CASE t.kind WHEN 'movie' THEN 1 ELSE (SELECT COUNT(*) FROM episodes e WHERE e.title_id = t.id AND e.season > 0) END AS total,
       CASE t.kind WHEN 'movie' THEN COALESCE(p.watched, 0) ELSE (SELECT COUNT(*) FROM episodes e JOIN progress q ON q.kind = 'episode' AND q.item_id = e.id AND q.user_id = {u} WHERE e.title_id = t.id AND e.season > 0 AND q.watched) END AS seen,
       p.position, p.duration FROM titles t LEFT JOIN progress p ON p.user_id = {u} AND p.kind = 'movie' AND p.item_id = t.id AND t.kind = 'movie'")
@@ -121,6 +121,15 @@ pub struct Browse { kind: String, genre: String, sort: String, unwatched: bool, 
     decade: i64, /// "4k", "hd" or "sd"
     quality: String }
 impl Default for Browse { fn default() -> Self { Browse { kind: String::new(), genre: String::new(), sort: "title".into(), unwatched: false, list: false, offset: 0, limit: 120, decade: 0, quality: String::new() } } }
+/// The place of the first title for each letter. Numbers and signs count as "#", and only those in front of the letters do.
+fn letters<'a>(first: impl Iterator<Item = &'a String>) -> Vec<(char, usize)> {
+    let mut l: Vec<(char, usize)> = vec![];
+    for (i, s) in first.enumerate() {
+        let c = s.chars().next().map(|c| c.to_ascii_uppercase()).filter(char::is_ascii_uppercase).unwrap_or('#');
+        if l.iter().all(|x| x.0 != c) && (c != '#' || l.is_empty()) { l.push((c, i)); }
+    }
+    l
+}
 pub async fn titles(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<Value>> {
     let order = match q.sort.as_str() { "added" => "t.added DESC, t.id DESC", "year" => "t.year DESC, t.sort", "rating" => "t.rating DESC, t.sort", "runtime" => "t.runtime IS NULL, t.runtime, t.sort", "random" => "RANDOM()", _ => "t.sort, t.year" };
     let mut w = u.sees();
@@ -134,9 +143,11 @@ pub async fn titles(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<V
     let sql = format!("SELECT * FROM ({} WHERE {w} ORDER BY {order}) {outer}", cards(&u));
     let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM ({sql})")).bind(&q.genre).fetch_one(&app.db).await?;
     let items: Vec<Card> = sqlx::query_as(&format!("{sql} LIMIT {} OFFSET {}", q.limit.clamp(1, 500), q.offset.max(0))).bind(&q.genre).fetch_all(&app.db).await?;
+    // Where each letter begins, for jumping through a long library.
+    let letters = if q.offset > 0 || q.sort != "title" || total < 60 { vec![] } else { letters(sqlx::query_scalar::<_, String>(&format!("SELECT SUBSTR(sort, 1, 1) FROM ({sql})")).bind(&q.genre).fetch_all(&app.db).await?.iter()) };
     let genres: Vec<String> = sqlx::query_scalar(&format!("SELECT g.value FROM titles t, json_each(t.genres) g WHERE {} AND (?1 = '' OR t.kind = ?1) GROUP BY g.value ORDER BY COUNT(*) DESC, g.value", u.sees())).bind(&q.kind).fetch_all(&app.db).await?;
     let decades: Vec<i64> = sqlx::query_scalar(&format!("SELECT DISTINCT t.year / 10 * 10 AS d FROM titles t WHERE {} AND (?1 = '' OR t.kind = ?1) AND t.year > 1800 ORDER BY d DESC", u.sees())).bind(&q.kind).fetch_all(&app.db).await?;
-    Ok(Json(json!({ "total": total, "items": items.iter().map(Card::json).collect::<Vec<_>>(), "genres": genres, "decades": decades })))
+    Ok(Json(json!({ "total": total, "items": items.iter().map(Card::json).collect::<Vec<_>>(), "genres": genres, "decades": decades, "letters": letters })))
 }
 
 pub async fn title(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>> {
@@ -255,4 +266,13 @@ pub async fn search(State(app): S, u: User, Query(q): Query<Search>) -> R<Json<V
     Ok(Json(json!({ "titles": titles.iter().filter(|c| seen.insert(c.id)).map(Card::json).collect::<Vec<_>>(),
         "episodes": eps.into_iter().map(|(id, t, s, n, name, show, still, file)| json!({ "id": id, "titleId": t, "season": s, "number": n, "name": crate::parse::called(&name, s, n), "show": show, "still": still.unwrap_or(format!("frame:{file}")) })).collect::<Vec<_>>(),
         "channels": channels, "programmes": programmes })))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn letters_begin_where_their_first_title_is() {
+        let l: Vec<String> = ["1", "3", "a", "a", "c", "z", "é"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(super::letters(l.iter()), vec![('#', 0), ('A', 2), ('C', 4), ('Z', 5)]);
+    }
 }

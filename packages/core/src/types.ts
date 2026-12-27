@@ -39,7 +39,7 @@ export interface Collection { id: number; name: string; poster: string | null; b
 export interface CollectionPage extends Collection { items: CollectionItem[]; overview?: string; /** Where to carry on */ next?: Card | null; /** May ask for the missing ones */ ask?: boolean }
 export interface Row { id: string; title: string; items: Card[] }
 export interface Home { continue: Card[]; hero: Card[]; rows: Row[]; empty: boolean }
-export interface Page { total: number; items: Card[]; genres: string[]; decades?: number[] }
+export interface Page { total: number; items: Card[]; genres: string[]; decades?: number[]; /** Where each letter begins, in a long list by name */ letters?: [string, number][] }
 
 export interface ProgrammeHit { id: number; start: number; stop: number; title: string; sub: string; genre: string; channelId: string; channel: string; logo: boolean }
 export interface ChannelHit { id: string; num: number; name: string; genre: string; logo: boolean }

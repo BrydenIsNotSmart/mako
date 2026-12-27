@@ -1,4 +1,4 @@
-import { day, initials, midnight, nowS, span, tagOf, time, type Api, type Channel, type Epg, type ShowRow } from '@mako/core';
+import { day, icons, initials, midnight, nowS, span, tagOf, time, type Api, type Channel, type Epg, type ShowRow } from '@mako/core';
 
 const HALF = 1800;
 export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -17,20 +17,30 @@ export class Guide {
   private $: Record<'canvas' | 'rows' | 'ticks' | 'past' | 'pill' | 'day', HTMLElement>; private undo: (() => void)[] = [];
   constructor(box: HTMLElement, api: Api, epg: Epg, events: GuideEvents) {
     this.box = box; this.api = api; this.epg = epg; this.events = events;
-    box.innerHTML = `<div class="epg" tabindex="0" role="grid" aria-label="TV guide. Use the arrow keys to move and Enter to watch."><div class="canvas"><div class="ticker"><div class="corner"><select aria-label="Day"></select><button>Now</button></div><div class="ticks"></div><span class="now-pill"></span></div><div class="rows"><div class="past"></div></div></div></div>`;
+    box.innerHTML = `<div class="epg" tabindex="0" role="grid" aria-label="TV guide. Use the arrow keys to move and Enter to watch."><div class="canvas"><div class="ticker"><div class="corner"><button class="day" aria-haspopup="listbox"><span></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true">${icons.down.map((p) => `<path d="${p.d}"/>`).join('')}</svg></button><button class="to-now">Now</button></div><div class="ticks"></div><span class="now-pill"></span></div><div class="rows"><div class="past"></div></div></div></div>`;
     const q = <T extends HTMLElement>(s: string) => box.querySelector<T>(s)!;
-    this.el = q('.epg'); this.$ = { canvas: q('.canvas'), rows: q('.rows'), ticks: q('.ticks'), past: q('.past'), pill: q('.now-pill'), day: q('select') };
+    this.el = q('.epg'); this.$ = { canvas: q('.canvas'), rows: q('.rows'), ticks: q('.ticks'), past: q('.past'), pill: q('.now-pill'), day: q('.day span') };
     this.measure(); this.setBase();
     this.el.addEventListener('scroll', () => this.schedule(), { passive: true });
     this.el.addEventListener('click', (e) => this.click(e)); this.el.addEventListener('keydown', (e) => this.key(e));
     this.el.addEventListener('error', (e) => { const i = e.target as HTMLImageElement; if (i.tagName === 'IMG') { this.bad.add(i.dataset.id!); i.replaceWith(i.alt); } }, true);
-    q('.corner button').onclick = () => this.toNow(true);
-    this.$.day.onchange = (e) => { const d = Number((e.target as HTMLSelectElement).value); if (!d) this.toNow(true); else this.el.scrollTo({ left: this.x(midnight(nowS(), d) + 8 * 3600) }); };
+    q('.to-now').onclick = () => this.toNow(true); q('.day').onclick = (e) => this.pickDay(e.currentTarget as HTMLElement);
     const size = new ResizeObserver(() => { this.measure(); this.layout(); }); size.observe(this.el);
     const clock = setInterval(() => this.minute(), 20_000);
     this.undo.push(() => size.disconnect(), () => clearInterval(clock), epg.subscribe(() => this.schedule()), () => cancelAnimationFrame(this.raf));
   }
-  destroy() { for (const f of this.undo) f(); this.box.innerHTML = ''; }
+  destroy() { for (const f of this.undo) f(); this.menu?.remove(); this.box.innerHTML = ''; }
+  private menu: HTMLElement | null = null; private shutAt = 0; private days: string[] = []; private onDay = -1;
+  /** The list of days, under the button that says which one this is. The browser closes it on a click elsewhere. */
+  private pickDay(b: HTMLElement) {
+    if (this.menu || Date.now() - this.shutAt < 250) return;
+    const m = this.menu = document.createElement('div'), at = b.getBoundingClientRect(); m.className = 'pop pick'; m.popover = 'auto'; m.setAttribute('role', 'listbox'); m.setAttribute('aria-label', 'Day');
+    m.innerHTML = this.days.map((d, i) => `<button role="option" aria-selected="${i === this.onDay}">${esc(d)}</button>`).join('');
+    m.onclick = (e) => { const i = [...m.children].indexOf((e.target as HTMLElement).closest('button')!); if (i < 0) return; m.hidePopover(); if (!i) this.toNow(true); else this.el.scrollTo({ left: this.x(midnight(nowS(), i) + 8 * 3600) }); };
+    m.onkeydown = (e) => { e.stopPropagation(); const l = [...m.children] as HTMLElement[], i = l.indexOf(document.activeElement as HTMLElement), to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: l.length - 1 }[e.key]; if (to !== undefined) { e.preventDefault(); l[(to + l.length) % l.length].focus(); } };
+    m.addEventListener('toggle', (e) => { if ((e as ToggleEvent).newState === 'closed') { this.shutAt = Date.now(); m.remove(); this.menu = null; } });
+    this.box.append(m); m.style.left = `${at.left}px`; m.style.top = `${at.bottom + 6}px`; m.style.maxHeight = `${Math.max(140, innerHeight - at.bottom - 18)}px`; m.showPopover(); (m.children[Math.max(0, this.onDay)] as HTMLElement | undefined)?.focus();
+  }
   private measure() {
     const cs = getComputedStyle(this.el), v = (n: string) => parseFloat(cs.getPropertyValue(n));
     this.rowH = v('--row'); this.colW = v('--col'); this.ppm = v('--ppm'); this.vw = this.el.clientWidth; this.vh = this.el.clientHeight;
@@ -43,7 +53,7 @@ export class Guide {
     this.list = list; this.horizon = horizon; if (this.focus && this.focus.row >= list.length) this.focus = null;
     this.setBase(); this.tick++;
     const days = Math.min(8, Math.ceil((this.t1 - midnight(nowS())) / 86400));
-    this.$.day.innerHTML = Array.from({ length: days }, (_, i) => `<option value="${i}">${esc(day(midnight(nowS(), i) + 43200).replace(/^(\w{3})\w*day/, '$1'))}</option>`).join('');
+    this.days = Array.from({ length: days }, (_, i) => day(midnight(nowS(), i) + 43200).replace(/^(\w{3})\w*day/, '$1')); this.onDay = -1;
     this.layout();
   }
   private layout() {
@@ -79,7 +89,7 @@ export class Guide {
     if (scrollLeft !== this.lastLeft) { this.lastLeft = scrollLeft; this.fit(); }
     const tk = `${x0}|${x1}|${this.t0}|${this.ppm}`;
     if (tk !== this.tickKey) { this.tickKey = tk; let h = ''; for (let t = Math.ceil(from / HALF) * HALF; t < to; t += HALF) h += `<span style="left:${this.x(t)}px">${time(t)}</span>`; this.$.ticks.innerHTML = h; this.clear(); }
-    const sel = this.$.day as HTMLSelectElement, d = String(Math.max(0, Math.round((midnight(this.at(scrollLeft + 60)) - midnight(nowS())) / 86400))); if (sel.value !== d) sel.value = d;
+    const d = Math.max(0, Math.round((midnight(this.at(scrollLeft + 60)) - midnight(nowS())) / 86400)); if (this.onDay !== d) { this.onDay = d; this.$.day.textContent = this.days[d] ?? ''; }
     for (const [i, r] of this.live) if (i < first || i > last) { this.live.delete(i); r.remove(); this.pool.push(r); }
     const wanted = new Map<number, Set<number>>();
     for (let i = first; i <= last; i++) {
@@ -109,7 +119,7 @@ export class Guide {
       if (s > cur) blank(cur, s); cur = Math.max(cur, e);
       const airing = p[1] <= now && p[2] > now, a = Math.max(s, this.t0), x = this.x(a), w = this.x(e) - x - 3; if (w < 3) continue;
       const isF = f && f.t >= a && f.t < e, rec = this.recorded.has(`${c.id}:${p[1]}`), tag = w > 96 ? tagOf(p) : '';
-      h += `<div class="cell ${p[5] || c.genre || 'other'}${airing ? ' airing' : ''}${rec ? ' rec' : ''}${isF ? ' focus' : ''}" ${isF ? 'id="focus-cell"' : ''} role="gridcell" data-p="${p[0]}" style="left:${x}px;width:${w}px">${w > 34 ? `<span class="lbl"><b>${esc(p[3])}</b><small>${tag ? `<i class="flag${tag === 'Live' ? ' live' : ''}">${tag}</i>` : ''}${airing ? `${span(e - now)} left` : time(p[1])}${p[4] && w > 190 ? ` · ${esc(p[4])}` : ''}</small></span>` : ''}</div>`;
+      h += `<div class="cell ${p[5] || c.genre || 'other'}${airing ? ' airing' : ''}${rec ? ' rec' : ''}${isF ? ' focus' : ''}" ${isF ? 'id="focus-cell"' : ''} role="gridcell" data-p="${p[0]}" style="left:${x}px;width:${w}px">${w > 52 ? `<span class="lbl"><b>${esc(p[3])}</b><small>${tag ? `<i class="flag${tag === 'Live' ? ' live' : ''}">${tag}</i>` : ''}${airing ? `${span(e - now)} left` : time(p[1])}${p[4] && w > 190 ? ` · ${esc(p[4])}` : ''}</small></span>` : ''}</div>`;
     }
     if (list.length && cur < to) blank(cur, to);
     if (on && this.air) { const { from: a, edge, position } = this.air, x = this.x(Math.max(a, this.t0)); h += `<i class="kept" style="left:${x}px;width:${Math.max(0, this.x(edge) - x)}px"></i><i class="here" style="left:${this.x(position)}px"></i>`; }
@@ -120,7 +130,8 @@ export class Guide {
     const left = this.el.scrollLeft;
     for (const r of only ? [only] : this.live.values()) for (const cell of r.lastElementChild!.children as HTMLCollectionOf<HTMLElement>) {
       const x = parseFloat(cell.style.left), end = x + parseFloat(cell.style.width), l = cell.firstElementChild as HTMLElement | null; if (!l) continue;
-      l.style.maxWidth = x < left && end > left ? `${Math.max(60, end - left)}px` : ''; if (x > left) break;
+      // With only a sliver of it left, a title would be two letters and dots.
+      l.style.maxWidth = x < left && end > left ? `${Math.max(60, end - left)}px` : ''; l.style.visibility = x < left && end - left < 64 ? 'hidden' : ''; if (x > left) break;
     }
   }
   private click(e: MouseEvent) {

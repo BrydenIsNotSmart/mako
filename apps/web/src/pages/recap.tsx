@@ -1,7 +1,7 @@
 import { Link, useSearchParams } from 'react-router';
 import { date, plural, useApi, useRecap, type Recap, type RecapTop } from '@mako/core';
 import { Bars, KINDS, Ranked } from '../charts.tsx';
-import { Empty, Loading, Logo, Problem, useTitleTag } from '../ui.tsx';
+import { Chips, Empty, Loading, Logo, Problem, useTitleTag } from '../ui.tsx';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const LONG_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -30,7 +30,7 @@ export function RecapPage() {
   if (!r.data) return <Loading />;
   const d = r.data;
   return <div className="recap" style={r.isPlaceholderData ? { opacity: 0.5 } : undefined}>
-    {d.years.length > 1 && <div className="chips" role="group" aria-label="Year">{d.years.map((y) => <button key={y} className="chip" aria-pressed={y === d.year} onClick={() => setQ({ year: String(y) }, { replace: true })}>{y}</button>)}</div>}
+    {d.years.length > 1 && <Chips label="Year">{d.years.map((y) => <button key={y} className="chip" aria-pressed={y === d.year} onClick={() => setQ({ year: String(y) }, { replace: true })}>{y}</button>)}</Chips>}
     {d.sittings === 0 ? <Empty title={`Nothing watched in ${d.year}`}><p>Play something, and this page tells you about your year: what you watched most, when, and what kind of watcher you are.</p><Link className="btn main" to="/">Find something</Link></Empty> : <Body d={d} />}
   </div>;
 }

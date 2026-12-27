@@ -4,7 +4,7 @@ import { ago, canAsk, date, findFacts, findWord, hueOf, nowS, openSeasons, reque
 import { CastRail } from '../cards.tsx';
 import { Clip } from './title.tsx';
 import { who } from '../platform.tsx';
-import { Art, attempt, Avatar, Bar, Dialog, Empty, Field, I, Bones, Img, Pop, Problem, Rail, toast, useHue, useTitleTag } from '../ui.tsx';
+import { Art, attempt, Avatar, Bar, Bones, Chips, Dialog, Empty, Field, I, Img, Pop, Problem, Rail, toast, useHue, useTitleTag } from '../ui.tsx';
 
 const POSTERS = 'clamp(116px, 11.4vw, 178px)';
 export const findPath = (f: { kind: Kind; id: string }) => `/discover/${f.kind}/${f.id}`;
@@ -19,11 +19,11 @@ export function DiscoverPage() {
   return <>
     <div className="tools">
       <h1>Discover</h1>
-      <div className="chips" role="group" aria-label="Show">{KINDS.map(([k, n]) => <button key={k} className="chip" aria-pressed={k === kind} onClick={() => setQ(k ? { kind: k } : {}, { replace: true })}>{n}</button>)}</div>
+      <Chips label="Show">{KINDS.map(([k, n]) => <button key={k} className="chip" aria-pressed={k === kind} onClick={() => setQ(k ? { kind: k } : {}, { replace: true })}>{n}</button>)}</Chips>
       <Link className="btn" to="/requests"><I n="list" />Requests{me.waiting > 0 && <span className="count">{me.waiting}</span>}</Link>
     </div>
     {d.error ? <Problem error={d.error} retry={() => void d.refetch()} /> : !d.data ? <Bones of="home" /> : <div style={d.isPlaceholderData ? { opacity: 0.5 } : undefined}>
-      {d.data.genres.length > 0 && <div className="chips genres" role="group" aria-label="Genre">{d.data.genres.map((g) => <Link key={g.row} className="chip" to={`/discover/list/${g.row}`}>{g.name}</Link>)}</div>}
+      {d.data.genres.length > 0 && <Chips className="genres" label="Genre">{d.data.genres.map((g) => <Link key={g.row} className="chip" to={`/discover/list/${g.row}`}>{g.name}</Link>)}</Chips>}
       {d.data.rows.map((row, i) => <div key={row.id}>
         {i === 0 ? <Rail title={row.title} more={row.more ? `/discover/list/${row.id}` : undefined} width="clamp(250px, 29vw, 460px)" mid="42%">{row.items.map((f) => <li key={f.kind + f.id}><Link className="card" to={findPath(f)}>
           <Art title={f.title} src={f.backdrop} wide w={640}><Mark f={f} /></Art><b className="cut">{f.title}</b><small className="cut">{[f.kind === 'movie' ? 'Movie' : 'Show', f.year, f.genres[0]].filter(Boolean).join(' · ')}</small></Link></li>)}</Rail>
@@ -86,7 +86,7 @@ function Seasons({ f, busy, error, send, onClose, done }: { f: FindFull; busy: b
   const free = openSeasons(f).map((s) => s.number), [on, set] = useState<number[]>(free.length <= 3 ? free : []), all = free.every((n) => on.includes(n));
   useEffect(() => { if (done) onClose(); }, [done]);
   return <Dialog title={`Request ${f.title}`} onClose={onClose}>
-    {free.length > 1 && <label className="line pickall"><b className="grow">All seasons</b><input type="checkbox" className="tick" checked={all} onChange={() => set(all ? [] : free)} /></label>}
+    {free.length > 1 && <label className="line pickall"><b className="grow">All seasons</b><input type="checkbox" className="tick" ref={(e) => { if (e) e.indeterminate = on.length > 0 && !all; }} checked={all} onChange={() => set(all ? [] : free)} /></label>}
     <ul className="list seasons">{f.seasons.map((s) => { const ok = free.includes(s.number); return <li key={s.number}><label className="line" style={ok ? undefined : { opacity: 0.6 }}><span className="grow"><b>Season {s.number}</b><p>{seasonLine(s) || '\u00a0'}</p></span>{ok ? <input type="checkbox" className="tick" checked={on.includes(s.number)} onChange={() => set(on.includes(s.number) ? on.filter((x) => x !== s.number) : [...on, s.number].sort((a, b) => a - b))} /> : <I n={s.state === 'here' ? 'check' : s.state === 'waiting' ? 'clock' : 'save'} />}</label></li>; })}</ul>
     {error && <p className="err" role="alert">{error}</p>}
     <div className="acts end"><button className="btn main" disabled={!on.length || busy} onClick={() => send(on)}>{busy ? 'Requesting' : on.length ? `Request ${seasonsLine(on).toLowerCase()}` : 'Choose seasons'}</button></div>

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties, type Ref } from 'react';
+import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties, type MouseEvent as ReactMouse, type Ref } from 'react';
 import { Link } from 'react-router';
 import { avatar, calm, cssVars, faces, HUE, icons, initials, mark, pageHue, posterColors, STYLE, useApi, useSend, type FaceName, type IconName, type Style, type Who } from '@mako/core';
 
@@ -73,21 +73,51 @@ export function Dialog({ title, onClose, children, className, bare }: { title: s
     {bare ? children : <div className="sheet"><header><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="Close"><I n="close" /></button></header>{children}</div>}
   </dialog>;
 }
-/** A small menu under a button, or over it when there is no room. Closes on Escape, on a choice, or on a click elsewhere. It is drawn above everything, or a dialog would cut it off. */
-export function Pop({ button, children, onToggle }: { button: (p: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup': 'menu' }) => ReactNode; children: (close: () => void) => ReactNode; onToggle?: (open: boolean) => void }) {
-  const [open, set] = useState(false); const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { onToggle?.(open); if (!open) return; const down = (e: Event) => { if (!box.current?.contains(e.target as Node)) set(false); }; const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); set(false); } }; document.addEventListener('pointerdown', down); document.addEventListener('keydown', key, true); return () => { document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key, true); }; }, [open]);
-  const menu = useRef<HTMLDivElement>(null);
+/** A small menu under a button, or over it when there is no room. Closes on Escape, on a choice, or on a click elsewhere, and the arrow keys walk through it. It is drawn above everything, or a dialog would cut it off. With `list` it is a list to choose one thing from. */
+export function Pop({ button, children, onToggle, list }: { button: (p: { onClick: (e: ReactMouse) => void; 'aria-expanded': boolean; 'aria-haspopup': 'menu' | 'listbox' }) => ReactNode; children: (close: () => void) => ReactNode; onToggle?: (open: boolean) => void; list?: string }) {
+  const [open, set] = useState(false), box = useRef<HTMLDivElement>(null), menu = useRef<HTMLDivElement>(null), keys = useRef(false);
+  // Whoever came with the keyboard finds themselves back on the button.
+  const shut = () => { if ((list || keys.current) && menu.current?.contains(document.activeElement)) box.current!.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }); set(false); };
+  useEffect(() => {
+    onToggle?.(open); if (!open) return;
+    const down = (e: Event) => { const t = e.target as Node; if (!box.current?.contains(t) && !box.current?.closest('label')?.contains(t)) set(false); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); shut(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return; if (e.key === 'Tab') { if (list) shut(); return; }
+      const all = [...menu.current!.querySelectorAll<HTMLElement>('a, button:enabled, input:enabled')], at = all.indexOf(document.activeElement as HTMLElement), last = all.length - 1;
+      let to = { ArrowDown: at < last ? at + 1 : 0, ArrowUp: at > 0 ? at - 1 : last, Home: 0, End: last }[e.key];
+      if (to === undefined && list && e.key.length === 1 && e.key !== ' ') { const k = e.key.toLowerCase(), hits = all.flatMap((x, i) => (x.textContent!.trim().toLowerCase().startsWith(k) ? [i] : [])); to = hits.find((i) => i > at) ?? hits[0] ?? at; }
+      if (to === undefined) return; e.preventDefault(); e.stopPropagation(); keys.current = true; all[to]?.focus();
+    };
+    document.addEventListener('pointerdown', down); document.addEventListener('keydown', key, true); return () => { document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key, true); };
+  }, [open]);
   useLayoutEffect(() => {
     if (!open) return; const m = menu.current!; m.showPopover?.();
-    const put = () => { const b = box.current!.getBoundingClientRect(), w = innerWidth, h = innerHeight, below = h - b.bottom - 18, above = b.top - 18; m.style.maxHeight = ''; const tall = m.scrollHeight, up = tall > below && above > below; m.style.maxHeight = `${Math.max(120, up ? above : below)}px`; m.style.left = `${Math.max(8, Math.min(b.left + b.width / 2 < w / 2 ? b.left : b.right - m.offsetWidth, w - m.offsetWidth - 8))}px`; m.style.top = up ? 'auto' : `${b.bottom + 8}px`; m.style.bottom = up ? `${h - b.top + 8}px` : 'auto'; };
-    put(); addEventListener('resize', put); addEventListener('scroll', put, true); const seen = new ResizeObserver(put); seen.observe(m); return () => { removeEventListener('resize', put); removeEventListener('scroll', put, true); seen.disconnect(); };
+    const put = () => { const b = box.current!.getBoundingClientRect(), w = innerWidth, h = innerHeight, below = h - b.bottom - 18, above = b.top - 18, most = list ? 380 : Infinity; m.style.maxHeight = ''; if (list) m.style.minWidth = `${Math.max(150, b.width)}px`; const tall = Math.min(m.scrollHeight, most), up = tall > below && above > below; m.style.maxHeight = `${Math.min(most, Math.max(120, up ? above : below))}px`; m.style.left = `${Math.max(8, Math.min(b.left + b.width / 2 < w / 2 ? b.left : b.right - m.offsetWidth, w - m.offsetWidth - 8))}px`; m.style.top = up ? 'auto' : `${b.bottom + 8}px`; m.style.bottom = up ? `${h - b.top + 8}px` : 'auto'; };
+    put(); if (list || keys.current) (m.querySelector<HTMLElement>('[aria-selected=true], [aria-checked=true]') ?? m.querySelector<HTMLElement>('a, button:enabled, input'))?.focus();
+    addEventListener('resize', put); addEventListener('scroll', put, true); const seen = new ResizeObserver(put); seen.observe(m); return () => { removeEventListener('resize', put); removeEventListener('scroll', put, true); seen.disconnect(); };
   }, [open]);
-  return <div className="has-pop" ref={box}>{button({ onClick: () => set(!open), 'aria-expanded': open, 'aria-haspopup': 'menu' })}{open && <div className="pop" role="menu" popover="manual" ref={menu}>{children(() => set(false))}</div>}</div>;
+  // A click made with the keyboard has no number of clicks.
+  return <div className="has-pop" ref={box}>{button({ onClick: (e) => { keys.current = e.detail === 0; set(!open); }, 'aria-expanded': open, 'aria-haspopup': list ? 'listbox' : 'menu' })}{open && <div className={list ? 'pop pick' : 'pop'} role={list ? 'listbox' : 'menu'} aria-label={list} popover="manual" ref={menu}>{children(shut)}</div>}</div>;
 }
 export function Confirm({ title, text, yes, run, onClose }: { title: string; text: string; yes: string; run: () => Promise<unknown>; onClose: () => void }) { const s = useSend(run, onClose); return <Dialog title={title} onClose={onClose}><p className="soft">{text}</p>{s.error && <p className="err">{s.error}</p>}<div className="acts end"><button className="btn" onClick={onClose}>Cancel</button><button className="btn main" disabled={s.busy} onClick={() => s.send()}>{yes}</button></div></Dialog>; }
 export const Field = ({ label, hint, ref, ...p }: { label: string; hint?: ReactNode; ref?: Ref<HTMLInputElement> } & React.InputHTMLAttributes<HTMLInputElement>) => <label className="field">{label}<input ref={ref} className="input" {...p} />{hint && <small>{hint}</small>}</label>;
-export const Select = ({ label, children, ...p }: { label: string } & React.SelectHTMLAttributes<HTMLSelectElement>) => <span className="select"><select aria-label={label} {...p}>{children}</select><I n="down" /></span>;
+/** One choice out of several. It takes options like the browser's own, but its list looks like the rest of Mako on every system. */
+export function Select({ label, value, disabled, onChange, children }: { label: string; value: string | number; disabled?: boolean; onChange: (e: { target: { value: string } }) => void; children: ReactNode }) {
+  const all = Children.toArray(children).filter(isValidElement).map((o) => { const p = o.props as { value: string | number; disabled?: boolean; children: ReactNode }; return { value: String(p.value), off: p.disabled, text: Children.toArray(p.children).join('') }; }), now = String(value), text = all.find((o) => o.value === now)?.text ?? now;
+  return <Pop list={label} button={(p) => <button type="button" className="select" disabled={disabled} aria-label={`${label}: ${text}`} {...p}><span className="cut">{text}</span><I n="down" /></button>}>
+    {(close) => all.map((o) => <button type="button" key={o.value} role="option" aria-selected={o.value === now} disabled={o.off} onClick={() => { close(); if (o.value !== now) onChange({ target: { value: o.value } }); }}><span className="cut">{o.text}</span></button>)}</Pop>;
+}
+/** A row of chips that may be longer than its place. Then it fades out where there is more, has arrows for a mouse, and shows the chosen one. */
+export function Chips({ label, className = '', nav, children }: { label: string; className?: string; nav?: boolean; children: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null), [more, set] = useState({ l: false, r: false }), Tag = nav ? 'nav' : 'div';
+  const look = () => { const e = row.current; if (e) set((m) => { const l = e.scrollLeft > 4, r = e.scrollLeft + e.clientWidth < e.scrollWidth - 4; return m.l === l && m.r === r ? m : { l, r }; }); };
+  useEffect(() => { const e = row.current!; look(); const o = new ResizeObserver(look); o.observe(e); for (const c of e.children) o.observe(c); return () => o.disconnect(); }, [children]);
+  const on = useRef<Element>(undefined);
+  useEffect(() => { const e = row.current!, c = e.querySelector<HTMLElement>('[aria-pressed=true], [aria-current=page]'); if (!c || c === on.current) return; const b = c.getBoundingClientRect(), a = e.getBoundingClientRect(), first = !on.current; on.current = c; if (b.left < a.left + 44 || b.right > a.right - 44) e.scrollBy({ left: b.left - a.left - (a.width - b.width) / 2, behavior: first ? 'instant' : 'smooth' }); });
+  const go = (d: number) => row.current?.scrollBy({ left: d * row.current.clientWidth * 0.75, behavior: 'smooth' });
+  return <div className={`chips-box ${className}${more.l ? ' l' : ''}${more.r ? ' r' : ''}`}><Tag className="chips" ref={row as Ref<HTMLDivElement>} role={nav ? undefined : 'group'} aria-label={label} onScroll={look}>{children}</Tag>{more.l && <button className="step prev" onClick={() => go(-1)} aria-label="Scroll back" tabIndex={-1}><I n="left" /></button>}{more.r && <button className="step nxt" onClick={() => go(1)} aria-label="Scroll forward" tabIndex={-1}><I n="right" /></button>}</div>;
+}
 
 let toasts: { id: number; text: string }[] = []; const subs = new Set<() => void>(); let ids = 0;
 const emit = () => subs.forEach((f) => f());
