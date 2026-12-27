@@ -43,6 +43,7 @@ sub enter()
     small()
     m.asked = m.top.args.ch
     m.linked = m.top.args.linked
+    m.stay = (m.top.args.back = true)
     m.top.args = {}
     api("GET", "/recordings", invalid, onRecordings)
     if m.chans = invalid or nowS() - m.loaded > 300
@@ -122,9 +123,15 @@ sub arrive()
     end if
     if id = "" or m.byId[id] = invalid then id = m.chans[0][0]
     m.asked = invalid
-    m.on = "guide"
+    ' Back from the schedule: everything is where it was.
+    stay = m.stay and not big and m.ch <> invalid
+    m.stay = false
+    if not stay then m.on = "guide"
     tune(m.chans[m.byId[id]], big, not big)
-    if not big
+    if stay
+        guideRefresh()
+        light()
+    else if not big
         choose(true)
         light()
     end if
@@ -680,6 +687,17 @@ function onKey(k as string, times as integer) as boolean
     if m.full then return keyFull(k, times)
     if k = "play"
         m.p.callFunc("toggle")
+        return true
+    end if
+    ' First to what is playing, then to the filters. The tabs come after that.
+    if k = "back" and m.on = "guide"
+        if guideAway()
+            choose(true)
+        else
+            m.on = "chips"
+            m.chips.choose(filterId())
+        end if
+        light()
         return true
     end if
     if m.on = "guide" and m.g.list.count() > 0

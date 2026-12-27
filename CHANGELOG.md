@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- **Android TV and Roku: Back goes up one step at a time** instead of straight to Home. In the guide it goes to the channel that is playing, then to the categories, then to the tabs, and then to the tab you came from. Movies and TV shows work the same way, and coming back from the schedule or from search puts you where you were.
 - **Roku: signing in happens on the TV.** Roku's store no longer allows codes that are entered on a phone or a website, so the code is gone. Pick who is watching and type or speak the password. A wrong password can be corrected instead of typed again, and "Show password" shows what you typed.
 - **Roku: a new server can be set up from the TV**, without a browser.
 - **Roku: subtitles follow the Roku's caption settings**, looks included. If yours are gone after the update, captions are off on your Roku: choose them once in Mako and they stay.

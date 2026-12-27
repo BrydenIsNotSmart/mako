@@ -40,11 +40,15 @@ sub onCurrent()
     end for
     m.strip.choose(m.top.current)
 end sub
-' Coming up from below lands on the tab that is open.
+' Coming up from below lands on the tab that is open, coming back from Search on Search.
 sub onFocus()
     if m.strip = invalid then return
     on = m.top.isInFocusChain()
-    if on and not m.strip.lit then m.strip.choose(m.top.current)
+    if on and not m.strip.lit
+        m.strip.choose(m.top.current)
+        if m.top.landOn <> "" then m.strip.choose(m.top.landOn)
+        m.top.landOn = ""
+    end if
     m.strip.focus(on)
     m.ring.visible = on and m.strip.id() = "You"
 end sub

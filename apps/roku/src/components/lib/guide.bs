@@ -323,6 +323,19 @@ sub guideFocus(on as boolean)
     m.g.lit = on
     guideCursor()
 end sub
+' True when the remote is somewhere else than on what plays now, and that is in the list.
+function guideAway() as boolean
+    g = m.g
+    if g.list.count() = 0 then return false
+    if g.list[g.row][0] = g.current
+        s = guideSpot()
+        return s <> invalid and (s.a > g.now or s.b <= g.now)
+    end if
+    for each c in g.list
+        if c[0] = g.current then return true
+    end for
+    return false
+end function
 ' True when it moved. Up and down stay at the same time of day.
 function guideMove(k as string) as boolean
     g = m.g

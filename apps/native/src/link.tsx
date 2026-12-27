@@ -4,6 +4,7 @@ import { router, usePathname } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { TvLink as Link, useApi, type Stage, type TvKey } from '@mako/core';
 import { hand } from '../modules/caps';
+import { up } from './back.ts';
 import { toast, TV } from './kit.tsx';
 
 const CODES: Record<Exclude<TvKey, 'home'>, number> = { back: 4, up: 19, down: 20, left: 21, right: 22, ok: 23 };
@@ -32,7 +33,7 @@ const make = (page: () => string, api: ReturnType<typeof useApi>, renew: () => v
     const to = { pathname: '/watch/[kind]/[id]' as const, params: { kind: o.kind, id: String(o.id), ...(o.from !== undefined && { from: String(o.from) }) } };
     if (page().startsWith('/watch/')) router.replace(to); else router.push(to);
   },
-  // Back on the first screen would close Mako, and the phone could not open it again.
-  key(k) { if (k === 'home') router.dismissTo('/'); else if (k !== 'back' || page() !== '/') hand.key(CODES[k]); },
+  // Back on Home's tab would close Mako, and the phone could not open it again.
+  key(k) { if (k === 'home') router.dismissTo('/'); else if (k !== 'back' || page() !== '/' || !up.lit) hand.key(CODES[k]); },
   search(q) { if (page() === '/search') router.setParams({ q }); else router.push({ pathname: '/search', params: { q } }); },
 });

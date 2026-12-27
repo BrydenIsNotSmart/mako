@@ -97,6 +97,13 @@ sub onLit(on as boolean)
 end sub
 function onKey(k as string, times as integer) as boolean
     if m.grid = invalid then return false
+    ' Up to the filters first. The tabs come after that.
+    if k = "back" and m.kind <> "" and (m.on = "grid" or m.on = "middle")
+        m.on = "chips"
+        m.chips.choose(pick(m.genre = "", "all", m.genre))
+        paint()
+        return true
+    end if
     if m.on = "grid"
         if m.items.count() = 0 and k = "up"
             m.on = "chips"

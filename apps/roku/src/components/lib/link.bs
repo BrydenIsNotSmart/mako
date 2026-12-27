@@ -115,7 +115,7 @@ sub touch(k as string)
     end if
     if k = "down" and onTabs then m.stack.peek().setFocus(true)
     ' From a phone, "back" does not close the app.
-    if k = "back" and (m.stack.count() > 1 or m.stack[0].name <> "Home") then goBack()
+    if k = "back" and (m.stack.count() > 1 or m.stack[0].name <> "Home" or not m.tabs.isInFocusChain()) then stepUp()
 end sub
 
 ' ---- What the TV is doing ----

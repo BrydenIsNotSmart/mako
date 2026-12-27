@@ -1,10 +1,11 @@
 import { View } from 'react-native';
-import { useEffect, useRef, useState } from 'react';
-import { router } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { TVFocusGuideView } from 'react-native';
+import { BackHandler, TVFocusGuideView } from 'react-native';
 import { useMe, type IconName } from '@mako/core';
+import { up } from '../../back.ts';
 import { TvBar } from '../../remote.tsx';
 import { Avatar, Brand, Count, Icon, PAD, st, T, Tap, TV, useC } from '../../kit.tsx';
 
@@ -14,23 +15,30 @@ export default function Layout() {
   return <Tabs backBehavior="initialRoute" screenOptions={{ headerShown: false, lazy: true, tabBarPosition: TV ? 'top' : 'bottom', animation: 'none', sceneStyle: { backgroundColor: 'transparent', paddingTop: TV ? 62 : 0 } }} tabBar={(p) => {
     const active = p.state.routes[p.state.index], style = p.descriptors[active.key].options.tabBarStyle as { display?: string } | undefined; if (style?.display === 'none') return null;
     const items = p.state.routes.filter((r) => NAMES[r.name] && (r.name !== 'live' || me.hasLive && (me.live || me.admin)) && (r.name !== 'discover' || me.discover)), count = (n: string) => (n === 'discover' ? me.waiting : 0), go = (r: (typeof items)[number]) => { if (!p.emitter.emit({ type: 'tabPress', target: r.key, canPreventDefault: true }).defaultPrevented) p.navigateToTab(r.key); };
-    return TV ? <TopBar items={items.map((r) => ({ key: r.key, name: NAMES[r.name][1], count: count(r.name), on: r.key === active.key, own: r.name === 'live', go: () => go(r) }))} /> : <><TvBar /><BottomBar items={items.map((r) => ({ key: r.key, icon: NAMES[r.name][0], name: NAMES[r.name][1], count: count(r.name), on: r.key === active.key, go: () => go(r) }))} /></>;
+    return TV ? <TopBar items={items.map((r) => ({ key: r.key, id: r.name, name: NAMES[r.name][1], count: count(r.name), on: r.key === active.key, own: r.name === 'live', go: () => go(r) }))} /> : <><TvBar /><BottomBar items={items.map((r) => ({ key: r.key, icon: NAMES[r.name][0], name: NAMES[r.name][1], count: count(r.name), on: r.key === active.key, go: () => go(r) }))} /></>;
   }}>{Object.keys(NAMES).map((n) => <Tabs.Screen key={n} name={n} />)}</Tabs>;
 }
-interface Item { key: string; name: string; /** Shown next to the name when it is not 0 */ count: number; on: boolean; /** The screen takes the remote itself. */ own?: boolean; go: () => void }
+interface Item { key: string; name: string; /** Shown next to the name when it is not 0 */ count: number; on: boolean; /** The screen takes the remote itself. */ own?: boolean; id?: string; go: () => void }
 type Node = View & { requestTVFocus?: () => void };
 function TopBar({ items }: { items: Item[] }) {
   const C = useC(), me = useMe().data!, [here, setHere] = useState<Node | null>(null), nodes = useRef<Record<string, Node | null>>({}), was = useRef('');
+  const lit = { onFocus: () => { up.lit = true; }, onBlur: () => { up.lit = false; } }, back = useRef((): boolean => false);
   // Changing tabs, or pressing Back to Home, leaves the remote on the tab that is now open. When the app starts, Home's first row has it.
   const on = items.find((t) => t.on);
+  useEffect(() => { const id = on?.id; if (id) up.trail = id === 'index' ? [id] : [...up.trail.filter((x) => x !== id), id]; }, [on?.id]);
+  back.current = () => {
+    if (!up.lit) { if (up.step?.()) return true; const node = on && nodes.current[on.key]; node?.requestTVFocus?.(); return !!node; }
+    const last = items.find((t) => t.id === up.trail.at(-2)); if (last) { up.trail.pop(); last.go(); } return !!last;
+  };
+  useFocusEffect(useCallback(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => back.current()); return () => { b.remove(); up.lit = false; }; }, []));
   useEffect(() => { if (!on) return; const start = !was.current, go = () => nodes.current[on.key]?.requestTVFocus?.(); was.current = on.key; setHere(nodes.current[on.key]); if (start || on.own) return; go(); const t = setTimeout(go, 60); return () => clearTimeout(t); }, [on?.key]);
   // It floats over the screen so artwork can reach the top. Coming up from below lands on the current tab.
-  return <TVFocusGuideView destinations={here ? [here] : undefined} style={[st.row, { position: 'absolute', left: 0, right: 0, top: 0, height: 62, paddingHorizontal: PAD, gap: 4, zIndex: 5 }]}>
+  return <TVFocusGuideView trapFocusLeft trapFocusRight destinations={here ? [here] : undefined} style={[st.row, { position: 'absolute', left: 0, right: 0, top: 0, height: 62, paddingHorizontal: PAD, gap: 4, zIndex: 5 }]}>
     <Brand /><View style={{ width: 22 }} />
-    {items.map((t) => <Tap key={t.key} ref={(n: Node | null) => { nodes.current[t.key] = n; }} onPress={t.go} accessibilityState={{ selected: t.on }} lit={{ backgroundColor: C.main }} style={{ height: 36, paddingHorizontal: 15, borderRadius: C.pill, backgroundColor: t.on ? C.glassUp : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 7 }}>{(f) => <><T w={600} c={f ? C.onMain : t.on ? C.text : C.soft}>{t.name}</T>{t.count > 0 && <Count n={t.count} />}</>}</Tap>)}
+    {items.map((t) => <Tap key={t.key} ref={(n: Node | null) => { nodes.current[t.key] = n; }} {...lit} onPress={t.go} accessibilityState={{ selected: t.on }} lit={{ backgroundColor: C.main }} style={{ height: 36, paddingHorizontal: 15, borderRadius: C.pill, backgroundColor: t.on ? C.glassUp : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 7 }}>{(f) => <><T w={600} c={f ? C.onMain : t.on ? C.text : C.soft}>{t.name}</T>{t.count > 0 && <Count n={t.count} />}</>}</Tap>)}
     <View style={{ flex: 1 }} />
-    <Tap onPress={() => router.push('/search')} accessibilityLabel="Search" lit={{ backgroundColor: C.main }} style={[st.row, { height: 36, paddingHorizontal: 15, gap: 9, borderRadius: C.pill, backgroundColor: C.glass }]}>{(f) => <><Icon n="search" size={17} color={f ? C.onMain : C.soft} /><T w={600} s={14} c={f ? C.onMain : C.soft}>Search</T></>}</Tap>
-    <Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`} ring style={{ borderRadius: 99, marginLeft: 8 }}><Avatar name={me.name} hue={me.hue} face={me.face} /></Tap>
+    <Tap {...lit} onPress={() => router.push('/search')} accessibilityLabel="Search" lit={{ backgroundColor: C.main }} style={[st.row, { height: 36, paddingHorizontal: 15, gap: 9, borderRadius: C.pill, backgroundColor: C.glass }]}>{(f) => <><Icon n="search" size={17} color={f ? C.onMain : C.soft} /><T w={600} s={14} c={f ? C.onMain : C.soft}>Search</T></>}</Tap>
+    <Tap {...lit} onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`} ring style={{ borderRadius: 99, marginLeft: 8 }}><Avatar name={me.name} hue={me.hue} face={me.face} /></Tap>
   </TVFocusGuideView>;
 }
 function BottomBar({ items }: { items: (Item & { icon: IconName })[] }) {

@@ -43,6 +43,8 @@ sub init()
 
     m.stack = []
     m.kept = {}
+    m.trail = []
+    m.viaTabs = ""
     m.top.observeField("wish", "onWish")
     m.global.observeField("signedOut", "onSignedOut")
     m.global.net = CreateObject("roSGNode", "Net")
@@ -239,6 +241,8 @@ sub reset(name as string)
     end for
     m.stack = []
     m.kept = {}
+    m.trail = []
+    m.viaTabs = ""
     m.pages.removeChildrenIndex(m.pages.getChildCount(), 0)
     showPage(name, {})
     if name <> "Wait" and name <> "Home" then opened()
@@ -259,6 +263,7 @@ sub leavePage(p as object)
 end sub
 sub showPage(name as string, args = {} as object)
     closeSheet(false)
+    if isTab(name) then onTrail(name)
     if m.stack.count() > 0
         cur = m.stack.peek()
         if isTab(name)
@@ -285,6 +290,18 @@ sub showPage(name as string, args = {} as object)
     end if
     m.stack.push(p)
     enter(p, args.tab = true)
+end sub
+' The tabs somebody went through. It starts over at Home, so Back always gets there.
+sub onTrail(name as string)
+    m.viaTabs = ""
+    old = m.trail
+    m.trail = []
+    if name <> "Home"
+        for each x in old
+            if x <> name then m.trail.push(x)
+        end for
+    end if
+    m.trail.push(name)
 end sub
 sub enter(p as object, onTabs = false as boolean)
     if p.dressed <> m.dressed
@@ -323,21 +340,43 @@ sub onFreshMe(res as object, ctx as dynamic)
     end if
     if was.waiting <> me.waiting or was.discover <> me.discover or was.hasLive <> me.hasLive or was.live <> me.live then m.tabs.me = me
 end sub
+' Back goes up one step at a time: first inside the page, then to the tabs, then to the tab before.
+sub stepUp()
+    if m.stack.count() = 1 and m.tabs.visible and not m.tabs.isInFocusChain() then m.tabs.setFocus(true) else goBack()
+end sub
 sub goBack()
     if m.stack.count() > 1
         p = m.stack.pop()
         leavePage(p)
         m.pages.removeChild(p)
-        enter(m.stack.peek())
+        p = m.stack.peek()
+        if isTab(p.name)
+            a = p.args
+            a.back = true
+            p.args = a
+        end if
+        enter(p)
+        ' Search and the account were opened from the tabs, so that is where the remote was.
+        if m.stack.count() = 1 and m.viaTabs <> ""
+            m.tabs.landOn = m.viaTabs
+            m.viaTabs = ""
+            m.tabs.setFocus(true)
+        end if
     else if m.stack.count() = 1 and isTab(m.stack[0].name) and m.stack[0].name <> "Home"
-        showPage("Home", { tab: true })
+        m.trail.pop()
+        if m.trail.count() > 0 then showPage(m.trail.peek(), { tab: true }) else showPage("Home", { tab: true })
     else
         m.top.leave = true
     end if
 end sub
 sub onTab(event as object)
     name = event.getData()
-    if name = "Search" or name = "You" then showPage(name, {}) else if name <> m.stack.peek().name then showPage(name, { tab: true })
+    if name = "Search" or name = "You"
+        m.viaTabs = name
+        showPage(name, {})
+    else if name <> m.stack.peek().name
+        showPage(name, { tab: true })
+    end if
 end sub
 sub focusTabs()
     if m.tabs.visible then m.tabs.setFocus(true)
@@ -354,7 +393,7 @@ end sub
 function onKeyEvent(k as string, press as boolean) as boolean
     if not press then return false
     if k = "back"
-        goBack()
+        stepUp()
         return true
     end if
     if m.tabs.isInFocusChain() and k = "down"

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { FlatList, TVFocusGuideView, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDecay, withTiming, type SharedValue } from 'react-native-reanimated';
@@ -8,10 +8,10 @@ import { Logo, PAD, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
 
 const HALF = 1800, STEP = 360, COL = TV ? 186 : 104, ROW = TV ? 50 : 58, PPM = TV ? 5.4 : 4.6, px = (s: number) => (s / 60) * PPM;
 interface Common { epg: Epg; onPlay: (c: Channel) => void; onInfo: (c: Channel, p?: ShowRow) => void; onCell?: (c: Channel, p?: ShowRow) => void }
-interface Props extends Common { list: Channel[]; horizon: number; current: string; favorites: Set<string>; recorded: Set<string>; autoFocus?: boolean }
+interface Props extends Common { list: Channel[]; horizon: number; current: string; favorites: Set<string>; recorded: Set<string>; autoFocus?: boolean; /** Says whether the remote is somewhere else than on what plays now. */ away?: RefObject<() => boolean> }
 
 /** The same guide as on the web: rows are channels, time runs sideways, what is on now is lighter, white is what you are watching. Whoever wants it gets a colour for each kind of programme. */
-export const Guide = memo(function Guide({ list, horizon, epg, current, favorites, recorded, onPlay, onInfo, onCell, autoFocus }: Props) {
+export const Guide = memo(function Guide({ list, horizon, epg, current, favorites, recorded, onPlay, onInfo, onCell, autoFocus, away }: Props) {
   const C = useC(), [now, setNow] = useState(nowS), version = useSyncExternalStore(epg.subscribe, epg.snapshot), [vw, setVw] = useState(TV ? 700 : 280), [page, setPage] = useState(0), [anchor, setAnchor] = useState(0), x = useSharedValue(0), from0 = useSharedValue(0), goal = useRef(0);
   useEffect(() => { const t = setInterval(() => setNow(nowS()), 20_000); return () => clearInterval(t); }, []);
   const t0 = Math.floor(now / HALF) * HALF, t1 = Math.max(t0 + 12 * 3600, Math.min(horizon, t0 + 7 * 86400)), max = useSharedValue(1e6); useEffect(() => { max.value = Math.max(0, px(t1 - t0) - vw); }, [t0, t1, vw]);
@@ -23,10 +23,11 @@ export const Guide = memo(function Guide({ list, horizon, epg, current, favorite
   /** Keeps what the remote is on inside the visible part of the timeline. */
   const follow = useCallback((left: number, width: number) => { const at = goal.current, to = left < at ? left : left + Math.min(width, 170) > at + vw ? Math.max(0, left - vw * 0.3) : at; if (to !== at) { goal.current = to; x.value = withTiming(to, { duration: 170 }); setAnchor(to); } }, [vw]);
   // Up and down stay in the same time column. Android aims for the middle of a cell, which for a long show or an empty row can be hours away.
-  const col = useRef({ ch: '', t: 0, keep: false, at: 0 });
+  const col = useRef({ ch: '', t: 0, keep: false, at: 0, a: 0, b: 0 });
+  if (away) away.current = () => { const o = col.current, n = nowS(); return !!o.ch && (o.ch === current ? o.a > n || o.b <= n : list.some((c) => c.id === current)); };
   /** Called when the remote lands on a cell: null after moving sideways, undefined after moving up or down, or the time whose cell should have been chosen. */
   const land = useCallback((ch: string, a: number, b: number, t: number, others: boolean) => {
-    const o = col.current, quick = Date.now() - o.at < 130; o.at = Date.now();
+    const o = { ...col.current, a, b }, quick = Date.now() - o.at < 130; o.at = Date.now();
     if (!o.ch || (o.ch === ch && !o.keep)) { col.current = { ...o, ch, t: Math.max(a, Math.min(t, b - 1)) }; return null; }
     const wrong = !quick && !o.keep && others && !(a <= o.t && b > o.t); col.current = { ...o, ch, keep: wrong }; return wrong ? o.t : undefined;
   }, []);

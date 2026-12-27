@@ -12,6 +12,7 @@ import { createPlayer, type Player } from '../../engine.ts';
 import { Guide } from '../../guide.tsx';
 import { RecordSheet } from '../../dvr.tsx';
 import { attempt, Bar, Big, Btn, Chip, Failed, Icon, Line, Logo, Middle, PAD, Sheet, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
+import { useFilterRow } from '../../back.ts';
 import { onStage } from '../../link.tsx';
 import { useOnTv } from '../../remote.tsx';
 import { AirTrack, Captions, Options, Screen, State, StreamDetails, stride, useAwake, useBackground, useRemote, useSideways, useStreamDetails } from '../../player.tsx';
@@ -33,6 +34,8 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const tune = (c: Channel, big = TV) => { if (big) setFull(true); if (c.id === p.state.item?.id && p.state.status !== 'error') { setFull(true); return; } setId(c.id); void p.open({ kind: 'channel', id: c.id }); setRecents((r) => { const n = [c.id, ...r.filter((x) => x !== c.id)].slice(0, 30); prefs.set('recents', n); return n; }); wake.poke(); };
   const latest = useRef(tune); latest.current = tune;
   const onPlay = useCallback((c: Channel) => latest.current(c), []), onInfo = useCallback((c: Channel, x?: ShowRow) => setInfo({ c, p: x }), []), onCell = useCallback((c: Channel, x?: ShowRow) => { setAim(false); spot.current({ c, p: x }); }, []);
+  // On a TV, Back in the guide first goes to what is playing, then to the filters.
+  const away = useRef(() => false), chip = useFilterRow(() => { if (!list.length || !away.current()) return false; setAim(true); return true; });
   // The stream runs only while this tab is on screen: providers often allow one at a time.
   useFocusEffect(useCallback(() => { here.current = true; if (TV) setAim(true); void p.open({ kind: 'channel', id: idNow.current }); const off = onStage({ playback: p, stop: () => router.dismissTo('/'), zap: (by) => zapNow.current(by > 0 ? -1 : 1) }); return () => { off(); here.current = false; setFull(false); void p.close(); }; }, []));
   const zapNow = useRef<(d: number) => void>(() => {}), idNow = useRef(id); idNow.current = id;
@@ -57,8 +60,8 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
     {!full && <View style={{ height: stage + (TV ? 4 : 0), paddingLeft: TV || wide ? PAD + (stage * 16) / 9 + 24 : 0, paddingRight: PAD }}>{(TV || wide) && <Beside c={ch} epg={epg} show={spot} />}</View>}
     {!full && !TV && !wide && <Air c={ch} epg={epg} small favorite={favs.has(ch.id)} more={() => setInfo({ c: ch, p: epg.at(ch.guide, nowS()) })} />}
     <View style={[{ flex: 1 }, full && { display: 'none' }]}>
-      <TVFocusGuideView autoFocus style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><Filters lineup={lineup} favorites={favorites.length > 0} recents={recents.length > 0} filter={filter} pick={setFilter} /><Btn quiet icon="record" label="Schedule" accessibilityLabel="Schedule and recordings" onPress={() => router.push('/recordings')} style={{ height: 34 }} /></TVFocusGuideView>
-      {list.length ? <Guide key={filter.type === 'group' ? filter.group : filter.type} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
+      <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><Filters lineup={lineup} favorites={favorites.length > 0} recents={recents.length > 0} filter={filter} pick={setFilter} chip={chip} /><Btn {...chip()} quiet icon="record" label="Schedule" accessibilityLabel="Schedule and recordings" onPress={() => router.push('/recordings')} style={{ height: 34 }} /></TVFocusGuideView>
+      {list.length ? <Guide key={filter.type === 'group' ? filter.group : filter.type} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} away={away} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
     </View>
     <View style={[box, { backgroundColor: '#000', overflow: 'hidden' }]}>
       <Screen player={player} /><Captions player={player} raised={full && wake.awake} size={full ? 22 : 13} /><State player={player} first={TV && full} />
@@ -74,9 +77,9 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   </View>;
 }
 /** These two stay out of the screen's own drawing, which happens several times a second while something plays. */
-const Filters = memo(function Filters({ lineup, favorites, recents, filter, pick }: { lineup: NonNullable<ReturnType<typeof useLineup>['lineup']>; favorites: boolean; recents: boolean; filter: Filter; pick: (f: Filter) => void }) {
+const Filters = memo(function Filters({ lineup, favorites, recents, filter, pick, chip }: { lineup: NonNullable<ReturnType<typeof useLineup>['lineup']>; favorites: boolean; recents: boolean; filter: Filter; pick: (f: Filter) => void; chip: ReturnType<typeof useFilterRow> }) {
   const chips: [Filter, string][] = [[{ type: 'all' }, 'All'], ...(favorites ? [[{ type: 'favorites' }, 'Favorites'] as [Filter, string]] : []), ...(recents ? [[{ type: 'recent' }, 'Recent'] as [Filter, string]] : []), ...(lineup.groups.length > 1 ? lineup.groups.map((g) => [{ type: 'group', group: g.name }, g.name] as [Filter, string]) : [])], isF = (f: Filter) => f.type === filter.type && (f.type !== 'group' || (filter.type === 'group' && filter.group === f.group));
-  return <ScrollView {...STEPS} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 3, paddingHorizontal: 3 }}>{chips.map(([f, n]) => <Chip key={n} label={n} on={isF(f)} onPress={() => { pick(f); prefs.set('filter', f); }} />)}</ScrollView>;
+  return <ScrollView {...STEPS} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 3, paddingHorizontal: 3 }}>{chips.map(([f, n]) => <Chip {...chip(isF(f))} key={n} label={n} on={isF(f)} onPress={() => { pick(f); prefs.set('filter', f); }} />)}</ScrollView>;
 });
 interface Shown { c: Channel; p?: ShowRow }
 /** Next to the picture: the channel, or on a TV whatever the remote is on in the guide. */
