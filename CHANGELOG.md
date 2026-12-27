@@ -1,5 +1,18 @@
 # Changelog
 
+## Not released yet
+
+Playback was tried with about fifty kinds of files and channels in a browser, the desktop app, Android, Android TV and a Roku simulator. Update the server and the apps to get all of this.
+
+- **A channel that falls silent carries on where it stopped.** Before, the last seconds came again and again until the source was back, and after half a minute the app gave up. Now it waits for about a minute and repeats nothing.
+- **Fewer waits right after a channel or a video opens.** Players heard too late that there was more to play.
+- **TVs that promise 5.1 sound and then stand still** get stereo after a few seconds, and that is remembered. "Always stereo sound" under You turns it on by hand.
+- **A picture that stands still is noticed** and started again.
+- **Films begin at the beginning on Roku**, also when their keyframes are far apart.
+- **More files play right:** AAC with 7.1 sound, fragmented MP4 (skipping works now), Dolby Vision without a normal picture, videos turned on their side, files with a cover picture first, and old recordings with wrong or missing color details.
+- **Subtitles drawn into HDR films** are bright enough to read.
+- **Fewer picture glitches from AMD graphics cards** with older drivers, like the one in the Docker image.
+
 ## 0.3.0
 
 - **Android TV and Roku: Back goes up one step at a time** instead of straight to Home. In the guide it goes to the channel that is playing, then to the categories, then to the tabs, and then to the tab you came from. Movies and TV shows work the same way, and coming back from the schedule or from search puts you where you were.

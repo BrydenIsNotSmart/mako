@@ -25,6 +25,7 @@ sub init()
     m.live = false
     m.clock = CreateObject("roTimespan")
     m.carried = 0
+    m.cut = 0
     renew()
     m.top.quality = 0
     m.cues = []
@@ -136,9 +137,15 @@ sub askPlay(c as object)
     if m.top.kind = "channel" then b["id"] = m.top.itemId else b["id"] = val(m.top.itemId, 10)
     if m.track <> invalid then b["audio"] = m.track
     if m.burn <> invalid then b["burn"] = m.burn
-    if c.where <> invalid then b["start"] = "@at"
+    at = invalid
+    seen = invalid
+    if c.where <> invalid then at = c.where.at
+    if c.where <> invalid then seen = c.where.seen
+    if at <> invalid then b["start"] = "@at"
+    if seen <> invalid then b["seen"] = "@seen"
     body = FormatJson(b)
-    if c.where <> invalid then body = body.replace(chr(34) + "@at" + chr(34), moment(c.where.at))
+    if at <> invalid then body = body.replace(chr(34) + "@at" + chr(34), moment(at))
+    if seen <> invalid then body = body.replace(chr(34) + "@seen" + chr(34), moment(seen))
     api("POST", "/play", body, onPlay, c, { as: "moments" })
 end sub
 ' A place on the timeline as the server counts it.
@@ -174,8 +181,9 @@ sub onPlay(res as object, c as object)
     m.hls = s.hls = true
     m.settle = false
     if m.live
-        if c.where = invalid or t.base = 0 then t.base = s.window.from
-        m.settle = c.where = invalid
+        m.settle = true
+        if c.where <> invalid then m.settle = c.where.at = invalid
+        if m.settle or t.base = 0 then t.base = s.window.from
         m.startAt = rel(s, "start")
         m.behindLive = 10.0
         m.zero = invalid
@@ -384,6 +392,15 @@ sub onState()
             failed(true)
             return
         end if
+        ' So does a stream whose making broke off. A file that is shorter than it says ends at the same place again.
+        rest = m.top.duration - m.top.position
+        least = m.top.duration * 0.02
+        if least < 20 then least = 20
+        if m.top.session.hls = true and rest > least and abs(rest - m.cut) > 3
+            m.cut = rest
+            failed(m.top.session.mode = "transcode")
+            return
+        end if
         m.top.status = "ended"
         m.top.position = m.top.duration
         ping()
@@ -435,13 +452,14 @@ sub failed(gone as boolean)
     where = whereNow()
     ' Once a channel has played, trouble is the connection's fault, not the format's.
     if m.live and m.started = true and abs(m.top.position - m.since) > 5 then gone = true
-    if gone and m.retries < 3
+    ' A channel that fell silent gets about a minute, because the server needs a while to call the source again.
+    if gone and m.retries < pick(m.live, 8, 3)
         m.retries += 1
         m.carried = 1
         begin(where)
         return
     end if
-    if s.mode <> "transcode" and not gone
+    if s.mode <> "transcode" and (m.live or not gone)
         m.mode = pick(s.mode = "direct", "remux", "transcode")
         m.carried = 1
         begin(where)
@@ -578,7 +596,8 @@ sub goLive()
     begin(invalid)
 end sub
 function whereNow() as dynamic
-    if m.live and m.top.behind < 6 then return invalid
+    ' at: invalid is live. seen: what was shown already and should not come again.
+    if m.live and m.top.behind < 6 then return { at: invalid, seen: m.top.position }
     if m.top.seeking >= 0 then return { at: m.top.seeking }
     return { at: m.top.position }
 end function

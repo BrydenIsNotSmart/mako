@@ -3,6 +3,7 @@ package app.mako.caps
 import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.os.Build
@@ -44,7 +45,7 @@ class CapsModule : Module() {
   }
   override fun definition() = ModuleDefinition {
     Name("MakoCaps")
-    Function("get") { mapOf("video" to video(), "audio" to audio(), "hdr" to hdr(), "surround" to (channels() > 2)) }
+    Function("get") { mapOf("video" to video(), "audio" to audio(), "hdr" to hdr(), "surround" to (channels() > 2), "most" to most(), "dolby" to dolby()) }
     // For a phone that is used as the remote.
     AsyncFunction("key") { code: Int -> press(code) }.runOnQueue(Queues.MAIN)
     AsyncFunction("stats") { player: VideoPlayer -> stats(player.player) }.runOnQueue(Queues.MAIN)
@@ -66,12 +67,32 @@ class CapsModule : Module() {
   private fun video(): List<String> {
     val out = mutableListOf<String>()
     if (decodes("video/avc")) out += "h264"
-    // Most HEVC files at home are 10 bit, so an 8 bit decoder is not enough to promise it.
-    if (decoders.any { d -> d.supportedTypes.any { it.equals("video/hevc", true) } && d.getCapabilitiesForType("video/hevc").profileLevels.any { it.profile >= CodecProfileLevel.HEVCProfileMain10 } }) out += "hevc"
+    if (decodes("video/hevc")) out += "hevc"
     if (decodes("video/av01")) out += "av1"
     if (decodes("video/x-vnd.on2.vp9")) out += "vp9"
     if (decodes("video/mpeg2")) out += "mpeg2video"
     return out
+  }
+  /** The largest and fastest video of each kind, and whether it may have 10 bits. A decoder that is only a program manages films in HD, but stutters in 4K. */
+  private fun most(): Map<String, Map<String, Any>> = listOf(Triple("h264", "video/avc", Int.MAX_VALUE), Triple("hevc", "video/hevc", CodecProfileLevel.HEVCProfileMain10), Triple("av1", "video/av01", CodecProfileLevel.AV1ProfileMain10), Triple("vp9", "video/x-vnd.on2.vp9", CodecProfileLevel.VP9Profile2)).mapNotNull { (name, mime, deep) ->
+    val all = decoders.filter { d -> d.supportedTypes.any { it.equals(mime, true) } }
+    val chips = all.filter { if (Build.VERSION.SDK_INT >= 29) it.isHardwareAccelerated else !it.name.startsWith("OMX.google.") && !it.name.startsWith("c2.android.") }
+    (chips.ifEmpty { all }).mapNotNull { d -> runCatching { limits(d.getCapabilitiesForType(mime), chips.isNotEmpty(), name == "h264", deep) }.getOrNull() }.maxByOrNull { (it["bits"] as Int) * 1e12 + (it["rate"] as Double) }?.let { name to it }
+  }.toMap()
+  private fun limits(c: MediaCodecInfo.CodecCapabilities, chip: Boolean, common: Boolean, deep: Int): Map<String, Any>? {
+    val v = c.videoCapabilities ?: return null
+    val (w, h) = listOf(4096 to 2160, 3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720).firstOrNull { (w, h) -> (chip || w <= 1920) && v.isSizeSupported(w, h) } ?: return null
+    // Every device plays common video in 60 pictures a second, whatever its list says.
+    val fps = listOf(60.0, 50.0, 30.0).firstOrNull { (chip || common || it <= 30) && v.areSizeAndRateSupported(w, h, it) } ?: 30.0
+    val hd = if (common && w >= 1920) 1920.0 * 1080 * 60 else 0.0
+    return mapOf("width" to w, "height" to h, "rate" to maxOf(w.toDouble() * h * fps, hd), "bits" to if (c.profileLevels.any { it.profile >= deep }) 10 else 8)
+  }
+  /** Both the decoder and the screen have to know Dolby Vision. */
+  @Suppress("DEPRECATION")
+  private fun dolby(): Boolean {
+    val d = (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY) ?: return false
+    val types = if (Build.VERSION.SDK_INT >= 34) d.mode.supportedHdrTypes else d.hdrCapabilities?.supportedHdrTypes
+    return types?.contains(Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION) == true && decoders.any { x -> x.supportedTypes.any { it.equals("video/dolby-vision", true) } && runCatching { x.getCapabilitiesForType("video/dolby-vision").profileLevels.any { it.profile == CodecProfileLevel.DolbyVisionProfileDvheStn } }.getOrDefault(false) }
   }
   private fun outputs() = manager().getDevices(AudioManager.GET_DEVICES_OUTPUTS)
   private fun channels() = outputs().maxOfOrNull { o -> o.channelCounts.maxOrNull() ?: 2 } ?: 2

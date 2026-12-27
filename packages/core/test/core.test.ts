@@ -83,6 +83,15 @@ test('a run of quick steps adds up and moves the player once at the end', async 
   assert.equal(p.state.position, 150); assert.deepEqual(engine.seeks, [190]); await wait(320);
   assert.deepEqual(engine.seeks, [190, 150]); assert.equal(p.state.seeking, null); p.close();
 });
+test('starts again when the picture stands still, in stereo when 5.1 never began', async () => {
+  const tick = (p: Playback, n: number) => { for (let i = 0; i < n; i++) (p as any).watch(); };
+  const { p, plays, prefs } = rig({ mode: 'remux', hls: true, live: true, start: 990, window: { from: 100, edge: 1000, now: 1 }, audio: [{ index: 0, lang: 'eng', codec: 'ac3', channels: 6 }] }); (p as any).caps = { surround: true, audio: ['aac', 'ac3'] };
+  await p.open({ kind: 'channel', id: 'a' }); p.playing(); p.time(990, 995, 1000, 900); tick(p, 7); assert.equal(plays.length, 1); tick(p, 2); await wait(5);
+  assert.deepEqual([plays.length, plays[0].caps.surround, plays[1].caps.surround, plays[1].mode], [2, true, false, '']);
+  p.playing(); for (let i = 0; i < 15; i++) p.time(990 + i / 4, 1000, 1000, 900); assert.equal(prefs.get('stereo'), true, 'remembers what helped');
+  tick(p, 9); await wait(5); assert.deepEqual([plays.length, plays[2].mode, plays[2].caps.surround], [3, '', false], 'the same again after a stop in the middle');
+  p.playing(); p.time(994, 1000, 1000, 900); p.pause(); tick(p, 20); assert.equal(plays.length, 3); p.close();
+});
 test('live: rewinds inside the stream, further back through the server, and returns to live', async () => {
   const t0 = 1_800_000_000, now = Date.now() / 1000;
   const { p, plays, engine } = rig({ mode: 'remux', hls: true, live: true, start: t0 - 10, window: { from: t0 - 3000, edge: t0, now } });
@@ -98,6 +107,8 @@ test('live: rewinds inside the stream, further back through the server, and retu
   p.playing(); p.time(t0 - 9, t0 - 2, t0 - 2, t0 - 20);
   p.seek(0); await wait(400); assert.equal(plays[3].start, t0 - 2999, 'no further than the buffer');
   p.playing(); p.time(t0 - 2990, t0 - 2900, t0 - 2900, t0 - 3000); p.ended(); await wait(5); assert.equal(plays[4].start, t0 - 2990, 'carries on after the stream ends');
+  for (let i = 0; i < 7; i++) { p.ended(); await wait(5); } assert.equal(p.state.status, 'loading', 'patient with a channel that fell silent'); assert.equal(plays[4].seen, t0 - 2990, 'and repeats nothing');
+  p.ended(); await wait(5); assert.equal(plays.at(-1).mode, 'transcode'); p.ended(); assert.equal(p.state.status, 'error');
   p.close();
 });
 test('live: the bar covers the shows that can still be watched', () => {

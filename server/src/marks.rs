@@ -139,7 +139,7 @@ async fn print(app: &App, path: &Path, p: &Probe, from: f64, len: f64) -> anyhow
 /// How the picture looks, `fps` times a second. With `keys` only whole pictures are decoded, which is quick even for 4K.
 async fn looks(app: &App, path: &Path, from: f64, len: f64, fps: f64, keys: bool) -> anyhow::Result<Vec<Look>> {
     let mut c = quiet(app); c.args(probe::quick(path).await); if keys { c.args(["-skip_frame", "nokey"]); }
-    let mut run = c.args(["-ss", &format!("{from:.2}"), "-t", &format!("{len:.2}"), "-i"]).arg(path).args(["-map", "0:v:0", "-vf", &format!("fps={fps}:start_time=0,scale={W}:{H}:flags=area,format=gray"), "-f", "rawvideo", "-"]).spawn()?;
+    let mut run = c.args(["-ss", &format!("{from:.2}"), "-t", &format!("{len:.2}"), "-i"]).arg(path).args(["-map", "0:V:0", "-vf", &format!("fps={fps}:start_time=0,scale={W}:{H}:flags=area,format=gray"), "-f", "rawvideo", "-"]).spawn()?;
     let (mut rd, mut frame, mut v) = (run.stdout.take().unwrap(), vec![0u8; W * H], vec![]);
     tokio::time::timeout(SLOW, async { while rd.read_exact(&mut frame).await.is_ok() { v.push(look(&frame)); } }).await.map_err(|_| anyhow::anyhow!("took too long to read"))?;
     if v.is_empty() { anyhow::bail!("no picture could be read"); } Ok(v)

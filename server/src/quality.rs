@@ -115,7 +115,7 @@ pub fn facts(p: &Probe, ext: &str, track: Option<usize>, sent: Sent<'_>, why: &s
     let out = match sent {
         Sent::File => json!({ "container": "The file itself", "video": "Unchanged", "audio": if a.is_some() { "Unchanged" } else { "" }, "encoder": "" }),
         Sent::Same { ts, sound: s } => json!({ "container": wrap(ts), "video": "Unchanged", "audio": sound(s), "encoder": "" }),
-        Sent::Made { ts, sound: s, w, h, kbps, flat, encoder } => json!({ "container": wrap(ts), "video": format!("H.264, {w} × {h}, up to {}{}", mbps(kbps), if flat { ", HDR turned into normal colours" } else { "" }), "audio": sound(s), "encoder": encoder }),
+        Sent::Made { ts, sound: s, w, h, kbps, flat, encoder } => json!({ "container": wrap(ts), "video": format!("H.264, {w} × {h}, up to {}{}", mbps(kbps), if flat { ", HDR turned into normal colors" } else { "" }), "audio": sound(s), "encoder": encoder }),
     };
     json!({ "why": why, "codec": v.map(|v| codec(&v.codec)), "height": v.map(|v| v.height), "sent": out,
         "source": { "container": container(p, ext), "video": v.map(video).unwrap_or_default(), "picture": v.map(picture).unwrap_or_default(), "kbps": p.kbps, "audio": a.map(audio).unwrap_or_default() } })
@@ -128,7 +128,7 @@ mod tests {
         let p = Probe { format: "matroska,webm".into(), kbps: 18_400, video: Some(Video { codec: "hevc".into(), width: 3840, height: 1600, bits: 10, hdr: true, fps: 24000.0 / 1001.0, level: 153, profile: "Main 10".into(), ..Default::default() }), audio: vec![Audio { codec: "truehd".into(), channels: 8, ..Default::default() }], ..Default::default() };
         let f = facts(&p, "mkv", Some(0), Sent::Made { ts: false, sound: Sound::Made { channels: 2 }, w: 1920, h: 800, kbps: 12_000, flat: true, encoder: "VAAPI" }, "x");
         assert_eq!(f["source"], json!({ "container": "MKV", "video": "HEVC Main 10, level 5.1", "picture": "3840 × 1600, 23.976 fps, 10-bit, HDR", "kbps": 18_400, "audio": "Dolby TrueHD 7.1" }));
-        assert_eq!(f["sent"], json!({ "container": "HLS, MP4", "video": "H.264, 1920 × 800, up to 12 Mbps, HDR turned into normal colours", "audio": "AAC stereo, 192 kbps", "encoder": "VAAPI" }));
+        assert_eq!(f["sent"], json!({ "container": "HLS, MP4", "video": "H.264, 1920 × 800, up to 12 Mbps, HDR turned into normal colors", "audio": "AAC stereo, 192 kbps", "encoder": "VAAPI" }));
         // A file nobody could read much about still gives an answer.
         assert_eq!(facts(&Probe::default(), "", Some(3), Sent::File, "")["source"]["video"], "");
     }

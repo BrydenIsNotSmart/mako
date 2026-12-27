@@ -10,7 +10,21 @@ function deviceCaps() as object
     hdr = false
     p = d.getDisplayProperties()
     if p <> invalid and p.hdr10 = true then hdr = true
-    return { "containers": ["mp4", "mkv"], "video": video, "audio": audio, "hdr": hdr, "surround": false, "ts": true }
+    ' H.264 goes up to 1080p on every Roku. Anything larger stutters or stays black.
+    most = { "h264": { "width": 1920, "height": 1080, "rate": 125000000, "bits": 8 } }
+    ' A TV with HDR takes 4K with 10 bits. Others are asked, and one that answers nothing useful is left to try.
+    if not hdr
+        deep = d.canDecodeVideo({ codec: "hevc", profile: "main 10", level: "4.1" }).result = true
+        plain = d.canDecodeVideo({ codec: "hevc", profile: "main", level: "4.1" }).result = true
+        large = d.canDecodeVideo({ codec: "hevc", profile: "main", level: "5.0" }).result = true
+        if plain or deep
+            hevc = { "width": 1920, "height": 1080, "rate": 125000000, "bits": 8 }
+            if large then hevc = { "width": 4096, "height": 2160, "rate": 540000000, "bits": 8 }
+            if deep then hevc.bits = 10
+            most["hevc"] = hevc
+        end if
+    end if
+    return { "containers": ["mp4", "mkv"], "video": video, "audio": audio, "hdr": hdr, "surround": false, "ts": true, "most": most }
 end function
 ' "Living Room Roku"
 function deviceName() as string
