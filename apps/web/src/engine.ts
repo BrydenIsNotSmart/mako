@@ -2,13 +2,21 @@ import Hls from 'hls.js';
 import { Playback, type Api, type Caps, type Engaged, type Engine, type EngineEvents } from '@mako/core';
 import { prefs } from './ui.tsx';
 
+type Most = NonNullable<Caps['most']>;
 const can = (type: string) => (typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(type)) || document.createElement('video').canPlayType(type) !== '';
 /** What this browser decodes. The server converts everything else. */
 export function browserCaps(): Caps {
   const video = [['h264', 'video/mp4; codecs="avc1.640029"'], ['hevc', 'video/mp4; codecs="hvc1.1.6.L150.B0"'], ['av1', 'video/mp4; codecs="av01.0.08M.08"'], ['vp9', 'video/mp4; codecs="vp09.00.50.08"']];
   const audio = [['aac', 'audio/mp4; codecs="mp4a.40.2"'], ['mp3', 'audio/mpeg'], ['opus', 'audio/mp4; codecs="opus"'], ['flac', 'audio/mp4; codecs="flac"'], ['ac3', 'audio/mp4; codecs="ac-3"'], ['eac3', 'audio/mp4; codecs="ec-3"']];
   const has = (l: string[][]) => l.filter(([, t]) => can(t)).map(([n]) => n);
-  return { containers: ['mp4', 'm4v', 'mov', 'webm'], video: has(video), audio: has(audio), hdr: matchMedia('(dynamic-range: high)').matches, surround: false };
+  return { containers: ['mp4', 'm4v', 'mov', 'webm'], video: has(video), audio: has(audio), hdr: matchMedia('(dynamic-range: high)').matches, surround: false, most };
+}
+/** How large, how fast and with how many bits. Starts from what the browser says it can read, and shrinks where it admits that 4K would stutter. */
+const LARGE = [['h264', 'avc1.640033', 'avc1.6E0033'], ['hevc', 'hvc1.1.6.L153.B0', 'hvc1.2.4.L153.B0'], ['av1', 'av01.0.12M.08', 'av01.0.12M.10'], ['vp9', 'vp09.00.51.08', 'vp09.02.51.10']];
+const most: Most = Object.fromEntries(LARGE.map(([name, plain, deep]) => { const large = can(`video/mp4; codecs="${plain}"`); return [name, { width: large ? 4096 : 1920, height: large ? 2160 : 1080, rate: 0, bits: name !== 'h264' && can(`video/mp4; codecs="${deep}"`) ? 10 : 8 }]; }));
+for (const [name, plain, deep] of LARGE) {
+  const m = most[name]; if (m.width < 3840) continue;
+  void navigator.mediaCapabilities?.decodingInfo({ type: 'media-source', video: { contentType: `video/mp4; codecs="${m.bits > 8 ? deep : plain}"`, width: 3840, height: 2160, bitrate: 25_000_000, framerate: 24 } }).then((r) => { if (r.supported && r.smooth) return; m.width = 1920; m.height = 1080; }, () => {});
 }
 
 /** What the pages need from whatever draws the video. */

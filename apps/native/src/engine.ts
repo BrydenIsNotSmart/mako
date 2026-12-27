@@ -16,7 +16,8 @@ export class NativeEngine implements Engine {
     this.subs = [
       p.addListener('statusChange', ({ status, error }) => {
         if (!this.src) return;
-        if (status === 'error') { this.src = null; on.failed(/\b(404|410)\b/.test(error?.message ?? '')); return; }
+        // The last kind has no words of its own: nothing new came for a while, because the channel fell silent.
+        if (status === 'error') { const live = this.src.live; this.src = null; on.failed((live ? /\b(404|410)\b|Source error\s*$/ : /\b(404|410)\b/).test(error?.message ?? '')); return; }
         if (status === 'loading') { on.waiting(); return; }
         if (status === 'readyToPlay') { if (!this.placed) { this.placed = true; if (!this.src.live && Math.abs(p.currentTime - this.src.start) > 0.75) p.currentTime = this.src.start; if (this.want) p.play(); } if (p.playing) on.playing(); else if (!this.want && Math.abs(p.currentTime - this.src.start) < 3) { this.cover(false); on.paused(); } }
       }),
