@@ -18,8 +18,11 @@ re!(LEAD_NUM, r"(?i)^\s*(?:e|ep|episode)?[\s._-]*(\d{1,3})(?:$|[\s._-])");
 re!(DASH_NUM, r"\s-\s(?:e|ep|episode)?\s?(\d{1,4})(?:v\d)?(?:$|[\s\[(])");
 re!(SEASON_DIR, r"(?i)^(?:season|series|staffel|saison|s)[\s._-]*(\d{1,4})(?:$|[^\d])");
 re!(EXTRA_DIR, r"(?i)^(extras?|featurettes?|behind the scenes|deleted scenes|interviews|scenes|shorts|trailers?|samples?|bonus|other|theme-music|backdrops|\..*|@eadir|#recycle|lost\+found|\$recycle\.bin)$");
-re!(EXTRA_FILE, r"(?i)(?:^|[-._ ])(trailer|sample|featurette|behindthescenes|deleted|interview|scene|short)$");
+re!(EXTRA_FILE, r"(?i)(?:(?:^|[-._ ])(trailer|sample)|-(featurette|behindthescenes|deleted|deletedscene|interview|scene|short|other))$");
+// An episode may be called "The Interview" or "Trailer".
+re!(NAMED, r"(?i)(?:s\d{1,3}[ .]?e\d{1,4}|\d{4}-\d\d-\d\d) - \S");
 re!(SPACES, r"\s+");
+re!(CLOCK, r"^\s*[-._ T]*\d\d[-._: ]\d\d(?:[-._: ]\d\d)?(?:$|[\s._-]+)");
 
 pub const VIDEO: &[&str] = &["mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "m2ts", "mts", "wmv", "mpg", "mpeg", "flv", "ogv", "vob", "3gp", "divx"];
 
@@ -30,7 +33,7 @@ pub struct Named { pub title: String, pub year: Option<i64>, /// e.g. "tmdb:603"
 pub struct Episode { pub show: Named, pub season: i64, pub number: i64, pub last: i64, pub name: String }
 
 pub fn skip_dir(name: &str) -> bool { EXTRA_DIR.is_match(name) }
-pub fn skip_file(stem: &str) -> bool { EXTRA_FILE.is_match(stem) && !PAREN_YEAR.is_match(stem.rsplit(' ').next().unwrap_or("")) }
+pub fn skip_file(stem: &str) -> bool { EXTRA_FILE.is_match(stem) && !NAMED.is_match(stem) }
 
 fn spaced(s: &str) -> String {
     // Dots are separators only when the name has no real spaces ("Mr. Robot" keeps its dot).
@@ -98,9 +101,19 @@ pub fn episode(dirs: &[&str], stem: &str) -> Option<Episode> {
     if show.title.is_empty() { return None; }
     let rest = spaced(&stem[end.min(stem.len())..]);
     let cut = JUNK.find(&rest).map(|m| m.start()).unwrap_or(rest.len());
-    let title = tidy(if rest.starts_with('[') { "" } else { &rest[..cut] }.split(" [").next().unwrap_or("").trim_end_matches(')'));
+    let title = own_name(&tidy(if rest.starts_with('[') { "" } else { &rest[..cut] }.split(" [").next().unwrap_or("").trim_end_matches(')')), &show.title, season);
     Some(Episode { show, season, number, last, name: title })
 }
+
+/// Recorders name the news after its date: `News - 2026-07-06 22 00 00 - News`. The clock and the show's own name say nothing about one evening.
+pub fn own_name(name: &str, show: &str, season: i64) -> String {
+    if season < 1900 { return name.into(); }
+    let n = tidy(&CLOCK.replace(name, "")); if fold(&n) == fold(show) { String::new() } else { n }
+}
+/// The day an episode was on, when that is what its season and number stand for: 2026 and 706 are July 6.
+pub fn day_of(season: i64, number: i64) -> Option<chrono::NaiveDate> { if season < 1900 { return None; } chrono::NaiveDate::from_ymd_opt(season as i32, (number / 100) as u32, (number % 100) as u32) }
+/// What an episode without a name is called.
+pub fn called(name: &str, season: i64, number: i64) -> String { if !name.is_empty() { name.into() } else { day_of(season, number).map(|d| d.format("%B %-d, %Y").to_string()).unwrap_or_else(|| format!("Episode {number}")) } }
 
 /// Lower case, no accents or punctuation: used for keys and for comparing names.
 pub fn fold(s: &str) -> String {
@@ -133,6 +146,12 @@ pub fn age_of(cert: &str) -> Option<i64> {
 mod tests {
     use super::*;
     fn m(dirs: &[&str], s: &str) -> (String, Option<i64>) { let n = movie(dirs, s); (n.title, n.year) }
+    #[test] fn dated_shows() {
+        let e = episode(&["KRIS 6 News at Ten (1999)", "Season 2026"], "KRIS 6 News at Ten (1999) - 2026-07-06 22 00 00 - KRIS 6 News at Ten").unwrap();
+        assert_eq!((e.season, e.number, e.name.as_str()), (2026, 706, "")); assert_eq!(called(&e.name, e.season, e.number), "July 6, 2026");
+        assert_eq!(episode(&[], "The Daily Show - 2024-02-13 - Guest Name").unwrap().name, "Guest Name"); assert_eq!(day_of(2026, 1340), None); assert_eq!(day_of(3, 12), None);
+        assert_eq!(own_name("12 30 at the table", "Lunch", 1), "12 30 at the table");
+    }
     #[test] fn movies() {
         assert_eq!(m(&[], "The.Matrix.1999.1080p.BluRay.x264-GRP"), ("The Matrix".into(), Some(1999)));
         assert_eq!(m(&["Alien (1979)"], "alien-directors-cut"), ("Alien".into(), Some(1979)));
@@ -158,6 +177,6 @@ mod tests {
         assert_eq!(sort_key("The Office"), "office");
         assert_eq!(fold("Amélie & Co."), "amelie and co");
         assert_eq!(age_of("PG-13"), Some(13));
-        assert!(skip_file("Dune-trailer") && !skip_file("The Big Short (2015)") && skip_dir("Featurettes"));
+        assert!(skip_file("Dune (2021)-trailer") && skip_file("The Big Short (2015)-short") && !skip_file("The Interview") && skip_file("Dune-trailer") && !skip_file("The Big Short (2015)") && !skip_file("Seinfeld - S09E03 - The Trailer") && !skip_file("Tonight - 2026-07-06 - Interview") && skip_file("Show S01E05-trailer") && skip_dir("Featurettes"));
     }
 }

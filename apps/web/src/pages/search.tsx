@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { day, episodeCode, findWord, nowS, time, useFind, useMe, useSearch } from '@mako/core';
+import { day, episodeLine, findWord, nowS, time, useFind, useMe, useSearch } from '@mako/core';
 import { findPath } from './discover.tsx';
 import { Art, Dialog, I, Logo, Spinner } from '../ui.tsx';
 
@@ -12,7 +12,7 @@ export function Search({ onClose }: { onClose: () => void }) {
     for (const f of away?.filter((f) => f.state !== 'here').slice(0, 6) ?? []) out.push({ group: 'Not on this server', key: `f${f.kind}${f.id}`, to: findPath(f), art: <Art title={f.title} src={f.poster} w={120} />, name: f.title, more: [f.kind === 'movie' ? 'Movie' : 'Show', f.year, findWord(f)].filter(Boolean).join(' · ') });
     if (d) for (const c of d.channels) out.push({ group: 'Channels', key: `c${c.id}`, to: `/live?ch=${c.id}`, art: <Logo id={c.id} name={c.name} has={c.logo} />, name: c.name, more: `Channel ${c.num}` });
     if (d) for (const p of d.programmes) { const on = p.start <= nowS(); out.push({ group: 'On TV', key: `p${p.id}${p.channelId}`, to: `/live?ch=${p.channelId}`, art: <Logo id={p.channelId} name={p.channel} has={p.logo} />, name: p.title, more: `${on ? 'On now' : `${day(p.start)}, ${time(p.start)}`} · ${p.channel}` }); }
-    if (d) for (const e of d.episodes) out.push({ group: 'Episodes', key: `e${e.id}`, to: `/watch/episode/${e.id}`, art: <Art title={e.show} src={e.still} wide w={200} />, name: e.name, more: `${e.show} · ${episodeCode(e)}` });
+    if (d) for (const e of d.episodes) out.push({ group: 'Episodes', key: `e${e.id}`, to: `/watch/episode/${e.id}`, art: <Art title={e.show} src={e.still} wide w={200} />, name: e.name, more: episodeLine(e) === e.name ? e.show : `${e.show} · ${episodeLine(e).split(' · ')[0]}` });
     return out;
   }, [d, away]);
   useEffect(() => setSel(0), [d]); useEffect(() => { box.current?.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }); }, [sel]);

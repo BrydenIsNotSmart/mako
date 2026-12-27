@@ -190,7 +190,11 @@ class Art
             m.name.text = title
         else
             m.from.color = colors().raise
-            m.img.uri = imageUrl(src, pick(m.wide, 480, 400))
+            u = imageUrl(src, pick(m.wide, 480, 400))
+            if m.img.uri <> u
+                m.img.uri = ""
+                m.img.uri = u
+            end if
         end if
     end sub
     sub paper(color as string)
@@ -235,6 +239,87 @@ class Art
         if watched then m.tick.uri = "pkg:/images/icons/" + sign + ".png"
         m.badgeText.visible = not watched
         m.badgeText.text = count.toStr()
+    end sub
+end class
+
+' What a playlist looks like: four of its posters in a square, one poster, or an icon when empty.
+class Mosaic
+    root as object
+    w as float
+    back as object
+    sign as object
+    tiles as object
+    mask as object
+    key as string
+    function new(parent as object, w as dynamic, radius = 10 as integer)
+        m.w = w
+        m.root = group(parent)
+        m.back = rect(m.root, 0, 0, w, w, colors().raise)
+        s = smaller(34, w * 0.24)
+        m.sign = icon(m.root, "queue", (w - s) / 2, (w - s) / 2, s, colors().soft)
+        m.tiles = []
+        for i = 0 to 3
+            p = add(m.root, "Poster", { loadDisplayMode: "scaleToZoom", visible: false })
+            signed(p)
+            m.tiles.push(p)
+        end for
+        m.mask = cut(m.root, w, w, radius, colors().bg)
+        m.key = "-"
+    end function
+    sub set(pics as dynamic)
+        list = []
+        if pics <> invalid
+            for each a in pics
+                if some(a) and list.count() < 4 then list.push(a)
+            end for
+        end if
+        k = joined(list, "|")
+        if k = m.key then return
+        m.key = k
+        if list.count() = 0
+            m.sign.visible = true
+            for each p in m.tiles
+                p.visible = false
+                p.uri = ""
+            end for
+        else if list.count() >= 4
+            m.sign.visible = false
+            half = m.w / 2
+            want = pick(m.w >= 120, 320, 200)
+            for i = 0 to 3
+                p = m.tiles[i]
+                place(p, (i mod 2) * half, (i \ 2) * half)
+                resize(p, half, half)
+                p.loadWidth = half * 2
+                p.loadHeight = half * 2
+                u = imageUrl(list[i], want)
+                if p.uri <> u
+                    p.uri = ""
+                    p.uri = u
+                end if
+                p.visible = true
+            end for
+        else
+            m.sign.visible = false
+            p = m.tiles[0]
+            place(p, 0, 0)
+            resize(p, m.w, m.w)
+            p.loadWidth = m.w * 2
+            p.loadHeight = m.w * 2
+            u = imageUrl(list[0], 400)
+            if p.uri <> u
+                p.uri = ""
+                p.uri = u
+            end if
+            p.visible = true
+            for i = 1 to 3
+                m.tiles[i].visible = false
+                m.tiles[i].uri = ""
+            end for
+        end if
+    end sub
+    sub paper(color as string)
+        m.mask.blendColor = color
     end sub
 end class
 

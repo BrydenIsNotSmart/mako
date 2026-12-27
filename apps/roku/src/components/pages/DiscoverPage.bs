@@ -41,6 +41,7 @@ sub onRows(res as object, n as integer)
         return
     end if
     m.found = res.data
+    m.foundKind = m.kind
     m.at = nowS()
     show()
 end sub
@@ -64,7 +65,7 @@ sub onRequests(res as object, ctx as dynamic)
     if m.top.visible and going.count() > 0 then later("asks", 15000, "askRequests")
 end sub
 sub show()
-    if m.found = invalid or m.going = invalid then return
+    if m.found = invalid or m.foundKind <> m.kind or m.going = invalid then return
     clearMiddle()
     admin = m.global.me.admin = true
     want = []

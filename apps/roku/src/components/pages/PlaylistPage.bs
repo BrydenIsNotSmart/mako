@@ -1,0 +1,280 @@
+import "pkg:/components/lib/menu.bs"
+
+' One playlist in its own hue, with Play or Carry on, Shuffle and the items.
+sub init()
+    m.on = "row"
+end sub
+sub enter()
+    if m.p = invalid then spin() else wear()
+    reload()
+end sub
+sub reload()
+    api("GET", "/playlists/" + m.top.args.id.toStr(), invalid, onPlaylist)
+end sub
+sub wear()
+    m.top.getScene().callFunc("setPaper", m.K.bg)
+end sub
+sub onPlaylist(res as object, ctx as dynamic)
+    if not res.ok
+        if m.p = invalid
+            middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        else
+            toast(res.error)
+        end if
+        return
+    end if
+    clearMiddle()
+    first = m.p = invalid
+    m.p = res.data
+    if first
+        m.K = colors(hueOf(m.p.name))
+        m.page = group(m.top)
+        m.slide = new Slide(m.top, m.page)
+        m.head = group(m.page)
+    end if
+    wear()
+    fill()
+    paint()
+end sub
+sub fill()
+    p = m.p
+    K = m.K
+    m.head.removeChildrenIndex(m.head.getChildCount(), 0)
+    posters = []
+    seenArt = {}
+    begun = false
+    for i = 0 to p.items.count() - 1
+        x = p.items[i]
+        x._rank = i + 1
+        if x.watched = true or some(x.progress) then begun = true
+        if some(x.poster) and seenArt[x.poster] = invalid and posters.count() < 4
+            seenArt[x.poster] = true
+            posters.push(x.poster)
+        end if
+    end for
+    mos = new Mosaic(m.head, 136, 10)
+    mos.paper(K.bg)
+    mos.set(posters)
+    place(mos.root, 40, 36)
+
+    kicker = "Playlist"
+    if p.mine = true and p.shared = true then kicker = "Playlist, shared with everyone here"
+    if p.mine <> true and some(p.by) then kicker = "Playlist by " + p.by
+    y = 38
+    text(m.head, { t: kicker, s: 13.5, w: "600", c: K.soft, x: 200, y: y, width: 720 })
+    y += 20
+    l = text(m.head, { t: p.name, s: 34, w: "800", x: 200, y: y, width: 720, lines: 2 })
+    y = under(l, y, 34) + 4
+    text(m.head, { t: playlistFact(p), s: 14.5, w: "500", c: K.soft, x: 200, y: y, width: 720 })
+    y += 30
+
+    items = []
+    if p.next <> invalid
+        carry = begun and p.items.count() > 0 and p.next.entry <> p.items[0].entry
+        items.push({ id: "play", icon: "play", label: pick(carry, "Carry on", "Play"), up: true })
+    end if
+    if p.items.count() > 1 then items.push({ id: "shuffle", icon: "shuffle", label: "Shuffle" })
+    if p.items.count() > 1 and begun then items.push({ id: "start", icon: "replay", label: "From the start" })
+    if p.mine = true then items.push({ id: "more", icon: "more", label: "" })
+    if m.row = invalid then m.row = new Strip(m.page, 200, y, 720)
+    m.row.set(items)
+    place(m.row.root, 200, y)
+    m.row.root.visible = items.count() > 0
+
+    m.listY = larger(196, y + 56)
+    if p.items.count() = 0
+        if m.list <> invalid
+            m.page.removeChild(m.list.root)
+            m.list = invalid
+        end if
+        text(m.head, { t: "Nothing in it yet", s: 20, w: "700", x: 40, y: m.listY + 24, width: 720 })
+        hint = pick(p.mine = true, "Hold OK on any movie, show or episode and choose Add to a playlist.", "Whoever made it has not added anything, or nothing you may watch.")
+        text(m.head, { t: hint, s: 14.5, c: K.soft, x: 40, y: m.listY + 56, width: 640, lines: 3 })
+        m.on = "row"
+    else
+        if m.list = invalid then m.list = new Lines(m.page, 32, m.listY, 896, 88, drawItem, K.bg)
+        place(m.list.root, 32, m.listY)
+        m.list.set(p.items)
+        if items.count() = 0 then m.on = "list"
+    end if
+end sub
+sub drawItem(r as object, it as object)
+    page = GetGlobalAA()
+    K = page.K
+    text(r.root, { t: it._rank.toStr(), s: 14, w: "500", c: K.soft, x: 4, y: 0, width: 32, h: 88, align: "center" })
+    r.art = new Art(r.root, 128, true)
+    place(r.art.root, 44, 8)
+    src = pick(it.kind = "movie", it.backdrop, it.still)
+    if not some(src) then src = it.still
+    if not some(src) then src = it.backdrop
+    r.art.set(it.title, src)
+    r.art.mark(it.watched = true)
+    r.art.progress(it.progress)
+    r.marked = page.p.next <> invalid and page.p.next.entry = it.entry
+    text(r.root, { t: it.title, s: 15.5, w: "600", x: 188, y: 21, width: 688 })
+    bits = []
+    if it.kind = "movie"
+        if some(it.year) then bits.push(it.year.toStr())
+    else
+        bits.push(episodeLine(it))
+    end if
+    if some(it.runtime) then bits.push(span(it.runtime * 60))
+    text(r.root, { t: joined(bits), s: 13.5, c: K.soft, x: 188, y: 45, width: 688 })
+end sub
+
+sub paint()
+    if m.row = invalid then return
+    on = m.top.isInFocusChain()
+    m.row.focus(on and m.on = "row")
+    if m.list <> invalid then m.list.focus(on and m.on = "list")
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    paint()
+end sub
+sub scroll()
+    y = 0
+    if m.on = "list" and m.list <> invalid
+        y = m.listY + m.list.ix * 88 + 44 - 270
+        if m.list.ix = 0 then y = 0
+    end if
+    m.slide.go(0, -larger(0, y))
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.p = invalid
+        if k = "OK" and m.midRow <> invalid
+            clearMiddle()
+            spin()
+            reload()
+            return true
+        end if
+        return false
+    end if
+    if k = "up"
+        if m.on = "list"
+            if m.list.move(-1)
+                scroll()
+            else if times = 0 and m.row.items.count() > 0
+                m.on = "row"
+                paint()
+                scroll()
+            end if
+        end if
+        return true
+    end if
+    if k = "down"
+        if m.on = "row" and m.list <> invalid
+            m.on = "list"
+            paint()
+            scroll()
+        else if m.on = "list"
+            if m.list.move(1) then scroll()
+        end if
+        return true
+    end if
+    if k = "left" or k = "right"
+        if m.on = "row" then m.row.move(pick(k = "left", -1, 1))
+        return true
+    end if
+    if k = "play" and m.on = "row"
+        if m.p.next <> invalid then playFrom(m.p.next)
+        return true
+    end if
+    if k = "OK" or k = "play" or k = "hold"
+        if m.on = "list" and m.list <> invalid
+            it = m.list.item()
+            if k = "hold" then itemSheet(it) else playFrom(it)
+        else if m.on = "row" and m.row.items.count() > 0
+            press(m.row.id())
+        end if
+        return true
+    end if
+    return false
+end function
+sub playFrom(it as object, over = false as boolean)
+    args = { kind: it.kind, id: it.id, queue: "p" + m.p.id.toStr() }
+    if over then args.from = 0
+    go("Watch", args)
+end sub
+sub press(id as string)
+    p = m.p
+    if id = "play" and p.next <> invalid then playFrom(p.next)
+    if id = "shuffle" then shuffleQueue("p" + p.id.toStr(), false)
+    if id = "start" and p.items.count() > 0 then playFrom(p.items[0], true)
+    if id = "more"
+        m.asked = invalid
+        sheet({ title: p.name, items: [{ id: "rename", icon: "pencil", label: "Rename" }, { id: "share", icon: pick(p.shared = true, "lock", "people"), label: pick(p.shared = true, "Keep it to myself", "Share with everyone here") }, { id: "drop", icon: "trash", label: "Delete" }] })
+    end if
+end sub
+sub itemSheet(it as object)
+    m.asked = it
+    idx = m.list.ix
+    items = [{ id: "i:play", icon: "play", label: pick(some(it.progress), "Resume", "Play") }, { id: "i:details", icon: pick(it.kind = "movie", "film", "shows"), label: pick(it.kind = "movie", "Details", "Go to the show") }, { id: "i:seen", icon: "check", label: pick(it.watched = true, "Mark as not watched", "Mark as watched") }]
+    if m.p.mine = true
+        if idx > 0 then items.push({ id: "i:up", icon: "up", label: "Move up" })
+        if idx < m.p.items.count() - 1 then items.push({ id: "i:down", icon: "down", label: "Move down" })
+        items.push({ id: "i:take", icon: "trash", label: "Remove from this playlist" })
+    end if
+    title = pick(it.kind = "movie", it.title, it.title + " · " + episodeLine(it))
+    sheet({ title: title, items: items })
+end sub
+sub onSheet(id as string)
+    if menuAnswer(id) then return
+    if id = "" then return
+    p = m.p
+    if left(id, 2) = "i:"
+        it = m.asked
+        if it = invalid then return
+        what = mid(id, 3)
+        if what = "play" then playFrom(it)
+        if what = "details" then go("Title", { id: it.titleId })
+        if what = "seen"
+            now = not (it.watched = true)
+            api("POST", "/watched", { "kind": it.kind, "id": it.id, "watched": now }, onSaved, pick(now, "Marked as watched", "Marked as not watched"))
+        end if
+        if what = "take" then api("DELETE", "/playlists/" + p.id.toStr() + "/items/" + it.entry.toStr(), invalid, onSaved, "Removed from " + p.name)
+        if what = "up" or what = "down" then moveItem(pick(what = "up", -1, 1))
+        return
+    end if
+    if id = "rename" then askFor({ title: "Rename playlist", start: p.name }, onRenamed)
+    if id = "share"
+        now = not (p.shared = true)
+        api("PATCH", "/playlists/" + p.id.toStr(), { "shared": now }, onSaved, pick(now, "Everyone on this server sees it now", "Only you see it now"))
+    end if
+    if id = "drop"
+        sheet({ title: "Delete " + p.name + "?", text: [{ t: "Only the playlist goes away. Everything in it stays on the server.", soft: true }], items: [{ id: "", label: "Cancel" }, { id: "confirmDrop", icon: "trash", label: "Delete" }] })
+    end if
+    if id = "confirmDrop" then api("DELETE", "/playlists/" + p.id.toStr(), invalid, onDropped)
+end sub
+sub moveItem(d as integer)
+    at = m.list.ix
+    to_ = at + d
+    if to_ < 0 or to_ >= m.p.items.count() then return
+    ids = []
+    for each x in m.p.items
+        ids.push(x.entry)
+    end for
+    tmp = ids[at]
+    ids[at] = ids[to_]
+    ids[to_] = tmp
+    m.list.ix = to_
+    scroll()
+    api("POST", "/playlists/" + m.p.id.toStr() + "/order", { "ids": ids }, onSaved, "")
+end sub
+sub onRenamed(words as string)
+    name = words.trim()
+    if name = "" or m.p = invalid then return
+    api("PATCH", "/playlists/" + m.p.id.toStr(), { "name": left(name, 80) }, onSaved, "Renamed")
+end sub
+sub onSaved(res as object, words as string)
+    if not res.ok then toast(res.error) else if words <> "" then toast(words)
+    reload()
+end sub
+sub onDropped(res as object, ctx as dynamic)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    toast("Playlist deleted")
+    goBack()
+end sub

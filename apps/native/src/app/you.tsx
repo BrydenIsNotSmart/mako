@@ -2,18 +2,22 @@ import { useState } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { QUALITIES, SKIP_LINES, STEREO, useApi, useMe, useSend, type Me } from '@mako/core';
+import { bytes, plural, QUALITIES, SKIP_LINES, STEREO, useApi, useMe, useSend, type Me } from '@mako/core';
 import { Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, STEPS, T, Tap, toast, TV } from '../kit.tsx';
+import { useMayKeep } from '../downloads.tsx';
+import { useKept } from '../kept.ts';
 import { useSession } from '../session.tsx';
 import { prefs } from '../store.ts';
 import { UpdateLine } from '../update.tsx';
 import { deviceCaps } from '../../modules/caps';
 
 export default function You() {
-  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), [sheet, setSheet] = useState<'quality' | 'link' | 'leave' | null>(null);
+  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), kept = useKept(), keeps = useMayKeep(), [sheet, setSheet] = useState<'quality' | 'link' | 'leave' | null>(null);
   return <ScrollView {...STEPS} contentContainerStyle={{ paddingTop: safe.top + (TV ? 36 : 12), paddingBottom: safe.bottom + 30, paddingHorizontal: PAD - 12, alignSelf: 'center', width: '100%', maxWidth: 620 }}>
     <View style={[st.row, { gap: 14, paddingHorizontal: 12, marginBottom: 10 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<Avatar name={me.name} hue={me.hue} face={me.face} size={52} /><View style={{ flex: 1 }}><T w={800} s={24}>{me.name}</T><T soft s={14}>{s.name} · {api.base.startsWith('https') ? 'Away from home' : 'At home'}</T></View></View>
     <Line first icon="heart" label="My list" onPress={() => router.push('/list')} />
+    {me.findsSubs !== undefined && <><Line icon="queue" label="Playlists" onPress={() => router.push('/playlists')} /><Line icon="history" label="History" hint="What you watched" onPress={() => router.push('/seen')} /></>}
+    {!TV && (keeps || kept.length > 0) && <Line icon="save" label="Downloads" hint={kept.length ? `${plural(kept.length, 'video')}, ${bytes(kept.reduce((n, k) => n + k.got, 0))}` : 'To watch without a connection'} onPress={() => router.push('/downloads')} />}
     {me.discover && <Line icon="list" label="Requests" hint={me.waiting ? `${me.waiting} waiting for your answer` : undefined} onPress={() => router.push('/requests')} />}
     <Line icon="user" label="Profile picture" onPress={() => router.push('/face')} /><Line icon="brush" label="Appearance" hint="Colors, corners and the guide" onPress={() => router.push('/look')} />
     {!TV && <Line icon="remote" label="TV remote" hint="Use this phone to control a TV that has Mako open" onPress={() => router.push('/remote')} />}

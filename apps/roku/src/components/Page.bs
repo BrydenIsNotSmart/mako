@@ -125,4 +125,5 @@ sub onTypedButton()
 end sub
 sub onTypedClosed()
     m.typing = invalid
+    m.top.setFocus(true)
 end sub

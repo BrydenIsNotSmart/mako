@@ -10,6 +10,25 @@ function stride(k as string, times as integer) as integer
     if times > 4 then return by * 3
     return by
 end function
+function delayLabel(d as float) as string
+    if abs(d) < 0.05 then return "On time"
+    return oneDecimal(abs(d)) + " s " + pick(d > 0, "later", "earlier")
+end function
+function sleepHint(p as object) as string
+    if p.sleepMode = "end" then return "When this ends"
+    if p.sleepMode = "time" and p.sleepAt > 0
+        mins = larger(1, cint((p.sleepAt - nowS()) / 60))
+        return mins.toStr() + " min left"
+    end if
+    return "Off"
+end function
+function activeSubIsText(s as dynamic, id as string) as boolean
+    if s = invalid or id = "" then return false
+    for each x in s.subs
+        if x.id = id then return x.text = true
+    end for
+    return false
+end function
 function subtitleSheet() as object
     p = m.global.player
     items = [{ id: "sub:", label: "Off", on: p.subtitle = "" }]
@@ -20,6 +39,10 @@ function subtitleSheet() as object
             items.push({ id: "sub:" + x.id, label: subLabel(x, i), on: p.subtitle = x.id })
         end for
     end if
+    if activeSubIsText(s, p.subtitle)
+        items.push({ group: "Timing" })
+        items.push({ id: "delay:menu", icon: "clock", label: "Subtitle delay", hint: delayLabel(p.delay) })
+    end if
     if p.subtitle <> ""
         items.push({ group: "Show them" })
         modes = [{ v: "On", t: "Always" }, { v: "Instant replay", t: "After an instant replay" }]
@@ -28,7 +51,30 @@ function subtitleSheet() as object
             items.push({ id: "cap:" + x.v, label: x.t, on: lcase(p.captions) = lcase(x.v) })
         end for
     end if
+    if m.global.me.findsSubs = true and (p.kind = "movie" or p.kind = "episode")
+        items.push({ group: "More" })
+        items.push({ id: "findsub:open", icon: "search", label: "Find on the internet" })
+    end if
     return { title: "Subtitles", items: items, first: "sub:" + p.subtitle }
+end function
+function delaySheet(first = "delay:+0.2" as string) as object
+    d = m.global.player.delay
+    items = [{ id: "delay:+0.5", icon: "plus", label: "0.5 s later" }, { id: "delay:+0.2", icon: "plus", label: "0.2 s later" }, { id: "delay:-0.2", icon: "minus", label: "0.2 s earlier" }, { id: "delay:-0.5", icon: "minus", label: "0.5 s earlier" }]
+    if abs(d) >= 0.05 then items.push({ id: "delay:0", icon: "replay", label: "Reset to on time" })
+    items.push({ id: "delay:done", icon: "check", label: "Done" })
+    return { title: "Subtitle delay", text: [{ t: delayLabel(d), s: 18 }], items: items, first: first }
+end function
+function sleepSheet() as object
+    p = m.global.player
+    s = p.session
+    live = s <> invalid and s.live = true
+    items = []
+    if p.sleepMode <> "" then items.push({ id: "sleep:off", icon: "close", label: "Turn it off", hint: sleepHint(p) })
+    for each mins in [15, 30, 45, 60, 90]
+        items.push({ id: "sleep:" + mins.toStr(), label: mins.toStr() + " minutes" })
+    end for
+    if not live then items.push({ id: "sleep:end", label: "When this ends", on: p.sleepMode = "end" })
+    return { title: "Sleep timer", items: items }
 end function
 function qualities() as object
     return [{ value: 0, label: "Original" }, { value: 1080, label: "1080p" }, { value: 720, label: "720p" }, { value: 480, label: "480p" }]
@@ -63,9 +109,80 @@ function optionSheet() as object
         end if
     end for
     items.push({ group: "More" })
+    items.push({ id: "sleep:menu", icon: "moon", label: "Sleep timer", hint: sleepHint(p), on: p.sleepMode <> "" })
     items.push({ id: "details", label: "Stream details", hint: "Codecs, buffer and dropped frames", on: pref("details", false) })
     return { title: "Playback", items: items }
 end function
+
+' ---- Finding subtitles from OpenSubtitles ----
+
+function subTongues() as object
+    return ["en", "es", "fr", "de", "it", "pt-br", "pt-pt", "nl", "pl", "sv", "da", "no", "fi", "cs", "hu", "ro", "ru", "uk", "el", "tr", "ar", "he", "hi", "ja", "ko", "zh-cn", "zh-tw", "th", "vi", "id", "hr", "sr", "sl", "bg"]
+end function
+function tongueName(c as string) as string
+    special = { "pt-br": "Portuguese (Brazil)", "pt-pt": "Portuguese", "zh-cn": "Chinese (simplified)", "zh-tw": "Chinese (traditional)" }
+    if special[c] <> invalid then return special[c]
+    return languageOf(c)
+end function
+function defaultFindLang() as string
+    saved = pref("findLang", "")
+    if some(saved) then return saved
+    own = lcase(CreateObject("roDeviceInfo").getPreferredCaptionLanguage())
+    map = { eng: "en", spa: "es", fre: "fr", fra: "fr", ger: "de", deu: "de", ita: "it", por: "pt-br", dut: "nl", nld: "nl", pol: "pl", swe: "sv", dan: "da", nor: "no", fin: "fi", cze: "cs", ces: "cs", hun: "hu", rum: "ro", ron: "ro", rus: "ru", ukr: "uk", gre: "el", ell: "el", tur: "tr", ara: "ar", heb: "he", hin: "hi", jpn: "ja", kor: "ko", chi: "zh-cn", zho: "zh-cn", tha: "th", vie: "vi", ind: "id", hrv: "hr", srp: "sr", slv: "sl", bul: "bg" }
+    if map[own] <> invalid then return map[own]
+    return "en"
+end function
+sub findSubsSearch(lang as string)
+    p = m.global.player
+    s = p.session
+    if s = invalid then return
+    if m.subAsk = invalid then m.subAsk = 0
+    m.subAsk += 1
+    m.findLang = lang
+    m.subOpen = true
+    m.foundSubs = []
+    sheet({ title: "Find subtitles", text: [{ t: "Looking for " + tongueName(lang) + " subtitles...", soft: true }], items: [{ id: "findsub:lang", icon: "globe", label: "Language", hint: tongueName(lang) }] })
+    q = "/subtitles?kind=" + enc(p.kind) + "&id=" + enc(p.itemId) + "&lang=" + enc(lang)
+    if s.file <> invalid then q += "&file=" + s.file.toStr()
+    api("GET", q, invalid, onFoundSubs, { n: m.subAsk, lang: lang })
+end sub
+sub onFoundSubs(res as object, c as object)
+    if c.n <> m.subAsk or m.subOpen <> true then return
+    items = [{ id: "findsub:lang", icon: "globe", label: "Language", hint: tongueName(c.lang) }]
+    words = []
+    first = "findsub:lang"
+    if not res.ok
+        words.push({ t: res.error, soft: true })
+    else if res.data = invalid or res.data.count() = 0
+        words.push({ t: "Nobody has made any in " + tongueName(c.lang) + " for this yet.", soft: true })
+    else
+        m.foundSubs = res.data
+        items.push({ group: "OpenSubtitles" })
+        first = "findsub:pick:0"
+        for i = 0 to m.foundSubs.count() - 1
+            x = m.foundSubs[i]
+            bits = []
+            if x.exact = true then bits.push("Made for this very file")
+            if x.foreign = true then bits.push("Only foreign parts")
+            if x.sdh = true then bits.push("With sounds described")
+            if x.machine = true then bits.push("Translated by a machine")
+            if x.downloads <> invalid then bits.push(countOf(x.downloads) + " downloads")
+            items.push({ id: "findsub:pick:" + i.toStr(), label: x.name, hint: joined(bits), on: x.here = true })
+        end for
+    end if
+    sheet({ title: "Find subtitles", text: words, items: items, first: first })
+end sub
+sub onSubAdded(res as object, ctx as dynamic)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    if res.data <> invalid and res.data.track <> invalid
+        m.global.player.callFunc("addSubtitle", res.data.track)
+        toast("Subtitles added for everyone here")
+    end if
+end sub
+
 ' Nothing lies over the picture: the video gets the remote. free: whether that is so.
 sub giveVideo(free as boolean)
     p = m.global.player
@@ -75,9 +192,13 @@ sub giveVideo(free as boolean)
         takeBack()
     end if
 end sub
-' True when the answer was one of the above.
-function playerAnswer(id as string) as boolean
+' Returns "sheet" when a follow-up sheet was opened, "done" when handled, or "" otherwise.
+function playerAnswer(id as string) as string
     p = m.global.player
+    if id = ""
+        m.subOpen = false
+        return ""
+    end if
     if left(id, 4) = "sub:"
         p.callFunc("setSubtitle", mid(id, 5), true)
     else if left(id, 4) = "cap:"
@@ -89,8 +210,61 @@ function playerAnswer(id as string) as boolean
     else if id = "details"
         setPref("details", not pref("details", false))
         detailsShow()
+    else if id = "delay:menu"
+        sheet(delaySheet())
+        return "sheet"
+    else if left(id, 6) = "delay:"
+        what = mid(id, 7)
+        if what = "done" then return "done"
+        if what = "0" then p.callFunc("setDelay", 0.0) else p.callFunc("setDelay", p.delay + val(what))
+        sheet(delaySheet(id))
+        return "sheet"
+    else if id = "sleep:menu"
+        sheet(sleepSheet())
+        return "sheet"
+    else if left(id, 6) = "sleep:"
+        what = mid(id, 7)
+        if what = "off"
+            p.callFunc("setSleep", "")
+            toast("Sleep timer turned off")
+        else if what = "end"
+            p.callFunc("setSleep", "end")
+            toast("Stops when this is over")
+        else
+            p.callFunc("setSleep", what)
+            toast("Turns itself off in " + what + " minutes")
+        end if
+    else if id = "findsub:open"
+        findSubsSearch(defaultFindLang())
+        return "sheet"
+    else if id = "findsub:lang"
+        m.subOpen = false
+        items = []
+        cur = defaultFindLang()
+        if some(m.findLang) then cur = m.findLang
+        for each t in subTongues()
+            items.push({ id: "findsub:setlang:" + t, label: tongueName(t), on: t = cur })
+        end for
+        sheet({ title: "Language", items: items, first: "findsub:setlang:" + cur })
+        return "sheet"
+    else if left(id, 16) = "findsub:setlang:"
+        lang = mid(id, 17)
+        setPref("findLang", lang)
+        findSubsSearch(lang)
+        return "sheet"
+    else if left(id, 13) = "findsub:pick:"
+        m.subOpen = false
+        idx = val(mid(id, 14), 10)
+        s = p.session
+        if m.foundSubs <> invalid and idx >= 0 and idx < m.foundSubs.count() and s <> invalid
+            x = m.foundSubs[idx]
+            b = { "kind": p.kind, "id": val(p.itemId, 10), "sub": x.id, "lang": x.lang, "name": x.name, "play": s.id }
+            if s.file <> invalid then b["file"] = s.file
+            toast("Adding subtitles")
+            api("POST", "/subtitles", b, onSubAdded)
+        end if
     else
-        return false
+        return ""
     end if
-    return true
+    return "done"
 end function

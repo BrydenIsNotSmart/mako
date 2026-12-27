@@ -75,6 +75,10 @@ pub struct Settings {
     pub sonarr: crate::arr::Arr,
     /// How much one person may ask for in a week. 0 is any number.
     pub request_limit: i64,
+    /// Subtitles from OpenSubtitles.com: a key, and an account for more than a few a day.
+    pub subs_key: String,
+    pub subs_user: String,
+    pub subs_password: String,
     /// Where messages go: Discord, ntfy, other web hooks.
     pub alerts: Vec<crate::alerts::Alert>,
 }
@@ -83,7 +87,7 @@ impl Default for Settings {
         Settings {
             id: random_id(12), name: "Mako".into(), language: "en-US".into(), tmdb_key: String::new(), remote: false, upnp: true, host: String::new(),
             duckdns_token: String::new(), external_port: 443, public_url: String::new(), remote_kbps: 8000, hardware: "auto".into(),
-            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, record_shows: 0, record_movies: 0, find_ads: false, find_marks: true, previews: true, guide_hours: 12, radarr: Default::default(), sonarr: Default::default(), request_limit: 0, alerts: vec![],
+            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, record_shows: 0, record_movies: 0, find_ads: false, find_marks: true, previews: true, guide_hours: 12, radarr: Default::default(), sonarr: Default::default(), request_limit: 0, subs_key: String::new(), subs_user: String::new(), subs_password: String::new(), alerts: vec![],
         }
     }
 }
@@ -109,6 +113,8 @@ pub struct App {
     pub marks: crate::marks::Marks,
     pub previews: crate::previews::Previews,
     pub finds: crate::discover::Finds,
+    pub subtitles: crate::subtitles::Subtitles,
+    pub downloads: crate::downloads::Downloads,
     pub started: i64,
     /// Rings when the owner asks for a restart.
     pub again: tokio::sync::Notify,
@@ -124,7 +130,7 @@ impl App {
         std::env::var("MAKO_TMDB_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).unwrap_or_else(|| TMDB_KEY.into())
     }
     pub async fn new(cfg: Config) -> anyhow::Result<Arc<App>> {
-        for d in ["images/passing", "gpu", "cache", "subs", "tls", "recordings"] { std::fs::create_dir_all(cfg.data.join(d))?; }
+        for d in ["images/passing", "gpu", "cache", "subs/found", "tls", "recordings"] { std::fs::create_dir_all(cfg.data.join(d))?; }
         // Leftovers from a previous run are useless: every stream is per-process.
         let _ = std::fs::remove_dir_all(cfg.data.join("cache"));
         std::fs::create_dir_all(cfg.data.join("cache"))?;
@@ -143,7 +149,7 @@ impl App {
             ("watches", "stalls", "INTEGER"), ("watches", "stalled", "REAL"), ("watches", "errors", "INTEGER"), ("watches", "startup", "REAL"), ("watches", "dropped", "INTEGER"), ("watches", "frames", "INTEGER"), ("watches", "facts", "TEXT"), ("watches", "events", "TEXT"),
             ("programmes", "season", "INTEGER"), ("programmes", "episode", "INTEGER"), ("programmes", "fresh", "INTEGER"), ("programmes", "movie", "INTEGER NOT NULL DEFAULT 0"), ("programmes", "date", "TEXT NOT NULL DEFAULT ''"), ("programmes", "pid", "TEXT NOT NULL DEFAULT ''"), ("programmes", "tag", "INTEGER NOT NULL DEFAULT 0"),
             ("recordings", "season", "INTEGER"), ("recordings", "episode", "INTEGER"), ("recordings", "fresh", "INTEGER"), ("recordings", "movie", "INTEGER NOT NULL DEFAULT 0"), ("recordings", "date", "TEXT NOT NULL DEFAULT ''"), ("recordings", "pid", "TEXT NOT NULL DEFAULT ''"),
-            ("titles", "set_key", "TEXT"), ("recordings", "library_id", "INTEGER"), ("recordings", "early", "INTEGER"), ("recordings", "late", "INTEGER"), ("recordings", "ads", "INTEGER"), ("recordings", "size", "INTEGER"), ("recordings", "clash", "TEXT"),
+            ("titles", "set_key", "TEXT"), ("titles", "pick", "TEXT"), ("titles", "edits", "TEXT"), ("users", "download", "INTEGER NOT NULL DEFAULT 1"), ("invites", "download", "INTEGER NOT NULL DEFAULT 1"), ("recordings", "library_id", "INTEGER"), ("recordings", "early", "INTEGER"), ("recordings", "late", "INTEGER"), ("recordings", "ads", "INTEGER"), ("recordings", "size", "INTEGER"), ("recordings", "clash", "TEXT"),
         ] {
             let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?").bind(table).bind(column).fetch_one(&db).await?;
             if there == 0 { sqlx::raw_sql(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}")).execute(&db).await?; }
@@ -151,11 +157,19 @@ impl App {
             if there == 0 && table == "programmes" && matches!(column, "pid" | "tag") { sqlx::query("UPDATE sources SET refreshed = NULL WHERE kind = 'guide'").execute(&db).await?; }
         }
         rebuild_rules(&db).await?;
+        // What was matched by hand before the choice itself was kept, and what is left of titles that went before the triggers were there.
+        sqlx::raw_sql("CREATE INDEX IF NOT EXISTS titles_set ON titles(set_key); CREATE INDEX IF NOT EXISTS titles_added ON titles(kind, added); CREATE INDEX IF NOT EXISTS titles_year ON titles(kind, year);
+            UPDATE titles SET pick = provider || ':' || provider_id WHERE state = 'fixed' AND pick IS NULL AND provider IS NOT NULL AND provider_id IS NOT NULL;
+            DELETE FROM progress WHERE (kind = 'movie' AND item_id NOT IN (SELECT id FROM titles)) OR (kind = 'episode' AND item_id NOT IN (SELECT id FROM episodes))").execute(&db).await?;
+        // Episodes known by their date were once stored with the time of day and the name of the show.
+        for (id, name, season, number, show) in sqlx::query_as::<_, (i64, String, i64, i64, String)>("SELECT e.id, e.name, e.season, e.number, t.title FROM episodes e JOIN titles t ON t.id = e.title_id WHERE e.season >= 1900 AND e.aired IS NULL").fetch_all(&db).await? {
+            sqlx::query("UPDATE episodes SET name = ?, aired = ? WHERE id = ?").bind(crate::parse::own_name(&name, &show, season)).bind(crate::parse::day_of(season, number).map(|d| d.to_string())).bind(id).execute(&db).await?;
+        }
         let saved: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'settings'").fetch_optional(&db).await?;
         let settings: Settings = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
         let plays = crate::stream::Plays::default();
-        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), parties: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), previews: Default::default(), finds: Default::default(), started: now(), again: Default::default() });
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), parties: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), previews: Default::default(), finds: Default::default(), subtitles: Default::default(), downloads: Default::default(), started: now(), again: Default::default() });
         app.save_settings(settings).await?;
         Ok(app)
     }

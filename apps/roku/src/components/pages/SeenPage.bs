@@ -1,0 +1,181 @@
+' What this person watched, newest first, grouped by day.
+sub init()
+    text(m.top, { t: "History", s: 26, w: "800", x: 40, y: 24 })
+    text(m.top, { t: "Only you and the owner of this server can see this.", s: 13, c: m.C.soft, x: 400, y: 34, width: 520, align: "right" })
+    m.clip = group(m.top, 0, 72)
+    m.clip.clippingRect = [0, 0, 1920, 936]
+    m.page = group(m.clip)
+    m.slide = new Slide(m.top, m.page)
+    m.entries = []
+    m.drawn = {}
+    m.ix = 0
+    m.total = 0
+    m.totalH = 0
+    m.lastDay = ""
+    m.more = false
+    m.loaded = false
+end sub
+sub enter()
+    if not m.loaded then spin()
+    load(0, m.loaded)
+end sub
+sub load(offset as integer, keep as boolean)
+    if m.asked = invalid then m.asked = 0
+    if offset = 0 then m.asked += 1
+    api("GET", "/me/history?offset=" + offset.toStr(), invalid, onHistory, { n: m.asked, offset: offset, keep: keep })
+end sub
+sub onHistory(res as object, c as object)
+    if c.n <> m.asked then return
+    m.more = false
+    clearMiddle()
+    if not res.ok
+        if not m.loaded
+            middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+            if m.midRow <> invalid then m.midRow.focus(m.top.isInFocusChain())
+        end if
+        return
+    end if
+    m.loaded = true
+    m.total = res.data.total
+    if c.offset = 0
+        wasId = -1
+        if c.keep and m.entries.count() > 0 then wasId = m.entries[m.ix].s.id
+        m.page.removeChildrenIndex(m.page.getChildCount(), 0)
+        m.entries = []
+        m.drawn = {}
+        m.totalH = 0
+        m.lastDay = ""
+        appendItems(res.data.items)
+        if wasId >= 0
+            m.ix = clamp(m.ix, 0, larger(0, m.entries.count() - 1))
+            for i = 0 to m.entries.count() - 1
+                if m.entries[i].s.id = wasId then m.ix = i
+            end for
+        else
+            m.ix = 0
+        end if
+    else
+        appendItems(res.data.items)
+    end if
+    if m.entries.count() = 0
+        middle({ title: "Nothing here yet", text: "What you watch is kept here for you: movies, episodes, channels and recordings." })
+        return
+    end if
+    near()
+    paint(true)
+end sub
+sub appendItems(items as object)
+    for each s in items
+        day = dayOf(s.ended)
+        head = ""
+        plateY = 0
+        if day <> m.lastDay
+            m.lastDay = day
+            head = day
+            plateY = 34
+        end if
+        h = plateY + 74
+        m.entries.push({ s: s, day: head, y: m.totalH, plateY: plateY, h: h })
+        m.totalH += h
+    end for
+end sub
+sub near()
+    if m.entries.count() = 0 then return
+    a = larger(0, m.ix - 6)
+    b = smaller(m.entries.count() - 1, m.ix + 8)
+    for each k in m.drawn.keys()
+        n = val(k, 10)
+        if n < a - 2 or n > b + 2
+            m.page.removeChild(m.drawn[k].root)
+            m.drawn.delete(k)
+        end if
+    end for
+    for i = a to b
+        k = i.toStr()
+        if m.drawn[k] = invalid then m.drawn[k] = drawEntry(m.entries[i])
+    end for
+end sub
+function drawEntry(e as object) as object
+    s = e.s
+    g = group(m.page, 32, e.y)
+    if e.day <> "" then text(g, { t: e.day, s: 16, w: "700", x: 8, y: 8 })
+    rg = group(g, 0, e.plateY)
+    plate = slab(rg, 0, 0, 896, 72, 14, "0x00000000")
+    pic_ = invalid
+    if s.kind = "channel"
+        pic_ = new Logo(rg, 10, 14, 66, m.C.bg)
+        pic_.set(s.item, s.title, true)
+    else
+        pic_ = new Art(rg, 40, false, 5)
+        place(pic_.root, 23, 6)
+        pic_.set(s.title, s.art)
+    end if
+    hasBar = s.kind <> "channel" and some(s.duration) and s.duration > 0 and s.secs / s.duration < 0.9
+    topY = pick(hasBar, 10, 15)
+    text(rg, { t: s.title, s: 15.5, w: "600", x: 90, y: topY, width: 556 })
+    sub_ = joined([s.sub, pick(s.kind = "channel", "Live TV", pick(s.kind = "recording", "Recording", ""))])
+    if sub_ = "" then sub_ = "Movie"
+    text(rg, { t: sub_, s: 13, c: m.C.soft, x: 90, y: topY + 23, width: 556 })
+    if hasBar
+        b = new Bar(rg, 90, 56, 150)
+        b.set(s.secs / s.duration)
+    end if
+    text(rg, { t: span(s.secs), s: 14.5, w: "600", x: 656, y: 15, width: 228, align: "right" })
+    text(rg, { t: joined([timeOf(s.ended), s.device]), s: 12.5, c: m.C.soft, x: 656, y: 38, width: 228, align: "right" })
+    return { root: g, plate: plate, art: pic_ }
+end function
+sub paint(now = false as boolean)
+    if m.entries.count() = 0 then return
+    on = m.top.isInFocusChain()
+    for each k in m.drawn
+        i = val(k, 10)
+        d = m.drawn[k]
+        alpha = pick(on and i = m.ix, 43, 0)
+        d.plate.blendColor = "0xffffff" + hex2(alpha)
+        if d.art <> invalid then d.art.paper(lighter(m.C.bg, alpha))
+    end for
+    e = m.entries[m.ix]
+    y = 0
+    if m.ix > 0 and m.totalH > 468 then y = clamp(e.y + e.plateY + 36 - 234, 0, m.totalH - 456)
+    m.slide.go(0, -y, now)
+end sub
+sub reach()
+    if m.more or m.entries.count() >= m.total or m.ix < m.entries.count() - 15 then return
+    m.more = true
+    load(m.entries.count(), false)
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    paint(true)
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.midRow <> invalid and k = "OK"
+        clearMiddle()
+        spin()
+        load(0, false)
+        return true
+    end if
+    if m.entries.count() = 0 then return false
+    if k = "up" or k = "down"
+        n = clamp(m.ix + pick(k = "up", -1, 1), 0, m.entries.count() - 1)
+        if n <> m.ix
+            m.ix = n
+            near()
+            paint()
+            reach()
+        end if
+        return true
+    end if
+    if k = "OK"
+        s = m.entries[m.ix].s
+        if some(s.titleId)
+            go("Title", { id: s.titleId })
+        else if s.kind = "channel"
+            go("Live", { ch: s.item })
+        else
+            go("Recordings", {})
+        end if
+        return true
+    end if
+    return false
+end function

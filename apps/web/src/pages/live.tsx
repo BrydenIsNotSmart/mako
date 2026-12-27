@@ -31,7 +31,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   useEffect(() => { const c = q.get('ch') && lineup.byId.get(q.get('ch')!); if (c) { tune(c); guide.current?.reveal(c.id, false); setQ({}, { replace: true }); } }, [q]);
   useEffect(() => { if (ch && !q.get('ch')) void p.open({ kind: 'channel', id: ch.id }); return () => void p.close(); }, []);
   const handlers = useRef({ tune, setInfo }); handlers.current = { tune, setInfo };
-  useEffect(() => { const g = new Guide(box.current!, api, epg, { onPlay: (c) => handlers.current.tune(c), onInfo: (c, x) => handlers.current.setInfo({ c, p: x }) }); guide.current = g; g.setData(list, lineup.horizon); g.toNow(false); g.reveal(id, true); return () => { g.destroy(); guide.current = null; }; }, []);
+  useEffect(() => { if (!box.current) return; const g = new Guide(box.current, api, epg, { onPlay: (c) => handlers.current.tune(c), onInfo: (c, x) => handlers.current.setInfo({ c, p: x }) }); guide.current = g; g.setData(list, lineup.horizon); g.toNow(false); g.reveal(id, true); return () => { g.destroy(); guide.current = null; }; }, [!!ch]);
   const firstList = useRef(true);
   useEffect(() => { guide.current?.setData(list, lineup.horizon); if (firstList.current) firstList.current = false; else guide.current?.toTop(); }, [list]);
   const recorded = useMemo(() => new Map(recs?.recordings.filter((r) => r.state !== 'failed').map((r) => [`${r.channelId}:${r.start}`, r.state])), [recs]);
@@ -47,11 +47,12 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
     };
     addEventListener('keydown', key); return () => removeEventListener('keydown', key);
   });
+  const late = !!air?.behind;
+  useEffect(() => { const g = guide.current; if (g) { g.air = air && late ? { from: air.from, edge: air.edge, position: air.position } : null; g.refresh(); } }, [late, air && Math.floor(air.position / 15)]);
   if (!ch) return <Empty title="No channels"><p>The sources that are connected have no channels in them.</p></Empty>;
   const isF = (f: Filter) => filter.type === f.type && (f.type !== 'group' || filter.type !== 'group' || f.group === filter.group), pick = (f: Filter) => { setFilter(f); prefs.set('filter', f); };
   const chip = (f: Filter, name: string, n?: number) => <button key={name} className="chip" aria-pressed={isF(f)} onClick={() => pick(f)}>{name}{n !== undefined && <small>{n}</small>}</button>;
-  const playing = s.status === 'playing' || (s.status === 'loading' && !player.engine.paused) || s.seeking !== null, late = !!air?.behind;
-  useEffect(() => { const g = guide.current; if (g) { g.air = air && late ? { from: air.from, edge: air.edge, position: air.position } : null; g.refresh(); } }, [late, air && Math.floor(air.position / 15)]);
+  const playing = s.status === 'playing' || (s.status === 'loading' && !player.engine.paused) || s.seeking !== null;
   return <div ref={page} className={`live-page${theater ? ' theater' : ''}${tall && !theater ? ' full-guide' : ''}`}>
     <div className="live-stage">
       <div className={`player ${wake.awake ? 'awake' : 'idle'}`} onPointerMove={wake.poke} onPointerLeave={wake.rest}>
@@ -73,7 +74,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
     <div className={`guide${over ? ' shown' : ''}`}>
       <div className="filters"><div className="chips" role="group" aria-label="Channels">{chip({ type: 'all' }, 'All', lineup.channels.length)}{favorites.length > 0 && chip({ type: 'favorites' }, 'Favorites', favorites.length)}{recents.length > 0 && chip({ type: 'recent' }, 'Recent')}{lineup.groups.length > 1 && lineup.groups.map((g) => chip({ type: 'group', group: g.name }, g.name, g.count))}</div>
         {lineup.guided < lineup.channels.length && lineup.guided > 0 && <label className="check wide"><input type="checkbox" checked={guided} onChange={(e) => { setGuided(e.target.checked); prefs.set('guided', e.target.checked); }} />With guide</label>}
-        <Link className="btn quiet" to="/live/schedule" title="Schedule and recordings"><I n="record" /><span className="wide">Schedule</span></Link>
+        <Link className="btn quiet" to="/live/schedule" title="Schedule and recordings"><I n="list" /><span className="wide">Schedule</span></Link>
         <button className="icon-btn wide" onClick={() => { setTall(!tall); prefs.set('tall', !tall); }} aria-pressed={tall} aria-label="Taller guide" title="Taller guide (G)"><I n="expand" /></button></div>
       {!list.length && <div className="none"><h3>Nothing here</h3><p>{filter.type === 'favorites' ? 'Press the heart on a channel to keep it here.' : 'No channels match.'}</p></div>}
       <div ref={box} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }} />

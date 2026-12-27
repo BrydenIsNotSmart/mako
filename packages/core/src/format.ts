@@ -33,7 +33,16 @@ export const count = (n: number) => Number(n || 0).toLocaleString();
 export const plural = (n: number, one: string, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
 export function bytes(n: number): string { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++; } return `${n < 10 && i > 2 ? n.toFixed(1) : Math.round(n)} ${u[i]}`; }
 
-export const episodeCode = (e: { season: number; number: number }) => (e.season === 0 ? `Special ${e.number}` : `S${e.season} E${e.number}`);
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+type Placed = { season: number; number: number; name?: string };
+const fShort = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+/** The day a daily show's episode is from. Those are filed as season 2026, episode 706. */
+export function episodeDay(e: Placed): Date | null { if (e.season < 1900) return null; const d = new Date(e.season, Math.floor(e.number / 100) - 1, e.number % 100, 12); return e.number > 100 && d.getMonth() === Math.floor(e.number / 100) - 1 ? d : null; }
+export function episodeCode(e: Placed) { const d = episodeDay(e); return d ? fShort.format(d) : e.season === 0 ? `Special ${e.number}` : `S${e.season} E${e.number}`; }
+/** An episode in one line. One that has no name of its own is called after its day, which is enough. */
+export function episodeLine(e: Placed & { name: string }) { const d = episodeDay(e); return d && e.name === `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}` ? e.name : `${episodeCode(e)} · ${e.name}`; }
+/** What comes next in a playlist or show, in one line. */
+export const nextLine = (n: { season: number | null; number: number | null; name: string; title?: string; kind?: string }) => (n.kind === 'movie' || n.season === null || n.number === null ? n.title || n.name : n.kind && n.title ? `${n.title}, ${episodeCode({ season: n.season, number: n.number })}` : episodeLine({ season: n.season, number: n.number, name: n.name }));
 export const seasonName = (n: number) => (n === 0 ? 'Specials' : n > 1900 ? String(n) : `Season ${n}`);
 /** The line of facts under a title. */
 export function facts(t: Card & Partial<Title>): string[] {

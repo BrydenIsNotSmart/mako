@@ -11,12 +11,13 @@ use crate::app::{App, E, R, S, is_private, now, random_id, sha};
 #[derive(FromRow, Clone, Debug)]
 pub struct User { pub id: i64, pub name: String, pub admin: bool, pub hue: i64, /// A drawing's name, `photo:…`, or nothing for the first letters of the name
     pub face: String, pub look: Option<String>, pub max_age: Option<i64>, pub live: bool, pub libraries: Option<String>, /// Away from home, recording, and how many devices at once (0 is any number)
-    pub remote: bool, pub record: bool, pub streams: i64, /// Asking for what is not here: 0 no, 1 when the owner agrees, 2 straight away
+    pub remote: bool, pub record: bool, /// Taking videos along on a phone
+    pub download: bool, pub streams: i64, /// Asking for what is not here: 0 no, 1 when the owner agrees, 2 straight away
     pub request: i64, /// Cannot use the server for now
     pub paused: bool, #[sqlx(default)] pub session: i64, #[sqlx(default)] pub device: String, #[sqlx(default)] pub platform: String }
 impl User {
     pub fn json(&self) -> Value {
-        json!({ "id": self.id, "name": self.name, "admin": self.admin, "hue": self.hue, "face": self.face, "maxAge": self.max_age, "live": self.live, "libraries": self.libs(), "remote": self.remote, "record": self.record, "streams": self.streams, "request": self.request, "paused": self.paused })
+        json!({ "id": self.id, "name": self.name, "admin": self.admin, "hue": self.hue, "face": self.face, "maxAge": self.max_age, "live": self.live, "libraries": self.libs(), "remote": self.remote, "record": self.record, "download": self.download, "streams": self.streams, "request": self.request, "paused": self.paused })
     }
     fn libs(&self) -> Option<Vec<i64>> { self.libraries.as_deref().and_then(|s| serde_json::from_str(s).ok()) }
     /// Whether this person may open a library. 0 stands for none in particular.
@@ -35,6 +36,7 @@ impl User {
     }
     pub fn live(&self) -> R<()> { if self.live || self.admin { Ok(()) } else { Err(E::denied("Live TV is turned off for your account.")) } }
     pub fn may_record(&self) -> R<()> { self.live()?; if self.record || self.admin { Ok(()) } else { Err(E::denied("Recording is turned off for your account.")) } }
+    pub fn may_download(&self) -> R<()> { if self.download || self.admin { Ok(()) } else { Err(E::denied("Downloads are turned off for your account.")) } }
     fn welcome(&self, from: Origin) -> R<()> {
         if self.admin { return Ok(()); }
         if self.paused { return Err(E::denied("Your account is paused. Ask the owner of this server.")); }
@@ -42,7 +44,7 @@ impl User {
         Ok(())
     }
 }
-const COLS: &str = "u.id, u.name, u.admin, u.hue, u.face, u.look, u.max_age, u.live, u.libraries, u.remote, u.record, u.streams, u.request, u.paused";
+const COLS: &str = "u.id, u.name, u.admin, u.hue, u.face, u.look, u.max_age, u.live, u.libraries, u.remote, u.record, u.download, u.streams, u.request, u.paused";
 
 /// Whoever is signed in; extracting `Admin` also requires the admin role.
 pub struct Admin(#[allow(dead_code)] pub User);
@@ -102,17 +104,16 @@ impl Guards {
         m.insert(id, t); true
     }
     /// Five free tries, then a wait that doubles up to fifteen minutes.
-    fn check(&self, key: &str) -> R<()> {
-        let m = self.fails.lock().unwrap();
-        match m.get(key) { Some((_, until)) if *until > now() => Err(E(StatusCode::TOO_MANY_REQUESTS, format!("Too many tries. Wait {} seconds and try again.", until - now()))), _ => Ok(()) }
-    }
-    fn fail(&self, key: &str) {
+    /// Counts a try before it is known to be wrong, so that many at once do not slip through together. `clear` takes it back.
+    fn attempt(&self, key: &str) -> R<()> {
         let mut m = self.fails.lock().unwrap();
         let t = now();
+        if let Some((_, until)) = m.get(key).filter(|x| x.1 > t) { return Err(E(StatusCode::TOO_MANY_REQUESTS, format!("Too many tries. Wait {} seconds and try again.", until - t))); }
         if m.len() > 10_000 { m.retain(|_, (_, u)| *u > t); }
         let e = m.entry(key.to_string()).or_insert((0, 0));
         e.0 += 1;
         if e.0 >= 5 { e.1 = t + (15i64 << (e.0 - 5).min(6)).min(900); }
+        Ok(())
     }
     fn clear(&self, key: &str) { self.fails.lock().unwrap().remove(key); }
 }
@@ -176,16 +177,19 @@ pub async fn setup(State(app): S, from: Origin, Json(b): Json<Setup>) -> R<Respo
 #[derive(Deserialize)]
 pub struct Login { name: String, password: String, #[serde(flatten)] device: Device }
 pub async fn login(State(app): S, from: Origin, Json(b): Json<Login>) -> R<Response> {
+    let wrong = || E(StatusCode::UNAUTHORIZED, "That name and password do not match.".into());
+    if b.name.trim().chars().count() > 32 { return Err(wrong()); }
     let keys = [format!("ip:{}", from.ip), format!("name:{}:{}", b.name.trim().to_lowercase(), from.ip)];
-    for k in &keys { app.auth.check(k)?; }
+    for k in &keys { app.auth.attempt(k)?; }
     let row: Option<(i64, String)> = sqlx::query_as("SELECT id, hash FROM users WHERE name = ?").bind(b.name.trim()).fetch_optional(&app.db).await?;
     let (id, hash) = row.unzip();
-    if !verify(b.password, hash).await? { for k in &keys { app.auth.fail(k); } return Err(E(StatusCode::UNAUTHORIZED, "That name and password do not match.".into())); }
+    if !verify(b.password, hash).await? { return Err(wrong()); }
     for k in &keys { app.auth.clear(k); }
     sign_in(&app, id.unwrap(), &b.device, from).await
 }
 pub async fn logout(State(app): S, u: User) -> R<Response> {
     sqlx::query("DELETE FROM sessions WHERE id = ?").bind(u.session).execute(&app.db).await?;
+    crate::stream::end_session(&app, u.session).await;
     Ok(([(header::SET_COOKIE, "mako=; Path=/; Max-Age=0")], Json(json!({}))).into_response())
 }
 pub async fn me(State(app): S, u: User, from: Origin) -> R<Json<Value>> {
@@ -193,7 +197,7 @@ pub async fn me(State(app): S, u: User, from: Origin) -> R<Json<Value>> {
     v["addresses"] = json!(app.remote.addresses(&app));
     v["local"] = json!(from.local); v["look"] = json!(crate::look::Look::read(u.look.as_deref()));
     v["hasLive"] = json!(sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM channels)").fetch_one(&app.db).await? == 1);
-    v["asks"] = crate::requests::asks(&app, &u); v["discover"] = json!(crate::discover::may(&app, &u));
+    v["asks"] = crate::requests::asks(&app, &u); v["findsSubs"] = json!(crate::subtitles::on(&app)); v["discover"] = json!(crate::discover::may(&app, &u));
     v["waiting"] = json!(if u.admin { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM requests WHERE state = 'waiting'").fetch_one(&app.db).await? } else { 0 });
     Ok(Json(v))
 }
@@ -209,9 +213,10 @@ pub async fn edit_me(State(app): S, u: User, from: Origin, Json(b): Json<EditMe>
     if b.look.is_some() || b.hue.is_some() || b.face.is_some() || b.name.is_some() { crate::look::tell(&app, &u).await?; }
     if let Some(p) = b.password {
         let key = format!("pw:{}:{}", u.id, from.ip);
-        app.auth.check(&key)?;
+        app.auth.attempt(&key)?;
         let hash: String = sqlx::query_scalar("SELECT hash FROM users WHERE id = ?").bind(u.id).fetch_one(&app.db).await?;
-        if !verify(b.current.unwrap_or_default(), Some(hash)).await? { app.auth.fail(&key); return Err(E::bad("Your current password is not right.")); }
+        if !verify(b.current.unwrap_or_default(), Some(hash)).await? { return Err(E::bad("Your current password is not right.")); }
+        app.auth.clear(&key);
         set_password(&app, u.id, p, u.session).await?;
     }
     Ok(Json(json!({})))
@@ -223,7 +228,8 @@ async fn rename(app: &App, id: i64, n: &str) -> R<()> {
 }
 async fn set_password(app: &App, id: i64, p: String, keep: i64) -> R<()> {
     sqlx::query("UPDATE users SET hash = ? WHERE id = ?").bind(hash_password(p).await?).bind(id).execute(&app.db).await?;
-    sqlx::query("DELETE FROM sessions WHERE user_id = ? AND id != ?").bind(id).bind(keep).execute(&app.db).await?;
+    let out: Vec<i64> = sqlx::query_scalar("DELETE FROM sessions WHERE user_id = ? AND id != ? RETURNING id").bind(id).bind(keep).fetch_all(&app.db).await?;
+    for s in out { app.controls.forget(s); crate::stream::end_session(app, s).await; }
     Ok(())
 }
 fn taken(e: sqlx::Error) -> E { if e.as_database_error().is_some_and(|d| d.is_unique_violation()) { E::bad("Someone here already uses that name.") } else { e.into() } }
@@ -235,7 +241,7 @@ pub async fn devices(State(app): S, u: User) -> R<Json<Value>> {
     Ok(Json(json!({ "current": u.session, "devices": d })))
 }
 pub async fn drop_device(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>> {
-    if sqlx::query("DELETE FROM sessions WHERE id = ? AND (user_id = ? OR ?)").bind(id).bind(u.id).bind(u.admin).execute(&app.db).await?.rows_affected() > 0 { app.controls.forget(id); }
+    if sqlx::query("DELETE FROM sessions WHERE id = ? AND (user_id = ? OR ?)").bind(id).bind(u.id).bind(u.admin).execute(&app.db).await?.rows_affected() > 0 { app.controls.forget(id); crate::stream::end_session(&app, id).await; }
     Ok(Json(json!({})))
 }
 #[derive(Deserialize)]
@@ -265,7 +271,7 @@ pub async fn link_start(State(app): S, from: Origin, Json(d): Json<Device>) -> R
     if m.len() > 1000 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many devices are waiting. Try again in a few minutes.".into())); }
     let code = loop { let c = format!("{:06}", rand::random_range(0..1_000_000)); if !m.values().any(|l| l.code == c) { break c; } };
     let secret = random_id(40);
-    m.insert(secret.clone(), Link { ip: from.ip, code: code.clone(), device: d.device, platform: d.platform, expires: t + 600, user: None, tries: 0 });
+    m.insert(secret.clone(), Link { ip: from.ip, code: code.clone(), device: d.device.chars().take(60).collect(), platform: d.platform.chars().take(60).collect(), expires: t + 600, user: None, tries: 0 });
     Ok(Json(json!({ "code": code, "secret": secret, "expires": t + 600 })))
 }
 #[derive(Deserialize)]
@@ -286,13 +292,13 @@ pub async fn link_poll(State(app): S, from: Origin, Json(b): Json<Secret>) -> R<
 pub struct Code { code: String }
 pub async fn link_approve(State(app): S, u: User, Json(b): Json<Code>) -> R<Json<Value>> {
     let key = format!("link:{}", u.id);
-    app.auth.check(&key)?;
+    app.auth.attempt(&key)?;
     let code: String = b.code.chars().filter(char::is_ascii_digit).collect();
     let mut m = app.auth.links.lock().unwrap();
     let hit = m.values_mut().find(|l| l.code == code && l.expires > now() && l.user.is_none());
     match hit {
         Some(l) => { l.tries += 1; l.user = Some(u.id); Ok(Json(json!({ "device": l.device }))) }
-        None => { drop(m); app.auth.fail(&key); Err(E::bad("No device is waiting with that code. Check the numbers on the TV.")) }
+        None => { Err(E::bad("No device is waiting with that code. Check the numbers on the TV.")) }
     }
 }
 
@@ -300,13 +306,13 @@ pub async fn link_approve(State(app): S, u: User, Json(b): Json<Code>) -> R<Json
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Access { max_age: Option<i64>, #[serde(default = "yes")] live: bool, libraries: Option<Vec<i64>>, #[serde(default = "yes")] remote: bool, #[serde(default = "yes")] record: bool, #[serde(default)] streams: i64, #[serde(default = "ask")] request: i64 }
+pub struct Access { max_age: Option<i64>, #[serde(default = "yes")] live: bool, libraries: Option<Vec<i64>>, #[serde(default = "yes")] remote: bool, #[serde(default = "yes")] record: bool, #[serde(default = "yes")] download: bool, #[serde(default)] streams: i64, #[serde(default = "ask")] request: i64 }
 fn ask() -> i64 { 1 }
 fn yes() -> bool { true }
 pub async fn invite(State(app): S, _: Admin, Json(a): Json<Access>) -> R<Json<Value>> {
     let code = random_id(16);
     sqlx::query("DELETE FROM invites WHERE expires < ?").bind(now()).execute(&app.db).await?;
-    sqlx::query("INSERT INTO invites (code, created, expires, max_age, live, libraries, remote, record, streams, request) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(&code).bind(now()).bind(now() + 7 * 86400).bind(a.max_age).bind(a.live).bind(a.libraries.map(|l| json!(l).to_string())).bind(a.remote).bind(a.record).bind(a.streams.max(0)).bind(a.request.clamp(0, 2)).execute(&app.db).await?;
+    sqlx::query("INSERT INTO invites (code, created, expires, max_age, live, libraries, remote, record, download, streams, request) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(&code).bind(now()).bind(now() + 7 * 86400).bind(a.max_age).bind(a.live).bind(a.libraries.map(|l| json!(l).to_string())).bind(a.remote).bind(a.record).bind(a.download).bind(a.streams.max(0)).bind(a.request.clamp(0, 2)).execute(&app.db).await?;
     Ok(Json(json!({ "code": code, "addresses": app.remote.addresses(&app) })))
 }
 pub async fn invites(State(app): S, _: Admin) -> R<Json<Value>> {
@@ -318,9 +324,9 @@ pub async fn drop_invite(State(app): S, _: Admin, Path(code): Path<String>) -> R
     Ok(Json(json!({})))
 }
 #[derive(FromRow)]
-struct Invite { max_age: Option<i64>, live: bool, libraries: Option<String>, remote: bool, record: bool, streams: i64, request: i64 }
+struct Invite { max_age: Option<i64>, live: bool, libraries: Option<String>, remote: bool, record: bool, download: bool, streams: i64, request: i64 }
 async fn find_invite(app: &App, code: &str) -> R<Invite> {
-    sqlx::query_as("SELECT max_age, live, libraries, remote, record, streams, request FROM invites WHERE code = ? AND expires > ?").bind(code).bind(now()).fetch_optional(&app.db).await?
+    sqlx::query_as("SELECT max_age, live, libraries, remote, record, download, streams, request FROM invites WHERE code = ? AND expires > ?").bind(code).bind(now()).fetch_optional(&app.db).await?
         .ok_or_else(|| E(StatusCode::GONE, "This invite has been used or has expired. Ask for a new one.".into()))
 }
 pub async fn see_invite(State(app): S, Path(code): Path<String>) -> R<Json<Value>> { find_invite(&app, &code).await?; Ok(Json(json!({ "server": app.settings().name }))) }
@@ -331,7 +337,7 @@ pub async fn accept_invite(State(app): S, from: Origin, Path(code): Path<String>
     // Deleting first makes the invite single use even if two people race for it.
     if sqlx::query("DELETE FROM invites WHERE code = ?").bind(&code).execute(&mut *tx).await?.rows_affected() == 0 { return Err(E(StatusCode::GONE, "This invite has already been used.".into())); }
     let hue = rand::random_range(0..12) * 30;
-    let id = sqlx::query("INSERT INTO users (name, hash, hue, max_age, live, libraries, remote, record, streams, request, created) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(name).bind(hash).bind(hue).bind(i.max_age).bind(i.live).bind(i.libraries).bind(i.remote).bind(i.record).bind(i.streams).bind(i.request).bind(now())
+    let id = sqlx::query("INSERT INTO users (name, hash, hue, max_age, live, libraries, remote, record, download, streams, request, created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").bind(name).bind(hash).bind(hue).bind(i.max_age).bind(i.live).bind(i.libraries).bind(i.remote).bind(i.record).bind(i.download).bind(i.streams).bind(i.request).bind(now())
         .execute(&mut *tx).await.map_err(taken)?.last_insert_rowid();
     tx.commit().await?;
     sign_in(&app, id, &b.device, from).await
@@ -356,11 +362,16 @@ pub async fn edit_user(State(app): S, a: Admin, Path(id): Path<i64>, Json(b): Js
         sqlx::query("UPDATE users SET paused = ? WHERE id = ?").bind(x).bind(id).execute(&app.db).await?;
         if x { crate::stream::end_person(&app, id).await; }
     }
-    if let Some(x) = b.access { sqlx::query("UPDATE users SET max_age = ?, live = ?, libraries = ?, remote = ?, record = ?, streams = ?, request = ? WHERE id = ?").bind(x.max_age).bind(x.live).bind(x.libraries.map(|l| json!(l).to_string())).bind(x.remote).bind(x.record).bind(x.streams.max(0)).bind(x.request.clamp(0, 2)).bind(id).execute(&app.db).await?; }
+    let rights = || sqlx::query_as::<_, (bool, Option<i64>, bool, Option<String>, bool)>("SELECT admin, max_age, live, libraries, remote FROM users WHERE id = ?").bind(id).fetch_optional(&app.db);
+    let before = rights().await?;
+    if let Some(x) = b.access { sqlx::query("UPDATE users SET max_age = ?, live = ?, libraries = ?, remote = ?, record = ?, download = ?, streams = ?, request = ? WHERE id = ?").bind(x.max_age).bind(x.live).bind(x.libraries.map(|l| json!(l).to_string())).bind(x.remote).bind(x.record).bind(x.download).bind(x.streams.max(0)).bind(x.request.clamp(0, 2)).bind(id).execute(&app.db).await?; }
+    // Playing goes on without asking again, so it is stopped when what someone may open changes. A player that may go on does so by itself.
+    if rights().await? != before { crate::stream::end_person(&app, id).await; }
     Ok(Json(json!({})))
 }
 pub async fn drop_user(State(app): S, a: Admin, Path(id): Path<i64>) -> R<Json<Value>> {
     if id == a.0.id { return Err(E::bad("You cannot remove your own account.")); }
+    crate::stream::end_person(&app, id).await;
     sqlx::query("DELETE FROM users WHERE id = ?").bind(id).execute(&app.db).await?;
     Ok(Json(json!({})))
 }

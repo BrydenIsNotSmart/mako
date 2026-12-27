@@ -1,0 +1,208 @@
+import "pkg:/components/lib/menu.bs"
+
+' Somebody in front of or behind the camera, with what they are in on this server and elsewhere.
+sub init()
+    m.on = "here"
+end sub
+sub enter()
+    if m.p = invalid then spin() else wear()
+    reload()
+end sub
+sub reload()
+    api("GET", "/people?name=" + enc(m.top.args.name), invalid, onPerson)
+end sub
+sub wear()
+    m.top.getScene().callFunc("setPaper", m.K.bg)
+end sub
+sub onPerson(res as object, ctx as dynamic)
+    if not res.ok
+        if m.p = invalid then middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        return
+    end if
+    clearMiddle()
+    first = m.p = invalid
+    m.p = res.data
+    if first
+        m.K = colors(hueOf(m.p.name))
+        m.page = group(m.top)
+        m.slide = new Slide(m.top, m.page)
+        m.head = group(m.page)
+    end if
+    wear()
+    fill()
+    paint()
+end sub
+sub fill()
+    p = m.p
+    K = m.K
+    m.head.removeChildrenIndex(m.head.getChildCount(), 0)
+    s = 136
+    rect(m.head, 40, 36, s, s, K.raise)
+    if some(p.image)
+        pic(m.head, p.image, 40, 36, s, s, 400)
+    else
+        text(m.head, { t: initialsOf(p.name), s: 36, w: "700", c: K.soft, x: 40, y: 36, width: s, h: s, align: "center" })
+    end if
+    add(m.head, "Poster", { uri: "pkg:/images/circle-cut.png", translation: [78, 70], width: s * 2 + 4, height: s * 2 + 4, blendColor: K.bg })
+
+    works = { Acting: "Actor", Directing: "Director", Writing: "Writer", Production: "Producer", Sound: "Composer", Camera: "Cinematographer", Editing: "Editor" }
+    kicker = ""
+    if some(p.work)
+        if works[p.work] <> invalid then kicker = works[p.work] else kicker = p.work
+    end if
+    y = 38
+    if kicker <> ""
+        text(m.head, { t: kicker, s: 13.5, w: "600", c: K.soft, x: 200, y: y, width: 720 })
+        y += 20
+    end if
+    l = text(m.head, { t: p.name, s: 36, w: "800", x: 200, y: y, width: 720, lines: 2 })
+    y = under(l, y, 36) + 6
+
+    age = yearsBetween(p.born, p.died)
+    f = []
+    if some(p.born)
+        b = "Born " + dateOf(p.born)
+        if age <> invalid and not some(p.died) then b += ", " + age.toStr() + " years old"
+        f.push(b)
+    end if
+    if some(p.died)
+        d = "Died " + dateOf(p.died)
+        if age <> invalid then d += ", aged " + age.toStr()
+        f.push(d)
+    end if
+    if some(p.place) then f.push(p.place)
+    if f.count() > 0
+        l = text(m.head, { t: joined(f), s: 14, w: "500", c: K.soft, x: 200, y: y, width: 720 })
+        y = under(l, y, 14)
+    end if
+    if some(p.bio)
+        l = text(m.head, { t: p.bio, s: 14, c: K.soft, x: 200, y: y + 10, width: 700, lines: pick(m.all = true, 16, 4) })
+        y = under(l, y + 10, 14)
+        if len(p.bio) > 320
+            y += 10
+            if m.bioRow = invalid then m.bioRow = new Strip(m.page, 200, y, 300)
+            m.bioRow.set([{ id: "bio", label: pick(m.all = true, "Show less", "Read more") }])
+            place(m.bioRow.root, 200, y)
+            y += 42
+        end if
+    end if
+
+    y = larger(192, y + 16)
+    if some(p.here)
+        m.hereY = y
+        if m.here = invalid
+            m.here = new Rail(m.top, m.page, "poster", "In your library · " + timesOf(p.here.count(), "title"), p.here, y)
+            m.here.paper = K.bg
+            m.here.build()
+        else
+            m.here.update(p.here)
+            place(m.here.root, 0, y)
+        end if
+        y += m.here.h
+    end if
+    if m.global.me.discover = true and some(p.away)
+        m.awayY = y
+        if m.away = invalid
+            m.away = new Rail(m.top, m.page, "poster", "Also known for", p.away, y)
+            m.away.paper = K.bg
+            m.away.build()
+        else
+            m.away.update(p.away)
+            place(m.away.root, 0, y)
+        end if
+        y += m.away.h
+    end if
+    if m.here = invalid and m.away = invalid
+        text(m.head, { t: "Nothing on this server right now.", s: 15, c: K.soft, x: 40, y: y + 16, width: 640 })
+    end if
+    if not there(m.on)
+        if there("here") then m.on = "here" else if there("away") then m.on = "away" else if there("bio") then m.on = "bio"
+    end if
+end sub
+
+function there(where as string) as boolean
+    if where = "bio" then return m.bioRow <> invalid
+    if where = "here" then return m.here <> invalid
+    if where = "away" then return m.away <> invalid
+    return false
+end function
+function nextTo(where as string, d as integer) as string
+    all = ["bio", "here", "away"]
+    at = -1
+    for i = 0 to 2
+        if all[i] = where then at = i
+    end for
+    at += d
+    while at >= 0 and at < 3
+        if there(all[at]) then return all[at]
+        at += d
+    end while
+    return ""
+end function
+sub paint()
+    on = m.top.isInFocusChain()
+    if m.bioRow <> invalid then m.bioRow.focus(on and m.on = "bio")
+    if m.here <> invalid then m.here.focus(on and m.on = "here")
+    if m.away <> invalid then m.away.focus(on and m.on = "away")
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    paint()
+end sub
+sub scroll()
+    y = 0
+    if m.on = "here" and m.hereY <> invalid then y = larger(0, m.hereY + 262 - 540 + 14)
+    if m.on = "away" and m.awayY <> invalid then y = larger(0, m.awayY + 262 - 540 + 14)
+    m.slide.go(0, -y)
+end sub
+
+function onKey(k as string, times as integer) as boolean
+    if m.p = invalid
+        if k = "OK" and m.midRow <> invalid
+            clearMiddle()
+            spin()
+            reload()
+            return true
+        end if
+        return false
+    end if
+    if k = "up" or k = "down"
+        n = nextTo(m.on, pick(k = "up", -1, 1))
+        if n <> ""
+            m.on = n
+            paint()
+            scroll()
+        end if
+        return true
+    end if
+    if k = "left" or k = "right"
+        d = pick(k = "left", -1, 1)
+        if m.on = "here" then m.here.step(d)
+        if m.on = "away" then m.away.step(d)
+        return true
+    end if
+    if k = "OK" or k = "play" or k = "hold"
+        if m.on = "bio"
+            m.all = not (m.all = true)
+            fill()
+            paint()
+        else if m.on = "here"
+            c = m.here.item()
+            if k = "hold"
+                cardMenu(c, {})
+            else if k = "play" and c.kind = "movie"
+                go("Watch", { kind: "movie", id: c.id })
+            else
+                go("Title", { id: c.id })
+            end if
+        else if m.on = "away"
+            f = m.away.item()
+            go("Found", { kind: f.kind, id: f.id })
+        end if
+        return true
+    end if
+    return false
+end function
+sub onSheet(id as string)
+    menuAnswer(id)
+end sub

@@ -1,23 +1,36 @@
 import type { Style, Who } from './theme.ts';
 
 export type Kind = 'movie' | 'show';
-export type PlayKind = 'movie' | 'episode' | 'channel' | 'recording';
+export type PlayKind = 'movie' | 'episode' | 'channel' | 'recording' | 'extra';
 
-export interface User { id: number; name: string; admin: boolean; hue: number; /** A drawing's name, `photo:…`, or nothing for the first letters. Servers before the looks do not have it. */ face?: string; maxAge: number | null; live: boolean; libraries: number[] | null; /** Works away from home */ remote: boolean; record: boolean; request: Asking; /** Devices at once, 0 is any number */ streams: number; paused: boolean; seen?: number | null }
+export interface User { id: number; name: string; admin: boolean; hue: number; /** A drawing's name, `photo:…`, or nothing for the first letters. Servers before the looks do not have it. */ face?: string; maxAge: number | null; live: boolean; libraries: number[] | null; /** Works away from home */ remote: boolean; record: boolean; request: Asking; /** May keep copies on their own devices. Older servers leave it out */ download?: boolean; /** Devices at once, 0 is any number */ streams: number; paused: boolean; seen?: number | null }
 /** Discover and requests: 0 is off, 1 needs the owner's yes, 2 starts straight away. */
 export type Asking = 0 | 1 | 2;
-export interface Me extends User { /** How this person wants Mako to look, on every device. Older servers do not have it. */ look?: Partial<Style>; addresses: Addresses; local: boolean; hasLive: boolean; /** Whether there is a Discover page */ discover: boolean; asks: { movie: boolean; show: boolean }; /** Requests the owner has not answered yet */ waiting: number }
+export interface Me extends User { /** How this person wants Mako to look, on every device. Older servers do not have it. */ look?: Partial<Style>; addresses: Addresses; local: boolean; hasLive: boolean; /** Whether there is a Discover page */ discover: boolean; /** The server can look for subtitles on the internet. Missing on servers from before playlists, extras and downloads */ findsSubs?: boolean; asks: { movie: boolean; show: boolean }; /** Requests the owner has not answered yet */ waiting: number }
 export interface Addresses { lan: string | null; remote: string | null }
 export interface ServerInfo { app: 'mako'; id: string; name: string; version: string; /** Nobody has made the owner account yet. */ setup: boolean; local: boolean; users: Who[] }
 
 export interface Card {
   id: number; kind: Kind; title: string; year: number | null; poster: string | null; backdrop: string | null; logo: string | null; hue: number | null;
   genres: string[]; certificate: string | null; runtime: number | null; rating: number | null; watched: boolean; left: number; progress: number | null;
-  overview?: string; episode?: Episode; /** On the home row of collections: which one it continues */ partOf?: string; /** Others are watching this right now */ together?: { code: string; kind: 'movie' | 'episode'; id: number; who: string[] };
+  overview?: string; episode?: Episode; /** On the home row of collections: which one it continues */ partOf?: string; /** What is new about a show, on the home page */ note?: string; /** Others are watching this right now */ together?: { code: string; kind: 'movie' | 'episode'; id: number; who: string[] };
 }
 export interface Episode { id: number; titleId: number; season: number; number: number; name: string; overview: string; aired: string | null; still: string | null; runtime: number | null; watched: boolean; progress: number | null }
 export interface MediaFile { id: number; size: number; duration: number; path?: string; video: { codec: string; width: number; height: number; hdr: boolean; bits: number } | null; audio: { codec: string; channels: number; lang: string; title: string }[]; subs: { lang: string; title: string }[] }
 export interface Person { name: string; role: string; image: string | null }
+/** Somebody in front of or behind the camera, with what they are in here and elsewhere. */
+export interface PersonPage { name: string; image: string | null; bio: string; born: string | null; died: string | null; place: string | null; work: string | null; here: (Card & { role: string })[]; away: Find[] }
+/** A film or episode in a playlist. `entry` is its place there, since the same one can be in it twice. */
+export interface QueueItem { entry: number; kind: 'movie' | 'episode'; id: number; titleId: number; title: string; year: number | null; poster: string | null; backdrop: string | null; season: number | null; number: number | null; name: string; still: string | null; runtime: number | null; watched: boolean; progress: number | null }
+export interface Playlist { id: number; name: string; shared: boolean; updated: number; mine: boolean; by: string; count: number; minutes: number; art: string[]; /** Whether what was asked about is in it already */ holds?: boolean }
+export interface PlaylistPage extends Playlist { items: QueueItem[]; next: QueueItem | null }
+/** Trailers and the like: files next to the film, and videos on YouTube. */
+export interface Extras { here: { id: string; name: string; what: string }[]; web: { youtube: string; name: string; what: string; image?: string }[] }
+export interface FoundSub { id: number; lang: string; name: string; downloads: number; /** Made for exactly this file */ exact: boolean; sdh: boolean; foreign: boolean; machine: boolean; trusted: boolean; here: boolean }
+/** A copy for one device. `making` means the server converts it first. */
+export interface Download { id: string; state: 'waiting' | 'making' | 'ready' | 'failed'; progress: number; size: number; ext: string; duration: number; quality: number; url: string; error: string; kind: 'movie' | 'episode'; item: number; file: number; titleId: number; title: string; year: number | null; poster: string | null; backdrop: string | null; season: number | null; number: number | null; name: string | null; still: string | null; subs: SubTrack[]; markers: Marker[]; over: number | null; chapters: { start: number; end: number; title: string }[] }
+/** What can be chosen for a title by hand. */
+export interface ArtChoice { poster: { src: string; small: string }[]; backdrop: { src: string; small: string }[]; logo: { src: string; small: string }[]; edited: string[]; sort: string }
 export interface Title extends Card { overview: string; tagline: string; people: Person[]; listed: boolean; state: string; files: MediaFile[]; similar: Card[]; /** Where Discover has this show, to ask for more of it */ find?: string | null; position?: number; next?: Episode | null; episodes?: Episode[]; /** The films it belongs with. Older servers leave it out */ collection?: CollectionPage | null }
 /** A film of a collection that is not on the server. `request` is someone's request for it, if any */
 export interface MissingPart { here: false; tmdb: number; title: string; year: number | null; poster: string | null; overview: string; soon: boolean; date: string; request: Pick<Request, 'state' | 'stage' | 'detail' | 'progress' | 'note'> | null }
@@ -26,7 +39,7 @@ export interface Collection { id: number; name: string; poster: string | null; b
 export interface CollectionPage extends Collection { items: CollectionItem[]; overview?: string; /** Where to carry on */ next?: Card | null; /** May ask for the missing ones */ ask?: boolean }
 export interface Row { id: string; title: string; items: Card[] }
 export interface Home { continue: Card[]; hero: Card[]; rows: Row[]; empty: boolean }
-export interface Page { total: number; items: Card[]; genres: string[] }
+export interface Page { total: number; items: Card[]; genres: string[]; decades?: number[] }
 
 export interface ProgrammeHit { id: number; start: number; stop: number; title: string; sub: string; genre: string; channelId: string; channel: string; logo: boolean }
 export interface ChannelHit { id: string; num: number; name: string; genre: string; logo: boolean }
@@ -50,14 +63,14 @@ export interface Recordings { recordings: Recording[]; rules: Rule[]; places: { 
 
 export interface Caps { containers: string[]; video: string[]; audio: string[]; hdr: boolean; surround: boolean; /** Wants MPEG-TS pieces, and a channel's list to begin at the moment it asked for */ ts?: boolean; /** The most it manages of each kind of video. `rate` is in pixels per second. */ most?: Record<string, { width: number; height: number; rate: number; bits: number }>; /** Shows Dolby Vision itself */ dolby?: boolean; /** Plays anything in a file by itself: every sound track, 10-bit and interlaced pictures */ whole?: boolean }
 export interface AudioTrack { index: number; lang: string; title: string; codec: string; channels: number; default: boolean }
-export interface SubTrack { id: string; lang: string; title: string; forced: boolean; default: boolean; text: boolean; index?: number; url: string | null }
+export interface SubTrack { id: string; lang: string; title: string; forced: boolean; default: boolean; text: boolean; index?: number; url: string | null; /** Added from the internet */ found?: boolean }
 export interface Marker { kind: 'intro' | 'recap' | 'credits' | 'ads'; start: number; end: number }
 /** What is buffered of a live channel, on its own timeline, and the server's clock at `edge`. */
 export interface AirWindow { from: number; edge: number; now: number }
 export interface PlaySession {
   id: string; mode: 'direct' | 'remux' | 'transcode'; url: string; hls: boolean; live?: boolean; window?: AirWindow; offset: number; start: number; duration: number; title: string; subtitle: string; titleId?: number | null; art?: string | null;
   audio: AudioTrack[]; audioIndex: number | null; subs: SubTrack[]; markers: Marker[]; chapters: { start: number; end: number; title: string }[]; height: number;
-  next?: { id: number; season: number; number: number; name: string; still: string } | null;
+  next?: { id: number; season: number | null; number: number | null; name: string; still: string | null; /** Only in a playlist */ kind?: 'movie' | 'episode'; title?: string } | null; /** Which version of it this is */ file?: number | null;
   /** Pictures for scrubbing, once the server has made them */ previews?: Previews | null;
 }
 /** `url` plus a number and `.jpg` is one picture; `bif` is all of them in one file. */
@@ -83,10 +96,10 @@ export interface Tuned { channel: string; name: string; viewers: number; recordi
 export interface Step { state: '' | 'ok' | 'working' | 'manual' | 'problem'; detail: string }
 export interface RemoteStatus { state: 'off' | 'working' | 'ready' | 'problem' | ''; url: string | null; ip: string | null; router: Step; certificate: Step }
 export interface Status { streams: Stream[]; tuners: Tuned[]; tasks: { library: string; task: Task }[]; remote: RemoteStatus; encoder: string; /** How many files were searched for intros and credits, and what is being looked at */ marks: { all: number; done: number; now: string }; /** The same for pictures for scrubbing. Older servers leave it out */ previews?: { all: number; done: number; now: string }; disk: { free: number; total: number } | null; movies: number; shows: number; episodes: number; users: number; version: string; started: number }
-export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; shareTvs: boolean; showNames: boolean; maxStreams: number; maxConverts: number; /** Requests per person a week, 0 is any number */ requestLimit: number; /** Where messages go. Older servers leave it out */ alerts?: Alert[]; keepDays: number; recordShows: number; recordMovies: number; findAds: boolean; /** The server has what it takes to find commercials */ findsAds: boolean; findMarks: boolean; /** Pictures for scrubbing. Older servers leave it out */ previews?: boolean; guideHours: number; tlsPort: number; addresses: Addresses }
+export interface Settings { name: string; language: string; tmdb: boolean; /** The owner entered a key, rather than using the one Mako came with */ tmdbOwn: boolean; remote: boolean; upnp: boolean; host: string; duckdns: boolean; externalPort: number; publicUrl: string; remoteKbps: number; hardware: string; recordDir: string; padBefore: number; padAfter: number; timeshift: number; shareTvs: boolean; showNames: boolean; maxStreams: number; maxConverts: number; /** Requests per person a week, 0 is any number */ requestLimit: number; /** Where messages go. Older servers leave it out */ alerts?: Alert[]; keepDays: number; recordShows: number; recordMovies: number; findAds: boolean; /** The server has what it takes to find commercials */ findsAds: boolean; findMarks: boolean; /** Pictures for scrubbing. Older servers leave it out */ previews?: boolean; /** OpenSubtitles is set up, and with whose account */ subs?: boolean; subsUser?: string; guideHours: number; tlsPort: number; addresses: Addresses }
 export interface Device { id: number; device: string; platform: string; ip: string; seen: number; created: number }
 export interface Match { provider: string; id: string; title: string; year: number | null; overview: string; poster: string | null }
-export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; request: Asking; streams: number }
+export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; request: Asking; download?: boolean; streams: number }
 export interface SignedIn extends Device { user: string; hue: number; face?: string; current: boolean; on: boolean }
 export interface Health { every: number; past: { t: number; cpu: number; mem: number; kbps: number }[]; memory: number | null; cores: number; started: number; known: boolean }
 export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: Kind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number }
@@ -102,6 +115,9 @@ export interface Well { plays: number; smooth: number; stalls: number; stalled: 
 export interface Watch { id: number; user: string; hue: number; face?: string; kind: PlayKind; title: string; sub: string; titleId: number | null; device: string; platform: string; local: boolean; mode: PlaySession['mode']; started: number; ended: number; secs: number; duration: number; bytes: number; stalls: number | null; stalled: number | null; errors: number | null; startup: number | null; dropped: number | null; frames: number | null; facts: Made | null; events: Mishap[] | null }
 export interface History { total: number; items: Watch[] }
 export interface LogLine { t: number; level: 'info' | 'warn' | 'error'; text: string }
+
+/** Something this person watched themselves. */
+export interface Seen { id: number; kind: PlayKind; item: string; title: string; sub: string; titleId: number | null; art: string | null; device: string; ended: number; secs: number; duration: number }
 
 /** Where something from outside is on its way to this server. */
 export type FindState = '' | 'waiting' | 'coming' | 'here';

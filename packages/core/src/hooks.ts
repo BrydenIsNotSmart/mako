@@ -5,7 +5,7 @@ import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, type Facts } from './details.ts';
 import { STYLE, styleOf, type Style } from './theme.ts';
 import type { Playback } from './playback.ts';
-import type { Collection, CollectionPage, Recap, Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
+import type { ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 const Ctx = createContext<Api | null>(null);
@@ -27,6 +27,17 @@ export const useRecap = (year?: number) => useGet<Recap>(['recap', year], `/me/r
 export const useCollections = () => useGet<Collection[]>(['collections'], '/collections');
 export const useCollection = (id: number) => useGet<CollectionPage>(['collection', id], `/collections/${id}`, { stale: 2_000 });
 export const useTitle = (id: number) => useGet<Title>(['title', id], `/titles/${id}`, { stale: 2_000 });
+export const usePlaylists = (about?: { kind: string; id: number }, on = true) => useGet<Playlist[]>(['playlists', about?.kind, about?.id], on ? `/playlists${query({ kind: about?.kind, id: about?.id })}` : null, { stale: 2_000 });
+export const usePlaylist = (id: number) => useGet<PlaylistPage>(['playlist', id], `/playlists/${id}`, { stale: 2_000 });
+export const usePerson = (name: string) => useGet<PersonPage>(['person', name], `/people${query({ name })}`, { stale: 300_000 });
+/** Asked for after the page itself, because the server may have to look on the internet. */
+export const useExtras = (id: number, on = true) => useGet<Extras>(['extras', id], on ? `/titles/${id}/extras` : null, { stale: 600_000 });
+export const useArtChoice = (id: number) => useGet<ArtChoice>(['art', id], `/titles/${id}/art`, { stale: 0 });
+export const useFoundSubs = (o: { kind: string; id: number | string; file?: number | null; lang: string } | null) => useGet<FoundSub[]>(['foundsubs', o], o ? `/subtitles${query({ kind: o.kind, id: o.id, file: o.file ?? undefined, lang: o.lang })}` : null, { stale: 300_000 });
+export function useSeen() {
+  const api = useApi();
+  return useInfiniteQuery({ queryKey: [api.key, 'seen'], initialPageParam: 0, queryFn: ({ pageParam }) => api.get<{ items: Seen[]; more?: boolean }>(`/me/history${query({ offset: pageParam })}`), getNextPageParam: (l, all) => (l.items.length >= 60 ? all.reduce((n, p) => n + p.items.length, 0) : undefined), staleTime: 5_000 });
+}
 export const useRecordings = () => { const q = useGet<Recordings>(['recordings'], '/recordings', { poll: 15_000, stale: 2_000 }), busy = q.data?.recordings.some((r) => r.state === 'saving'), { refetch } = q; useEffect(() => { if (!busy) return; const t = setInterval(() => void refetch(), 1_500); return () => clearInterval(t); }, [busy, refetch]);
   // An older server knows nothing about libraries, commercials and so on.
   const data = useMemo(() => q.data && { ...PLAIN, ...q.data }, [q.data]); return { ...q, data }; };
@@ -63,7 +74,7 @@ export function useRequests(on = true) { const q = useGet<Requests>(['requests']
 function useAgain(on: boolean, refetch: () => unknown) { useEffect(() => { if (!on) return; const t = setInterval(() => void refetch(), 6_000); return () => clearInterval(t); }, [on, refetch]); }
 export const useApps = () => useGet<{ radarr: GetApp; sonarr: GetApp }>(['apps'], '/apps', { stale: 0 });
 
-export interface Browse { kind: Kind | ''; genre: string; sort: string; unwatched: boolean; list?: boolean }
+export interface Browse { kind: Kind | ''; genre: string; sort: string; unwatched: boolean; list?: boolean; /** The first year of ten */ decade?: number; quality?: '4k' | 'hd' | 'sd' | '' }
 const PAGE = 120;
 export function useTitles(b: Browse) {
   const api = useApi();
@@ -98,7 +109,18 @@ export function useAct() {
       qc.setQueryData<Title>([api.key, 'title', id], (t) => t && { ...t, listed });
       try { await api.post(`/titles/${id}/list`, { listed }); } finally { await fresh('home', 'titles', 'title'); }
     },
-    async watched(kind: 'movie' | 'episode' | 'show', id: number, watched: boolean, season?: number) { await api.post('/watched', { kind, id, watched, season }); await fresh('home', 'titles', 'title'); },
+    async watched(kind: 'movie' | 'episode' | 'show', id: number, watched: boolean, season?: number) { await api.post('/watched', { kind, id, watched, season }); await fresh('home', 'titles', 'title', 'playlist', 'collection', 'seen'); },
+    /** Where to go to play a playlist (p12) or show (t34) in a new order, or in its own with `plain`. */
+    async shuffle(queue: string, plain = false) { const seed = plain ? 0 : 1 + Math.floor(Math.random() * 1e9), f = await api.get<QueueItem>(`/queue${query({ queue, seed: seed || undefined })}`); return `/watch/${f.kind}/${f.id}?queue=${queue}${seed ? `&seed=${seed}` : ''}`; },
+    /** Takes it out of Continue watching. */
+    async pass(id: number) { qc.setQueryData<Home>([api.key, 'home'], (h) => h && { ...h, continue: h.continue.filter((c) => c.id !== id) }); try { await api.post(`/titles/${id}/pass`); } finally { await fresh('home'); } },
+    async makePlaylist(name: string) { const r = await api.post<{ id: number }>('/playlists', { name }); await fresh('playlists'); return r.id; },
+    async putIn(list: number, kind: 'movie' | 'episode' | 'show', id: number, season?: number) { const r = await api.post<{ added: number }>(`/playlists/${list}/items`, { kind, id, season }); await fresh('playlists', 'playlist'); return r.added; },
+    async takeOut(list: number, entry: number) { qc.setQueryData<PlaylistPage>([api.key, 'playlist', list], (p) => p && { ...p, items: p.items.filter((x) => x.entry !== entry) }); try { await api.delete(`/playlists/${list}/items/${entry}`); } finally { await fresh('playlists', 'playlist'); } },
+    async orderList(list: number, ids: number[]) { qc.setQueryData<PlaylistPage>([api.key, 'playlist', list], (p) => p && { ...p, items: ids.flatMap((i) => p.items.find((x) => x.entry === i) ?? []) }); try { await api.post(`/playlists/${list}/order`, { ids }); } finally { await fresh('playlist'); } },
+    async editList(list: number, b: { name?: string; shared?: boolean }) { await api.patch(`/playlists/${list}`, b); await fresh('playlists', 'playlist'); },
+    async dropList(list: number) { await api.delete(`/playlists/${list}`); await fresh('playlists'); },
+    async editTitle(id: number, b: Record<string, unknown>) { await api.patch(`/titles/${id}`, b); await fresh('title', 'titles', 'home', 'art', 'collection'); },
     async favorite(id: string, favorite: boolean) {
       qc.setQueryData<LineupData>([api.key, 'lineup'], (d) => d && { ...d, favorites: favorite ? [...d.favorites.filter((x) => x !== id), id] : d.favorites.filter((x) => x !== id) });
       await api.post(`/live/channels/${id}/favorite`, { favorite }); await fresh('now');

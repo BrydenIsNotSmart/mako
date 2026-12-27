@@ -1,11 +1,14 @@
 package app.mako.caps
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.view.Display
@@ -56,6 +59,8 @@ class CapsModule : Module() {
     // For a phone that is used as the remote.
     AsyncFunction("key") { code: Int -> press(code) }.runOnQueue(Queues.MAIN)
     AsyncFunction("stats") { player: VideoPlayer -> stats(player.player) }.runOnQueue(Queues.MAIN)
+    // Android TV answers for apps that are not there with a page saying so. That does not count.
+    Function("opens") { url: String -> val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE); context.packageManager.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY).any { !it.activityInfo.packageName.contains("stub") } }
     Function("turns") { !manager().isVolumeFixed }
     Function("turn") { by: Int -> try { manager().adjustStreamVolume(AudioManager.STREAM_MUSIC, if (by > 0) AudioManager.ADJUST_RAISE else if (by < 0) AudioManager.ADJUST_LOWER else AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI) } catch (_: SecurityException) { } }
   }

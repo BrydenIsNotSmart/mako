@@ -1,4 +1,5 @@
 import "pkg:/components/lib/finds.bs"
+import "pkg:/components/lib/menu.bs"
 
 ' Letters at the left, answers at the right. The Roku phone app and voice remotes can type here as well.
 sub init()
@@ -47,6 +48,9 @@ sub note(t as string)
     if t = "" then t = pick(m.global.me.hasLive = true, "Movies, shows, channels, what is on", "Movies, shows, people")
     m.page.removeChildrenIndex(m.page.getChildCount(), 0)
     m.blocks = []
+    m.b = 0
+    m.on = "keys"
+    m.slide.go(0, 0, true)
     text(m.page, { t: t, c: m.C.soft, x: 24, y: 28, h: 46, width: 580 })
 end sub
 sub typed()
@@ -264,17 +268,36 @@ function onKey(k as string, times as integer) as boolean
         scroll()
         return true
     end if
-    if k = "OK" or k = "play"
+    if k = "OK" or k = "play" or k = "hold"
         if b.rail <> invalid
             c = b.rail.item()
-            if b.id = "away" then go("Found", { kind: c.kind, id: c.id }) else go("Title", { id: c.id })
+            if k = "hold" and b.id = "titles"
+                cardMenu(c, {})
+            else if b.id = "away"
+                go("Found", { kind: c.kind, id: c.id })
+            else if k = "play" and c.kind = "movie"
+                go("Watch", { kind: "movie", id: c.id })
+            else
+                go("Title", { id: c.id })
+            end if
         else
             x = b.lines.item()
-            if x.what = "channel" then go("Live", { ch: x.id })
-            if x.what = "programme" then go("Live", { ch: x.channelId })
-            if x.what = "episode" then go("Watch", { kind: "episode", id: x.id })
+            if k = "hold" and x.what = "episode"
+                episodeMenu(x, x.show, { details: true, noSeen: true })
+            else
+                if x.what = "channel" then go("Live", { ch: x.id })
+                if x.what = "programme" then go("Live", { ch: x.channelId })
+                if x.what = "episode" then go("Watch", { kind: "episode", id: x.id })
+            end if
         end if
         return true
     end if
     return false
 end function
+sub reload()
+    m.shown = ""
+    ask()
+end sub
+sub onSheet(id as string)
+    menuAnswer(id)
+end sub

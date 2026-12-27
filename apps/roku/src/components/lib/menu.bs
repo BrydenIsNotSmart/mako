@@ -1,0 +1,198 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/net.bs"
+import "pkg:/components/lib/keys.bs"
+
+' Options menu for posters, episodes and seasons, plus putting something into a playlist and shuffling a queue.
+' Each page that imports this defines sub reload(), and gives onSheet to menuAnswer(id) first.
+
+sub cardMenu(c as object, o = {} as object)
+    m.cm = { kind: "card", c: c, o: o }
+    movie = c.kind = "movie"
+    items = []
+    if movie or c.episode <> invalid
+        label = pick(some(c.progress), "Resume", pick(c.episode <> invalid, "Play " + episodeCode(c.episode), "Play"))
+        items.push({ id: "cm:play", icon: "play", label: label })
+    end if
+    items.push({ id: "cm:details", icon: pick(movie, "film", "shows"), label: "Details" })
+    if not movie and able() then items.push({ id: "cm:shuffle", icon: "shuffle", label: "Shuffle episodes" })
+    items.push({ id: "cm:seen", icon: "check", label: pick(c.watched = true, "Mark as not watched", "Mark as watched") })
+    inList = o.inList = true or c.listed = true
+    items.push({ id: "cm:list", icon: "heart", label: pick(inList, "Remove from my list", "Add to my list") })
+    if able() then items.push({ id: "cm:put", icon: "queue", label: "Add to a playlist" })
+    if o.going = true and able() then items.push({ id: "cm:pass", icon: "close", label: "Remove from Continue watching" })
+    sheet({ title: c.title, items: items })
+end sub
+
+sub episodeMenu(e as object, showTitle as string, o = {} as object)
+    m.cm = { kind: "episode", e: e, title: showTitle, o: o }
+    items = [{ id: "cm:play", icon: "play", label: pick(some(e.progress), "Resume", "Play") }]
+    if some(e.progress) then items.push({ id: "cm:over", icon: "replay", label: "Start over" })
+    if o.details = true then items.push({ id: "cm:details", icon: "shows", label: "Details" })
+    if o.noSeen <> true then items.push({ id: "cm:seen", icon: "check", label: pick(e.watched = true, "Mark as not watched", "Mark as watched") })
+    if able() then items.push({ id: "cm:put", icon: "queue", label: "Add to a playlist" })
+    spec = { title: episodeLine(e), items: items }
+    if some(e.overview) then spec.text = [{ t: e.overview, s: 15, soft: true }]
+    sheet(spec)
+end sub
+
+sub seasonMenu(titleId as integer, season as integer, allWatched as boolean)
+    m.cm = { kind: "season", titleId: titleId, season: season, allWatched: allWatched }
+    items = [{ id: "cm:sseen", icon: "check", label: pick(allWatched, "Mark season as not watched", "Mark season as watched") }]
+    if able() then items.push({ id: "cm:sput", icon: "queue", label: "Add season to a playlist" })
+    sheet({ title: seasonName(season), items: items })
+end sub
+
+' Opens a sheet of the user's playlists to add a film, episode, season or show.
+sub putInPlaylist(kind as string, id as integer, name as string, season = invalid as dynamic)
+    m.plPut = { kind: kind, id: id, name: name, season: season, list: [] }
+    q = "/playlists"
+    if kind = "movie" or kind = "episode" then q += "?kind=" + kind + "&id=" + id.toStr()
+    api("GET", q, invalid, onPutPlaylists)
+end sub
+sub onPutPlaylists(res as object, ctx as dynamic)
+    if m.plPut = invalid then return
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    mine = []
+    for each p in res.data
+        if p.mine = true then mine.push(p)
+    end for
+    m.plPut.list = mine
+    items = [{ id: "pl:new", icon: "plus", label: "New playlist" }]
+    first = "pl:new"
+    if mine.count() > 0
+        items.push({ group: "Your playlists" })
+        first = "pl:" + mine[0].id.toStr()
+        for each p in mine
+            items.push({ id: "pl:" + p.id.toStr(), label: p.name, hint: pick(some(p.count), timesOf(p.count, "video"), "Empty"), on: p.holds = true })
+        end for
+    end if
+    sheet({ title: "Add to a playlist", items: items, first: first })
+end sub
+
+' Plays a playlist (p12) or show (t34) in a shuffled order, or in its own order when plain is true.
+sub shuffleQueue(queue as string, plain = false as boolean)
+    seed = 0
+    if not plain then seed = 1 + rnd(999999999)
+    q = "/queue?queue=" + enc(queue)
+    if seed > 0 then q += "&seed=" + seed.toStr()
+    api("GET", q, invalid, onShuffled, { queue: queue, seed: seed })
+end sub
+sub onShuffled(res as object, c as object)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    f = res.data
+    args = { kind: f.kind, id: f.id, queue: c.queue }
+    if c.seed > 0 then args.seed = c.seed
+    go("Watch", args)
+end sub
+
+function menuAnswer(id as string) as boolean
+    if left(id, 3) = "pl:"
+        return handlePut(mid(id, 4))
+    end if
+    if left(id, 3) <> "cm:" then return false
+    cm = m.cm
+    if cm = invalid then return true
+    what = mid(id, 4)
+    if cm.kind = "card"
+        c = cm.c
+        if what = "play"
+            if c.kind = "movie"
+                go("Watch", { kind: "movie", id: c.id })
+            else if c.episode <> invalid
+                go("Watch", { kind: "episode", id: c.episode.id })
+            else
+                go("Title", { id: c.id })
+            end if
+        else if what = "details"
+            go("Title", { id: c.id })
+        else if what = "shuffle"
+            shuffleQueue("t" + c.id.toStr())
+        else if what = "seen"
+            now = not (c.watched = true)
+            api("POST", "/watched", { "kind": c.kind, "id": c.id, "watched": now }, onMenuSaved, pick(now, "Marked as watched", "Marked as not watched"))
+        else if what = "list"
+            now = not (cm.o.inList = true or c.listed = true)
+            api("POST", "/titles/" + c.id.toStr() + "/list", { "listed": now }, onMenuSaved, pick(now, "Added to your list", "Removed from your list"))
+        else if what = "put"
+            putInPlaylist(c.kind, c.id, c.title)
+        else if what = "pass"
+            api("POST", "/titles/" + c.id.toStr() + "/pass", {}, onMenuSaved, "Removed. It comes back when you play it again.")
+        end if
+    else if cm.kind = "episode"
+        e = cm.e
+        if what = "play" then go("Watch", { kind: "episode", id: e.id })
+        if what = "over" then go("Watch", { kind: "episode", id: e.id, from: 0 })
+        if what = "details" then go("Title", { id: e.titleId })
+        if what = "seen"
+            now = not (e.watched = true)
+            api("POST", "/watched", { "kind": "episode", "id": e.id, "watched": now }, onMenuSaved, pick(now, "Marked as watched", "Marked as not watched"))
+        end if
+        if what = "put" then putInPlaylist("episode", e.id, e.name)
+    else if cm.kind = "season"
+        if what = "sseen"
+            now = not cm.allWatched
+            api("POST", "/watched", { "kind": "show", "id": cm.titleId, "season": cm.season, "watched": now }, onMenuSaved, pick(now, "Marked as watched", "Marked as not watched"))
+        end if
+        if what = "sput" then putInPlaylist("show", cm.titleId, seasonName(cm.season), cm.season)
+    end if
+    return true
+end function
+
+function handlePut(what as string) as boolean
+    p = m.plPut
+    if p = invalid then return true
+    if what = "new"
+        askFor({ title: "New playlist" }, onNewPlaylistName)
+        return true
+    end if
+    pid = val(what, 10)
+    plName = "playlist"
+    for each x in p.list
+        if x.id = pid then plName = x.name
+    end for
+    addToPlaylist(pid, plName)
+    return true
+end function
+sub onNewPlaylistName(words as string)
+    name = words.trim()
+    if name = "" or m.plPut = invalid then return
+    api("POST", "/playlists", { "name": left(name, 80) }, onNewPlaylistMade, left(name, 80))
+end sub
+sub onNewPlaylistMade(res as object, name as string)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    addToPlaylist(res.data.id, name)
+end sub
+sub addToPlaylist(pid as integer, plName as string)
+    p = m.plPut
+    if p = invalid then return
+    b = { "kind": p.kind, "id": p.id }
+    if p.season <> invalid then b["season"] = p.season
+    api("POST", "/playlists/" + pid.toStr() + "/items", b, onPutDone, { name: p.name, kind: p.kind, to: plName })
+end sub
+sub onPutDone(res as object, c as object)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    n = 0
+    if res.data <> invalid and res.data.added <> invalid then n = res.data.added
+    if n > 0
+        what = pick(c.kind = "show", timesOf(n, "episode"), c.name)
+        toast(what + " added to " + c.to)
+    else
+        toast("Already in " + c.to)
+    end if
+end sub
+sub onMenuSaved(res as object, words as string)
+    if not res.ok then toast(res.error) else if words <> "" then toast(words)
+    reload()
+end sub

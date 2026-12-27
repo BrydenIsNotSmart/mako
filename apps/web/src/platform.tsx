@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Api, PlaySession } from '@mako/core';
 import { createPlayer as make, type Player } from './engine.ts';
 
@@ -31,10 +31,10 @@ export function useLastWord(player: Player) { useEffect(() => { const f = () => 
 
 /** The system's own media panel and the keyboard's media keys. `title` and `sub` are for a channel, whose session knows only its name. */
 export function useNowPlaying(player: Player, ses: PlaySession | null, o: { title?: string; sub?: string; next?: (() => void) | null; previous?: () => void }) {
-  const p = player.playback, title = o.title ?? ses?.title, sub = o.sub ?? ses?.subtitle;
+  const p = player.playback, title = o.title ?? ses?.title, sub = o.sub ?? ses?.subtitle, latest = useRef(o); latest.current = o;
   useEffect(() => {
     if (!ses || !('mediaSession' in navigator)) return; const m = navigator.mediaSession;
-    m.metadata = new MediaMetadata({ title, artist: sub }); m.setActionHandler('seekbackward', () => p.skip(-10)); m.setActionHandler('seekforward', () => p.skip(10)); m.setActionHandler('nexttrack', o.next ?? null); m.setActionHandler('previoustrack', o.previous ?? null);
+    m.metadata = new MediaMetadata({ title, artist: sub }); m.setActionHandler('seekbackward', () => p.skip(-10)); m.setActionHandler('seekforward', () => p.skip(10)); m.setActionHandler('nexttrack', o.next ? () => latest.current.next?.() : null); m.setActionHandler('previoustrack', o.previous ? () => latest.current.previous?.() : null);
     return () => { m.metadata = null; for (const a of ['seekbackward', 'seekforward', 'nexttrack', 'previoustrack'] as const) m.setActionHandler(a, null); };
-  }, [ses, title, sub]);
+  }, [ses, title, sub, !!o.next, !!o.previous]);
 }

@@ -21,6 +21,10 @@
     <field id="audio" type="integer" value="-1" />
     <field id="raised" type="boolean" onChange="drawCaptions" />
     <field id="captions" type="string" />
+    <field id="delay" type="float" value="0.0" />
+    <field id="sleepMode" type="string" value="" />
+    <field id="sleepAt" type="integer" value="0" />
+    <field id="sleepNote" type="string" alwaysNotify="true" />
     <field id="did" type="assocarray" alwaysNotify="true" />
     <function name="open" />
     <function name="shut" />
@@ -34,6 +38,9 @@
     <function name="setQuality" />
     <function name="setAudio" />
     <function name="setSubtitle" />
+    <function name="setDelay" />
+    <function name="addSubtitle" />
+    <function name="setSleep" />
     <function name="setCaptionMode" />
     <function name="replayed" />
     <function name="hold" />

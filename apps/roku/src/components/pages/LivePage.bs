@@ -253,7 +253,10 @@ sub zap(d as integer)
     if at < 0
         l = m.chans
         at = m.byId[m.ch[0]]
+        ' The channel being watched may be gone from the list.
+        if at = invalid then at = 0
     end if
+    if l.count() = 0 then return
     tune(l[(at + d + l.count()) mod l.count()], false)
     poke()
 end sub
@@ -888,7 +891,7 @@ sub onSheet(id as string)
         return
     end if
     if m.sheetFor = "options"
-        playerAnswer(id)
+        if playerAnswer(id) = "sheet" then return
         if m.full then poke()
         return
     end if
@@ -905,9 +908,10 @@ sub onSheet(id as string)
         if not m.sFav then l.push(m.sc[0])
         m.favs = l
         api("POST", "/live/channels/" + enc(m.sc[0]) + "/favorite", { "favorite": not m.sFav }, onSaved, "")
+        wasFav = m.filter.type = "favorites"
         filters()
         m.g.favs[m.sc[0]] = not m.sFav
-        if m.filter.type = "favorites" then choose(false) else guideRefresh()
+        if wasFav then choose(false) else guideRefresh()
         light()
     end if
     if id = "record" then askHow("one")

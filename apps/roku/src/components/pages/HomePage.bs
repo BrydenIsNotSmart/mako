@@ -1,4 +1,5 @@
 import "pkg:/components/lib/stage.bs"
+import "pkg:/components/lib/menu.bs"
 
 ' Whatever the remote is on fills the top of the screen, the rows move underneath.
 sub init()
@@ -19,6 +20,9 @@ end sub
 sub leave()
     never("now")
     never("group")
+end sub
+sub reload()
+    load()
 end sub
 sub load()
     m.home = invalid
@@ -148,7 +152,7 @@ sub spot(now = false as boolean)
     crownTitle(c.title)
     e = c.episode
     if e <> invalid
-        t = episodeCode(e) + " · " + e.name
+        t = episodeLine(e)
         if some(e.runtime)
             at = 0
             if some(c.progress) then at = c.progress
@@ -218,12 +222,16 @@ function onKey(k as string, times as integer) as boolean
         return true
     end if
     c = r.item()
+    if k = "hold" and r.kind <> "now" and c.together = invalid
+        cardMenu(c, { going: r.kind = "going" })
+        return true
+    end if
     if k = "OK" or k = "play" or k = "hold"
         if c.together <> invalid
             go("Watch", { kind: c.together.kind, id: c.together.id, with: c.together.code })
         else if r.kind = "now"
             go("Live", { ch: c.id })
-        else if r.kind = "going" and k <> "hold"
+        else if r.kind = "going"
             watch(c)
         else if k = "play" and c.kind = "movie"
             watch(c)
@@ -234,6 +242,9 @@ function onKey(k as string, times as integer) as boolean
     end if
     return false
 end function
+sub onSheet(id as string)
+    menuAnswer(id)
+end sub
 sub watch(c as object)
     if c.kind = "movie"
         go("Watch", { kind: "movie", id: c.id })

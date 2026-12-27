@@ -1,6 +1,6 @@
 # Mako
 
-A media server for your home: movies, TV shows and live TV with a guide, recordings and rewind, skipping of intros and credits, and requests through Radarr and Sonarr. It runs on your own computer. There is no Mako account and no central service; people sign in to your server.
+A media server for your home: movies, TV shows and live TV with a guide, recordings and rewind, skipping of intros and credits, playlists, downloads for the road, subtitles from the internet, watching together, and requests through Radarr and Sonarr. It runs on your own computer. There is no Mako account and no central service; people sign in to your server.
 
 ![The web app on live TV: a rewound channel with the kept part, live and your place marked](docs/live.png)
 
@@ -130,6 +130,26 @@ Press Watch together in the player (on Android, Android TV and Roku it is under 
 - **Everyone keeps their own** quality, sound and subtitles, and their own place in the title.
 
 The server keeps the clock and forgets the group when the last one leaves. It also ends when the server restarts; everybody's player then just carries on.
+
+## Playlists and shuffle
+
+The menu on any poster, episode or season has "Add to a playlist". A playlist holds movies and episodes in any order, up to whole shows, and plays one after the other or shuffled. It is yours alone until you share it with the family; they can then play it, and everyone still only sees what they may open. Shows can be shuffled without a playlist.
+
+## Trailers and extras
+
+Extras are found next to a movie or show, in folders like `Featurettes`, `Behind The Scenes`, `Trailers` or `Extras`, or by the end of the name: `-trailer`, `-featurette`, `-deleted` and so on. They have their own row on the title's page. With a TMDB key, trailers from YouTube are offered as well.
+
+## Downloads
+
+Download, in the menu of a movie or episode, takes the original or a smaller MP4 that the server makes first. In a browser the file is saved like any other. The Android app keeps downloads itself, plays them without a connection, and tells the server later how far you got. Who may download is set per person under Family.
+
+## Subtitles from the internet
+
+With a free key from [OpenSubtitles](https://www.opensubtitles.com), set under Settings, Playback, everyone can look for subtitles in their language from the player. They are kept on the server and never written next to your files. In the player, subtitles can also be moved earlier or later, made larger and given a background.
+
+## Changing details and artwork
+
+The owner can change titles, descriptions, genres, age ratings, posters, backgrounds and logos from the menu of a title, and choose the right movie or show when Mako took it for another. What was changed stays when Mako looks for details again, and can be put back field by field.
 
 ## Collections
 
@@ -272,7 +292,8 @@ A release: `node scripts/version.mjs 0.3.0`, write what changed in `CHANGELOG.md
 - Skipping recaps, unless the file has a chapter for them.
 - Desktop: used for real on Linux with an AMD graphics card (Wayland and X11). On Windows and macOS only a short automatic test has run: open, play, pause, jump, full screen. The Mac build is for Apple chips.
 - Roku: mostly tested in a simulator, and on one TCL Roku TV so far.
-- Downloads for offline viewing, music and photos.
+- Music and photos.
+- A download on a phone keeps its own place: it does not know how far you got on another device.
 - Watching live TV or recordings together. Movies and episodes work.
 - Teletext and DVB subtitles on live channels.
 - NVIDIA, Intel Quick Sync and Apple encoders are chosen automatically if they pass a test clip, but only VAAPI and the processor have been used for real.

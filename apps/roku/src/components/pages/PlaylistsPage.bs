@@ -1,0 +1,312 @@
+import "pkg:/components/lib/menu.bs"
+
+' Your playlists and any shared with you. Reached from the account page.
+sub init()
+    text(m.top, { t: "Playlists", s: 24, w: "800", x: 40, y: 24, h: 38 })
+    m.newBtn = new Strip(m.top, 0, 24, 300)
+    m.newBtn.set([{ id: "new", icon: "plus", label: "New playlist" }])
+    place(m.newBtn.root, 920 - m.newBtn.span + 8, 24)
+    m.newBtn.root.visible = false
+    m.clip = group(m.top, 0, 68)
+    m.clip.clippingRect = [0, 0, 1920, 944]
+    m.body = group(m.clip)
+    m.slide = new Slide(m.top, m.body)
+    m.headers = group(m.body)
+    m.cards = group(m.body)
+    m.pool = []
+    m.shown = []
+    m.rows = []
+    m.ry = 0
+    m.rx = 0
+    m.on = "grid"
+    m.totalH = 0
+    m.loaded = false
+end sub
+sub enter()
+    if not m.loaded then spin()
+    reload()
+end sub
+sub reload()
+    api("GET", "/playlists", invalid, onLists)
+end sub
+sub onLists(res as object, ctx as dynamic)
+    clearMiddle()
+    if not res.ok
+        if not m.loaded
+            middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+            m.on = "middle"
+            paint(true)
+        else
+            toast(res.error)
+        end if
+        return
+    end if
+    m.loaded = true
+    wasId = -1
+    cur = currentItem()
+    if cur <> invalid then wasId = cur.id
+    mine = []
+    shared = []
+    for each p in res.data
+        if p.mine = true then mine.push(p) else shared.push(p)
+    end for
+    m.headers.removeChildrenIndex(m.headers.getChildCount(), 0)
+    m.rows = []
+    y = 18
+    addSection(mine, "", y)
+    if mine.count() > 0 then y = m.totalH
+    if shared.count() > 0
+        if mine.count() > 0 then y += 12
+        text(m.headers, { t: "Shared with you", s: 17, w: "700", x: 40, y: y })
+        y += 36
+        addSection(shared, "shared", y)
+    end if
+    total = mine.count() + shared.count()
+    m.newBtn.root.visible = total > 0
+    if total = 0
+        for each c in m.pool
+            c.root.visible = false
+        end for
+        middle({ title: "No playlists yet", text: "Put films and episodes together in any order: a movie marathon, the good episodes, something for the kids. They play one after the other.", buttons: [{ id: "new", icon: "plus", label: "New playlist", up: true }] })
+        m.on = "middle"
+        paint(true)
+        return
+    end if
+    ' A row may be short, so places count by rows and not by playlists.
+    need = smaller(20, m.rows.count() * 5)
+    while m.pool.count() < need
+        m.pool.push(new PlaylistCard(m.cards, 160))
+    end while
+    m.shown = []
+    for i = 0 to m.pool.count() - 1
+        m.shown.push(-1)
+        m.pool[i].root.visible = false
+        m.pool[i].focus(false)
+    end for
+    if wasId >= 0
+        found = false
+        for r = 0 to m.rows.count() - 1
+            for c = 0 to m.rows[r].items.count() - 1
+                if m.rows[r].items[c].id = wasId
+                    m.ry = r
+                    m.rx = c
+                    found = true
+                end if
+            end for
+        end for
+        if not found
+            m.ry = clamp(m.ry, 0, m.rows.count() - 1)
+            m.rx = clamp(m.rx, 0, m.rows[m.ry].items.count() - 1)
+        end if
+    else
+        m.ry = 0
+        m.rx = 0
+    end if
+    if m.on = "middle" then m.on = "grid"
+    fill()
+    paint(true)
+end sub
+sub addSection(list as object, tag as string, startY as float)
+    y = startY
+    i = 0
+    while i < list.count()
+        rowItems = []
+        for k = 0 to 4
+            if i + k < list.count() then rowItems.push(list[i + k])
+        end for
+        m.rows.push({ tag: tag, items: rowItems, y: y })
+        y += 224
+        i += 5
+    end while
+    m.totalH = y
+end sub
+function currentItem() as dynamic
+    if m.rows.count() = 0 then return invalid
+    r = clamp(m.ry, 0, m.rows.count() - 1)
+    c = clamp(m.rx, 0, m.rows[r].items.count() - 1)
+    return m.rows[r].items[c]
+end function
+sub fill()
+    n = m.pool.count()
+    if n = 0 or m.rows.count() = 0 then return
+    first = larger(0, m.ry - 1)
+    last = smaller(m.rows.count() - 1, first + 3)
+    if last - first < 3 then first = larger(0, last - 3)
+    used = {}
+    for r = first to last
+        row = m.rows[r]
+        for c = 0 to row.items.count() - 1
+            idx = r * 5 + c
+            s = idx mod n
+            used[s.toStr()] = true
+            if m.shown[s] <> idx
+                m.shown[s] = idx
+                card = m.pool[s]
+                card.set(row.items[c])
+                place(card.root, 40 + c * 180, row.y)
+                card.root.visible = true
+                card.focus(false)
+            end if
+        end for
+    end for
+    for s = 0 to n - 1
+        if used[s.toStr()] <> true
+            m.shown[s] = -1
+            m.pool[s].root.visible = false
+            m.pool[s].focus(false)
+        end if
+    end for
+end sub
+sub paint(now = false as boolean)
+    on = m.top.isInFocusChain()
+    m.newBtn.focus(on and m.on = "new")
+    if m.midRow <> invalid then m.midRow.focus(on and m.on = "middle")
+    n = m.pool.count()
+    if n > 0 and m.rows.count() > 0
+        focusIdx = m.ry * 5 + m.rx
+        for s = 0 to n - 1
+            if m.shown[s] >= 0 then m.pool[s].focus(on and m.on = "grid" and m.shown[s] = focusIdx)
+        end for
+        y = 0
+        if m.ry > 0 then y = clamp(m.rows[m.ry].y - 18, 0, larger(0, m.totalH - 462))
+        m.slide.go(0, -y, now)
+    end if
+end sub
+sub onLit(on as boolean)
+    paint(true)
+end sub
+
+function onKey(k as string, times as integer) as boolean
+    if m.on = "middle"
+        if k = "OK" and m.midRow <> invalid
+            id = m.midRow.id()
+            if id = "again"
+                clearMiddle()
+                spin()
+                reload()
+            else if id = "new"
+                askFor({ title: "New playlist" }, onCreate)
+            end if
+            return true
+        end if
+        return false
+    end if
+    if m.on = "new"
+        if k = "down" and m.rows.count() > 0
+            m.on = "grid"
+            paint()
+            return true
+        end if
+        if k = "OK"
+            askFor({ title: "New playlist" }, onCreate)
+            return true
+        end if
+        return k = "up" or k = "left" or k = "right"
+    end if
+    if m.rows.count() = 0 then return false
+    if k = "left"
+        if m.rx > 0
+            m.rx -= 1
+            paint()
+        end if
+        return true
+    end if
+    if k = "right"
+        if m.rx < m.rows[m.ry].items.count() - 1
+            m.rx += 1
+            paint()
+        end if
+        return true
+    end if
+    if k = "up"
+        if m.ry = 0
+            if times = 0
+                m.on = "new"
+                paint()
+            end if
+            return true
+        end if
+        m.ry -= 1
+        m.rx = smaller(m.rx, m.rows[m.ry].items.count() - 1)
+        fill()
+        paint()
+        return true
+    end if
+    if k = "down"
+        if m.ry < m.rows.count() - 1
+            m.ry += 1
+            m.rx = smaller(m.rx, m.rows[m.ry].items.count() - 1)
+            fill()
+            paint()
+        end if
+        return true
+    end if
+    p = currentItem()
+    if p = invalid then return false
+    if k = "OK"
+        go("Playlist", { id: p.id })
+        return true
+    end if
+    if k = "play"
+        if some(p.count) then shuffleQueue("p" + p.id.toStr(), true) else go("Playlist", { id: p.id })
+        return true
+    end if
+    if k = "hold"
+        openOptions(p)
+        return true
+    end if
+    return false
+end function
+
+sub openOptions(p as object)
+    m.asked = p
+    items = [{ id: "open", icon: "queue", label: "Open" }]
+    if some(p.count)
+        items.push({ id: "play", icon: "play", label: "Play" })
+        if p.count > 1 then items.push({ id: "shuffle", icon: "shuffle", label: "Shuffle" })
+    end if
+    if p.mine = true
+        items.push({ id: "rename", icon: "pencil", label: "Rename" })
+        items.push({ id: "share", icon: pick(p.shared = true, "lock", "people"), label: pick(p.shared = true, "Keep it to myself", "Share with everyone here") })
+        items.push({ id: "drop", icon: "trash", label: "Delete" })
+    end if
+    sheet({ title: p.name, items: items })
+end sub
+sub onSheet(id as string)
+    if menuAnswer(id) then return
+    p = m.asked
+    if p = invalid or id = "" then return
+    if id = "open" then go("Playlist", { id: p.id })
+    if id = "play" then shuffleQueue("p" + p.id.toStr(), true)
+    if id = "shuffle" then shuffleQueue("p" + p.id.toStr(), false)
+    if id = "rename" then askFor({ title: "Rename playlist", start: p.name }, onRenamed)
+    if id = "share"
+        now = not (p.shared = true)
+        api("PATCH", "/playlists/" + p.id.toStr(), { "shared": now }, onEdited, pick(now, "Everyone on this server sees it now", "Only you see it now"))
+    end if
+    if id = "drop"
+        sheet({ title: "Delete " + p.name + "?", text: [{ t: "Only the playlist goes away. Everything in it stays on the server.", soft: true }], items: [{ id: "", label: "Cancel" }, { id: "confirmDrop", icon: "trash", label: "Delete" }] })
+    end if
+    if id = "confirmDrop" then api("DELETE", "/playlists/" + p.id.toStr(), invalid, onEdited, "Deleted")
+end sub
+sub onCreate(words as string)
+    name = words.trim()
+    if name = "" then return
+    api("POST", "/playlists", { "name": left(name, 80) }, onCreated)
+end sub
+sub onCreated(res as object, ctx as dynamic)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    go("Playlist", { id: res.data.id })
+end sub
+sub onRenamed(words as string)
+    name = words.trim()
+    if name = "" or m.asked = invalid then return
+    api("PATCH", "/playlists/" + m.asked.id.toStr(), { "name": left(name, 80) }, onEdited, "Renamed")
+end sub
+sub onEdited(res as object, words as string)
+    if not res.ok then toast(res.error) else if words <> "" then toast(words)
+    reload()
+end sub

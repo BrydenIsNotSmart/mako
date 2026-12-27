@@ -254,8 +254,11 @@ async fn free(app: &App) -> bool {
 }
 async fn next(app: &Arc<App>) -> anyhow::Result<bool> {
     let passed = app.marks.passed.lock().unwrap().clone();
-    let todo: Vec<File> = sqlx::query_as(&format!("{FILES} WHERE m.file_id IS NULL OR m.size != f.size OR m.mtime != f.mtime ORDER BY f.added DESC, f.id DESC")).fetch_all(&app.db).await?;
-    let Some(f) = todo.into_iter().find(|f| !passed.contains(&f.id)) else { return Ok(false) };
+    let todo: Vec<(i64, String)> = sqlx::query_as("SELECT f.id, f.path FROM files f LEFT JOIN marks m ON m.file_id = f.id WHERE m.file_id IS NULL OR m.size != f.size OR m.mtime != f.mtime ORDER BY f.added DESC, f.id DESC").fetch_all(&app.db).await?;
+    // Those on a drive that is not there are passed over in one go.
+    let mut one = None; for (id, path) in todo { if passed.contains(&id) { continue; } if Path::new(&path).is_file() { one = Some(id); break; } app.marks.passed.lock().unwrap().insert(id); }
+    let Some(id) = one else { return Ok(false) };
+    let Some(f): Option<File> = sqlx::query_as(&format!("{FILES} WHERE f.id = ?")).bind(id).fetch_optional(&app.db).await? else { return Ok(true) };
     let all: Vec<File> = match f.season { Some(s) => sqlx::query_as(&format!("{FILES} WHERE f.title_id = ? AND e.season = ? ORDER BY e.number, f.id")).bind(f.title_id).bind(s).fetch_all(&app.db).await?, None => vec![f] };
     // Those that had too little to compare with get another try now that there is more.
     let most = all.len().saturating_sub(1).min(3) as i64;

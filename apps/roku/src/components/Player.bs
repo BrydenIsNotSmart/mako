@@ -48,6 +48,7 @@ sub idle()
     t.behind = 0
     t.subtitle = ""
     t.audio = -1
+    t.delay = 0.0
 end sub
 sub changed()
     m.top.tick = (m.top.tick + 1) mod 100000
@@ -69,7 +70,7 @@ end function
 ' ---- Starting and stopping ----
 
 ' start: seconds, or invalid to resume where this person stopped
-sub open(kind as string, id as string, start = invalid as dynamic)
+sub open(kind as string, id as string, start = invalid as dynamic, queue = "" as string, seed = 0 as integer)
     letGo()
     m.run += 1
     never("seek")
@@ -84,10 +85,13 @@ sub open(kind as string, id as string, start = invalid as dynamic)
     m.track = invalid
     m.retries = 0
     m.want = true
+    m.queue = queue
+    m.seed = seed
     m.live = kind = "channel"
     m.top.kind = kind
     m.top.itemId = id
     m.top.visible = true
+    if m.top.sleepMode = "time" and m.top.sleepAt > 0 then later("sleep", 5000, "onSleep")
     if start = invalid then begin(invalid) else begin({ at: start })
 end sub
 ' where: invalid for live or the saved place, else { at: seconds }
@@ -134,7 +138,9 @@ sub askPlay(c as object)
     if c.run <> m.run then return
     if m.caps = invalid then m.caps = deviceCaps()
     b = { "kind": m.top.kind, "caps": m.caps, "mode": m.mode, "lang": pref("audio", ""), "quality": m.top.quality }
-    if m.top.kind = "channel" then b["id"] = m.top.itemId else b["id"] = val(m.top.itemId, 10)
+    if m.top.kind = "channel" or m.top.kind = "extra" then b["id"] = m.top.itemId else b["id"] = val(m.top.itemId, 10)
+    if some(m.queue) then b["queue"] = m.queue
+    if m.seed <> invalid and m.seed > 0 then b["seed"] = m.seed
     if m.track <> invalid then b["audio"] = m.track
     if m.burn <> invalid then b["burn"] = m.burn
     at = invalid
@@ -235,10 +241,15 @@ sub playContent()
     m.content = invalid
     m.video.control = "play"
 end sub
-sub shut()
+sub shut(keepSleep = false as boolean)
     letGo()
     m.page = invalid
     never("mode")
+    never("sleep")
+    if not keepSleep
+        m.top.sleepMode = ""
+        m.top.sleepAt = 0
+    end if
     m.run += 1
     m.waiting = invalid
     for each n in ["tick", "ping", "guard", "seek"]
@@ -247,6 +258,8 @@ sub shut()
     m.content = invalid
     halt()
     m.cues = []
+    m.queue = ""
+    m.seed = 0
     m.top.itemId = ""
     idle()
     drawCaptions()
@@ -484,6 +497,7 @@ sub toggle()
         m.want = true
         if m.top.kind = "channel" then begin(invalid) else begin({ at: m.top.position })
     else if st = "ended"
+        if m.top.sleepMode = "end" then m.top.sleepMode = ""
         seekTo(0)
     else if st = "paused" or not m.want
         play()
@@ -575,7 +589,8 @@ sub onSeek()
         settled()
         m.jumped = ms()
         m.moved = m.jumped
-        m.want = true
+        ' A group that is paused stays paused at the new place.
+        if m.hush <> true then m.want = true
         m.video.seek = to_
         if m.top.status = "paused" or m.top.status = "ended"
             m.top.status = "loading"
@@ -585,7 +600,7 @@ sub onSeek()
         return
     end if
     ' What is not here yet, and every other moment on a channel, is a new stream that starts there.
-    m.want = true
+    if m.hush <> true then m.want = true
     begin({ at: at })
 end sub
 sub goLive()
@@ -614,6 +629,62 @@ sub setAudio(i as integer)
     end for
     begin(whereNow())
 end sub
+sub setSleep(mode as string)
+    never("sleep")
+    if mode = ""
+        m.top.sleepMode = ""
+        m.top.sleepAt = 0
+    else if mode = "end"
+        m.top.sleepMode = "end"
+        m.top.sleepAt = 0
+    else
+        mins = val(mode, 10)
+        if mins > 0
+            m.top.sleepMode = "time"
+            m.top.sleepAt = nowS() + mins * 60
+            later("sleep", 5000, "onSleep")
+        end if
+    end if
+    changed()
+end sub
+sub onSleep()
+    if m.top.sleepMode <> "time" then return
+    if nowS() >= m.top.sleepAt
+        m.top.sleepMode = ""
+        m.top.sleepAt = 0
+        ' A channel left on pause would keep its tuner busy all night.
+        if m.live
+            letGo()
+            halt()
+            m.top.status = "error"
+            m.top.error = "The sleep timer turned this off."
+            changed()
+        else
+            if m.top.status <> "paused" and m.top.status <> "ended" then pause()
+            m.top.sleepNote = "The sleep timer paused playback."
+            changed()
+        end if
+        return
+    end if
+    later("sleep", 5000, "onSleep")
+end sub
+sub setDelay(d as float)
+    m.top.delay = clamp(cint(d * 10) / 10.0, -30.0, 30.0)
+    drawCaptions()
+    changed()
+end sub
+' Shows subtitles that were just found on the internet.
+sub addSubtitle(track as object)
+    s = m.top.session
+    if s = invalid then return
+    subs = [track]
+    for each x in s.subs
+        if x.id <> track.id then subs.push(x)
+    end for
+    s.subs = subs
+    m.top.session = s
+    setSubtitle(track.id, true)
+end sub
 
 ' ---- Subtitles ----
 
@@ -621,9 +692,10 @@ end sub
 ' Instant replay, or on a TV When mute. Mako follows it, and changes it when somebody chooses subtitles here.
 function captionMode() as string
     if m.mine <> invalid then return m.mine
-    v = CreateObject("roDeviceInfo").getCaptionsOption("Mode")
+    if m.device = invalid then m.device = CreateObject("roDeviceInfo")
+    v = m.device.getCaptionsOption("Mode")
     if some(v) then return v
-    return CreateObject("roDeviceInfo").getCaptionsMode()
+    return m.device.getCaptionsMode()
 end function
 sub setCaptionMode(v as string)
     m.mine = invalid
@@ -635,7 +707,9 @@ end sub
 ' Foreign parts of a film are not captions: they belong to the picture and always show.
 function captionsNow() as boolean
     if m.always = true then return true
-    v = lcase(captionMode())
+    ' Looked at every 600 ms anyway, and asking the Roku four times a second costs smoothness.
+    v = lcase(m.top.captions)
+    if v = "" then v = lcase(captionMode())
     if v = "off" then return false
     if v = "instant replay" then return m.again <> invalid and m.top.position < m.again
     ' A TV that shows captions while it is mute says so by itself.
@@ -725,7 +799,7 @@ sub drawCaptions()
     low = ""
     n = m.cues.count()
     if n > 0 and captionsNow()
-        t = m.top.position
+        t = m.top.position - m.top.delay
         a = 0
         b = n
         while a < b

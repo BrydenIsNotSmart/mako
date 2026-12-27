@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS channels (
   num INTEGER NOT NULL, name TEXT NOT NULL, quality TEXT NOT NULL DEFAULT '', logo TEXT NOT NULL DEFAULT '', grp TEXT NOT NULL DEFAULT '',
   genre TEXT NOT NULL DEFAULT '', tvg TEXT NOT NULL DEFAULT '', alt TEXT NOT NULL DEFAULT '', url TEXT NOT NULL,
   ua TEXT NOT NULL DEFAULT '', referer TEXT NOT NULL DEFAULT '', guide INTEGER, codecs TEXT, stale INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS channels_guide ON channels(guide, ord);
 CREATE INDEX IF NOT EXISTS channels_source ON channels(source_id);
 CREATE TABLE IF NOT EXISTS guide_channels (
   id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE, xid TEXT NOT NULL, names TEXT NOT NULL,
@@ -104,3 +105,20 @@ CREATE TABLE IF NOT EXISTS previews (key INTEGER PRIMARY KEY, size INTEGER NOT N
 CREATE TABLE IF NOT EXISTS collections (
   id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, overview TEXT NOT NULL DEFAULT '', poster TEXT, backdrop TEXT,
   parts TEXT NOT NULL DEFAULT '[]', refreshed INTEGER);
+-- Lists people put together themselves. `shared` ones can be watched by everybody here, each seeing only what they may.
+CREATE TABLE IF NOT EXISTS playlists (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, shared INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS playlist_items (
+  id INTEGER PRIMARY KEY, playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, ord INTEGER NOT NULL, kind TEXT NOT NULL, item_id INTEGER NOT NULL, UNIQUE (playlist_id, kind, item_id));
+-- Taken out of Continue watching. It comes back once it is played again.
+CREATE TABLE IF NOT EXISTS passed (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE, at INTEGER NOT NULL, PRIMARY KEY (user_id, title_id));
+-- Subtitles that were found online, kept in data/subs/found/<id>.srt.
+CREATE TABLE IF NOT EXISTS found_subs (
+  id INTEGER PRIMARY KEY, file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE, lang TEXT NOT NULL, title TEXT NOT NULL, source TEXT NOT NULL, user_id INTEGER, added INTEGER NOT NULL, UNIQUE (file_id, source));
+CREATE INDEX IF NOT EXISTS watches_title ON watches(title_id);
+-- SQLite gives the number of a deleted row to the next one, so what people watched has to go with it. Otherwise a new film would begin half watched.
+CREATE TRIGGER IF NOT EXISTS titles_gone AFTER DELETE ON titles BEGIN
+  DELETE FROM progress WHERE kind = 'movie' AND item_id = OLD.id; DELETE FROM playlist_items WHERE kind = 'movie' AND item_id = OLD.id; UPDATE watches SET title_id = NULL WHERE title_id = OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS episodes_gone AFTER DELETE ON episodes BEGIN
+  DELETE FROM progress WHERE kind = 'episode' AND item_id = OLD.id; DELETE FROM playlist_items WHERE kind = 'episode' AND item_id = OLD.id; END;

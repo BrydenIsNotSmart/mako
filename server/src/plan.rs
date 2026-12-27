@@ -96,12 +96,19 @@ pub async fn plan(app: &Arc<App>) -> anyhow::Result<()> {
     // Undecided again each time; everything else counts as having the episode, also what someone skipped or deleted.
     let open = |r: &Have| r.state == "scheduled" && r.rule_id.is_some();
     let mut wants = vec![];
+    // The episodes there are, read once for all the series rather than once for each.
+    let names: HashSet<String> = rules.iter().map(|r| fold(&r.title)).collect(); let mut shelves: HashMap<String, Vec<(i64, i64, String)>> = HashMap::new();
+    for (id, title) in sqlx::query_as::<_, (i64, String)>("SELECT id, title FROM titles WHERE kind = 'show'").fetch_all(&app.db).await? {
+        let name = fold(&title); if !names.contains(&name) { continue; }
+        shelves.entry(name).or_default().extend(sqlx::query_as::<_, (i64, i64, String)>("SELECT season, number, name FROM episodes WHERE title_id = ?").bind(id).fetch_all(&app.db).await?.into_iter().map(|e| (e.0, e.1, fold(&e.2))));
+    }
+    let none = vec![];
     for r in rules {
         let mut l: Vec<Airing> = sqlx::query_as(&format!("SELECT {AIRING} WHERE p.title = ? COLLATE NOCASE AND p.stop > ? AND NOT p.movie AND (? OR c.id = ?)")).bind(&r.title).bind(t + 60).bind(r.anywhere).bind(&r.channel_id).fetch_all(&app.db).await?;
         let name = fold(&r.title);
         let had: Vec<Which> = have.iter().filter(|h| !open(h) && h.state != "failed" && fold(&h.title) == name).map(Have::which).collect();
         let missed: HashSet<(&str, i64)> = have.iter().filter(|h| h.state == "failed").map(|h| (h.channel_id.as_str(), h.start)).collect();
-        let shelf: Vec<(i64, i64, String)> = sqlx::query_as::<_, (String, i64, i64, String)>("SELECT t.title, e.season, e.number, e.name FROM episodes e JOIN titles t ON t.id = e.title_id WHERE t.kind = 'show'").fetch_all(&app.db).await?.into_iter().filter(|e| fold(&e.0) == name).map(|e| (e.1, e.2, fold(&e.3))).collect();
+        let shelf = shelves.get(&name).unwrap_or(&none);
         l.retain(|a| {
             let (w, sid) = (a.which(), show_of(&a.pid));
             (r.sid.is_empty() || sid.is_empty() || r.sid == sid) && (!r.only_new || a.is_new()) && !missed.contains(&(a.channel_id.as_str(), a.start)) && !had.iter().any(|h| h.same(&w))

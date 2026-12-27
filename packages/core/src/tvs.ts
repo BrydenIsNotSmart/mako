@@ -83,7 +83,7 @@ export const useTvs = (poll?: number | false) => useGet<Tv[]>(['tvs'], poll === 
 export function useTv(id: number | null, on = true) {
   const api = useApi(), [tv, set] = useState<(Tv & { at: number }) | null>(null), chain = useRef<Promise<unknown>>(Promise.resolve()), waiting = useRef(0);
   useEffect(() => {
-    if (id === null || !on) return;
+    if (id === null) { set(null); return; } if (!on) return;
     let off = false, rev: number | undefined; const stop = new AbortController(); set((t) => (t?.id === id ? t : null));
     void (async () => {
       while (!off) {
@@ -94,7 +94,7 @@ export function useTv(id: number | null, on = true) {
     return () => { off = true; stop.abort(); };
   }, [api, id, on]);
   /** One after the other, so quick presses arrive in the order they were made. */
-  const send = useCallback((o: TvOrder) => { if (waiting.current > 12) return Promise.resolve(); waiting.current++; const p = chain.current.then(() => api.post(`/tvs/${id}`, o)).finally(() => { waiting.current--; }); chain.current = p.catch(() => {}); return p; }, [api, id]);
+  const send = useCallback((o: TvOrder) => { if (id === null || waiting.current > 12) return Promise.resolve(); waiting.current++; const p = chain.current.then(() => api.post(`/tvs/${id}`, o)).finally(() => { waiting.current--; }); chain.current = p.catch(() => {}); return p; }, [api, id]);
   return useMemo(() => ({ tv, send }), [tv, send]);
 }
 /** Where a TV is by now, from what it said last. */

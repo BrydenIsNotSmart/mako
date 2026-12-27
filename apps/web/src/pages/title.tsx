@@ -1,20 +1,27 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { bytes, date, episodeCode, facts, hueOf, initials, quality, seasonName, span, useAct, useApi, useMatches, useMe, useSend, useTitle, type Episode, type Title } from '@mako/core';
+import { bytes, date, episodeCode, episodeDay, facts, hueOf, quality, seasonName, span, useAct, useApi, useExtras, useMatches, useMe, useSend, useTitle, type Episode, type Extras, type Title } from '@mako/core';
 import { CollectionRail } from './collections.tsx';
-import { Art, attempt, Bar, Dialog, Field, I, Img, Loading, Pop, PosterCard, Problem, Rail, Spinner, toast, useHue, useTitleTag } from '../ui.tsx';
+import { CastRail, PosterCard, POSTERS, PutIn } from '../cards.tsx';
+import { DownloadDialog } from '../downloads.tsx';
+import { who } from '../platform.tsx';
+import { Art, attempt, Bar, Bones, Dialog, I, Img, Pop, Problem, Rail, Spinner, toast, useHue, useTitleTag } from '../ui.tsx';
+import { EditTitle } from './edit.tsx';
 
 export function TitlePage() {
   const id = Number(useParams().id), q = useTitle(id), t = q.data;
   useHue(t ? t.hue ?? hueOf(t.title) : null); useTitleTag(t?.title);
   if (q.error) return <Problem error={q.error} retry={() => void q.refetch()} />;
-  return t ? <About key={id} t={t} /> : <Loading />;
+  return t ? <About key={id} t={t} /> : <Bones of="title" />;
 }
+type Put = { kind: 'movie' | 'episode' | 'show'; id: number; season?: number; name: string };
+type Copy = { kind: 'movie' | 'episode'; id: number; name: string; height?: number };
 function About({ t }: { t: Title }) {
-  const me = useMe().data!, act = useAct(), [fix, setFix] = useState(false), [noLogo, setNoLogo] = useState(false), api = useApi();
+  const me = useMe().data!, act = useAct(), go = useNavigate(), able = me.findsSubs !== undefined, extras = useExtras(t.id, able).data, [open, setOpen] = useState<'fix' | 'edit' | null>(null), [put, setPut] = useState<Put | null>(null), [copy, setCopy] = useState<Copy | null>(null), [clip, setClip] = useState<Extras['web'][number] | null>(null), [noLogo, setNoLogo] = useState(false), api = useApi();
   const file = t.files[0], movie = t.kind === 'movie', next = t.next, at = movie ? (t.position ?? 0) : 0, len = file?.duration ?? (t.runtime ?? 0) * 60;
   const to = movie ? `/watch/movie/${t.id}` : next ? `/watch/episode/${next.id}` : t.episodes?.[0] ? `/watch/episode/${t.episodes[0].id}` : null;
   const label = movie ? (at > 0 ? 'Resume' : 'Play') : next ? `${next.progress ? 'Resume' : 'Play'} ${episodeCode(next)}` : 'Watch again';
+  const own = extras?.here.find((x) => x.what === 'Trailer'), web = extras?.web.find((x) => x.what === 'Trailer'), show = (x: Extras['web'][number]) => (who.platform === 'desktop' ? undefined : (e: React.MouseEvent) => { e.preventDefault(); setClip(x); });
   return <div style={{ position: 'relative' }}>
     <div className="sheer" aria-hidden="true" style={{ marginTop: -64 }}>{t.backdrop && <Img src={t.backdrop} w={1920} eager />}</div>
     <section className="about">
@@ -26,45 +33,63 @@ function About({ t }: { t: Title }) {
       <div className="acts" style={{ marginTop: 20 }}>
         {to && <Link className="btn main" to={to}><I n="play" />{label}</Link>}
         {at > 0 && <Link className="btn" to={`${to}?from=0`}><I n="replay" />Start over</Link>}
+        {own ? <Link className="btn" to={`/watch/extra/${own.id}`}><I n="film" />Trailer</Link> : web && <a className="btn" href={tube(web.youtube)} target="_blank" rel="noreferrer" onClick={show(web)}><I n="film" />Trailer</a>}
         <button className="btn" aria-pressed={t.listed} onClick={() => attempt(act.listed(t.id, !t.listed))}><I n="heart" />{t.listed ? 'In my list' : 'My list'}</button>
         <Pop button={(p) => <button className="icon-btn solid" aria-label="More" {...p}><I n="more" /></button>}>{(close) => <>
           <button onClick={() => { close(); attempt(act.watched(movie ? 'movie' : 'show', t.id, !t.watched), t.watched ? 'Marked as not watched' : 'Marked as watched'); }}><I n="check" />{t.watched ? 'Mark as not watched' : 'Mark as watched'}</button>
-          {me.admin && <button onClick={() => { close(); setFix(true); }}><I n="search" />Fix details and artwork</button>}
-          {me.admin && <button onClick={() => { close(); attempt(act.remark(t.id), 'Mako looks for intros and credits again'); }}><I n="refresh" />Find intros and credits again</button>}
+          {able && !movie && (t.episodes?.length ?? 0) > 1 && <button onClick={() => { close(); attempt(act.shuffle(`t${t.id}`).then((p) => go(p))); }}><I n="shuffle" />Shuffle episodes</button>}
+          {able && <button onClick={() => { close(); setPut({ kind: t.kind, id: t.id, name: t.title }); }}><I n="queue" />Add to a playlist</button>}
+          {me.download && movie && <button onClick={() => { close(); setCopy({ kind: 'movie', id: t.id, name: t.title, height: file?.video?.height }); }}><I n="save" />Download</button>}
+          {me.admin && <><h3>For the owner</h3>{able && <button onClick={() => { close(); setOpen('edit'); }}><I n="pencil" />Edit details and artwork</button>}
+            <button onClick={() => { close(); setOpen('fix'); }}><I n="search" />This is something else</button>
+            <button onClick={() => { close(); attempt(act.remark(t.id), 'Mako looks for intros and credits again'); }}><I n="refresh" />Find intros and credits again</button></>}
         </>}</Pop>
       </div>
       {file && movie && <p className="tech" title={file.path}>{[...quality(file), bytes(file.size), ...(t.files.length > 1 ? [`${t.files.length} versions`] : [])].map((x) => <span key={x}>{x}</span>)}</p>}
     </section>
-    {t.episodes && t.episodes.length > 0 && <Episodes t={t} />}
-    {t.people.length > 0 && <Rail title="Cast" width="clamp(92px, 9vw, 128px)" mid="40%">{t.people.map((p, i) => <li key={i} className="person"><span className="face">{p.image ? <Img src={p.image} w={200} /> : initials(p.name)}</span><b>{p.name}</b><small>{p.role}</small></li>)}</Rail>}
+    {t.episodes && t.episodes.length > 0 && <Episodes t={t} able={able} put={setPut} copy={me.download ? setCopy : undefined} />}
+    {t.people.length > 0 && <CastRail people={t.people} open={able} />}
+    {extras && extras.here.length + extras.web.length > 0 && <Rail title="Trailers and extras" width="clamp(200px, 19vw, 290px)" mid="40%">
+      {extras.here.map((x) => <li key={x.id}><Link className="card" to={`/watch/extra/${x.id}`}><Art title={x.name} src={t.backdrop} wide><span className="hover-play"><I n="play" /></span></Art><b className="cut">{x.name}</b><small>{x.what}</small></Link></li>)}
+      {extras.web.map((x) => <li key={x.youtube}><a className="card" href={tube(x.youtube)} target="_blank" rel="noreferrer" onClick={show(x)}><Art title={x.name} src={x.image ?? t.backdrop} wide w={400}><span className="hover-play"><I n="play" /></span></Art><b className="cut">{x.name}</b><small>{x.what} · YouTube</small></a></li>)}</Rail>}
     {t.collection && <CollectionRail c={t.collection} />}
-    {t.similar.length > 0 && <Rail title={movie ? 'More like this' : 'Similar shows'} width="clamp(116px, 11.4vw, 178px)">{t.similar.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</Rail>}
-    {fix && <FixMatch t={t} onClose={() => setFix(false)} />}
+    {t.similar.length > 0 && <Rail title={movie ? 'More like this' : 'Similar shows'} width={POSTERS}>{t.similar.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</Rail>}
+    {open === 'fix' && <FixMatch t={t} onClose={() => setOpen(null)} />}{open === 'edit' && <EditTitle t={t} onClose={() => setOpen(null)} />}
+    {put && <PutIn {...put} onClose={() => setPut(null)} />}{copy && <DownloadDialog {...copy} onClose={() => setCopy(null)} />}{clip && <Clip x={clip} onClose={() => setClip(null)} />}
   </div>;
 }
-function Episodes({ t }: { t: Title }) {
+const tube = (id: string) => `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
+/** A trailer from YouTube, on this page. */
+export const Clip = ({ x, onClose }: { x: { youtube: string; name: string }; onClose: () => void }) => <Dialog title={x.name} className="clip" onClose={onClose}><iframe src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(x.youtube)}?autoplay=1&rel=0`} title={x.name} allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" /><p className="soft small">Plays from YouTube. <a href={tube(x.youtube)} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>Open it there</a></p></Dialog>;
+
+function Episodes({ t, able, put, copy }: { t: Title; able: boolean; put: (p: Put) => void; copy?: (c: Copy) => void }) {
   const seasons = [...new Set(t.episodes!.map((e) => e.season))], [s, setS] = useState(t.next?.season ?? seasons[0]), act = useAct(), go = useNavigate();
-  const list = t.episodes!.filter((e) => e.season === s), done = list.every((e) => e.watched);
-  return <section className="row-sec"><header style={{ alignItems: 'center' }}>
+  const list = t.episodes!.filter((e) => e.season === s), done = list.every((e) => e.watched), left = list.filter((e) => !e.watched).length;
+  return <section className="row-sec"><header className="season-head">
     {seasons.length > 1 ? <div className="chips" role="group" aria-label="Season">{seasons.map((n) => <button key={n} className="chip" aria-pressed={n === s} onClick={() => setS(n)}>{seasonName(n)}</button>)}</div> : <h2>{seasonName(s)}</h2>}
+    <span className="soft small season-left">{done ? 'All watched' : left < list.length ? `${left} of ${list.length} to watch` : `${list.length} ${list.length === 1 ? 'episode' : 'episodes'}`}</span><span className="grow" />
     {t.find && <Link className="btn quiet" to={`/discover/show/${t.find}`}><I n="plus" />More seasons</Link>}
-    <span className="grow" /><button className="btn quiet" onClick={() => attempt(act.watched('show', t.id, !done, s))}><I n="check" />{done ? 'Mark as not watched' : 'Mark season as watched'}</button></header>
-    <ul className="eps">{list.map((e) => <Ep key={e.id} e={e} next={e.id === t.next?.id} title={t.title} open={() => go(`/watch/episode/${e.id}`)} />)}</ul>
+    <Pop button={(p) => <button className="icon-btn" aria-label={`Options for ${seasonName(s)}`} title="Options" {...p}><I n="more" /></button>}>{(c) => <>
+      <button onClick={() => { c(); attempt(act.watched('show', t.id, !done, s)); }}><I n="check" />{done ? 'Mark season as not watched' : 'Mark season as watched'}</button>
+      {able && <button onClick={() => { c(); put({ kind: 'show', id: t.id, season: s, name: seasonName(s) }); }}><I n="queue" />Add season to a playlist</button>}</>}</Pop></header>
+    <ul className="eps">{list.map((e) => <Ep key={e.id} e={e} next={e.id === t.next?.id} title={t.title} open={() => go(`/watch/episode/${e.id}`)} put={able ? () => put({ kind: 'episode', id: e.id, name: e.name }) : undefined} copy={copy && (() => copy({ kind: 'episode', id: e.id, name: e.name }))} />)}</ul>
   </section>;
 }
-function Ep({ e, next, title, open }: { e: Episode; next: boolean; title: string; open: () => void }) {
-  const act = useAct();
+function Ep({ e, next, title, open, put, copy }: { e: Episode; next: boolean; title: string; open: () => void; put?: () => void; copy?: () => void }) {
+  const act = useAct(), mark = () => attempt(act.watched('episode', e.id, !e.watched));
   return <li className={next ? 'ep next' : 'ep'} onClick={open}>
     <Art title={title} src={e.still} wide><span className="hover-play"><I n="play" /></span>{e.watched && <span className="badge seen"><I n="check" /></span>}{e.progress ? <Bar at={e.progress} /> : null}</Art>
-    <div><h3><button onClick={(x) => { x.stopPropagation(); open(); }}><span>{e.number}</span>{e.name}</button></h3><small>{[e.runtime ? span(e.runtime * 60) : '', e.aired ? date(e.aired) : ''].filter(Boolean).join(' · ')}</small>{e.overview && <p className="clamp">{e.overview}</p>}</div>
-    <button className="icon-btn" aria-pressed={e.watched} aria-label={e.watched ? `Mark ${e.name} as not watched` : `Mark ${e.name} as watched`} title={e.watched ? 'Mark as not watched' : 'Mark as watched'} onClick={(x) => { x.stopPropagation(); attempt(act.watched('episode', e.id, !e.watched)); }}><I n="check" /></button>
+    <div><h3><button onClick={(x) => { x.stopPropagation(); open(); }}>{!episodeDay(e) && <span>{e.number}</span>}{e.name}</button></h3><small>{[e.runtime ? span(e.runtime * 60) : '', e.aired && !episodeDay(e) ? date(e.aired) : ''].filter(Boolean).join(' · ')}</small>{e.overview && <p className="clamp">{e.overview}</p>}</div>
+    <div className="ep-acts" onClick={(x) => x.stopPropagation()}><button className="icon-btn" aria-pressed={e.watched} aria-label={e.watched ? `Mark ${e.name} as not watched` : `Mark ${e.name} as watched`} title={e.watched ? 'Mark as not watched' : 'Mark as watched'} onClick={mark}><I n="check" /></button>
+      {(put || copy) && <Pop button={(p) => <button className="icon-btn" aria-label={`Options for ${e.name}`} title="Options" {...p}><I n="more" /></button>}>{(c) => <>{e.progress ? <Link to={`/watch/episode/${e.id}?from=0`} onClick={c}><I n="replay" />Start over</Link> : null}{put && <button onClick={() => { c(); put(); }}><I n="queue" />Add to a playlist</button>}{copy && <button onClick={() => { c(); copy(); }}><I n="save" />Download</button>}</>}</Pop>}</div>
   </li>;
 }
 function FixMatch({ t, onClose }: { t: Title; onClose: () => void }) {
   const api = useApi(), act = useAct(), [text, setText] = useState(t.title), [q, setQ] = useState(t.title), m = useMatches(t.id, q);
-  const pick = useSend((provider: string, id: string) => api.post(`/titles/${t.id}/matches`, { provider, id }), () => { void act.fresh('title', 'titles', 'home'); toast('Details updated'); onClose(); });
-  return <Dialog title="Fix details and artwork" onClose={onClose}>
-    <form className="acts" style={{ flexWrap: 'nowrap' }} onSubmit={(e) => { e.preventDefault(); setQ(text.trim()); }}><input className="input" value={text} onChange={(e) => setText(e.target.value)} aria-label="Title to look for" /><button className="btn main">Search</button></form>
+  const pick = useSend((provider: string, id: string) => api.post(`/titles/${t.id}/matches`, { provider, id }), () => { void act.fresh('title', 'titles', 'home', 'extras'); toast('Details updated'); onClose(); });
+  return <Dialog title="What is it really?" onClose={onClose}>
+    <p className="soft" style={{ marginTop: -8 }}>If Mako took it for something else, choose the right one here.</p>
+    <form className="acts" style={{ flexWrap: 'nowrap' }} onSubmit={(e) => { e.preventDefault(); setQ(text.trim()); }}><input className="input" value={text} onChange={(e) => setText(e.target.value)} aria-label="Title to look for" /><button className="btn main" style={{ height: 44 }}>Search</button></form>
     {pick.error && <p className="err">{pick.error}</p>}
     {m.isFetching ? <div className="center" style={{ minHeight: 160 }}><Spinner /></div> : m.error ? <p className="err">{m.error.message}</p> : m.data?.length ? <div className="hits" style={{ padding: 0, margin: '0 -12px' }}>{m.data.map((x) => <button key={x.provider + x.id} className="hit" disabled={pick.busy} onClick={() => pick.send(x.provider, x.id)}><Art title={x.title} src={x.poster} w={120} /><span className="grow"><b>{x.title}{x.year ? ` (${x.year})` : ''}</b><small className="clamp" style={{ WebkitLineClamp: 2 }}>{x.overview}</small></span></button>)}</div>
       : <p className="soft">{t.kind === 'movie' ? 'Nothing found. Movie details need a free TMDB key, which you can add in server settings.' : 'Nothing found. Try the original name of the show.'}</p>}

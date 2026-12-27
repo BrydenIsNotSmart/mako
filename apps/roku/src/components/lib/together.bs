@@ -25,6 +25,11 @@ end sub
 sub groupEnd()
     if m.tg = invalid then return
     forget(m.tg.req)
+    if m.groupLine <> invalid
+        m.groupLine.unobserveField("ready")
+        m.groupLine.control = "STOP"
+        m.groupLine = invalid
+    end if
     m.p.unobserveFieldScoped("did")
     never("group")
     never("groupAgain")
@@ -112,8 +117,8 @@ sub onDid()
     if d.what <> "play" then o["to"] = d.at
     groupOrder(o)
 end sub
-sub groupOpen(id as dynamic)
-    groupOrder({ "do": "open", "kind": "episode", "id": id })
+sub groupOpen(kind as string, id as dynamic)
+    groupOrder({ "do": "open", "kind": kind, "id": id })
 end sub
 sub groupOrder(o as object)
     if m.tg = invalid or m.tg.view = invalid then return

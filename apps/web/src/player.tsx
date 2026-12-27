@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as KE, type PointerEvent as PE } from 'react';
-import { audioLabel, bifPictures, clock, previewIndex, time, type Air, QUALITIES, RATES, subLabel, useApi, useDetails, usePlayback, type useTogether, type Facts, type PlaySession, type Previews } from '@mako/core';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as KE, type PointerEvent as PE } from 'react';
+import { audioLabel, bifPictures, clock, language, nowS, previewIndex, time, type Air, QUALITIES, RATES, SLEEPS, SUB_LOOKS, SUB_SIZES, subLabel, useAct, useApi, useFoundSubs, useMe, useSend, useDetails, usePlayback, type useTogether, type Facts, type FoundSub, type PlaySession, type Previews } from '@mako/core';
 import type { Player } from './engine.ts';
 import { who } from './platform.tsx';
-import { attempt, copy, I, Pop, prefs } from './ui.tsx';
+import { attempt, copy, Dialog, I, Pop, prefs, Select, Spinner, toast } from './ui.tsx';
 
+/** How subtitles look here: their size and their kind, in one string. */
+const looks = { ears: new Set<() => void>(), get: () => `${prefs.get('subSize', '1')} ${prefs.get('subLook', 'box')}`, on: (f: () => void) => { looks.ears.add(f); return () => { looks.ears.delete(f); }; }, set: (k: 'subSize' | 'subLook', v: string) => { prefs.set(k, v); looks.ears.forEach((f) => f()); } };
 /** Puts the player's own video element into the page. */
 export function Screen({ player, onClick, onDoubleClick }: { player: Player; onClick?: () => void; onDoubleClick?: () => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -11,14 +13,14 @@ export function Screen({ player, onClick, onDoubleClick }: { player: Player; onC
   return <div ref={box} style={{ position: 'absolute', inset: 0 }} onClick={onClick} onDoubleClick={onDoubleClick} />;
 }
 export function Captions({ player }: { player: Player }) {
-  usePlayback(player.playback); const c = player.playback.captions;
-  return <>{[false, true].map((top) => { const l = c.filter((x) => x.top === top); return l.length > 0 && <div key={String(top)} className={top ? 'cues top' : 'cues'}>{l.map((x) => x.lines.map((y, i) => <span key={`${x.start}${i}`} className={y.italic ? 'it' : undefined}>{y.text}</span>))}</div>; })}</>;
+  usePlayback(player.playback); const c = player.playback.captions, look = useSyncExternalStore(looks.on, looks.get);
+  return <div className={`cue-look ${look.split(' ')[1]}`} style={{ '--cue': look.split(' ')[0] } as CSSProperties}>{[false, true].map((top) => { const l = c.filter((x) => x.top === top); return l.length > 0 && <div key={String(top)} className={top ? 'cues top' : 'cues'}>{l.map((x) => x.lines.map((y, i) => <span key={`${x.start}${i}`} className={y.italic ? 'it' : undefined}>{y.text}</span>))}</div>; })}</div>;
 }
 export function Middle({ player, children }: { player: Player; children?: React.ReactNode }) {
   const s = usePlayback(player.playback), [slow, set] = useState(false);
   const busy = s.status === 'loading' || s.seeking !== null;
   useEffect(() => { if (!busy) { set(false); return; } const t = setTimeout(() => set(true), 300); return () => clearTimeout(t); }, [busy]);
-  return <div className="mid">{s.status === 'error' ? <div className="fail" role="alert"><b>{s.error}</b><p>{s.item?.kind === 'channel' ? 'Other channels may still work.' : ''}</p><div className="acts"><button className="btn main" onClick={() => player.playback.toggle()}>Try again</button>{children}</div></div> : busy && slow && <div className="spin" role="status" aria-label="Loading" />}</div>;
+  return <div className="mid">{s.status === 'error' ? <div className="fail" role="alert"><b>{s.error}</b><p>{s.item?.kind === 'channel' && s.session ? 'Other channels may still work.' : ''}</p><div className="acts"><button className="btn main" onClick={() => player.playback.toggle()}>Try again</button>{children}</div></div> : busy && slow && <div className="spin" role="status" aria-label="Loading" />}</div>;
 }
 export function useMuted(player: Player) { const v = player.engine, [s, set] = useState({ muted: v.muted, volume: v.volume }); useEffect(() => { const f = () => set({ muted: v.muted, volume: v.volume }); f(); return v.onSound(f); }, [v]); return { ...s, off: s.muted || s.volume === 0 }; }
 export function Volume({ player }: { player: Player }) {
@@ -29,11 +31,37 @@ export function Volume({ player }: { player: Player }) {
 export function Unmute({ player }: { player: Player }) { const { muted } = useMuted(player); usePlayback(player.playback); return muted && player.engine.blocked ? <button className="btn main unmute" onClick={() => player.engine.unmute()}><I n="mute" />Turn on sound</button> : null; }
 
 export function SubtitleMenu({ player, onOpen }: { player: Player; onOpen?: (o: boolean) => void }) {
-  const p = player.playback, s = usePlayback(p), ses = s.session;
-  if (!ses?.subs.length) return null;
-  return <Pop onToggle={onOpen} button={(b) => <button className="ctl" {...b} aria-label="Subtitles" title="Subtitles (C)" style={s.subtitle ? { boxShadow: 'inset 0 -3px 0 -1px var(--main)', borderRadius: 10 } : undefined}><I n="captions" /></button>}>{(close) => <><h3>Subtitles</h3>
+  const p = player.playback, s = usePlayback(p), ses = s.session, me = useMe().data, [more, setMore] = useState<'find' | 'look' | null>(null), can = !!me?.findsSubs && (s.item?.kind === 'movie' || s.item?.kind === 'episode');
+  if (!ses || (!ses.subs.length && !can)) return null;
+  const shut = () => { setMore(null); onOpen?.(false); }, show = (m: 'find' | 'look') => { setMore(m); setTimeout(() => onOpen?.(true)); };
+  return <><Pop onToggle={onOpen} button={(b) => <button className="ctl" {...b} aria-label="Subtitles" title="Subtitles (C)" style={s.subtitle ? { boxShadow: 'inset 0 -3px 0 -1px var(--main)', borderRadius: 10 } : undefined}><I n="captions" /></button>}>{(close) => <><h3>Subtitles</h3>
     <button role="menuitemradio" aria-checked={!s.subtitle} onClick={() => { close(); void p.setSubtitle(null); }}>Off</button>
-    {ses.subs.map((x, i) => <button key={x.id} role="menuitemradio" aria-checked={s.subtitle === x.id} onClick={() => { close(); void p.setSubtitle(x.id); }}>{subLabel(x, i)}</button>)}</>}</Pop>;
+    {ses.subs.map((x, i) => <button key={x.id} role="menuitemradio" aria-checked={s.subtitle === x.id} onClick={() => { close(); void p.setSubtitle(x.id); }}><span className="cut" style={{ maxWidth: 300 }}>{subLabel(x, i)}</span></button>)}
+    {s.subtitle && ses.subs.some((x) => x.id === s.subtitle && x.text) && <div className="line delay"><span className="grow">{s.delay ? `${Math.abs(s.delay).toFixed(1)} s ${s.delay > 0 ? 'later' : 'earlier'}` : 'On time'}</span><button className="icon-btn" aria-label="Subtitles earlier" title="Earlier (G)" onClick={() => p.setDelay(s.delay - 0.2)}><I n="minus" /></button><button className="icon-btn" aria-label="Subtitles later" title="Later (H)" onClick={() => p.setDelay(s.delay + 0.2)}><I n="plus" /></button></div>}
+    <h3>More</h3>{can && <button onClick={() => { close(); show('find'); }}><I n="search" />Find on the internet</button>}<button onClick={() => { close(); show('look'); }}><I n="brush" />How they look</button></>}</Pop>
+    {more === 'look' && <SubtitleLook onClose={shut} />}{more === 'find' && <FindSubtitles player={player} onClose={shut} />}</>;
+}
+function SubtitleLook({ onClose }: { onClose: () => void }) {
+  const [size, look] = useSyncExternalStore(looks.on, looks.get).split(' ');
+  return <Dialog title="How subtitles look" onClose={onClose}>
+    <div className={`cue-try cue-look ${look}`} style={{ '--cue': size } as CSSProperties}><div className="cues"><span>Nobody said it would be easy.</span></div></div>
+    <section className="group"><h2>Size</h2><div className="wraps">{SUB_SIZES.map(([k, n]) => <button key={k} className="chip" aria-pressed={k === size} onClick={() => looks.set('subSize', k)}>{n}</button>)}</div></section>
+    <section className="group"><h2>Style</h2><div className="wraps">{SUB_LOOKS.map(([k, n]) => <button key={k} className="chip" aria-pressed={k === look} onClick={() => looks.set('subLook', k)}>{n}</button>)}</div></section>
+    <p className="soft small">For this device. Subtitles that are pictures, as on Blu-ray, look the way they were made.</p></Dialog>;
+}
+const TONGUES = ['en', 'es', 'fr', 'de', 'it', 'pt-br', 'pt-pt', 'nl', 'pl', 'sv', 'da', 'no', 'fi', 'cs', 'hu', 'ro', 'ru', 'uk', 'el', 'tr', 'ar', 'he', 'hi', 'ja', 'ko', 'zh-cn', 'zh-tw', 'th', 'vi', 'id', 'hr', 'sr', 'sl', 'bg'];
+const tongue = (c: string) => ({ 'pt-br': 'Portuguese (Brazil)', 'pt-pt': 'Portuguese', 'zh-cn': 'Chinese (simplified)', 'zh-tw': 'Chinese (traditional)' })[c] ?? language(c);
+/** Subtitles other people made, from OpenSubtitles. Whoever finds good ones finds them for everybody on this server. */
+function FindSubtitles({ player, onClose }: { player: Player; onClose: () => void }) {
+  const p = player.playback, api = useApi(), { fresh } = useAct(), { item, session } = usePlayback(p), [lang, setLang] = useState(() => { const l = prefs.get<string>('findLang', navigator.language.toLowerCase()); return TONGUES.find((t) => t === l) ?? TONGUES.find((t) => t === l.split('-')[0]) ?? 'en'; });
+  const what = item && session ? { kind: item.kind, id: item.id, file: session.file, lang } : null, q = useFoundSubs(what), [which, setWhich] = useState(0);
+  const add = useSend(async (x: FoundSub) => { setWhich(x.id); const r = await api.post<{ track: Parameters<typeof p.addSubtitle>[0] }>('/subtitles', { kind: what!.kind, id: Number(what!.id), file: what!.file, sub: x.id, lang: x.lang, name: x.name, play: session!.id }); await p.addSubtitle(r.track); void fresh('foundsubs'); }, () => { toast('Subtitles added for everyone here'); onClose(); });
+  return <Dialog title="Find subtitles" onClose={onClose}>
+    <label className="line"><b className="grow">Language</b><Select label="Language" value={lang} onChange={(e) => { prefs.set('findLang', e.target.value); setLang(e.target.value); add.clear(); }}>{TONGUES.map((t) => <option key={t} value={t}>{tongue(t)}</option>)}</Select></label>
+    {add.error && <p className="err" role="alert">{add.error}</p>}
+    {q.isFetching && !q.data ? <div className="center" style={{ minHeight: 180 }}><Spinner /></div> : q.error ? <p className="err">{q.error.message}</p> : !q.data?.length ? <p className="soft">Nobody has made any in {tongue(lang)} for this yet.</p>
+      : <ul className="pick-list">{q.data.map((x) => <li key={x.id}><button disabled={add.busy} onClick={() => add.send(x)}><span className="grow"><b className="cut">{x.name}</b><small>{[x.exact ? 'Made for this very file' : '', x.foreign ? 'Only foreign parts' : '', x.sdh ? 'With sounds described' : '', x.machine ? 'Translated by a machine' : '', `${x.downloads.toLocaleString()} downloads`].filter(Boolean).join(' · ')}</small></span>{add.busy && which === x.id ? <Spinner s /> : <I n={x.here ? 'check' : 'plus'} />}</button></li>)}</ul>}
+    <p className="soft small">From OpenSubtitles. If they come too early or too late, move them in the subtitle menu.</p></Dialog>;
 }
 /** Labels and values in groups. What explains a stutter has a sign next to it. */
 export const FactList = ({ groups }: { groups: Facts[] }) => <div className="fact-list">{groups.map((g) => <section key={g.title}><h3>{g.title}</h3><dl>{g.rows.map((r, i) => <div key={r.label + i}><dt>{r.label}</dt><dd>{r.bad && <I n="warn" />}{r.value}</dd></div>)}</dl></section>)}</div>;
@@ -50,6 +78,7 @@ export function SettingsMenu({ player, onOpen, details }: { player: Player; onOp
     {ses.audio.length > 1 && <><h3>Audio</h3>{ses.audio.map((a) => <button key={a.index} role="menuitemradio" aria-checked={a.index === (ses.audioIndex ?? 0)} onClick={() => { close(); p.setAudio(a.index); }}>{audioLabel(a)}</button>)}</>}
     <h3>Quality</h3>{QUALITIES.filter((q) => !q.value || !ses.height || q.value < ses.height || q.value === s.quality).map((q) => <button key={q.value} role="menuitemradio" aria-checked={s.quality === q.value} onClick={() => { close(); p.setQuality(q.value); }}>{q.label}{!q.value && ses.height ? ` (${ses.height}p)` : ''}</button>)}
     {!ses.live && !p.party && <><h3>Speed</h3>{RATES.map((r) => <button key={r} role="menuitemradio" aria-checked={s.rate === r} onClick={() => { close(); p.setRate(r); }}>{r === 1 ? 'Normal' : `${r}×`}</button>)}</>}
+    <h3>Sleep timer</h3><div className="wraps">{SLEEPS.map((m) => <button key={m} className="chip" onClick={() => { close(); p.setSleep(m); toast(`Turns itself off in ${m} minutes`); }}>{m} min</button>)}{!ses.live && <button className="chip" aria-pressed={s.sleep === 'end'} onClick={() => { close(); p.setSleep('end'); toast('Stops when this is over'); }}>When this ends</button>}</div>{s.sleep !== null && <button onClick={() => { close(); p.setSleep(null); }}><I n="close" />{typeof s.sleep === 'number' ? `Turn it off, ${Math.max(1, Math.round(s.sleep / 60000 - nowS() / 60))} min left` : 'Turn it off'}</button>}
     <h3>{how(ses)}</h3><button role="menuitemcheckbox" aria-checked={details[0]} onClick={() => { close(); details[1](); }}>Stream details</button></>}</Pop>;
 }
 /** Starts a group, shows who is in it, and leaves it. */

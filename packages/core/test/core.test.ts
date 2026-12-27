@@ -48,6 +48,11 @@ test('a player that reads whole files switches sound and draws picture subtitles
   // A converted stream has no such track any more, so the server draws it in.
   p.failed(false); await wait(10); p.failed(false); await wait(10); const last = plays.at(-1); assert.deepEqual([last.mode, last.burn, last.audio], ['transcode', 2, 1]); p.close();
 });
+test('the sleep timer keeps the next one from starting when this one is over', async () => {
+  const { p } = rig({ next: { id: 2 } }); p.next = () => {}; await p.open({ kind: 'episode', id: 1 }); p.setSleep('end'); p.playing(); p.time(990, 1000, 1000); assert.equal(p.upNext, null);
+  p.ended(); assert.equal(p.state.status, 'ended'); assert.equal(p.upNext, null);
+  await p.open({ kind: 'episode', id: 2 }); assert.equal(p.state.sleep, null, 'whoever goes on is awake'); p.close();
+});
 test('counts waits, but not the start, jumps or pauses', async () => {
   const { p, engine } = rig({ mode: 'transcode', hls: true }); const said: any[] = []; (p as any).api.post = async (_: string, b: any) => { said.push(b.stats); return {}; };
   (engine as any).stats = () => ({ dropped: 3, frames: 900, recovered: 1 });

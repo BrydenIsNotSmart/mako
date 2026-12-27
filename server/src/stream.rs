@@ -10,7 +10,7 @@ use tokio::{io::AsyncWriteExt, process::{Child, ChildStdin, Command}};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-use crate::{app::{App, E, R, S, now, random_id, sha}, auth::{Admin, Origin, User}, catalog, insight, probe::{Probe, Video}, quality::{self, Diary, Heard, Sent, Sound}, tuner::{self, Hold, Mark, Reader, Why}};
+use crate::{app::{App, E, R, S, now, random_id, sha}, auth::{Admin, Origin, User}, catalog, extras, insight, playlists, subtitles as online, probe::{Probe, Video}, quality::{self, Diary, Heard, Sent, Sound}, tuner::{self, Hold, Mark, Reader, Why}};
 
 const SEG: f64 = 2.0;
 pub const LIVE_SEG: f64 = 2.0;
@@ -115,7 +115,8 @@ enum Vid { Copy { tag: Option<&'static str>, /// Take out the second layer of a 
 struct Job { input: Vec<String>, src: String, seek: Option<Seek>, /// How far into the stream the player begins, because copied video starts on a keyframe
     lead: f64, video: Vid, audio: Option<usize>, copy_audio: bool, /// AAC as TV sends it, which MP4 does not take
     adts: bool, surround: bool, live: bool, /// MPEG-TS pieces: Roku cannot play fMP4 with picture and sound together
-    ts: bool }
+    ts: bool, /// One file to take along instead of a stream, and where to write how far it is
+    whole: Option<(PathBuf, PathBuf)> }
 
 /// Where to start: ffmpeg goes to `from`, and what lies before `from + cut` is left out.
 #[derive(Clone, Copy)]
@@ -292,7 +293,9 @@ fn args(j: &Job, hw: &Hw, dir: &Path) -> Vec<String> {
         else { push!("-c:a", "aac", "-b:a", "192k", "-ac", "2", "-af", "aresample=async=1000"); }
     }
     if let Some(s) = j.seek.filter(|s| s.cut > 0.0) { push!("-ss", format!("{:.3}", s.cut)); }
-    push!("-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-max_muxing_queue_size", "4096", "-f", "hls");
+    push!("-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-max_muxing_queue_size", "4096");
+    if let Some((to, progress)) = &j.whole { push!("-movflags", "+faststart", "-f", "mp4", "-progress", progress.display(), "-y", to.display()); return a; }
+    push!("-f", "hls");
     if j.ts { push!("-hls_segment_type", "mpegts"); } else { push!("-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4"); }
     if j.live { push!("-hls_time", LIVE_SEG, "-hls_list_size", "400", "-hls_flags", "independent_segments+temp_file"); }
     else { push!("-hls_time", SEG, "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file"); }
@@ -440,6 +443,8 @@ async fn end(app: &App, id: &str) {
 }
 /// Everything one person has open, on every device.
 pub async fn end_person(app: &App, user: i64) { for p in app.plays.all() { if p.user == user { end(app, &p.id).await; } } }
+/// Signed out, so what it was playing ends too.
+pub async fn end_session(app: &App, session: i64) { for p in app.plays.all() { if p.session == session { end(app, &p.id).await; } } }
 pub async fn end_all(app: &App) { for p in app.plays.all() { end(app, &p.id).await; } tuner::stop_all(app).await; }
 
 /* ---------- Subtitles that sit next to the file ---------- */
@@ -503,7 +508,8 @@ pub struct Ask {
     #[serde(default)] lang: String, /// Index of a picture-based subtitle to draw into the video
     #[serde(default)] burn: Option<usize>, /// 0 means original
     #[serde(default)] quality: i64, /// "remux" or "transcode" after the simpler way failed
-    #[serde(default)] mode: String,
+    #[serde(default)] mode: String, /// The playlist or show this belongs to, and how it is shuffled. See playlists::after.
+    #[serde(default)] queue: String, #[serde(default)] seed: i64,
 }
 
 /// The last try is the plainest there is: the sound can be what went wrong before.
@@ -585,7 +591,7 @@ fn room(app: &App, u: &User) -> R<()> {
     if !u.admin && s.max_streams > 0 && all.len() as i64 >= s.max_streams { return full("The server is busy: as many people are watching as its owner allows. Try again later.".into()); }
     Ok(())
 }
-fn room_to_convert(app: &App, u: &User) -> R<()> {
+pub fn room_to_convert(app: &App, u: &User) -> R<()> {
     let max = app.settings().max_converts;
     if !u.admin && max > 0 && app.plays.all().iter().filter(|p| p.mode == "transcode" && p.session != u.session).count() as i64 >= max { return Err(E(StatusCode::TOO_MANY_REQUESTS, "The server is already converting as many videos as its owner allows. Try again later, or pick Original quality.".into())); }
     Ok(())
@@ -599,25 +605,32 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     if app.plays.all().iter().filter(|p| p.user == u.id).count() > 40 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many streams are open on this account.".into())); }
     let limit = if from.local { 0 } else { app.settings().remote_kbps as i64 };
     if a.kind == "channel" { return play_channel(&app, u, from, a, limit).await; }
-    let id = a.id.as_i64().ok_or_else(|| E::bad("Unknown item."))?;
+    let id = if a.kind == "extra" { 0 } else { a.id.as_i64().ok_or_else(|| E::bad("Unknown item."))? };
     let (path, probe_json, file_id, label, sub, art, title_id): (String, String, i64, String, String, Option<String>, Option<i64>);
     let (mut next, mut saved) = (Value::Null, 0.0);
     if a.kind == "recording" {
         u.live()?;
         let lib: Option<i64> = sqlx::query_scalar("SELECT library_id FROM recordings WHERE id = ?").bind(id).fetch_optional(&app.db).await?.flatten();
         if !u.may_open(lib.unwrap_or(0)) { return Err(E::not_found()); }
-        (path, probe_json, label, sub) = sqlx::query_as("SELECT path, probe, title, sub FROM recordings WHERE id = ? AND state = 'done'").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-        (file_id, art, title_id) = (-id, Some(format!("rec:{id}")), None);
+        let start: i64;
+        (path, probe_json, label, sub, start) = sqlx::query_as("SELECT path, probe, title, sub, start FROM recordings WHERE id = ? AND state = 'done'").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+        (file_id, art, title_id) = (-id, Some(format!("rec:{id}.{start}")), None);
+    } else if a.kind == "extra" {
+        let (e, title, back, t) = extras::find(&app, &u, a.id.as_str().unwrap_or("")).await?;
+        // Nobody asked what is in it before now.
+        let p = crate::probe::file(&app.cfg.ffprobe, &e.path).await.map_err(|_| E(StatusCode::UNPROCESSABLE_ENTITY, "This video cannot be read. The file is probably damaged.".into()))?;
+        (path, probe_json, file_id, label, sub, art, title_id) = (e.path.to_string_lossy().into_owned(), serde_json::to_string(&p)?, 0, title, e.name, back, Some(t));
     } else if a.kind == "movie" || a.kind == "episode" {
         let (col, season) = if a.kind == "movie" { ("t.id", "NULL, NULL, NULL") } else { ("e.id", "e.season, e.number, e.name") };
         type Row = (String, String, i64, String, Option<String>, i64, Option<i64>, Option<i64>, Option<String>);
         let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, t.title, t.backdrop, t.id, {season} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} AND (?2 IS NULL OR f.id = ?2) ORDER BY f.size DESC LIMIT 1", u.sees()))
             .bind(id).bind(a.file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
         (path, probe_json, file_id, label, art, title_id) = (r.0, r.1, r.2, r.3, r.4, Some(r.5));
-        sub = match (r.6, r.7) { (Some(s), Some(n)) => format!("S{s} E{n}{}", r.8.filter(|x| !x.is_empty()).map(|x| format!(" · {x}")).unwrap_or_default()), _ => String::new() };
-        if a.kind == "episode" {
+        sub = match (r.6, r.7) { (Some(s), Some(n)) if crate::parse::day_of(s, n).is_some() => crate::parse::called(r.8.as_deref().unwrap_or(""), s, n), (Some(s), Some(n)) => format!("S{s} E{n}{}", r.8.filter(|x| !x.is_empty()).map(|x| format!(" · {x}")).unwrap_or_default()), _ => String::new() };
+        if !a.queue.is_empty() { next = json!(playlists::after(&app, &u, &a.queue, a.seed, Some((&a.kind, id))).await?); }
+        else if a.kind == "episode" {
             let n: Option<(i64, i64, i64, String, Option<String>, i64)> = sqlx::query_as("SELECT e.id, e.season, e.number, e.name, e.still, (SELECT id FROM files WHERE episode_id = e.id LIMIT 1) FROM episodes e JOIN episodes c ON c.id = ? WHERE e.title_id = c.title_id AND (e.season, e.number) > (c.season, c.number) AND c.season > 0 ORDER BY e.season, e.number LIMIT 1").bind(id).fetch_optional(&app.db).await?;
-            if let Some((i, s, n, name, still, f)) = n { next = json!({ "id": i, "season": s, "number": n, "name": name, "still": still.unwrap_or(format!("frame:{f}")) }); }
+            if let Some((i, s, n, name, still, f)) = n { next = json!({ "id": i, "season": s, "number": n, "name": crate::parse::called(&name, s, n), "still": still.unwrap_or(format!("frame:{f}")) }); }
         }
         saved = sqlx::query_scalar("SELECT position FROM progress WHERE user_id = ? AND kind = ? AND item_id = ?").bind(u.id).bind(&a.kind).bind(id).fetch_optional(&app.db).await?.unwrap_or(0.0);
     } else { return Err(E::bad("Unknown item.")); }
@@ -638,7 +651,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let why = if way == Way::Transcode { room_to_convert(&app, &u)?; reason(&v, &a, limit, p.kbps) } else { "" };
     let audio = if p.audio.is_empty() { None } else { Some(a.audio.unwrap_or_else(|| p.audio.iter().position(|x| x.default).unwrap_or(0)).min(p.audio.len() - 1)) };
     let codec = audio.map(|i| p.audio[i].codec.as_str()).unwrap_or("");
-    let mut job = Job { input: ["-protocol_whitelist", "file"].iter().chain(crate::probe::quick(&path).await).map(|x| x.to_string()).collect(), src: path.to_string_lossy().into_owned(), seek: None, lead: 0.0, video: Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1"), flat: v.dolby == 7 }, audio, copy_audio: a.mode != "transcode" && matches!(codec, "aac" | "eac3" | "ac3") && has(&a.caps.audio, codec) && common(audio.map(|i| &p.audio[i])), adts: codec == "aac" && p.ts(), surround: a.surround() && audio.is_some_and(|i| p.audio[i].channels > 2), live: false, ts: a.caps.ts && !matches!(v.codec.as_str(), "av1" | "vp9" | "vp8") };
+    let mut job = Job { input: ["-protocol_whitelist", "file"].iter().chain(crate::probe::quick(&path).await).map(|x| x.to_string()).collect(), src: path.to_string_lossy().into_owned(), seek: None, lead: 0.0, video: Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1"), flat: v.dolby == 7 }, audio, copy_audio: a.mode != "transcode" && matches!(codec, "aac" | "eac3" | "ac3") && has(&a.caps.audio, codec) && common(audio.map(|i| &p.audio[i])), adts: codec == "aac" && p.ts(), surround: a.surround() && audio.is_some_and(|i| p.audio[i].channels > 2), live: false, ts: a.caps.ts && !matches!(v.codec.as_str(), "av1" | "vp9" | "vp8"), whole: None };
     let (mode, offset) = match way {
         Way::Direct => ("direct", 0.0),
         Way::Remux => {
@@ -666,9 +679,10 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let sides = sidecars(&path);
     let pid = random_id(24);
     let mut subs: Vec<Value> = sides.iter().enumerate().map(|(i, s)| json!({ "id": format!("x{i}"), "lang": s.lang, "title": s.title, "forced": s.forced, "default": false, "text": true, "url": format!("/api/stream/{pid}/sub/x{i}.vtt") })).collect();
+    if file_id > 0 { subs.extend(online::of(&app, file_id).await?.iter().map(|(i, l, t)| online::track(*i, l, t, &format!("/api/stream/{pid}")))); }
     subs.extend(p.subs.iter().enumerate().map(|(i, s)| json!({ "id": i.to_string(), "lang": s.lang, "title": s.title, "forced": s.forced, "default": s.default, "text": s.text, "index": i, "url": if s.text { Some(format!("/api/stream/{pid}/sub/{i}.vtt")) } else { None } })));
     // Commercials are only in recordings, whose list lies next to the video.
-    let mut markers = if a.kind == "recording" { vec![] } else { crate::marks::of(&app, file_id, &p).await };
+    let mut markers = if a.kind == "recording" || a.kind == "extra" { vec![] } else { crate::marks::of(&app, file_id, &p).await };
     let over = crate::marks::over(&markers, p.duration);
     // An intro between two commercials often counts as one of them.
     let own = markers.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>();
@@ -676,7 +690,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let full = if sub.is_empty() { label.clone() } else { format!("{label} · {sub}") };
     let res = json!({
         "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/{}", if mode == "direct" { format!("file.{ext}") } else { "index.m3u8".into() }), "hls": mode != "direct",
-        "offset": offset, "start": start, "duration": p.duration, "title": label, "subtitle": sub, "titleId": title_id, "art": art, "next": next,
+        "offset": offset, "start": start, "duration": p.duration, "title": label, "subtitle": sub, "titleId": title_id, "file": (file_id > 0).then_some(file_id), "art": art, "next": next,
         "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers, "chapters": p.chapters, "height": v.height,
         "previews": crate::previews::about(&app, file_id, &pid).await,
     });
@@ -716,7 +730,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, over: None, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new(), keen: a.seen.is_some(), few: !a.caps.whole, note: Note::new(&u, &c.name, "", None, why), probe: probe.clone(), ext: String::new(), track: audio, diary: Default::default() };
     if !app.plays.join(&key, at, make) {
         let mark = t.mark(at).ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
-        let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, lead: 0.0, video, audio, copy_audio: false, adts: false, surround, live: true, ts: a.caps.ts }, Some((key, hold, mark))).await?;
+        let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, lead: 0.0, video, audio, copy_audio: false, adts: false, surround, live: true, ts: a.caps.ts, whole: None }, Some((key, hold, mark))).await?;
         app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(make(s, 0)));
     }
     Ok(Json(json!({ "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/index.m3u8?at={at:.3}"), "hls": true, "live": true, "window": t.steady(), "offset": 0, "start": at, "duration": 0, "title": c.name, "subtitle": "", "art": format!("logo:{id}"), "audio": describe_audio(&probe), "audioIndex": audio, "subs": [], "markers": [], "chapters": [], "height": v.height })))
@@ -741,6 +755,7 @@ pub async fn ping(State(app): S, u: User, P(id): P<String>, Json(b): Json<Ping>)
 }
 /// Adds the time since the last word from the player to the history.
 async fn record(app: &App, p: &Play, watching: bool) {
+    if p.kind == "extra" { return; }
     let n = &p.note; let mut l = n.log.lock().await;
     let gap = l.last.elapsed().as_secs_f64().min(25.0); l.last = Instant::now();
     if watching { l.secs += gap; }
@@ -863,24 +878,63 @@ fn head(playlist: &str) -> String { let mut n = 0; playlist.split_inclusive('\n'
 async fn subtitle(app: &App, p: &Play, name: &str) -> R<Response> {
     let s = p.source.as_ref().ok_or_else(E::not_found)?;
     let which = name.strip_suffix(".vtt").ok_or_else(E::not_found)?;
-    let (src, map) = if let Some(i) = which.strip_prefix('x') { (s.sides.get(i.parse::<usize>()?).ok_or_else(E::not_found)?.path.clone(), "0:s:0".to_string()) } else {
-        let i: usize = which.parse()?;
-        if !s.probe.subs.get(i).is_some_and(|x| x.text) { return Err(E::not_found()); }
-        (s.path.clone(), format!("0:s:{i}"))
-    };
-    let m = tokio::fs::metadata(&src).await?;
+    if let Some(i) = which.strip_prefix('f') { return online::text(app, s.previews, i.parse().map_err(|_| E::not_found())?).await; }
+    if let Some(i) = which.strip_prefix('x') { return as_vtt(app, &s.sides.get(i.parse::<usize>()?).ok_or_else(E::not_found)?.path, "0:s:0", true).await; }
+    let i: usize = which.parse()?;
+    if !s.probe.subs.get(i).is_some_and(|x| x.text) { return Err(E::not_found()); }
+    as_vtt(app, &s.path, &format!("0:s:{i}"), false).await
+}
+/// Turns subtitles into the kind every player reads, and keeps them. `alone` is a file with nothing else in it.
+pub async fn as_vtt(app: &App, src: &Path, map: &str, alone: bool) -> R<Response> {
+    let m = tokio::fs::metadata(src).await?;
     let out = app.cfg.data.join("subs").join(format!("{}.vtt", &sha(format!("{}|{map}|{}|{:?}", src.display(), m.len(), m.modified().ok()))[..32]));
     if !out.exists() {
         let mut c = Command::new(&app.cfg.ffmpeg);
         c.args(["-v", "error", "-nostdin"]);
         // Old subtitle files are often Windows-1252 rather than UTF-8.
-        if which.starts_with('x') && std::str::from_utf8(&tokio::fs::read(&src).await?).is_err() { c.args(["-sub_charenc", "CP1252"]); }
+        if alone && std::str::from_utf8(&tokio::fs::read(src).await?).is_err() { c.args(["-sub_charenc", "CP1252"]); }
         let tmp = out.with_extension(random_id(6));
-        c.args(crate::probe::quick(&src).await).arg("-i").arg(&src).args(["-map", &map, "-f", "webvtt", "-y"]).arg(&tmp).stdin(Stdio::null()).kill_on_drop(true);
+        c.args(crate::probe::quick(src).await).arg("-i").arg(src).args(["-map", map, "-f", "webvtt", "-y"]).arg(&tmp).stdin(Stdio::null()).kill_on_drop(true);
         if !c.status().await?.success() { return Err(E(StatusCode::UNPROCESSABLE_ENTITY, "These subtitles could not be read.".into())); }
         tokio::fs::rename(&tmp, &out).await?;
     }
     Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8"), (header::CACHE_CONTROL, "private, max-age=86400")], tokio::fs::read(out).await?).into_response())
+}
+
+/* ---------- Videos to take along ---------- */
+
+/// What a download is made from, and what the app has to know to play it without the server.
+pub struct Taken { pub path: PathBuf, pub ext: String, pub name: String, pub long: f64, pub size: i64, pub about: Value, probe: Probe }
+pub async fn to_take(app: &App, u: &User, kind: &str, id: i64, file: Option<i64>, key: &str) -> R<Taken> {
+    let (col, more) = match kind { "movie" => ("t.kind = 'movie' AND t.id", "NULL, NULL, NULL, NULL"), "episode" => ("e.id", "e.season, e.number, e.name, e.still"), _ => return Err(E::bad("Movies and episodes can be downloaded.")) };
+    type Row = (String, String, i64, i64, i64, String, Option<i64>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<String>, Option<String>);
+    let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, f.size, t.id, t.title, t.year, t.poster, t.backdrop, {more} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} AND (?2 IS NULL OR f.id = ?2) ORDER BY f.size DESC LIMIT 1", u.sees())).bind(id).bind(file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let path = PathBuf::from(&r.0); if !path.is_file() { return Err(E(StatusCode::NOT_FOUND, "The file is not where it used to be. Is the drive connected?".into())); }
+    let probe: Probe = serde_json::from_str(&r.1)?; let markers = crate::marks::of(app, r.2, &probe).await;
+    // Only text can be taken along on its own. Pictures of text stay in the file.
+    let at = format!("/api/downloads/{key}/sub"); let mut subs: Vec<Value> = sidecars(&path).iter().enumerate().map(|(i, s)| json!({ "id": format!("x{i}"), "lang": s.lang, "title": s.title, "forced": s.forced, "url": format!("{at}/x{i}.vtt") })).collect();
+    subs.extend(online::of(app, r.2).await?.iter().map(|(i, l, t)| json!({ "id": format!("f{i}"), "lang": l, "title": t, "forced": false, "url": format!("{at}/f{i}.vtt") })));
+    subs.extend(probe.subs.iter().enumerate().filter(|(_, s)| s.text).map(|(i, s)| json!({ "id": i.to_string(), "lang": s.lang, "title": s.title, "forced": s.forced, "url": format!("{at}/{i}.vtt") })));
+    let code = match (r.9, r.10) { (Some(s), Some(n)) => format!(" S{s:02}E{n:02}"), _ => r.6.map(|y| format!(" ({y})")).unwrap_or_default() };
+    let about = json!({ "kind": kind, "item": id, "file": r.2, "titleId": r.4, "title": r.5, "year": r.6, "poster": r.7, "backdrop": r.8, "season": r.9, "number": r.10, "name": r.11, "still": r.12.or(r.9.map(|_| format!("frame:{}", r.2))), "subs": subs, "markers": markers, "over": crate::marks::over(&markers, probe.duration), "chapters": probe.chapters });
+    Ok(Taken { ext: path.extension().and_then(|e| e.to_str()).unwrap_or("mkv").to_lowercase(), name: format!("{}{code}", r.5), long: probe.duration, size: r.3, about, path, probe })
+}
+/// The words of a download, by the same names the player uses.
+pub async fn taken_sub(app: &App, path: &Path, file: i64, probe: &Value, name: &str) -> R<Response> {
+    let which = name.strip_suffix(".vtt").ok_or_else(E::not_found)?;
+    if let Some(i) = which.strip_prefix('f') { return online::text(app, file, i.parse().map_err(|_| E::not_found())?).await; }
+    if let Some(i) = which.strip_prefix('x') { return as_vtt(app, &sidecars(path).get(i.parse::<usize>()?).ok_or_else(E::not_found)?.path, "0:s:0", true).await; }
+    if !probe.as_array().is_some_and(|s| s.iter().any(|x| x["id"] == which)) { return Err(E::not_found()); }
+    as_vtt(app, path, &format!("0:s:{}", which.parse::<usize>()?), false).await
+}
+/// ffmpeg for a smaller copy: one film in one MP4 that every phone plays.
+pub fn copy_of(app: &App, t: &Taken, quality: i64, to: &Path, progress: &Path, hw: &Hw) -> Command {
+    let p = &t.probe; let v = p.video.clone().unwrap_or_default(); let (h, kbps) = tier(quality); let (w, h) = fit(&v, h);
+    let video = Vid::Encode { w, h, kbps: if p.kbps > 0 { kbps.min((p.kbps * 2).max(1500)) } else { kbps }, hdr: Hdr::of(&v), name: colors(&v), deint: v.interlaced, fluid: false, slow: v.turned || v.codec == "av1" && !app.plays.av1.load(Relaxed), burn: None };
+    let audio = (!p.audio.is_empty()).then(|| p.audio.iter().position(|x| x.default).unwrap_or(0));
+    let job = Job { input: ["-protocol_whitelist", "file"].map(String::from).into(), src: t.path.to_string_lossy().into_owned(), seek: None, lead: 0.0, video, audio, copy_audio: false, adts: false, surround: false, live: false, ts: false, whole: Some((to.into(), progress.into())) };
+    let mut c = Command::new(&app.cfg.ffmpeg); c.args(args(&job, hw, Path::new("."))).current_dir(app.cfg.data.join("cache")).env("CUDA_CACHE_PATH", app.cfg.data.join("gpu")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    c
 }
 
 #[derive(Serialize)]
@@ -900,7 +954,7 @@ mod tests {
     use super::*;
     use crate::probe::Audio;
     fn file(v: &str, a: &str, f: &str) -> Probe { Probe { format: f.into(), duration: 100.0, kbps: 5000, video: Some(Video { codec: v.into(), width: 1920, height: 1080, bits: 8, ..Default::default() }), audio: vec![Audio { codec: a.into(), channels: 6, default: true, ..Default::default() }, Audio { codec: "aac".into(), ..Default::default() }], ..Default::default() } }
-    fn ask() -> Ask { Ask { kind: "movie".into(), id: json!(1), file: None, start: None, seen: None, caps: Caps { containers: vec!["mp4".into()], video: vec!["h264".into()], audio: vec!["aac".into()], ..Default::default() }, audio: None, lang: String::new(), burn: None, quality: 0, mode: String::new() } }
+    fn ask() -> Ask { Ask { kind: "movie".into(), id: json!(1), file: None, start: None, seen: None, queue: String::new(), seed: 0, caps: Caps { containers: vec!["mp4".into()], video: vec!["h264".into()], audio: vec!["aac".into()], ..Default::default() }, audio: None, lang: String::new(), burn: None, quality: 0, mode: String::new() } }
     #[test] fn ways() {
         let mp4 = "mov,mp4,m4a,3gp,3g2,mj2"; let mkv = "matroska,webm";
         assert_eq!(decide(&file("h264", "aac", mp4), "mp4", &ask(), 0), Way::Direct);

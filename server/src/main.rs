@@ -1,4 +1,4 @@
-mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod dvr; mod images; mod insight; mod library; mod live; mod look; mod marks; mod meta; mod parse; mod plan; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod stream; mod together; mod tuner;
+mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod images; mod insight; mod library; mod live; mod look; mod marks; mod meta; mod parse; mod people; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod stream; mod subtitles; mod together; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -21,14 +21,17 @@ async fn web(uri: Uri) -> Response {
 fn router(app: Arc<app::App>) -> Router {
     let api = Router::new()
         .route("/server", get(auth::server)).route("/setup", post(auth::setup)).route("/login", post(auth::login)).route("/logout", post(auth::logout))
-        .route("/me", get(auth::me).patch(auth::edit_me)).route("/me/face", post(look::photo)).route("/me/recap", get(recap::mine)).route("/face/{id}", get(look::picture)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
+        .route("/me", get(auth::me).patch(auth::edit_me)).route("/me/face", post(look::photo)).route("/me/recap", get(recap::mine)).route("/me/history", get(insight::mine)).route("/face/{id}", get(look::picture)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
         .route("/tv/listen", post(control::listen)).route("/tv/state", post(control::report)).route("/tvs", get(control::list)).route("/tvs/{id}", get(control::watch).post(control::order)).route("/announce", post(control::announce))
         .route("/together", get(together::list).post(together::start)).route("/together/{code}", post(together::tell)).route("/together/{code}/listen", post(together::listen)).route("/together/{code}/leave", post(together::leave))
         .route("/link/start", post(auth::link_start)).route("/link/poll", post(auth::link_poll)).route("/link/approve", post(auth::link_approve))
         .route("/invites", get(auth::invites).post(auth::invite)).route("/invites/{code}", delete(auth::drop_invite)).route("/invite/{code}", get(auth::see_invite).post(auth::accept_invite))
         .route("/users", get(auth::users)).route("/users/{id}", patch(auth::edit_user).delete(auth::drop_user))
         .route("/libraries", get(library::list).post(library::create)).route("/libraries/{id}", patch(library::edit).delete(library::remove)).route("/libraries/{id}/scan", post(library::rescan)).route("/folders", get(library::browse))
-        .route("/home", get(catalog::home)).route("/titles", get(catalog::titles)).route("/titles/{id}", get(catalog::title)).route("/titles/{id}/list", post(catalog::set_listed)).route("/collections", get(collections::list)).route("/collections/{id}", get(collections::one))
+        .route("/home", get(catalog::home)).route("/titles", get(catalog::titles)).route("/titles/{id}", get(catalog::title).patch(library::edit_title)).route("/titles/{id}/art", get(library::art)).route("/titles/{id}/extras", get(extras::list)).route("/titles/{id}/pass", post(catalog::pass)).route("/people", get(people::one))
+        .route("/playlists", get(playlists::list).post(playlists::create)).route("/playlists/{id}", get(playlists::one).patch(playlists::edit).delete(playlists::remove)).route("/playlists/{id}/items", post(playlists::add)).route("/playlists/{id}/items/{item}", delete(playlists::take)).route("/playlists/{id}/order", post(playlists::order)).route("/queue", get(playlists::first))
+        .route("/subtitles", get(subtitles::search).post(subtitles::add)).route("/subtitles/check", post(subtitles::check)).route("/subtitles/{id}", delete(subtitles::remove))
+        .route("/downloads", post(downloads::start)).route("/downloads/{id}", get(downloads::one).delete(downloads::stop)).route("/progress", post(catalog::late)).route("/titles/{id}/list", post(catalog::set_listed)).route("/collections", get(collections::list)).route("/collections/{id}", get(collections::one))
         .route("/titles/{id}/marks", post(marks::again)).route("/titles/{id}/matches", get(library::matches).post(library::set_match)).route("/watched", post(catalog::set_watched)).route("/search", get(catalog::search)).route("/image", get(images::get))
         .route("/play", post(stream::play)).route("/play/{id}", post(stream::ping).get(stream::look).delete(stream::stop)).route("/streams", get(stream::active)).route("/streams/{id}/end", post(stream::end_for))
         .route("/live", get(live::lineup)).route("/live/epg", get(live::epg)).route("/live/now", get(live::on_now)).route("/live/programmes/{id}", get(live::programme))
@@ -45,7 +48,7 @@ fn router(app: Arc<app::App>) -> Router {
     let h = |n, v: &'static str| SetResponseHeaderLayer::if_not_present(n, HeaderValue::from_static(v));
     // Video skips compression: it cannot shrink, and byte ranges must stay exact.
     Router::new().nest("/api", api).fallback(web).layer(CompressionLayer::new())
-        .route("/api/stream/{id}/{*file}", get(stream::file))
+        .route("/api/stream/{id}/{*file}", get(stream::file)).route("/api/downloads/{id}/file", get(downloads::file)).route("/api/downloads/{id}/sub/{name}", get(downloads::words))
         .layer(h(header::CONTENT_SECURITY_POLICY, csp)).layer(h(header::X_CONTENT_TYPE_OPTIONS, "nosniff")).layer(h(header::REFERRER_POLICY, "no-referrer"))
         .with_state(app)
 }

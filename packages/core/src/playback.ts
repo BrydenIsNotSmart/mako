@@ -7,15 +7,17 @@ export interface Engine { load(src: { url: string; hls: boolean; live: boolean; 
 export interface EngineEvents { time(position: number, buffered: number, seekable: number, first?: number): void; playing(): void; paused(): void; waiting(): void; ended(): void; failed(gone: boolean): void }
 export interface Prefs { get<T>(key: string, or: T): T; set(key: string, value: unknown): void }
 
-export interface Item { kind: PlayKind; id: number | string; file?: number }
+export interface Item { kind: PlayKind; id: number | string; file?: number; /** The playlist (p12) or show (t34) it belongs to, and how that is shuffled: 0 is in order */ queue?: string; seed?: number }
 export interface PlayState {
   status: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'; error: string; item: Item | null; session: PlaySession | null;
   position: number; buffered: number; duration: number; seeking: number | null;
   /** Live only: the oldest moment that can be watched, the newest, and how far behind it this person is. */
   from: number; edge: number; behind: number;
   subtitle: string | null; loadingSubs: boolean; quality: number; rate: number;
+  /** Seconds the subtitles come later, or earlier below zero */ delay: number;
+  /** When it turns itself off: a moment in milliseconds, or once this one is over */ sleep: number | 'end' | null;
 }
-const IDLE: PlayState = { status: 'idle', error: '', item: null, session: null, position: 0, buffered: 0, duration: 0, from: 0, edge: 0, behind: 0, seeking: null, subtitle: null, loadingSubs: false, quality: 0, rate: 1 };
+const IDLE: PlayState = { status: 'idle', error: '', item: null, session: null, position: 0, buffered: 0, duration: 0, from: 0, edge: 0, behind: 0, seeking: null, subtitle: null, loadingSubs: false, quality: 0, rate: 1, delay: 0, sleep: null };
 export const QUALITIES = [{ value: 0, label: 'Original' }, { value: 1080, label: '1080p' }, { value: 720, label: '720p' }, { value: 480, label: '480p' }];
 /** Seconds behind that still count as watching live. */
 export const LATE = 6;
@@ -25,6 +27,11 @@ export const SKIP_NAMES = { intro: 'Skip intro', recap: 'Skip recap', ads: 'Skip
 export const SKIP_LINES = [['skipIntros', 'Skip intros by itself'], ['skipCredits', 'Skip credits by itself'], ['skipAds', 'Skip commercials by itself']] as const;
 /** Set by itself on devices that say they play surround sound but stand still over it. */
 export const STEREO = 'stereo';
+/** Minutes for the sleep timer. */
+export const SLEEPS = [15, 30, 45, 60, 90];
+/** How subtitles look on this device. The first of each is how they always were. */
+export const SUB_SIZES = [['1', 'Normal'], ['0.8', 'Small'], ['1.25', 'Large'], ['1.6', 'Very large']] as const;
+export const SUB_LOOKS = [['box', 'White on dark'], ['shadow', 'White with a shadow'], ['yellow', 'Yellow with a shadow']] as const;
 export const RATES = [0.75, 1, 1.25, 1.5, 2];
 
 /**
@@ -51,7 +58,7 @@ export class Playback implements EngineEvents {
   private set(p: Partial<PlayState>) { this.state = { ...this.state, ...p }; for (const l of this.listeners) l(); }
 
   /** `start` undefined resumes where this person stopped. */
-  open(item: Item, start?: number) { void this.close(); this.mode = ''; this.burn = undefined; this.drawn = false; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = this.cut = 0; this.plain = false; this.want = true; this.set({ ...IDLE, quality: this.state.quality, item, position: start ?? 0 }); return this.begin(start); }
+  open(item: Item, start?: number) { void this.close(); this.mode = ''; this.burn = undefined; this.drawn = false; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = this.cut = 0; this.plain = false; this.want = true; this.set({ ...IDLE, quality: this.state.quality, sleep: this.state.sleep, /* Whoever watches a show faster wants the next one like that too. */ rate: item.kind === 'channel' || this.party ? 1 : this.state.rate, item, position: start ?? 0 }); return this.begin(start); }
   private async begin(start?: number, /** Live only: what was shown already and should not come again. */ seen?: number): Promise<void> {
     const run = ++this.run, item = this.state.item; clearTimeout(this.seeker); this.target = null; if (!item) return;
     const old = this.state.session, { stalls, errors } = this.measured;
@@ -60,6 +67,7 @@ export class Playback implements EngineEvents {
     this.stalls = this.stalled = this.stuck = 0; this.errors = this.carried; this.carried = 0; this.startup = null; this.asked = Date.now(); this.told = '0 0';
     this.started = false; this.engine.stop(); this.set({ status: 'loading', error: '' });
     // The old stream goes first: some TV providers allow only one connection.
+    await Promise.race([this.leaving, new Promise((r) => setTimeout(r, 2000))]);
     if (said) await Promise.race([said, new Promise((r) => setTimeout(r, 1500))]);
     if (old) await this.api.delete(`/play/${old.id}`).catch(() => {});
     if (run !== this.run) return;
@@ -85,14 +93,17 @@ export class Playback implements EngineEvents {
       this.set({ status: 'error', session: null, seeking: null, error: e instanceof ApiError ? e.message : 'Playback could not start.' });
     }
   }
+  /** The stream before this one, on its way out. */ private leaving: Promise<unknown> = Promise.resolve();
   /** Resolves once the server knows where this stopped. */
   close(): Promise<unknown> {
+    // Kept until here, or the next one would start by itself after all.
+    const sleep = this.state.sleep === 'end' && this.state.status === 'ended' ? null : this.state.sleep;
     this.run++; clearInterval(this.watcher); clearInterval(this.pinger); clearInterval(this.ticker); clearTimeout(this.seeker); clearTimeout(this.guard);
     const s = this.state.session;
     // Before the engine stops, because it forgets what it counted.
     const told = this.ping(); this.engine?.stop(); this.stuck = 0;
-    if (s) void told.finally(() => this.api.delete(`/play/${s.id}`).catch(() => {}));
-    this.cues = []; this.set({ ...IDLE, quality: this.state.quality });
+    if (s) this.leaving = Promise.race([told, new Promise((r) => setTimeout(r, 1500))]).then(() => this.api.delete(`/play/${s.id}`).catch(() => {}));
+    this.cues = []; this.set({ ...IDLE, quality: this.state.quality, sleep });
     return told;
   }
   private ping(): Promise<unknown> {
@@ -133,7 +144,7 @@ export class Playback implements EngineEvents {
   /** Skips by itself what this person never wants to see. Once each, so going back to it works. Not while others watch along: they may want to see it. */
   private leap() {
     const m = this.marker; if (!m || this.party || this.state.status !== 'playing' || this.state.position - m.start > 6 || this.leapt.has(m.start) || !this.prefs.get(SKIPS[m.kind], false)) return;
-    this.leapt.add(m.start); if (m.kind === 'credits' && this.state.duration - m.end < 20 && this.state.session?.next && this.next) this.next(); else this.seek(m.end);
+    this.leapt.add(m.start); if (m.kind === 'credits' && this.state.duration - m.end < 20 && this.state.session?.next && this.next && this.state.sleep !== 'end') this.next(); else this.seek(m.end);
   }
   private leapt = new Set<number>();
   private seekable = 0; private first = 0;
@@ -153,8 +164,16 @@ export class Playback implements EngineEvents {
     if (s?.hls && left > Math.max(20, this.state.duration * 0.02) && Math.abs(left - this.cut) > 3) { this.cut = left; this.failed(s.mode === 'transcode'); return; }
     this.set({ status: 'ended', position: this.state.duration }); void this.ping();
   }
+  /** Turns itself off after a while, or with `end` once this one is over, instead of going on with the next. */
+  setSleep(minutes: number | 'end' | null) { this.set({ sleep: typeof minutes === 'number' ? Date.now() + minutes * 60_000 : minutes }); }
+  private nap() {
+    if (typeof this.state.sleep !== 'number' || Date.now() < this.state.sleep) return; this.set({ sleep: null });
+    // A channel left on pause would keep the source busy all night.
+    if (this.state.session?.live) { const item = this.state.item; void this.close(); this.set({ item, status: 'error', error: 'The sleep timer turned this off.' }); } else if (this.state.status !== 'paused' && this.state.status !== 'ended') this.pause();
+  }
   /** Some devices say that they play while the picture stands still, and never notice. */
   private watch() {
+    this.nap();
     const { status, seeking, position } = this.state; if (status !== 'playing' || seeking !== null || position !== this.held) { this.held = position; this.still = 0; return; }
     if (++this.still >= 8) { this.still = 0; this.failed(this.steps >= 4); }
   }
@@ -254,13 +273,16 @@ export class Playback implements EngineEvents {
     } catch { if (this.state.subtitle === id) this.set({ subtitle: null }); }
     finally { this.set({ loadingSubs: false }); }
   }
-  get captions(): Cue[] { return this.cues.length ? cuesAt(this.cues, this.state.position) : []; }
+  get captions(): Cue[] { return this.cues.length ? cuesAt(this.cues, this.state.position - this.state.delay) : []; }
+  setDelay(s: number) { this.set({ delay: Math.max(-30, Math.min(30, Math.round(s * 10) / 10)) }); }
+  /** Shows subtitles that were just found on the internet. */
+  async addSubtitle(t: SubTrack) { const s = this.state.session; if (!s) return; this.set({ session: { ...s, subs: [t, ...s.subs.filter((x) => x.id !== t.id)] } }); await this.setSubtitle(t.id); }
   /** The intro, recap, commercials or credits playing right now. */
   get marker(): Marker | null { const p = this.state.position; return this.state.session?.markers.find((m) => p >= m.start && p < m.end - 1) ?? null; }
   /** Seconds until the next episode, once this one is nearly over. */
   get upNext(): number | null {
     const { session: s, position, duration, status } = this.state;
-    if (!s?.next || !duration) return null;
+    if (!s?.next || !duration || this.state.sleep === 'end') return null;
     if (status === 'ended') return 0;
     const left = duration - position;
     // A scene after the credits is still part of it.

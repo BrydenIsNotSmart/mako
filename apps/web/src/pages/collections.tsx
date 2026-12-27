@@ -1,20 +1,21 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { hueOf, plural, requestLine, useAct, useCollection, useCollections, type CollectionItem, type CollectionPage as Page, type MissingPart } from '@mako/core';
-import { Art, attempt, Empty, I, Img, Loading, PosterCard, Problem, Rail, toast, useHue, useTitleTag } from '../ui.tsx';
+import { PosterCard } from '../cards.tsx';
+import { Art, attempt, Bones, Empty, I, Img, Problem, Rail, toast, useHue, useTitleTag } from '../ui.tsx';
 
 const told = (c: { have: number; total: number; watched: number }) => [c.have < c.total ? `${c.have} of ${c.total} here` : plural(c.total, 'film'), c.watched ? (c.watched === c.have ? 'all watched' : `${c.watched} watched`) : ''].filter(Boolean).join(' · ');
 
 export function CollectionsPage() {
   const q = useCollections(); useTitleTag('Collections');
   if (q.error) return <Problem error={q.error} retry={() => void q.refetch()} />;
-  if (!q.data) return <Loading />;
+  if (!q.data) return <Bones of="grid" />;
   if (!q.data.length) return <Empty title="No collections yet"><p>Films that belong together, like the parts of a series, are gathered here by themselves. That needs a TMDB key, or a set named in the films' NFO files.</p></Empty>;
   return <>
     <div className="tools"><h1>Collections</h1><Link className="chip" to="/movies">All movies</Link></div>
     <ul className="grid">{q.data.map((c) => <li key={c.id}><Link className="card" to={`/collection/${c.id}`}>
       <Art title={c.name} src={c.poster}>{c.have && c.watched >= c.have ? <span className="badge seen" title="Watched"><I n="check" /></span> : <span className="badge" title={told(c)}>{c.have}/{c.total}</span>}</Art>
-      <b className="cut">{c.name}</b><small>{told(c)}</small>
+      <b className="cut">{c.name}</b><small className="cut">{told(c)}</small>
     </Link></li>)}</ul>
   </>;
 }
@@ -23,7 +24,7 @@ export function CollectionPage() {
   const id = Number(useParams().id), q = useCollection(id), c = q.data;
   useHue(c ? hueOf(c.name) : null); useTitleTag(c?.name);
   if (q.error) return <Problem error={q.error} retry={() => void q.refetch()} />;
-  return c ? <Whole c={c} /> : <Loading />;
+  return c ? <Whole c={c} /> : <Bones of="title" />;
 }
 function Whole({ c }: { c: Page }) {
   const act = useAct(), [busy, setBusy] = useState(false);

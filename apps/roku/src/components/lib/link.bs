@@ -57,9 +57,9 @@ sub obey(o as object)
     if what = "key" then touch(o.key)
     if what = "open"
         if o.kind = "channel"
-            showPage("Live", { ch: o.id.toStr() })
+            showPage("Live", { ch: strOf(o.id) })
         else
-            showPage("Watch", { kind: o.kind, id: o.id.toStr(), from: o.from, replace: page.name = "Watch" })
+            showPage("Watch", { kind: o.kind, id: strOf(o.id), from: o.from, replace: page.name = "Watch" })
         end if
     end if
     if what = "search"
@@ -151,9 +151,10 @@ function brief() as string
     if m.stack.count() > 0 then page = m.stack.peek().name
     k = page + "|" + p.status + "|" + p.kind + "|" + p.itemId + "|" + p.error + "|" + p.subtitle
     if p.seeking >= 0 then k += "|seeking"
-    if p.session <> invalid
-        k += "|" + p.session.id
-        if p.session.live = true and p.behind < 6 then k += "|live"
+    s = p.session
+    if s <> invalid
+        k += "|" + s.id
+        if s.live = true and p.behind < 6 then k += "|live"
     end if
     return k
 end function

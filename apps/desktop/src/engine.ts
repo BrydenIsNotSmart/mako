@@ -40,15 +40,17 @@ export class MpvEngine implements Viewer {
     const on = this.on, d = this.shift;
     switch (e.what) {
       case 'loaded': break;
-      case 'time': this.at = e.t; this.check(); on.time(e.t + d, e.end + d, e.end + d, e.first + d); break;
-      case 'playing': this.paused = false; this.src.shown = true; this.src.dry = undefined; this.src.asked = false; on.playing(); break;
-      case 'paused': this.paused = true; this.src.dry = undefined; on.paused(); break;
-      case 'waiting': this.src.dry ??= Date.now(); on.waiting(); break;
+      case 'time': this.at = e.t; on.time(e.t + d, e.end + d, e.end + d, e.first + d); break;
+      case 'playing': this.paused = false; this.src.shown = true; this.wet(); this.src.asked = false; on.playing(); break;
+      case 'paused': this.paused = true; this.wet(); on.paused(); break;
+      case 'waiting': if (!this.src.dry) { this.src.dry = Date.now(); clearInterval(this.looks); this.looks = setInterval(() => this.check(), 1000); } on.waiting(); break;
       // mpv also calls it the end when the connection broke for good. A file that is shorter than it says ends at the same place again.
       case 'ended': { const left = this.length - e.t; if (!this.src.live && left > 15 && Math.abs(left - this.cut) > 3) { this.cut = left; on.failed(true); } else on.ended(); break; }
-      case 'failed': this.src = null; on.failed(e.gone); break;
+      case 'failed': this.wet(); this.src = null; on.failed(e.gone); break;
     }
   }
+  /** mpv says nothing while it waits, so a clock looks after it. */ private looks?: ReturnType<typeof setInterval>;
+  private wet() { clearInterval(this.looks); if (this.src) this.src.dry = undefined; }
   /** mpv asks for a stream that is gone for ever, for example after the server started again. */
   private check() {
     const src = this.src, dry = src?.shown && src.dry ? Date.now() - src.dry : 0, over = () => { if (this.src === src && src?.dry) this.on.failed(true); };
@@ -62,7 +64,7 @@ export class MpvEngine implements Viewer {
   sound(track: number) { order('sound', { track }); }
   picture(track: number | null) { order('picture', { track }); }
   stats(): Engaged { return this.src ? this.counted : {}; }
-  stop() { this.unplace?.(); this.unplace = undefined; if (!this.src) return; this.src = null; order('stop'); }
+  stop() { this.wet(); this.unplace?.(); this.unplace = undefined; if (!this.src) return; this.src = null; order('stop'); }
 
   private loud() { order('volume', { to: this.volume, muted: this.muted }); prefs.set('volume', this.volume); prefs.set('muted', this.muted); for (const f of this.heard) f(); }
   setVolume(v: number) { this.volume = Math.min(1, Math.max(0, v)); this.muted = false; this.loud(); }

@@ -2,22 +2,27 @@ import './app.css';
 import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { createBrowserRouter, NavLink, Navigate, Outlet, ScrollRestoration, useLocation, useNavigate, Link } from 'react-router';
+import { createBrowserRouter, NavLink, Navigate, Outlet, ScrollRestoration, useLocation, useNavigate, useRouteError, Link } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { Api, ApiError, ApiProvider, newQueryClient, STYLE, styleOf, useAct, useApi, useMe, useServer } from '@mako/core';
-import { Avatar, Brand, I, Loading, Pop, prefs, Problem, Toasts, attempt, wear } from './ui.tsx';
+import { Avatar, Bones, Brand, Empty, I, Keys, Loading, Pop, prefs, Problem, Toasts, attempt, wear } from './ui.tsx';
 import { Join, Setup, SignIn } from './pages/gate.tsx';
 import { Door, UpdateNote, who } from './platform.tsx';
 import { HomePage } from './pages/home.tsx';
 import { LibraryPage } from './pages/library.tsx';
 import { TitlePage } from './pages/title.tsx';
 import { CollectionPage, CollectionsPage } from './pages/collections.tsx';
-import { RecapPage } from './pages/recap.tsx';
-import { DiscoverPage, FindListPage, FoundPage, RequestsPage } from './pages/discover.tsx';
-import { Search } from './pages/search.tsx';
-const Watch = lazy(() => import('./pages/watch.tsx')), Live = lazy(() => import('./pages/live.tsx')), Settings = lazy(() => import('./pages/settings.tsx'));
+import { CardMenu } from './cards.tsx';
+import { Preparing } from './downloads.tsx';
 
-// The look of whoever was here last, so nothing changes colour while the page opens.
+// What most visits do not need comes when it is asked for, or once there is nothing else to do.
+const parts = { watch: () => import('./pages/watch.tsx'), live: () => import('./pages/live.tsx'), search: () => import('./pages/search.tsx'), lists: () => import('./pages/playlists.tsx'), person: () => import('./pages/person.tsx'), discover: () => import('./pages/discover.tsx'), seen: () => import('./pages/seen.tsx'), recap: () => import('./pages/recap.tsx'), settings: () => import('./pages/settings.tsx') };
+const Watch = lazy(parts.watch), Live = lazy(parts.live), Settings = lazy(parts.settings), Search = lazy(() => parts.search().then((m) => ({ default: m.Search })));
+const PlaylistsPage = lazy(() => parts.lists().then((m) => ({ default: m.PlaylistsPage }))), PlaylistPage = lazy(() => parts.lists().then((m) => ({ default: m.PlaylistPageView })));
+const PersonPage = lazy(() => parts.person().then((m) => ({ default: m.PersonPage }))), SeenPage = lazy(() => parts.seen().then((m) => ({ default: m.SeenPage }))), RecapPage = lazy(() => parts.recap().then((m) => ({ default: m.RecapPage })));
+const DiscoverPage = lazy(() => parts.discover().then((m) => ({ default: m.DiscoverPage }))), FindListPage = lazy(() => parts.discover().then((m) => ({ default: m.FindListPage }))), FoundPage = lazy(() => parts.discover().then((m) => ({ default: m.FoundPage }))), RequestsPage = lazy(() => parts.discover().then((m) => ({ default: m.RequestsPage })));
+
+// The look of whoever was here last, so nothing changes color while the page opens.
 wear(styleOf(prefs.get('look', null)));
 const queries = newQueryClient();
 const api = new Api({ base: '', ...who, onSignedOut: () => { if (queries.getQueryData(['', 'me'])) void queries.resetQueries({ queryKey: ['', 'me'] }); } });
@@ -35,9 +40,12 @@ function Gate() {
   return <Outlet />;
 }
 function Shell() {
-  const me = useMe().data!, go = useNavigate(), [over, setOver] = useState(false), [find, setFind] = useState(false), { fresh } = useAct(), a = useApi();
+  const me = useMe().data!, go = useNavigate(), [over, setOver] = useState(false), [find, setFind] = useState(false), [keys, setKeys] = useState(false), at = useLocation(), { fresh } = useAct(), a = useApi();
   useEffect(() => { const f = () => setOver(scrollY > 12); f(); addEventListener('scroll', f, { passive: true }); return () => removeEventListener('scroll', f); }, []);
-  useEffect(() => { const k = (e: KeyboardEvent) => { const t = e.target as HTMLElement; if ((e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName)) || (e.key === 'k' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); setFind(true); } }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
+  // One after the other in quiet moments, so that the next page opens without waiting for its code.
+  useEffect(() => { let off = false; const rest = () => new Promise<void>((r) => { if ('requestIdleCallback' in window) requestIdleCallback(() => r(), { timeout: 4000 }); else setTimeout(r, 200); }); const t = setTimeout(async () => { for (const p of Object.values(parts)) { await rest(); if (off) return; await p().catch(() => {}); } }, 4000); return () => { off = true; clearTimeout(t); }; }, []);
+  useEffect(() => { const k = (e: KeyboardEvent) => { const t = e.target as HTMLElement; if (e.key === '?' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !document.querySelector('dialog[open]')) setKeys(true); if ((e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName)) || (e.key === 'k' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); setFind(true); } }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
+  const able = me.findsSubs !== undefined, first = '/' + at.pathname.split('/')[1], wait = <Bones of={first === '/title' || first === '/person' || first === '/collection' ? 'title' : first === '/collections' || first === '/playlists' ? 'grid' : first === '/discover' ? 'home' : 'list'} />;
   const links = [['/', 'home', 'Home'], ['/movies', 'film', 'Movies'], ['/shows', 'shows', 'TV shows'], ...(me.hasLive || me.admin ? [['/live', 'guide', 'Live TV']] : []), ...(me.discover || me.admin ? [['/discover', 'compass', 'Discover']] : [])] as [string, 'home' | 'film' | 'shows' | 'guide' | 'compass', string][];
   const count = (to: string) => to === '/discover' && me.waiting > 0 && <span className="count" title={`${me.waiting} waiting for your answer`}>{me.waiting}</span>;
   return <>
@@ -51,27 +59,36 @@ function Shell() {
           <Link to="/settings/profile" onClick={close}><I n="user" />Profile and devices</Link>
           <Link to="/settings/look" onClick={close}><I n="brush" />Appearance</Link>
           <Link to="/list" onClick={close}><I n="heart" />My list</Link>
+          {able && <Link to="/playlists" onClick={close}><I n="queue" />Playlists</Link>}
+          {able && <Link to="/history" onClick={close}><I n="history" />History</Link>}
           <Link to="/recap" onClick={close}><I n="chart" />Your year</Link>
           {(me.discover || me.admin) && <Link to="/requests" onClick={close}><I n="list" />Requests{me.waiting > 0 && <span className="count">{me.waiting}</span>}</Link>}
           <Link to="/link" onClick={close}><I n="tv" />Sign in a TV</Link>
           {me.admin && <Link to="/settings" onClick={close}><I n="gear" />Server settings</Link>}
+          <button className="mouse-only" onClick={() => { close(); setKeys(true); }}><I n="keyboard" />Keyboard shortcuts</button>
           <button onClick={() => attempt(a.post('/logout').then(async () => { queries.clear(); go('/'); await fresh('me'); }))}><I n="out" />Sign out</button>
         </>}</Pop>
       </div>
     </header>
-    <main className="page"><Suspense fallback={<Loading />}><Outlet /></Suspense></main>
+    <main className="page"><Suspense fallback={wait}><Outlet /></Suspense></main>
     <nav className="tabs" aria-label="Main">{links.map(([to, icon, name]) => <NavLink key={to} to={to} end><I n={icon} />{name}{count(to)}</NavLink>)}</nav>
-    <UpdateNote />
-    {find && <Search onClose={() => setFind(false)} />}
+    <UpdateNote /><CardMenu /><Preparing />
+    {find && <Suspense><Search onClose={() => setFind(false)} /></Suspense>}{keys && <Keys onClose={() => setKeys(false)} />}
   </>;
 }
-const router = createBrowserRouter([{ element: <><ScrollRestoration /><Door api={api}><Gate /></Door></>, children: [
+/** Something in a page broke. A page that is not there any more means the server has a newer Mako, so this one is loaded again, once. */
+function Broken() {
+  const e = useRouteError(), gone = /dynamically imported|module script|Importing a module/i.test(String(e)), again = gone && Date.now() - Number(sessionStorage.getItem('mako.again') ?? 0) > 30_000;
+  useEffect(() => { if (again) { sessionStorage.setItem('mako.again', String(Date.now())); location.reload(); } }, []);
+  return again ? <Loading /> : <Empty title="This page stopped working"><p>Loading it again usually helps. If it does not, the owner of this server can look in its log.</p><div className="acts"><button className="btn main" onClick={() => location.reload()}>Load it again</button><Link className="btn" to="/" reloadDocument>Go home</Link></div></Empty>;
+}
+const router = createBrowserRouter([{ element: <><ScrollRestoration /><Door api={api}><Gate /></Door></>, errorElement: <Broken />, children: [
   { path: 'watch/:kind/:id', element: <Suspense fallback={<div className="watch" />}><Watch /></Suspense> },
-  { element: <Shell />, children: [
+  { element: <Shell />, children: [{ errorElement: <Broken />, children: [
     { index: true, element: <HomePage /> }, { path: 'movies', element: <LibraryPage key="movie" kind="movie" /> }, { path: 'shows', element: <LibraryPage key="show" kind="show" /> }, { path: 'list', element: <LibraryPage key="list" kind="" /> },
-    { path: 'title/:id', element: <TitlePage /> }, { path: 'collections', element: <CollectionsPage /> }, { path: 'recap', element: <RecapPage /> }, { path: 'collection/:id', element: <CollectionPage /> }, { path: 'live/:tab?', element: <Live /> },
+    { path: 'title/:id', element: <TitlePage /> }, { path: 'collections', element: <CollectionsPage /> }, { path: 'recap', element: <RecapPage /> }, { path: 'playlists', element: <PlaylistsPage /> }, { path: 'playlist/:id', element: <PlaylistPage /> }, { path: 'person/:name', element: <PersonPage /> }, { path: 'history', element: <SeenPage /> }, { path: 'collection/:id', element: <CollectionPage /> }, { path: 'live/:tab?', element: <Live /> },
     { path: 'discover', element: <DiscoverPage /> }, { path: 'discover/list/:row', element: <FindListPage /> }, { path: 'discover/:kind/:id', element: <FoundPage /> }, { path: 'requests', element: <RequestsPage /> }, { path: 'settings/:tab?', element: <Settings /> }, { path: 'link', element: <Navigate to="/settings/link" replace /> },
     { path: '*', element: <Navigate to="/" replace /> },
-  ] },
+  ] }] },
 ] }]);
 createRoot(document.getElementById('root')!).render(<StrictMode><QueryClientProvider client={queries}><ApiProvider value={api}><RouterProvider router={router} /><Toasts /></ApiProvider></QueryClientProvider></StrictMode>);

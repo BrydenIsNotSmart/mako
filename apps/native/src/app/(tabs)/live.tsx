@@ -37,10 +37,14 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   // On a TV, Back in the guide first goes to what is playing, then to the filters.
   const away = useRef(() => false), chip = useFilterRow(() => { if (!list.length || !away.current()) return false; setAim(true); return true; });
   // The stream runs only while this tab is on screen: providers often allow one at a time.
-  useFocusEffect(useCallback(() => { here.current = true; if (TV) setAim(true); void p.open({ kind: 'channel', id: idNow.current }); const off = onStage({ playback: p, stop: () => router.dismissTo('/'), zap: (by) => zapNow.current(by > 0 ? -1 : 1) }); return () => { off(); here.current = false; setFull(false); void p.close(); }; }, []));
+  // Coming here for another channel starts with that one: starting the old one first would take the only connection some providers allow.
+  const askedNow = useRef(asked), lineupNow = useRef(lineup); askedNow.current = asked; lineupNow.current = lineup;
+  useFocusEffect(useCallback(() => { here.current = true; if (TV) setAim(true);
+    const hit = askedNow.current ? lineupNow.current.byId.get(askedNow.current) : undefined; if (hit && hit.id !== idNow.current) { setId(hit.id); idNow.current = hit.id; setRecents((r) => { const n = [hit.id, ...r.filter((x) => x !== hit.id)].slice(0, 30); prefs.set('recents', n); return n; }); }
+    void p.open({ kind: 'channel', id: idNow.current }); const off = onStage({ playback: p, stop: () => router.dismissTo('/'), zap: (by) => zapNow.current(by > 0 ? -1 : 1) }); return () => { off(); here.current = false; setFull(false); void p.close(); }; }, []));
   const zapNow = useRef<(d: number) => void>(() => {}), idNow = useRef(id); idNow.current = id;
   // Asked for from Home or search. Forgotten once done, so the same channel can be asked for again.
-  useEffect(() => { const c = asked && lineup.byId.get(asked); if (!c) return; if (c.id !== id) { if (here.current) tune(c); else { setId(c.id); idNow.current = c.id; } } if (TV) setFull(true); nav.setParams({ ch: undefined } as never); }, [asked]);
+  useEffect(() => { const c = asked && lineup.byId.get(asked); if (!c) return; if (c.id !== idNow.current) { if (here.current) tune(c); else { setId(c.id); idNow.current = c.id; } } if (TV) setFull(true); nav.setParams({ ch: undefined } as never); }, [asked]);
   useEffect(() => () => player.engine.release(), []);
   // The guide takes the remote back when full screen ends.
   useEffect(() => { if (!TV) return; if (full) { was.current = true; setAim(false); setHeld(true); return; } setHeld(false); if (!was.current) return; was.current = false; const t = setTimeout(() => setAim(true), 80); return () => clearTimeout(t); }, [full]);

@@ -3,21 +3,22 @@ import { FlatList, ScrollView, StyleSheet, TVFocusGuideView, useWindowDimensions
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { episodeCode, hueOf, nowS, span, useMe, type Card, type OnNow, type Person } from '@mako/core';
-import { Art, Avatar, Bar, Brand, Halo, Icon, Logo, PAD, Pic, PosterMarks, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
+import { Art, Avatar, Bar, Bone, BoneRail, Bones, Brand, Halo, Icon, Logo, PAD, Pic, PosterMarks, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
+import { openMenu } from './menu.tsx';
 import { useMyTvs } from './remote.tsx';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { genreHex } from '@mako/core';
 
 export const watchPath = (c: Card) => (c.kind === 'movie' ? `/watch/movie/${c.id}` : c.episode ? `/watch/episode/${c.episode.id}` : `/title/${c.id}`) as `/${string}`;
 export const POSTER = TV ? 112 : 118, WIDE = TV ? 216 : 236;
-export const Poster = memo(function Poster({ c, width = POSTER, onFocus, first }: { c: Card; width?: number; onFocus?: () => void; first?: boolean }) {
+export const Poster = memo(function Poster({ c, width = POSTER, onFocus, first, note }: { c: Card; width?: number; onFocus?: () => void; first?: boolean; /** Under the title, instead of the year */ note?: string }) {
   const t = c.together;
-  return <Tap scrollSnapAlign="start" first={first} onFocus={onFocus} onPress={() => router.push(t ? { pathname: '/watch/[kind]/[id]', params: { kind: t.kind, id: String(t.id), with: t.code } } : `/title/${c.id}`)} grow={1.06} accessibilityLabel={t ? `Watch ${c.title} with ${t.who.join(' and ')}` : `${c.title}${c.year ? `, ${c.year}` : ''}`} style={{ width }}>{(f) => <><Ring on={f}><Art title={c.title} src={c.poster} width={width}><PosterMarks c={c} /></Art></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{c.title}</T><T soft s={12.5} numberOfLines={1}>{t ? `With ${t.who.join(', ')}` : c.year ?? ''}</T></>}</Tap>;
+  return <Tap scrollSnapAlign="start" first={first} onFocus={onFocus} onPress={() => router.push(t ? { pathname: '/watch/[kind]/[id]', params: { kind: t.kind, id: String(t.id), with: t.code } } : `/title/${c.id}`)} onLongPress={() => openMenu(c)} grow={1.06} accessibilityLabel={t ? `Watch ${c.title} with ${t.who.join(' and ')}` : `${c.title}${c.year ? `, ${c.year}` : ''}`} style={{ width }}>{(f) => <><Ring on={f}><Art title={c.title} src={c.poster} width={width}><PosterMarks c={c} /></Art></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{c.title}</T><T soft s={12.5} numberOfLines={1}>{t ? `With ${t.who.join(', ')}` : note ?? c.note ?? c.year ?? ''}</T></>}</Tap>;
 });
 export const Ring = ({ on, children }: { on: boolean; children: ReactNode }) => <View>{children}{on && <Halo />}</View>;
 export const Going = memo(function Going({ c, onFocus, first }: { c: Card; onFocus?: () => void; first?: boolean }) {
   const e = c.episode;
-  return <Tap first={first} onFocus={onFocus} onPress={() => router.push(watchPath(c))} onLongPress={() => router.push(`/title/${c.id}`)} grow={1.05} accessibilityLabel={`Continue ${c.title}`} style={{ width: WIDE }}>{(f) => <><Ring on={f}><Art title={c.title} src={e?.still ?? c.backdrop} wide width={WIDE}>{c.progress ? <Bar at={c.progress} style={st.under} /> : null}</Art></Ring><T w={600} s={14} numberOfLines={1} style={{ marginTop: 8 }}>{c.title}</T><T soft s={12.5} numberOfLines={1}>{e ? `${episodeCode(e)} · ${e.name}` : c.runtime && c.progress ? `${span(c.runtime * 60 * (1 - c.progress))} left` : c.year}</T></>}</Tap>;
+  return <Tap first={first} onFocus={onFocus} onPress={() => router.push(watchPath(c))} onLongPress={() => openMenu(c, true)} grow={1.05} accessibilityLabel={`Continue ${c.title}`} style={{ width: WIDE }}>{(f) => <><Ring on={f}><Art title={c.title} src={e?.still ?? c.backdrop} wide width={WIDE}>{c.progress ? <Bar at={c.progress} style={st.under} /> : null}</Art></Ring><T w={600} s={14} numberOfLines={1} style={{ marginTop: 8 }}>{c.title}</T><T soft s={12.5} numberOfLines={1}>{e ? `${episodeCode(e)} · ${e.name}` : c.runtime && c.progress ? `${span(c.runtime * 60 * (1 - c.progress))} left` : c.year}</T></>}</Tap>;
 });
 export const Now = memo(function Now({ c, onFocus }: { c: OnNow; onFocus?: () => void }) {
   const p = c.programme, n = nowS();
@@ -26,16 +27,16 @@ export const Now = memo(function Now({ c, onFocus }: { c: OnNow; onFocus?: () =>
 /** A sideways row. On a TV the focused card slides to the left edge and the row remembers where you were. */
 export function Rail<X>({ title, data, width, render, id, more, high = width * (width > 150 ? 0.5625 : 1.5) }: { title: string; data: X[]; width: number; render: (x: X, i: number) => ReactNode; id: (x: X) => string | number; more?: () => void; /** How tall the last card, See all, is */ high?: number }) {
   const step = width + 14, C = useC();
-  return <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight scrollSnapAlign="center" style={{ marginTop: TV ? 10 : 24 }}>
+  return <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight scrollSnapAlign="center" style={{ marginTop: TV ? 7 : 24 }}>
     <View style={[st.row, { paddingHorizontal: PAD, gap: 12 }]}><T w={700} s={TV ? 16 : 18.5}>{title}</T>{more && !TV && <Tap onPress={more} hitSlop={10}><T w={600} s={14} c={C.soft}>See all</T></Tap>}</View>
-    <FlatList {...STEPS} snapToItemPadding={PAD} horizontal data={data} keyExtractor={(x) => String(id(x))} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, gap: 14, paddingVertical: 10, paddingRight: TV ? 700 : PAD }} getItemLayout={(_, i) => ({ length: step, offset: PAD + step * i, index: i })} initialNumToRender={TV ? 9 : 5} windowSize={7}
+    <FlatList {...STEPS} snapToItemPadding={PAD} horizontal data={data} keyExtractor={(x) => String(id(x))} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, gap: 14, paddingVertical: TV ? 13 : 10, paddingRight: TV ? 700 : PAD }} getItemLayout={(_, i) => ({ length: step, offset: PAD + step * i, index: i })} initialNumToRender={TV ? 9 : 5} windowSize={7}
       renderItem={({ item, index }) => <View collapsable={false} scrollSnapAlign="start">{render(item, index)}</View>}
       ListFooterComponent={TV && more ? <Tap onPress={more} ring lit={{ backgroundColor: C.glassUp }} accessibilityLabel={`See all, ${title}`} style={{ width: 96, height: high, borderRadius: C.r(10), backgroundColor: C.glass, alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon n="right" size={22} /><T w={600} s={13}>See all</T></Tap> : undefined} />
   </TVFocusGuideView>;
 }
 export function Header({ title }: { title?: string }) {
   const safe = useSafeAreaInsets(), me = useMe().data!, tvs = useMyTvs(); if (TV) return null;
-  return <View style={[st.row, { paddingTop: safe.top + 8, paddingBottom: 8, paddingHorizontal: PAD, gap: 14 }]}>{title ? <T w={800} s={28}>{title}</T> : <Brand />}<View style={{ flex: 1 }} />{tvs.length > 0 && <Tap hitSlop={8} onPress={() => router.push('/remote')} accessibilityLabel="TV remote"><Icon n="remote" size={24} /></Tap>}<Tap hitSlop={8} onPress={() => router.push('/search')} accessibilityLabel="Search"><Icon n="search" size={24} /></Tap><Tap onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`}><Avatar name={me.name} hue={me.hue} face={me.face} /></Tap></View>;
+  return <View style={[st.row, { paddingTop: safe.top + 8, paddingBottom: 8, paddingHorizontal: PAD, gap: 14 }]}>{title ? <T w={800} s={28}>{title}</T> : <Brand />}<View style={{ flex: 1 }} />{tvs.length > 0 && <Tap hitSlop={10} onPress={() => router.push('/remote')} accessibilityLabel="TV remote"><Icon n="remote" size={24} /></Tap>}<Tap hitSlop={10} onPress={() => router.push('/search')} accessibilityLabel="Search"><Icon n="search" size={24} /></Tap><Tap hitSlop={5} onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`}><Avatar name={me.name} hue={me.hue} face={me.face} /></Tap></View>;
 }
 /** The top of Home and Discover on a TV: what the remote is on. The title stays put, whatever arrives below it, and the rows start right under this. */
 export const CROWN = 144;
@@ -53,11 +54,22 @@ export function Stage({ backdrop, head, children, over }: { backdrop: string | n
   return <View style={{ flex: 1, backgroundColor: C.bg }}>
     <ScrollView {...STEPS} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: safe.bottom + 40 }}>
       <View style={{ position: 'absolute', top: 0, right: 0, ...art }}>{backdrop && <Pic src={backdrop} w={1280} style={StyleSheet.absoluteFill} contentPosition="top" transition={400} />}<LinearGradient colors={[`${C.bg}00`, C.bg]} start={{ x: 0, y: 0.45 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFill} />{wide && <LinearGradient colors={[C.bg, `${C.bg}d9`, `${C.bg}00`]} locations={[0, 0.45, 1]} start={{ x: 0, y: 0 }} end={{ x: 0.72, y: 0 }} style={StyleSheet.absoluteFill} />}</View>
-      <View collapsable={false} scrollSnapAlign="start" style={{ paddingTop: wide ? (TV ? 84 : safe.top + 60) : art.height - 34, paddingHorizontal: PAD, maxWidth: wide ? 600 : undefined }}>{head}</View>
+      <View collapsable={false} scrollSnapAlign="start" style={{ paddingTop: wide ? (TV ? 84 : safe.top + 60) : art.height - 34, paddingHorizontal: PAD, paddingBottom: TV ? 8 : 0, maxWidth: wide ? 600 : undefined }}>{head}</View>
       {children}
     </ScrollView>
     {over}
     {!TV && <Tap onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} hitSlop={10} accessibilityLabel="Back" style={{ position: 'absolute', left: 12, top: safe.top + 8, width: 42, height: 42, borderRadius: C.pill, backgroundColor: C.shade, alignItems: 'center', justifyContent: 'center' }}><Icon n="left" size={22} /></Tap>}
   </View>;
 }
-export const Cast = ({ people }: { people: Person[] }) => (people.length > 0 && !TV ? <Rail title="Cast" data={people} width={86} id={(p) => p.name + p.role} render={(p) => <View style={{ width: 86, alignItems: 'center' }}>{p.image ? <Pic src={p.image} w={200} contentPosition="top" style={{ width: 86, height: 86, borderRadius: 99 }} /> : <Avatar name={p.name} hue={hueOf(p.name)} size={84} />}<T w={600} s={13} center numberOfLines={2} style={{ marginTop: 7 }}>{p.name}</T><T soft s={12} center numberOfLines={1}>{p.role}</T></View>} /> : null);
+/** Actors and makers. With `open` each leads to what else they are in. Without it a TV leaves them out, because the remote could only stop there for nothing. */
+export const Cast = ({ people, open }: { people: Person[]; open?: boolean }) => {
+  const C = useC(); if (!people.length || (TV && !open)) return null;
+  return <Rail title={open ? 'Cast and crew' : 'Cast'} data={people} width={86} id={(p) => p.name + p.role} render={(p) => <Tap disabled={!open} onPress={() => router.push({ pathname: '/person/[name]', params: { name: p.name } })} grow={1.06} accessibilityLabel={p.role ? `${p.name}, ${p.role}` : p.name} style={{ width: 86, alignItems: 'center' }}>{(f) => <><View>{p.image ? <Pic src={p.image} w={200} contentPosition="top" style={{ width: 86, height: 86, borderRadius: 99, backgroundColor: C.raise }} /> : <Avatar name={p.name} hue={hueOf(p.name)} size={86} />}{f && <Halo r={99} />}</View><T w={600} s={13} center numberOfLines={2} style={{ marginTop: 7 }}>{p.name}</T><T soft s={12} center numberOfLines={1}>{p.role}</T></>}</Tap>} />;
+};
+/** How many posters fit next to each other, and how wide each is. */
+export function useGrid() { const { width } = useWindowDimensions(), gap = 14, cols = TV ? 7 : Math.max(3, Math.floor((width - PAD * 2 + gap) / (POSTER + gap))); return { gap, cols, w: Math.floor((width - PAD * 2 - gap * (cols - 1)) / cols) }; }
+export function BoneGrid() { const { gap, cols, w } = useGrid(); return <Bones style={{ flexDirection: 'row', flexWrap: 'wrap', gap, rowGap: 18, paddingHorizontal: PAD, paddingTop: TV ? 13 : 10 }}>{Array.from({ length: cols * (TV ? 2 : 4) }, (_, i) => <View key={i}><Bone w={w} h={w * 1.5} r={10} /><Bone w={w * 0.75} h={12} style={{ marginTop: 10 }} /><Bone w={w * 0.35} h={10} style={{ marginTop: 7 }} /></View>)}</Bones>; }
+export function BonePage() {
+  const safe = useSafeAreaInsets(), { width, height } = useWindowDimensions(), wide = TV || width > height;
+  return <Bones style={{ paddingTop: wide ? (TV ? 84 : safe.top + 60) : width * 0.72 - 34 }}><View style={{ paddingHorizontal: PAD, gap: 13 }}><Bone w={TV ? 340 : 230} h={36} r={9} /><Bone w={190} h={14} /><View style={{ gap: 8, marginTop: 4 }}><Bone w={wide ? 520 : '100%'} h={13} /><Bone w={wide ? 490 : '94%'} h={13} /><Bone w={wide ? 300 : '60%'} h={13} /></View><View style={{ flexDirection: 'row', gap: 9, marginTop: 6 }}><Bone w={118} h={TV ? 38 : 44} r={99} /><Bone w={104} h={TV ? 38 : 44} r={99} /></View></View><BoneRail w={WIDE} h={WIDE * 0.5625} /></Bones>;
+}

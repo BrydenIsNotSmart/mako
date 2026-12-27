@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { View } from 'react-native';
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { useMe } from '@mako/core';
+import { ApiError, useApi, useMe } from '@mako/core';
+import { useQueryClient } from '@tanstack/react-query';
+import { KeptPlayer, Lost } from '../downloads.tsx';
 import { Connect, SignIn } from '../gate.tsx';
 import { Intro } from '../intro.tsx';
-import { Btn, Failed, Middle, Toasts, TV, useC, Wear } from '../kit.tsx';
+import { Failed, Middle, Toasts, TV, useC, Wear } from '../kit.tsx';
+import { attend } from '../kept.ts';
 import { Listen } from '../link.tsx';
+import { CardMenu } from '../menu.tsx';
 import { SessionProvider, useSession } from '../session.tsx';
 import { UpdateWatch } from '../update.tsx';
 
@@ -21,16 +24,21 @@ function All() {
   return <GestureHandlerRootView style={{ flex: 1, backgroundColor: bg }}><ThemeProvider value={theme}><StatusBar style="light" hidden={TV} />{clear && <Body />}<Toasts /><Intro clear={() => setClear(true)} /></ThemeProvider></GestureHandlerRootView>;
 }
 function Body() {
-  const s = useSession();
+  const s = useSession(), [kept, setKept] = useState<string | null>(null);
+  // Stays when the server is found again: nobody wants to be thrown out of a film for that.
+  if (kept) return <KeptPlayer id={kept} back={() => setKept(null)} />;
   if (s.where === 'loading') return <Middle busy />;
   if (s.where === 'connect') return <Connect />;
   if (s.where === 'signin') return <SignIn />;
-  if (s.where === 'lost') return <Middle title={`${s.name} cannot be reached`} text="Check that the server is on and that this device is online. Away from home, the owner has to allow it first."><View style={{ flexDirection: 'row', gap: 10 }}><Btn main first label="Try again" onPress={s.retry} /><Btn label="Use another server" onPress={s.forget} /></View></Middle>;
-  return <Inside />;
+  if (s.where === 'lost') return <Lost name={s.name} signedIn={s.known} retry={s.retry} forget={s.forget} play={setKept} />;
+  return <Inside play={setKept} />;
 }
-function Inside() {
-  const s = useSession(), me = useMe(), { bg } = useC();
+function Inside({ play }: { play: (id: string) => void }) {
+  const s = useSession(), me = useMe(), api = useApi(), queries = useQueryClient(), id = me.data?.id, { bg } = useC();
   useEffect(() => { if (me.data) s.learn(me.data); }, [me.data]);
-  if (me.data) return <><Listen /><UpdateWatch /><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: bg }, animation: TV ? 'fade' : 'default' }}><Stack.Screen name="watch/[kind]/[id]" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} /></Stack></>;
-  return me.error ? <Failed error={me.error} retry={s.retry} /> : <Middle busy />;
+  useEffect(() => (TV || id === undefined ? undefined : attend(api, id, () => { for (const k of ['home', 'title', 'titles', 'playlist', 'seen']) void queries.invalidateQueries({ queryKey: [api.key, k] }); })), [api, id]);
+  if (me.data) return <><Listen /><UpdateWatch /><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: bg }, animation: TV ? 'fade' : 'default' }}><Stack.Screen name="watch/[kind]/[id]" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} /><Stack.Screen name="kept/[id]" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} /></Stack><CardMenu /></>;
+  const again = () => { void me.refetch(); s.retry(); };
+  if (me.error instanceof ApiError && !me.error.status) return <Lost name={s.name} signedIn retry={again} forget={s.forget} play={play} />;
+  return me.error ? <Failed error={me.error} retry={again} /> : <Middle busy />;
 }

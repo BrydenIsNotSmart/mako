@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { ago, canAsk, date, findFacts, findWord, hueOf, initials, nowS, openSeasons, requestLine, requestTitle, requestTone, seasonLine, seasonsLine, useAct, useApi, useDiscover, useFindList, useFound, useMe, useRequests, useSend, type Find, type FindFull, type Kind, type Request } from '@mako/core';
-import { Art, attempt, Avatar, Bar, Dialog, Empty, Field, I, Img, Loading, Pop, Problem, Rail, toast, useHue, useTitleTag } from '../ui.tsx';
+import { ago, canAsk, date, findFacts, findWord, hueOf, nowS, openSeasons, requestLine, requestTitle, requestTone, seasonLine, seasonsLine, useAct, useApi, useDiscover, useFindList, useFound, useMe, useRequests, useSend, type Find, type FindFull, type Kind, type Request } from '@mako/core';
+import { CastRail } from '../cards.tsx';
+import { Clip } from './title.tsx';
+import { who } from '../platform.tsx';
+import { Art, attempt, Avatar, Bar, Dialog, Empty, Field, I, Bones, Img, Pop, Problem, Rail, toast, useHue, useTitleTag } from '../ui.tsx';
 
 const POSTERS = 'clamp(116px, 11.4vw, 178px)';
 export const findPath = (f: { kind: Kind; id: string }) => `/discover/${f.kind}/${f.id}`;
@@ -19,7 +22,7 @@ export function DiscoverPage() {
       <div className="chips" role="group" aria-label="Show">{KINDS.map(([k, n]) => <button key={k} className="chip" aria-pressed={k === kind} onClick={() => setQ(k ? { kind: k } : {}, { replace: true })}>{n}</button>)}</div>
       <Link className="btn" to="/requests"><I n="list" />Requests{me.waiting > 0 && <span className="count">{me.waiting}</span>}</Link>
     </div>
-    {d.error ? <Problem error={d.error} retry={() => void d.refetch()} /> : !d.data ? <Loading /> : <div style={d.isPlaceholderData ? { opacity: 0.5 } : undefined}>
+    {d.error ? <Problem error={d.error} retry={() => void d.refetch()} /> : !d.data ? <Bones of="home" /> : <div style={d.isPlaceholderData ? { opacity: 0.5 } : undefined}>
       {d.data.genres.length > 0 && <div className="chips genres" role="group" aria-label="Genre">{d.data.genres.map((g) => <Link key={g.row} className="chip" to={`/discover/list/${g.row}`}>{g.name}</Link>)}</div>}
       {d.data.rows.map((row, i) => <div key={row.id}>
         {i === 0 ? <Rail title={row.title} more={row.more ? `/discover/list/${row.id}` : undefined} width="clamp(250px, 29vw, 460px)" mid="42%">{row.items.map((f) => <li key={f.kind + f.id}><Link className="card" to={findPath(f)}>
@@ -38,9 +41,9 @@ export const Line = ({ r }: { r: Request }) => { const t = requestTone(r); retur
 export function FindListPage() {
   const row = useParams().row!, r = useFindList(row), end = useRef<HTMLDivElement>(null), title = r.data?.pages[0].title; useTitleTag(title);
   const items = useMemo(() => { const seen = new Set<string>(); return r.data?.pages.flatMap((p) => p.items).filter((f) => { const k = f.kind + f.id; return !seen.has(k) && seen.add(k); }) ?? []; }, [r.data]);
-  useEffect(() => { if (!r.hasNextPage) return; const o = new IntersectionObserver((e) => { if (e[0].isIntersecting && !r.isFetchingNextPage) void r.fetchNextPage(); }, { rootMargin: '1200px' }); o.observe(end.current!); return () => o.disconnect(); }, [r.hasNextPage, r.isFetchingNextPage, items.length]);
+  useEffect(() => { if (!r.hasNextPage || !end.current) return; const o = new IntersectionObserver((e) => { if (e[0].isIntersecting && !r.isFetchingNextPage) void r.fetchNextPage(); }, { rootMargin: '1200px' }); o.observe(end.current); return () => o.disconnect(); }, [r.hasNextPage, !!r.error, r.isFetchingNextPage, items.length]);
   if (r.error && !r.data) return <Problem error={r.error} retry={() => void r.refetch()} />;
-  if (!r.data) return <Loading />;
+  if (!r.data) return <Bones of="grid" />;
   const [, kind] = row.split(':');
   return <><div className="tools"><Link className="icon-btn solid" to={kind === 'movie' || kind === 'show' ? `/discover?kind=${kind}` : '/discover'} aria-label="Back to Discover"><I n="left" /></Link><h1>{title}</h1></div>
     {items.length ? <ul className="grid">{items.map((f) => <li key={f.kind + f.id}><FindCard f={f} /></li>)}</ul> : !r.hasNextPage && <Empty title="Nothing here"><p>Everything in this list is on the server already, or not for this account.</p></Empty>}<div ref={end} /></>;
@@ -50,10 +53,10 @@ export function FoundPage() {
   const { kind, id } = useParams() as { kind: Kind; id: string }, q = useFound(kind, id), f = q.data;
   useHue(f ? f.hue ?? hueOf(f.title) : null); useTitleTag(f?.title);
   if (q.error && !f) return <Problem error={q.error} retry={() => void q.refetch()} />;
-  return f ? <Found key={kind + id} f={f} /> : <Loading />;
+  return f ? <Found key={kind + id} f={f} /> : <Bones of="title" />;
 }
 function Found({ f }: { f: FindFull }) {
-  const me = useMe().data!, api = useApi(), act = useAct(), [noLogo, setNoLogo] = useState(false), [pick, setPick] = useState(false), free = openSeasons(f);
+  const me = useMe().data!, api = useApi(), act = useAct(), [noLogo, setNoLogo] = useState(false), [pick, setPick] = useState(false), [clip, setClip] = useState(false), free = openSeasons(f);
   const ask = useSend((s?: number[]) => act.ask(f, s), (r) => toast(r.state === 'waiting' ? 'Requested. The owner will take a look.' : 'Requested. It is being looked for.'));
   const more = f.kind === 'show' && f.seasons.some((s) => s.state !== '' ), app = f.kind === 'movie' ? 'Radarr' : 'Sonarr';
   return <div style={{ position: 'relative' }}>
@@ -67,13 +70,13 @@ function Found({ f }: { f: FindFull }) {
       <div className="acts" style={{ marginTop: 20 }}>
         {f.titleId && <Link className="btn main" to={`/title/${f.titleId}`}><I n="play" />{f.kind === 'movie' ? 'Watch it here' : 'See episodes here'}</Link>}
         {canAsk(f) && <button className={f.titleId ? 'btn' : 'btn main'} disabled={ask.busy} onClick={() => (f.kind === 'show' && f.seasons.length > 1 ? setPick(true) : ask.send(f.kind === 'show' ? free.map((s) => s.number) : undefined))}><I n="plus" />{ask.busy ? 'Requesting' : more ? 'Request more seasons' : 'Request'}</button>}
-        {f.trailer && <a className="btn" href={`https://www.youtube.com/watch?v=${encodeURIComponent(f.trailer)}`} target="_blank" rel="noreferrer"><I n="play" />Trailer</a>}
+        {f.trailer && <a className="btn" href={`https://www.youtube.com/watch?v=${encodeURIComponent(f.trailer)}`} target="_blank" rel="noreferrer" onClick={who.platform === 'desktop' ? undefined : (e) => { e.preventDefault(); setClip(true); }}><I n="film" />Trailer</a>}{clip && f.trailer && <Clip x={{ youtube: f.trailer, name: f.title }} onClose={() => setClip(false)} />}
       </div>
       {ask.error && !pick && <p className="err" role="alert" style={{ marginTop: 12 }}>{ask.error}</p>}
       {!f.may && me.admin && f.state === '' && <p className="soft small" style={{ marginTop: 14 }}>To request {f.kind === 'movie' ? 'movies' : 'shows'}, <Link to="/settings/requests" style={{ textDecoration: 'underline' }}>connect {app}</Link>.</p>}
     </section>
     {f.kind === 'show' && f.seasons.length > 0 && <section className="row-sec"><header><h2>Seasons</h2></header><ul className="season-list">{f.seasons.map((s) => <li key={s.number}><b>Season {s.number}</b><span className={`state ${{ here: 'good', coming: 'busy', waiting: 'wait', partly: 'off', '': '' }[s.state]}`}>{s.state !== '' && <i />}{seasonLine(s)}</span></li>)}</ul></section>}
-    {f.people.length > 0 && <Rail title="Cast" width="clamp(92px, 9vw, 128px)" mid="40%">{f.people.map((p, i) => <li key={i} className="person"><span className="face">{p.image ? <Img src={p.image} w={200} /> : initials(p.name)}</span><b>{p.name}</b><small>{p.role}</small></li>)}</Rail>}
+    {f.people.length > 0 && <CastRail people={f.people} open={false} />}
     {f.similar.length > 0 && <Rail title={f.kind === 'movie' ? 'More like this' : 'Similar shows'} width={POSTERS}>{f.similar.map((x) => <li key={x.kind + x.id}><FindCard f={x} /></li>)}</Rail>}
     {pick && <Seasons f={f} busy={ask.busy} error={ask.error} send={(s) => ask.send(s)} onClose={() => { setPick(false); ask.clear(); }} done={ask.ok} />}
   </div>;
@@ -114,7 +117,7 @@ function Decline({ r, onClose }: { r: Request; onClose: () => void }) {
 export function RequestsPage() {
   const q = useRequests(), me = useMe().data!, act = useAct(), go = useNavigate(), d = q.data; useTitleTag('Requests');
   if (q.error && !d) return <Problem error={q.error} retry={() => void q.refetch()} />;
-  if (!d) return <Loading />;
+  if (!d) return <Bones of="list" />;
   const parts: [string, Request[]][] = [[me.admin ? 'Waiting for your answer' : 'Waiting for approval', d.items.filter((r) => r.state === 'waiting')], ['On the way', d.items.filter((r) => r.state === 'approved')], ['Earlier', d.items.filter((r) => r.state === 'done' || r.state === 'declined')]];
   const open = (r: Request) => go(r.titleId ? `/title/${r.titleId}` : findPath({ kind: r.kind, id: r.ref }));
   return <div className="narrow">

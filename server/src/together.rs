@@ -124,7 +124,7 @@ pub async fn listen(State(app): S, u: User, Path(code): Path<String>, Json(b): J
     let p = app.parties.find(&code)?;
     let (kind, id) = { let r = p.room.lock().unwrap(); (r.kind.clone(), r.id) };
     title(&app, &u, &kind, id).await?;
-    if b.me.len() > 40 || p.room.lock().unwrap().members.len() >= 30 { return Err(E::bad("This group is full.")); }
+    if b.me.len() > 40 || { let r = p.room.lock().unwrap(); r.members.len() >= 30 && !r.members.iter().any(|m| m.key.0 == u.session && m.key.1 == b.me) } { return Err(E::bad("This group is full.")); }
     let mut news = p.news.subscribe(); let key = (u.session, b.me);
     let you = p.with(|r, t| {
         if let Some(m) = r.members.iter_mut().find(|m| m.key == key) { m.waiting += 1; m.heard = t; return m.n; }

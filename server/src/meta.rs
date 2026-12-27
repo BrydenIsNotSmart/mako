@@ -125,8 +125,8 @@ pub async fn fetch(app: &App, kind: &str, provider: &str, id: &str, seasons: &[i
     Ok(m)
 }
 fn people(cast: &Value, crew: &Value, role: impl Fn(&Value) -> String) -> Vec<Value> {
-    let mut out: Vec<Value> = crew.as_array().into_iter().flatten().filter(|c| c["job"] == "Director").take(2).map(|c| json!({ "name": c["name"], "role": "Director", "image": pic("w185", &c["profile_path"]) })).collect();
-    out.extend(cast.as_array().into_iter().flatten().take(18).map(|c| json!({ "name": c["name"], "role": role(c), "image": pic("w185", &c["profile_path"]) })));
+    let mut out: Vec<Value> = crew.as_array().into_iter().flatten().filter(|c| c["job"] == "Director").take(2).map(|c| json!({ "name": c["name"], "role": "Director", "image": pic("w185", &c["profile_path"]), "id": c["id"] })).collect();
+    out.extend(cast.as_array().into_iter().flatten().take(18).map(|c| json!({ "name": c["name"], "role": role(c), "image": pic("w185", &c["profile_path"]), "id": c["id"] })));
     out
 }
 fn title_logo(v: &Value) -> Option<String> {
@@ -169,6 +169,20 @@ async fn tmdb_show(app: &App, id: &str, seasons: &[i64]) -> anyhow::Result<Meta>
         m.episodes.extend(v["episodes"].as_array().into_iter().flatten().map(|e| EpMeta { season: *n, number: e["episode_number"].as_i64().unwrap_or(0), name: s(&e["name"]).unwrap_or_default(), overview: s(&e["overview"]).unwrap_or_default(), aired: s(&e["air_date"]), still: pic("w500", &e["still_path"]), runtime: e["runtime"].as_i64() }));
     }
     Ok(m)
+}
+/// Every poster, backdrop and logo there is, the best liked first. `small` is for choosing, `src` for using.
+pub async fn pictures(app: &App, kind: &str, provider: &str, id: &str) -> anyhow::Result<Value> {
+    let one = |src: String, small: String| json!({ "src": src, "small": format!("{small}{}", images::PASSING) });
+    if provider == "tvmaze" {
+        let v = get(app, &format!("{}/shows/{id}/images", tvmaze_base()), None, &[]).await?;
+        let of = |t: &str| v.as_array().into_iter().flatten().filter(|i| i["type"] == t).take(30).filter_map(|i| { let r = &i["resolutions"]; Some(one(s(&r["original"]["url"])?, s(&r["medium"]["url"]).or(s(&r["original"]["url"]))?)) }).collect::<Vec<_>>();
+        return Ok(json!({ "poster": of("poster"), "backdrop": of("background"), "logo": [] }));
+    }
+    if provider != "tmdb" || app.tmdb_key().is_empty() { return Ok(json!({})); }
+    let own = app.settings().language.split('-').next().unwrap_or("en").to_string();
+    let v = tmdb(app, &format!("/{}/{id}/images", if kind == "movie" { "movie" } else { "tv" }), &[("include_image_language", &format!("{own},en,null"))]).await?;
+    let of = |k: &str, big: &str, small: &str| v[k].as_array().into_iter().flatten().filter(|i| k != "logos" || i["file_path"].as_str().is_some_and(|p| p.ends_with(".png"))).take(40).filter_map(|i| Some(one(pic(big, &i["file_path"])?, pic(small, &i["file_path"])?))).collect::<Vec<_>>();
+    Ok(json!({ "poster": of("posters", "w780", "w342"), "backdrop": of("backdrops", "w1280", "w780"), "logo": of("logos", "w500", "w300") }))
 }
 pub fn plain(html: &str) -> String {
     let mut out = String::new(); let mut tag = false;

@@ -1,22 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { BackHandler, Image, PanResponder, Pressable, StyleSheet, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useKeepAwake } from 'expo-keep-awake';
 import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { clock, episodeCode, previewIndex, SKIP_NAMES, useAct, useApi, usePlayback, useTogether, type PlayKind } from '@mako/core';
-import { createPlayer, type Player } from '../../../engine.ts';
-import { Art, Big, Btn, Icon, st, T, Tap, toast, TV, useC } from '../../../kit.tsx';
+import { clock, SKIP_NAMES, useAct, useApi, useMe, usePlayback, useTogether, type PlayKind } from '@mako/core';
+import { createPlayer } from '../../../engine.ts';
+import { Big, Btn, Icon, st, T, Tap, toast, TV } from '../../../kit.tsx';
 import { onStage } from '../../../link.tsx';
-import { Captions, Options, Screen, State, StreamDetails, stride, Subtitles, useAwake, useBackground, useRemote, useSideways, useStreamDetails } from '../../../player.tsx';
+import { Captions, Options, Screen, State, StreamDetails, stride, Subtitles, Track, UpNext, useAwake, useBackground, useRemote, useSideways, useStreamDetails } from '../../../player.tsx';
 import { prefs } from '../../../store.ts';
 
 export default function Watch() {
-  const { kind, id, from, with: code } = useLocalSearchParams<{ kind: PlayKind; id: string; from?: string; with?: string }>(), api = useApi(), act = useAct(), [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), x = s.session, { height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails();
+  const { kind, id, from, with: code, queue, seed } = useLocalSearchParams<{ kind: PlayKind; id: string; from?: string; with?: string; queue?: string; seed?: string }>(), api = useApi(), act = useAct(), [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), x = s.session, { height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails();
   const [menu, setMenu] = useState<'subs' | 'options' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), wake = useAwake(!!menu || scrub || s.status === 'paused' && (TV || !details[0]) || s.status === 'ended' || s.status === 'error', TV ? 4500 : 3500);
-  const open = () => { void p.open({ kind, id: Number(id) }, from === undefined ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
+  const open = () => { void p.open({ kind, id: kind === 'extra' ? id : Number(id), queue, seed: Number(seed) || undefined }, from === undefined ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
   const group = useTogether(p, code, {
     go: (k, i) => { if (k !== here.current.kind || String(i) !== here.current.id) router.setParams({ kind: k, id: String(i) }); },
     enter: (c) => router.setParams({ with: c }), gone: (text) => { toast(text); if (!p.state.item) open(); router.setParams({ with: undefined }); },
@@ -25,9 +25,9 @@ export default function Watch() {
   useEffect(() => () => { player.engine.release(); }, []);
   // In a group, what plays and from where comes from the group.
   useEffect(() => { setStay(false); if (!code) open(); void act.fresh('home', 'title', 'titles'); }, [kind, id]);
-  useEffect(() => () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings')); }, []);
+  useEffect(() => () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings', 'playlist', 'seen')); }, []);
   useSideways(true);
-  const next = x?.next, left = p.upNext, offer = !!next && left !== null && !stay, playNext = () => { if (!next) return; if (group.party) group.party.open('episode', next.id); else router.replace(`/watch/episode/${next.id}`); }, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null;
+  const next = x?.next, left = p.upNext, offer = !!next && left !== null && !stay, finds = !!useMe().data?.findsSubs && (kind === 'movie' || kind === 'episode'), playNext = () => { if (!next) return; if (group.party) group.party.open(next.kind ?? 'episode', next.id); else router.replace(`/watch/${next.kind ?? 'episode'}/${next.id}${queue ? `?queue=${queue}${seed ? `&seed=${seed}` : ''}` : ''}`); }, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null;
   p.next = next ? playNext : null;
   useEffect(() => { if (s.status === 'ended' && offer && auto) playNext(); else if (s.status === 'ended' && !offer) router.back(); }, [s.status]);
   useEffect(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => { if (TV && wake.awake && s.status === 'playing' && !offer) { wake.rest(); return true; } return false; }); return () => b.remove(); });
@@ -55,7 +55,7 @@ export default function Watch() {
         <View style={[st.row, { gap: 14 }]}><T w={600} s={14}>{clock(s.position)}</T><Track first={!offer && !skip} player={player} focus={setOnBar} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>
         <TVFocusGuideView autoFocus style={[st.row, { gap: 8 }]}>
           {TV && <><Btn icon={playing ? 'pause' : 'play'} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => p.toggle()} onFocus={wake.poke} style={{ width: 44 }} /></>}<View style={{ flex: 1 }} />
-          {next && <Btn quiet={!TV} icon="next" label="Next" onPress={playNext} onFocus={wake.poke} />}{!!x?.subs.length && <Btn quiet={!TV} icon="captions" label="Subtitles" on={!!s.subtitle} onPress={() => setMenu('subs')} onFocus={wake.poke} />}<Btn quiet={!TV} icon="sliders" label="Options" onPress={() => setMenu('options')} onFocus={wake.poke} />
+          {next && <Btn quiet={!TV} icon="next" label="Next" onPress={playNext} onFocus={wake.poke} />}{!!x && (x.subs.length > 0 || finds) && <Btn quiet={!TV} icon="captions" label="Subtitles" on={!!s.subtitle} onPress={() => setMenu('subs')} onFocus={wake.poke} />}<Btn quiet={!TV} icon="sliders" label="Options" onPress={() => setMenu('options')} onFocus={wake.poke} />
         </TVFocusGuideView>
       </View>
     </View>}
@@ -64,22 +64,6 @@ export default function Watch() {
     {details[0] && (TV || !wake.awake) && <StreamDetails player={player} onClose={details[1]} top={TV ? 84 : safe.top + 64} left={TV ? 48 : safe.left + 16} right={TV ? 48 : safe.right + 16} />}
     {skip && !offer && <Btn key={`${skip.kind}${skip.start}`} first main big label={SKIP_NAMES[skip.kind]} onPress={() => p.seek(skip.end)} style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 130 : 40 }} />}
     {offer && next && <View style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 124 : 32 }}><UpNext next={next} left={auto ? left! : 0} go={playNext} stay={() => setStay(true)} ended={s.status === 'ended'} /></View>}
-    <Subtitles player={player} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} group={kind === 'movie' || kind === 'episode' ? group : undefined} leave={() => router.setParams({ with: undefined })} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
+    <Subtitles player={player} finds={finds} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} group={kind === 'movie' || kind === 'episode' ? group : undefined} leave={() => router.setParams({ with: undefined })} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
   </View>;
-}
-function UpNext({ next, left, go, stay, ended }: { next: { name: string; season: number; number: number; still: string }; left: number; go: () => void; stay: () => void; ended: boolean }) {
-  const C = useC(); return <View style={{ width: 290, borderRadius: C.r(16), padding: 12, gap: 9, backgroundColor: C.raise }}><T w={600} s={13.5} soft>{left > 0 ? `Next episode in ${clock(left)}` : 'Next episode'}</T><Art title={next.name} src={next.still} wide width={266} /><T w={600} s={14.5} numberOfLines={1}>{episodeCode(next)} · {next.name}</T><View style={{ flexDirection: 'row', gap: 8 }}><Btn main first icon="play" label="Play now" onPress={go} /><Btn label={ended ? 'Close' : 'Not yet'} onPress={stay} /></View></View>;
-}
-function Track({ player, focus, hold, first }: { player: Player; focus: (f: boolean) => void; hold: (h: boolean) => void; first: boolean }) {
-  const p = player.playback, s = usePlayback(p), C = useC(), [f, setF] = useState(false), [drag, setDrag] = useState<number | null>(null), w = useRef(1), start = useRef(0), len = s.duration || 1, at = drag ?? s.position, pct = (t: number) => `${Math.min(100, Math.max(0, (t / len) * 100))}%` as const;
-  const live = useRef({ p, len: 1 }); live.current = { p, len };
-  const [pan] = useState(() => PanResponder.create({ onStartShouldSetPanResponder: () => !TV, onMoveShouldSetPanResponder: () => !TV, onPanResponderTerminationRequest: () => false, onPanResponderGrant: (e) => { start.current = e.nativeEvent.locationX; hold(true); setDrag((start.current / w.current) * live.current.len); }, onPanResponderMove: (_, g) => setDrag(Math.max(0, Math.min(1, (start.current + g.dx) / w.current)) * live.current.len), onPanResponderRelease: (_, g) => { live.current.p.seek(Math.max(0, Math.min(1, (start.current + g.dx) / w.current)) * live.current.len); setDrag(null); hold(false); }, onPanResponderTerminate: () => { setDrag(null); hold(false); } }));
-  const h = f || drag !== null ? 8 : 5, api = useApi(), shots = s.session?.previews, look = drag ?? (TV ? s.seeking : null);
-  const shot = shots && look !== null ? api.url(`${shots.url}${previewIndex(shots, look)}.jpg`) : null, sw = TV ? 240 : 200;
-  return <View {...pan.panHandlers} style={{ flex: 1 }} onLayout={(e) => { w.current = e.nativeEvent.layout.width; }}><TVFocusGuideView trapFocusLeft trapFocusRight><Tap first={first} focusable={TV} accessibilityRole="adjustable" accessibilityLabel="Position" accessibilityValue={{ text: `${clock(at)} of ${clock(len)}` }} pointerEvents={TV ? 'auto' : 'none'} onFocus={() => { setF(true); focus(true); }} onBlur={() => { setF(false); focus(false); }} onPress={() => p.toggle()} style={{ height: TV ? 28 : 40, justifyContent: 'center' }}>
-    <View style={{ height: h, borderRadius: 9, backgroundColor: '#ffffff40', overflow: 'hidden' }}><View style={{ position: 'absolute', height: h, width: pct(s.buffered), backgroundColor: '#ffffff40' }} /><View style={{ position: 'absolute', height: h, width: pct(at), backgroundColor: C.main }} /></View>
-    <View style={{ position: 'absolute', left: pct(at), marginLeft: f ? -10 : -7, width: f ? 20 : 14, height: f ? 20 : 14, borderRadius: 99, backgroundColor: '#fff' }} />
-    {shot && <View pointerEvents="none" style={{ position: 'absolute', bottom: drag !== null ? 72 : 34, left: Math.max(0, Math.min(w.current - sw - 6, (look! / len) * w.current - sw / 2 - 3)), padding: 3, borderRadius: C.r(10), backgroundColor: '#000000e6' }}><Image source={{ uri: shot }} fadeDuration={0} style={{ width: sw, height: (sw * shots!.height) / shots!.width, borderRadius: C.r(7) }} /></View>}
-    {drag !== null && <View style={{ position: 'absolute', bottom: 36, left: pct(at), marginLeft: -40, width: 80, alignItems: 'center' }}><View style={{ backgroundColor: C.main, borderRadius: C.r(7), paddingHorizontal: 9, paddingVertical: 3 }}><T w={700} s={14} c={C.onMain}>{clock(drag)}</T></View></View>}
-  </Tap></TVFocusGuideView></View>;
 }

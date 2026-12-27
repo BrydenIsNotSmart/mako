@@ -35,7 +35,9 @@ sub init()
 end sub
 sub enter()
     a = m.top.args
+    m.advancing = false
     m.p.observeFieldScoped("tick", "onTick")
+    m.p.observeFieldScoped("sleepNote", "onSleepNote")
     from = a.from
     if m.was <> invalid then from = m.was
     m.p.callFunc("setBox", 0, 0, 960, 540)
@@ -44,18 +46,27 @@ sub enter()
         spin()
         groupStart(a.with)
     else
-        m.p.callFunc("open", a.kind, a.id.toStr(), from)
+        queue = ""
+        if some(a.queue) then queue = a.queue
+        seed = 0
+        if some(a.seed) then seed = a.seed
+        m.p.callFunc("open", a.kind, strOf(a.id), from, queue, seed)
     end if
     detailsShow()
     poke()
 end sub
+sub onSleepNote()
+    t = m.p.sleepNote
+    if some(t) then toast(t)
+end sub
 sub leave()
     groupStop()
     m.p.unobserveFieldScoped("tick")
+    m.p.unobserveFieldScoped("sleepNote")
     never("rest")
     detailsHide()
     if m.p.position > 5 then m.was = m.p.position
-    m.p.callFunc("shut")
+    m.p.callFunc("shut", m.advancing = true)
 end sub
 
 sub onTick()
@@ -96,7 +107,7 @@ sub onTick()
         for each x in s.markers
             if p.position >= x.start and p.position < x.end - 1 then mark = x
         end for
-        if nxt <> invalid and p.duration > 0
+        if nxt <> invalid and p.duration > 0 and p.sleepMode <> "end"
             if st = "ended"
                 ending = 0
             else
@@ -108,7 +119,7 @@ sub onTick()
     offer(nxt, ending)
     if leap(mark, nxt) then return
     skipper(mark)
-    if m.awake then drawBar()
+    if m.awake then drawBar(s)
     if st = "ended" and m.finished <> true
         m.finished = true
         if m.card <> invalid and pref("autoplay", true)
@@ -120,7 +131,7 @@ sub onTick()
         m.finished = false
     end if
 end sub
-sub drawBar()
+sub drawBar(given = invalid as dynamic)
     if m.wide = invalid then return
     p = m.p
     m.at.text = clockOf(p.position)
@@ -137,7 +148,9 @@ sub drawBar()
     m.big.visible = lit
     place(m.dot, at * m.wide - 7, 7)
     place(m.big, at * m.wide - 10, 4)
-    s = p.session
+    ' Reading it makes a copy of everything in it, so it is read once.
+    s = given
+    if s = invalid then s = p.session
     shots = invalid
     if s <> invalid then shots = s.previews
     if shots <> invalid and p.seeking >= 0 and shots.count > 0
@@ -149,14 +162,15 @@ sub drawBar()
         m.shot.visible = false
     end if
     playing = p.status = "playing" or p.status = "loading"
-    has = [playing, s <> invalid and s.next <> invalid, s <> invalid and s.subs.count() > 0, p.subtitle]
+    canSub = (s <> invalid and s.subs.count() > 0) or (m.global.me.findsSubs = true and (p.kind = "movie" or p.kind = "episode"))
+    has = [playing, s <> invalid and s.next <> invalid, canSub, p.subtitle, p.sleepMode]
     k = FormatJson(has)
     if k <> m.made
         m.made = k
         items = [{ id: "toggle", icon: pick(playing, "pause", "play"), label: "", wide: 44 }, { spring: true }]
         if has[1] then items.push({ id: "next", icon: "next", label: "Next" })
         if has[2] then items.push({ id: "subs", icon: "captions", label: "Subtitles", on: p.subtitle <> "" })
-        items.push({ id: "options", icon: "sliders", label: "Options" })
+        items.push({ id: "options", icon: "sliders", label: "Options", on: p.sleepMode <> "" })
         m.row.set(items)
     end if
 end sub
@@ -216,7 +230,7 @@ function leap(mark as dynamic, nxt as dynamic) as boolean
     if m.leapt = invalid then m.leapt = {}
     if m.leapt[k] = true or not pref(wants[mark.kind], false) then return false
     m.leapt[k] = true
-    if mark.kind = "credits" and nxt <> invalid and m.p.duration - mark.end < 20
+    if mark.kind = "credits" and nxt <> invalid and m.p.sleepMode <> "end" and m.p.duration - mark.end < 20
         playNext()
     else
         m.p.callFunc("seekTo", mark.end)
@@ -242,8 +256,9 @@ sub offer(nxt as dynamic, secs as dynamic)
         a = new Art(m.card, 266, true)
         a.paper(m.C.raise)
         place(a.root, 12, 39)
-        a.set(nxt.name, nxt.still)
-        text(m.card, { t: episodeCode(nxt) + " · " + nxt.name, s: 14.5, w: "600", x: 12, y: 199, width: 266 })
+        cardArtTitle = pick(some(nxt.title), nxt.title, pick(some(nxt.name), nxt.name, ""))
+        a.set(cardArtTitle, nxt.still)
+        text(m.card, { t: nextLine(nxt), s: 14.5, w: "600", x: 12, y: 199, width: 266 })
         m.cardRow = new Strip(m.card, 12, 238, 266)
         m.cardRow.set([{ id: "now", icon: "play", label: "Play now", up: true }, { id: "not", label: "Not yet" }])
         m.on = "offer"
@@ -251,15 +266,25 @@ sub offer(nxt as dynamic, secs as dynamic)
         whose()
     end if
     place(m.card, 912 - 290, 540 - pick(m.awake, 124, 32) - 289)
-    m.cardTop.text = pick(secs > 0 and pref("autoplay", true), "Next episode in " + clockOf(secs), "Next episode")
+    heading = pick(some(nxt.kind), "Next", "Next episode")
+    m.cardTop.text = pick(secs > 0 and pref("autoplay", true), heading + " in " + clockOf(secs), heading)
 end sub
 sub playNext()
     s = m.p.session
+    if s = invalid or s.next = invalid then return
+    nxt = s.next
+    kind = "episode"
+    if some(nxt.kind) then kind = nxt.kind
     if m.tg <> invalid
-        if s <> invalid and s.next <> invalid then groupOpen(s.next.id)
+        groupOpen(kind, nxt.id)
         return
     end if
-    if s <> invalid and s.next <> invalid then go("Watch", { kind: "episode", id: s.next.id, replace: true })
+    m.advancing = true
+    a = m.top.args
+    to_ = { kind: kind, id: nxt.id, replace: true }
+    if some(a.queue) then to_.queue = a.queue
+    if some(a.seed) then to_.seed = a.seed
+    go("Watch", to_)
 end sub
 
 sub order(what as string, by as integer)
@@ -417,7 +442,7 @@ sub onTogether(res as object, ctx as dynamic)
     toast("Others can now join from their Home page")
 end sub
 sub onSheet(id as string)
-    playerAnswer(id)
+    if playerAnswer(id) = "sheet" then return
     if id = "together" then api("POST", "/together", { "kind": m.p.kind, "id": val(m.p.itemId, 10), "position": m.p.position, "playing": m.p.status <> "paused" }, onTogether)
     if id = "alone"
         ' Somebody who leaves does not wait for the others any more.

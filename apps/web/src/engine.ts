@@ -1,4 +1,4 @@
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 import { Playback, type Api, type Caps, type Engaged, type Engine, type EngineEvents } from '@mako/core';
 import { prefs } from './ui.tsx';
 
@@ -24,14 +24,18 @@ export interface Viewer extends Engine {
   /** Goes where the picture should be. */ readonly view: HTMLElement; readonly paused: boolean; readonly volume: number; readonly muted: boolean; /** The browser refused sound until someone clicks. */ blocked: boolean;
   setVolume(v: number): void; toggleMute(): void; unmute(): void; onSound(fn: () => void): () => void; /** A small window on top of the others, where there is such a thing. */ small?: () => void;
 }
+/** The part that reads playlists is large, so it only comes along once something is about to play. */
+let reader: Promise<typeof Hls> | null = null;
+// @ts-expect-error The small build does all we need, and comes without types of its own.
+const read = () => (reader ??= import('hls.js/light').then((m) => m.default as unknown as typeof Hls, (e) => { reader = null; throw e; }));
 /** One video element with hls.js in front of it when the stream needs it. */
 export class WebEngine implements Viewer {
   readonly video = document.createElement('video');
   blocked = false;
   small = document.pictureInPictureEnabled ? () => void (document.pictureInPictureElement ? document.exitPictureInPicture() : this.video.requestPictureInPicture?.())?.catch(() => {}) : undefined;
-  private on: EngineEvents; private hls: Hls | null = null; private live = false; private recovered = 0; private saved = 0; private clock?: ReturnType<typeof setInterval>;
+  private on: EngineEvents; private hls: Hls | null = null; /** The reader is still on its way */ private coming = 0; private loads = 0; private want = false; private live = false; private recovered = 0; private saved = 0; private clock?: ReturnType<typeof setInterval>;
   constructor(on: EngineEvents) {
-    this.on = on; const v = this.video;
+    this.on = on; const v = this.video; void read().catch(() => {});
     v.playsInline = true; v.volume = prefs.get('volume', 1); v.muted = prefs.get('muted', false);
     const report = () => { if (v.readyState < 1 || !v.currentSrc) return; if (this.live) { this.air(); return; } const b = v.buffered, s = v.seekable; on.time(v.currentTime, b.length ? b.end(b.length - 1) : 0, s.length ? s.end(s.length - 1) : 0); };
     v.onplaying = () => { on.playing(); clearInterval(this.clock); this.clock = setInterval(report, 200); };
@@ -41,30 +45,40 @@ export class WebEngine implements Viewer {
     v.onerror = () => { if (!this.hls && v.getAttribute('src')) on.failed(v.error?.code === MediaError.MEDIA_ERR_NETWORK); };
     v.onvolumechange = () => { if (!this.blocked) { prefs.set('volume', v.volume); prefs.set('muted', v.muted); } };
   }
-  get view() { return this.video; } get paused() { return this.video.paused; } get volume() { return this.video.volume; } get muted() { return this.video.muted; }
+  get view() { return this.video; } get paused() { return this.coming ? !this.want : this.video.paused; } get volume() { return this.video.volume; } get muted() { return this.video.muted; }
   setVolume(v: number) { this.blocked = false; this.video.muted = false; this.video.volume = Math.min(1, Math.max(0, v)); }
   onSound(fn: () => void) { this.video.addEventListener('volumechange', fn); return () => this.video.removeEventListener('volumechange', fn); }
   /** The dated pieces of a live playlist. They tie the player's own clock to the channel's timeline. */
   private get pieces() { return (this.hls?.latestLevelDetails?.fragments ?? []).filter((f) => f.programDateTime); }
+  /** Safari plays these lists by itself, and then only says when the first piece was. */
+  private get dated() { const d = this.hls ? undefined : (this.video as HTMLVideoElement & { getStartDate?(): Date }).getStartDate?.().getTime(); return d === undefined || Number.isNaN(d) ? null : d / 1000; }
   private air() {
-    const f = this.pieces, v = this.video; if (!f.length) return;
-    const t = v.currentTime, i = f.findIndex((x) => t < x.start + x.duration), at = f[i < 0 ? f.length - 1 : i], d = at.programDateTime! / 1000 - at.start, last = f[f.length - 1];
+    const f = this.pieces, v = this.video, t = v.currentTime;
+    if (!f.length) { const d = this.dated, b = v.buffered, s = v.seekable; if (d !== null) this.on.time(t + d, (b.length ? b.end(b.length - 1) : t) + d, (s.length ? s.end(s.length - 1) : t) + d, (s.length ? s.start(0) : t) + d); return; }
+    const i = f.findIndex((x) => t < x.start + x.duration), at = f[i < 0 ? f.length - 1 : i], d = at.programDateTime! / 1000 - at.start, last = f[f.length - 1];
     let end = t; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= t + 0.5) end = Math.max(end, v.buffered.end(i));
     this.on.time(t + d, end + d, last.programDateTime! / 1000 + last.duration, f[0].programDateTime! / 1000);
   }
   load({ url, hls, live, start }: { url: string; hls: boolean; live: boolean; start: number }) {
     this.stop(); this.live = live; this.recovered = this.saved = 0; const v = this.video;
-    if (!hls || !Hls.isSupported()) { v.src = url; if (start > 0) v.addEventListener('loadedmetadata', () => { v.currentTime = start; }, { once: true }); return; }
-    const h = this.hls = new Hls({ startPosition: live ? -1 : start, liveDurationInfinity: true, maxBufferLength: 40, maxMaxBufferLength: 90, backBufferLength: live ? 120 : 60, liveSyncDurationCount: 3, manifestLoadPolicy: { default: { maxTimeToFirstByteMs: 40_000, maxLoadTimeMs: 45_000, timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 }, errorRetry: { maxNumRetry: 3, retryDelayMs: 500, maxRetryDelayMs: 2000 } } } });
-    h.on(Hls.Events.ERROR, (_e, d) => {
+    if (hls) { const n = this.coming = ++this.loads; void read().then((H) => { if (this.coming === n) this.attach(H, url, live, start); }, () => { if (this.coming === n) { this.coming = 0; this.on.failed(true); } }); return; }
+    this.file(url, start);
+  }
+  private file(url: string, start: number) {
+    const v = this.video; v.src = url; if (start > 0) v.onloadedmetadata = () => { v.onloadedmetadata = null; v.currentTime = start; };
+  }
+  private attach(H: typeof Hls, url: string, live: boolean, start: number) {
+    this.coming = 0; const v = this.video; if (!H.isSupported()) { this.file(url, start); if (this.want) this.play(); return; }
+    const h = this.hls = new H({ startPosition: live ? -1 : start, liveDurationInfinity: true, maxBufferLength: 40, maxMaxBufferLength: 90, backBufferLength: live ? 120 : 60, liveSyncDurationCount: 3, manifestLoadPolicy: { default: { maxTimeToFirstByteMs: 40_000, maxLoadTimeMs: 45_000, timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 }, errorRetry: { maxNumRetry: 3, retryDelayMs: 500, maxRetryDelayMs: 2000 } } } });
+    h.on(H.Events.ERROR, (_e, d) => {
       if (!d.fatal) return;
-      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && this.recovered++ < 2) { this.saved++; h.recoverMediaError(); return; }
-      this.on.failed(d.type === Hls.ErrorTypes.NETWORK_ERROR);
+      if (d.type === H.ErrorTypes.MEDIA_ERROR && this.recovered++ < 2) { this.saved++; h.recoverMediaError(); return; }
+      this.on.failed(d.type === H.ErrorTypes.NETWORK_ERROR);
     });
-    h.loadSource(url); h.attachMedia(v);
+    h.loadSource(url); h.attachMedia(v); if (this.want) this.play();
   }
   play() {
-    const v = this.video;
+    this.want = true; if (this.coming) return; const v = this.video;
     v.play().catch((e: DOMException) => {
       if (e.name !== 'NotAllowedError') return;
       this.blocked = true; v.muted = true; v.play().catch(() => this.on.paused());
@@ -72,9 +86,10 @@ export class WebEngine implements Viewer {
   }
   unmute() { this.blocked = false; this.video.muted = false; if (!this.video.volume) this.video.volume = 0.6; }
   toggleMute() { if (this.video.muted || !this.video.volume) this.unmute(); else { this.blocked = false; this.video.muted = true; } }
-  pause() { this.video.pause(); }
+  pause() { this.want = false; this.video.pause(); }
   seek(t: number) {
-    if (this.live) { const f = this.pieces, at = f.findLast((x) => x.programDateTime! / 1000 <= t) ?? f[0]; if (!at) return; t = at.start + Math.min(at.duration, Math.max(0, t - at.programDateTime! / 1000)); }
+    if (this.live && this.dated !== null) t = Math.max(0, t - this.dated);
+    else if (this.live) { const f = this.pieces, at = f.findLast((x) => x.programDateTime! / 1000 <= t) ?? f[0]; if (!at) return; t = at.start + Math.min(at.duration, Math.max(0, t - at.programDateTime! / 1000)); }
     this.video.currentTime = t;
   }
   rate(r: number) { this.video.defaultPlaybackRate = r; this.video.playbackRate = r; }
@@ -84,7 +99,7 @@ export class WebEngine implements Viewer {
     const speed = ready && this.hls ? this.hls.bandwidthEstimate / 1000 : NaN;
     return { buffer: Math.round(ready * 10) / 10, dropped: q?.droppedVideoFrames, frames: q?.totalVideoFrames, width: v.videoWidth || undefined, height: v.videoHeight || undefined, bandwidth: Number.isFinite(speed) ? Math.round(speed) : undefined, recovered: this.saved };
   }
-  stop() { clearInterval(this.clock); this.hls?.destroy(); this.hls = null; const v = this.video; if (v.getAttribute('src')) { v.pause(); v.removeAttribute('src'); v.load(); } }
+  stop() { this.coming = 0; this.want = false; clearInterval(this.clock); this.hls?.destroy(); this.hls = null; const v = this.video; v.onloadedmetadata = null; if (v.getAttribute('src')) { v.pause(); v.removeAttribute('src'); v.load(); } }
 }
 export interface Player { playback: Playback; engine: Viewer }
 export function createPlayer(api: Api, less: Partial<Caps> = {}): Player { const playback = new Playback(api, { ...browserCaps(), ...less }, prefs), engine = new WebEngine(playback); playback.engine = engine; return { playback, engine }; }

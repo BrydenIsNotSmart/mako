@@ -118,9 +118,91 @@ function oneDecimal(x as dynamic) as string
     n = cint(x * 10)
     return (n \ 10).toStr() + "." + (n mod 10).toStr()
 end function
+function episodeDay(e as object) as dynamic
+    if e = invalid or e.season = invalid or e.number = invalid then return invalid
+    if e.season < 1900 or e.number <= 100 then return invalid
+    month = e.number \ 100
+    day = e.number mod 100
+    if month < 1 or month > 12 or day < 1 or day > 31 then return invalid
+    d = CreateObject("roDateTime")
+    d.fromISO8601String(e.season.toStr() + "-" + two(month) + "-" + two(day) + "T12:00:00Z")
+    if d.getMonth() <> month or d.getDayOfMonth() <> day then return invalid
+    return { y: e.season, m: month, d: day }
+end function
 function episodeCode(e as object) as string
+    if e = invalid or e.season = invalid or e.number = invalid then return ""
+    d = episodeDay(e)
+    if d <> invalid
+        months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        return months[d.m - 1] + " " + d.d.toStr()
+    end if
     if e.season = 0 then return "Special " + e.number.toStr()
     return "S" + e.season.toStr() + " E" + e.number.toStr()
+end function
+' An episode in one line. A daily show without a title of its own is already named after its day.
+function episodeLine(e as object) as string
+    if e = invalid then return ""
+    name = ""
+    if some(e.name) then name = e.name
+    d = episodeDay(e)
+    if d <> invalid
+        months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+        if name = months[d.m - 1] + " " + d.d.toStr() + ", " + d.y.toStr() then return name
+    end if
+    code = episodeCode(e)
+    if code <> "" and name <> "" then return code + " · " + name
+    if code <> "" then return code
+    return name
+end function
+' What comes next in a playlist or show, in one line.
+function nextLine(n as object) as string
+    if n = invalid then return ""
+    if n.kind = "movie" or n.season = invalid or n.number = invalid
+        if some(n.title) then return n.title
+        if some(n.name) then return n.name
+        return ""
+    end if
+    if some(n.kind) and some(n.title) then return n.title + ", " + episodeCode(n)
+    return episodeLine(n)
+end function
+function yearsBetween(fromIso as dynamic, toIso as dynamic) as dynamic
+    if fromIso = invalid or len(fromIso) < 10 then return invalid
+    ay = val(left(fromIso, 4), 10)
+    am = val(mid(fromIso, 6, 2), 10)
+    ad = val(mid(fromIso, 9, 2), 10)
+    if ay <= 0 or am < 1 or ad < 1 then return invalid
+    if toIso <> invalid and len(toIso) >= 10
+        by = val(left(toIso, 4), 10)
+        bm = val(mid(toIso, 6, 2), 10)
+        bd = val(mid(toIso, 9, 2), 10)
+    else
+        d = CreateObject("roDateTime")
+        d.fromSeconds(nowS() + zone())
+        by = d.getYear()
+        bm = d.getMonth()
+        bd = d.getDayOfMonth()
+    end if
+    n = by - ay
+    if bm < am or (bm = am and bd < ad) then n -= 1
+    if n < 0 then return invalid
+    return n
+end function
+function playlistFact(p as object) as string
+    if not some(p.count) then return "Empty"
+    out = timesOf(p.count, "video")
+    if some(p.minutes) then out += " · " + span(p.minutes * 60)
+    return out
+end function
+function strOf(x as dynamic) as string
+    if x = invalid then return ""
+    t = type(x)
+    if t = "String" or t = "roString" then return x
+    return x.toStr()
+end function
+' Whether the server is new enough for playlists, extras, people, filters and history.
+function able() as boolean
+    me = GetGlobalAA().global.me
+    return me <> invalid and me.findsSubs <> invalid
 end function
 function seasonName(n as integer) as string
     if n = 0 then return "Specials"

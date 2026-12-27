@@ -1,5 +1,39 @@
 # Changelog
 
+## Not released yet
+
+Update the server first, then the apps. The new parts show up in an app once the server has them.
+
+- **Playlists.** Put movies and episodes together in any order, play them one after the other or shuffled, and share them with the family. Whole seasons and shows can go in at once.
+- **Shuffle a show,** and Surprise me for a movie you have not thought of.
+- **Trailers and extras.** Extras next to a movie or show ("Featurettes", "Behind the Scenes", `-trailer` and so on) are found and play in Mako. With a TMDB key, trailers from YouTube are offered too.
+- **Actors and directors have a page** with everything of theirs in your library.
+- **Downloads.** Take the original with you, or a smaller copy that the server makes. The Android app keeps them on the phone, plays them without a connection and tells the server later how far you got. The owner decides who may.
+- **Subtitles from the internet,** through OpenSubtitles, picked while you watch. Subtitles can also be moved earlier or later, made larger, and given a background.
+- **Sleep timer:** after some minutes, or when this ends.
+- **Edit details and artwork:** titles, descriptions, genres and age ratings, and another poster, background or logo, also your own picture. What was changed by hand stays when Mako looks again.
+- **History:** everything you watched, by day, only for you.
+- **Filters** by decade, picture quality and not watched yet, and sorting by length.
+- **A menu on every poster:** play, watched, my list, playlists, and take something out of Continue watching.
+- **A look all around the web and desktop apps:** pictures come in softly, pages show their shape while they load, menus and dialogs line up, and phones got their own layouts. Press ? for the keyboard shortcuts.
+- **On every screen:** playlists, extras, people, history, filters, menus, the sleep timer and subtitles from the internet are in the web, desktop, Android, Android TV and Roku apps. Details and artwork are edited in the web and desktop apps. Trailers from YouTube cannot play on Roku.
+- **Faster:** the web app is less than half the size when it opens, and its pages load when they are needed. Long libraries scroll more smoothly.
+
+Fixed:
+
+- A network folder that cannot be read for a moment no longer loses its movies, and with them who watched what.
+- A failed search for details no longer wipes the ones a movie already has.
+- A recording that never got its programme says so, instead of keeping whatever came after it. When the disk is full, what was recorded until then is kept.
+- Changing how long a recording goes on after the end works while it is recording. Pressing Record on somebody else's recording leaves theirs alone.
+- Switching channels works on providers that allow one connection.
+- Someone who is signed out, removed or may no longer open a library stops playing at once, and never sees stills from what they may not open.
+- Guessing passwords is slowed down even when many guesses come at the same time.
+- Live TV, Movies and My list no longer end in an empty page after a network problem.
+- Desktop: a stream that stops is opened again by itself.
+- Watch together keeps in step after a phone was locked during a jump.
+- Guides packed as .gz can be uploaded.
+- Roku: Search, zapping and the Favorites filter no longer crash or get stuck, Specials stay open, and playing is lighter on slow TVs.
+
 ## 0.4.1
 
 Only the Roku app changed.

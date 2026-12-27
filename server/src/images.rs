@@ -10,7 +10,7 @@ use crate::{app::{App, E, R, S, sha}, auth::User};
 
 static WORK: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(6));
 static FRAMES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
-const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/"];
+const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/", "https://i.ytimg.com/vi/"];
 const WIDTHS: &[u32] = &[96, 200, 400, 780, 1280, 1920];
 /// Waits for its turn, so many pictures at once do not take all the memory.
 pub async fn busy() -> R<tokio::sync::SemaphorePermit<'static>> { Ok(WORK.acquire().await?) }
@@ -51,9 +51,37 @@ pub async fn keep(app: &App, path: &Path) -> Option<String> {
     Some(src)
 }
 
+/// Whether a reference is one Mako can show: from a place it knows, or a picture it keeps.
+pub fn known(src: &str) -> bool { HOSTS.iter().any(|h| src.starts_with(h)) || src.strip_prefix("art:").is_some_and(|k| k.len() == 32 && k.bytes().all(|b| b.is_ascii_hexdigit())) }
+/// Keeps a picture somebody sent as a data address. It is written anew, so nothing else that was in the file stays.
+pub async fn take_in(app: &App, data: &str) -> R<String> {
+    use base64::Engine;
+    let no = || E::bad("That picture cannot be read. Use a JPEG, PNG or WebP file.");
+    let b = base64::prelude::BASE64_STANDARD.decode(data.split_once(',').map(|x| x.1).unwrap_or(data)).map_err(|_| no())?; if b.len() > MAX_BYTES { return Err(E::bad("That picture is too large. 25 MB is the most.")); }
+    let _p = WORK.acquire().await?;
+    let out = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        let mut r = ImageReader::new(std::io::Cursor::new(b)).with_guessed_format()?; let mut l = image::Limits::default(); l.max_image_width = Some(12000); l.max_image_height = Some(12000); r.limits(l);
+        let img = r.decode()?; Ok(encode(&if img.width() > 1920 { img.resize(1920, u32::MAX, FilterType::Triangle) } else { img })?.0)
+    }).await?.map_err(|_| no())?;
+    let src = format!("art:{}", &sha(&out)[..32]); write(&slot(app, &src), &out).await?; Ok(src)
+}
+
+/// Where a picture is kept. A still goes by what its file is, because a number can come to stand for another file.
+/// With someone's name on it, only what they may open is found.
+async fn still(app: &App, src: &str, u: Option<&User>) -> R<PathBuf> {
+    if let Some(id) = src.strip_prefix("frame:").and_then(|i| i.parse::<i64>().ok()) {
+        let (size, mtime): (i64, i64) = sqlx::query_as(&format!("SELECT f.size, f.mtime FROM files f JOIN titles t ON t.id = f.title_id WHERE f.id = ? AND {}", u.map_or("1".into(), User::sees))).bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+        return Ok(slot(app, &format!("{src}:{size}:{mtime}")));
+    }
+    if let Some(id) = src.strip_prefix("rec:").and_then(|i| i.split('.').next()?.parse::<i64>().ok()) {
+        let library: Option<i64> = sqlx::query_scalar("SELECT library_id FROM recordings WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+        if let Some(u) = u { u.live()?; if !u.may_open(library.unwrap_or(0)) { return Err(E::not_found()); } }
+    }
+    Ok(slot(app, src))
+}
 /// The original for a reference: `https://…` from a metadata provider, `art:` local artwork, `frame:` a still from a file, `rec:` a still from a recording.
 async fn original(app: &App, src: &str) -> R<PathBuf> {
-    let path = slot(app, src);
+    let path = still(app, src, None).await?;
     if path.exists() { return Ok(path); }
     if HOSTS.iter().any(|h| src.starts_with(h)) {
         let b = download(app, src).await.map_err(|_| E::not_found())?;
@@ -62,7 +90,7 @@ async fn original(app: &App, src: &str) -> R<PathBuf> {
     }
     let (file, duration): (String, f64) = if let Some(id) = src.strip_prefix("frame:").and_then(|i| i.parse::<i64>().ok()) {
         sqlx::query_as("SELECT path, duration FROM files WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?
-    } else if let Some(id) = src.strip_prefix("rec:").and_then(|i| i.parse::<i64>().ok()) {
+    } else if let Some(id) = src.strip_prefix("rec:").and_then(|i| i.split('.').next()?.parse::<i64>().ok()) {
         sqlx::query_as("SELECT path, duration FROM recordings WHERE id = ? AND path IS NOT NULL").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?
     } else { return Err(E::not_found()); };
     let _p = FRAMES.acquire().await?;
@@ -70,7 +98,8 @@ async fn original(app: &App, src: &str) -> R<PathBuf> {
     let tmp = path.with_extension("jpg");
     // `thumbnail` picks the most typical of a few frames, which avoids fades and black. Only keyframes are read, and they are
     // shrunk first: whole 4K frames take gigabytes, and a server may have a hundred films to do.
-    let ok = tokio::process::Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin"]).args(crate::probe::quick(std::path::Path::new(&file)).await).args(["-threads", "2", "-skip_frame", "nokey", "-ss", &format!("{:.1}", duration * 0.22), "-i", &file, "-map", "0:V:0", "-vf", "scale=1280:-2,thumbnail=8", "-frames:v", "1", "-q:v", "4", "-y"]).arg(&tmp).kill_on_drop(true).status().await?.success();
+    let ok = tokio::process::Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin"]).args(crate::probe::quick(std::path::Path::new(&file)).await).args(["-threads", "2", "-skip_frame", "nokey", "-ss", &format!("{:.1}", duration * 0.22), "-i", &file, "-map", "0:V:0", "-vf", "scale=1280:-2,thumbnail=8", "-frames:v", "1", "-q:v", "4", "-y"]).arg(&tmp).kill_on_drop(true).status();
+    let ok = tokio::time::timeout(std::time::Duration::from_secs(90), ok).await.is_ok_and(|s| s.is_ok_and(|s| s.success()));
     if !ok || !tmp.exists() { return Err(E::not_found()); }
     tokio::fs::rename(&tmp, &path).await?;
     Ok(path)
@@ -78,10 +107,10 @@ async fn original(app: &App, src: &str) -> R<PathBuf> {
 
 #[derive(Deserialize)]
 pub struct Ask { s: String, #[serde(default)] w: Option<u32> }
-pub async fn get(State(app): S, _: User, Query(q): Query<Ask>) -> R<Response> {
+pub async fn get(State(app): S, u: User, Query(q): Query<Ask>) -> R<Response> {
     let want = q.w.unwrap_or(400);
     let w = *WIDTHS.iter().find(|w| **w >= want).unwrap_or(&1920);
-    let base = slot(&app, &q.s);
+    let base = still(&app, &q.s, Some(&u)).await?;
     let (jpg, png) = (base.with_extension(format!("{w}.jpg")), base.with_extension(format!("{w}.png")));
     for (p, t) in [(&jpg, "image/jpeg"), (&png, "image/png")] { if let Ok(b) = tokio::fs::read(p).await { return Ok(send(b, t)); } }
     let path = original(&app, &q.s).await?;
@@ -141,7 +170,11 @@ fn oklab(p: [u8; 3]) -> (f32, f32, f32) {
 /// Channel logos vary wildly, and dark ones vanish on a dark page. Every client gets the same ready-made 248x160 tile.
 pub async fn logo_tile(app: &App, url: &str) -> R<Vec<u8>> {
     let path = slot(app, &format!("logo:{url}")).with_extension("png");
-    if let Ok(b) = tokio::fs::read(&path).await { return if b.is_empty() { Err(E::not_found()) } else { Ok(b) }; }
+    if let Ok(b) = tokio::fs::read(&path).await {
+        if !b.is_empty() { return Ok(b); }
+        // It failed before. Once a day is often enough to find out whether the host is back.
+        if std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a.as_secs() < 86400)) { return Err(E::not_found()); }
+    }
     let made = async {
         let _p = WORK.acquire().await?;
         let b = download(app, url).await?;

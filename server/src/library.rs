@@ -55,11 +55,14 @@ fn walk(roots: Vec<PathBuf>) -> (Vec<Found>, Vec<PathBuf>, bool) {
         // An unplugged drive looks like an empty folder. Its titles are kept until files can be seen again.
         if std::fs::read_dir(&root).map(|mut d| d.next().is_none()).unwrap_or(true) { gone.push(root); continue; }
         let it = walkdir::WalkDir::new(&root).follow_links(true).into_iter().filter_entry(|e| e.depth() == 0 || !(e.file_type().is_dir() && parse::skip_dir(&e.file_name().to_string_lossy())));
-        for e in it.filter_map(Result::ok).filter(|e| e.file_type().is_file()) {
+        for e in it {
+            // A folder that cannot be read for a moment, as on a network drive, says nothing about what is in it.
+            let e = match e { Ok(e) => e, Err(e) => { if let (Some(p), Some(io)) = (e.path(), e.io_error()) && io.kind() != std::io::ErrorKind::NotFound { gone.push(p.to_path_buf()); } continue } };
+            if !e.file_type().is_file() { continue; }
             let p = e.path();
             let (Some(stem), Some(ext)) = (p.file_stem().and_then(|s| s.to_str()), p.extension().and_then(|s| s.to_str())) else { continue };
             if !parse::VIDEO.contains(&ext.to_lowercase().as_str()) || stem.starts_with('.') || parse::skip_file(stem) { continue; }
-            let Ok(m) = e.metadata() else { continue };
+            let Ok(m) = e.metadata() else { if p.exists() { gone.push(p.to_path_buf()); } continue };
             let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
             // Still being copied: leave it for the next pass.
             if now() - mtime < 10 && now() >= mtime { fresh = true; continue; }
@@ -76,7 +79,7 @@ async fn run(app: &Arc<App>, id: i64) -> anyhow::Result<()> {
     app.tasks.stage(id, "Looking for files", 0);
     let roots = lib.roots();
     let (found, gone, fresh) = tokio::task::spawn_blocking(move || walk(roots)).await?;
-    for g in &gone { app.tasks.edit(id, |t| t.problems.push(format!("{} is empty or cannot be read. Anything already added from it was kept.", g.display()))); }
+    for g in gone.iter().take(200) { app.tasks.edit(id, |t| t.problems.push(format!("{} is empty or cannot be read. Anything already added from it was kept.", g.display()))); }
     let known: HashMap<String, (i64, i64)> = sqlx::query_as::<_, (String, i64, i64)>("SELECT path, size, mtime FROM files WHERE library_id = ?").bind(id).fetch_all(&app.db).await?.into_iter().map(|(p, s, m)| (p, (s, m))).collect();
     let here: HashSet<String> = found.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
     let new: Vec<Found> = found.into_iter().filter(|f| known.get(&*f.path.to_string_lossy()) != Some(&(f.size, f.mtime))).collect();
@@ -125,9 +128,10 @@ async fn add(app: &App, lib: &Library, f: &Found, p: probe::Probe) -> anyhow::Re
     if let Some(e) = eps {
         // A double episode is one file; it is listed under its first number.
         let name = if e.last > e.number { format!("{}{}Episodes {}-{}", e.name, if e.name.is_empty() { "" } else { " · " }, e.number, e.last) } else { e.name };
-        let (id, fresh): (i64, i64) = sqlx::query_as("INSERT INTO episodes (title_id, season, number, name, added) VALUES (?,?,?,?,?) ON CONFLICT(title_id, season, number) DO UPDATE SET added = added RETURNING id, (overview = '' AND aired IS NULL)")
-            .bind(title).bind(e.season).bind(e.number).bind(name).bind(added).fetch_one(&mut *tx).await?;
-        if fresh == 1 { sqlx::query("UPDATE titles SET state = 'new' WHERE id = ? AND state != 'fixed'").bind(title).execute(&mut *tx).await?; }
+        let (id, fresh): (i64, i64) = sqlx::query_as("INSERT INTO episodes (title_id, season, number, name, added, aired) VALUES (?,?,?,?,?,?) ON CONFLICT(title_id, season, number) DO UPDATE SET added = added RETURNING id, (overview = '' AND (aired IS NULL OR season >= 1900))")
+            .bind(title).bind(e.season).bind(e.number).bind(name).bind(added).bind(parse::day_of(e.season, e.number).map(|d| d.to_string())).fetch_one(&mut *tx).await?;
+        // What was picked and changed by hand is kept apart, so looking again does not undo it.
+        if fresh == 1 { sqlx::query("UPDATE titles SET state = 'new' WHERE id = ?").bind(title).execute(&mut *tx).await?; }
         episode = Some(id);
     }
     sqlx::query("INSERT INTO files (library_id, path, title_id, episode_id, size, mtime, duration, probe, added) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(library_id, path) DO UPDATE SET title_id=excluded.title_id, episode_id=excluded.episode_id, size=excluded.size, mtime=excluded.mtime, duration=excluded.duration, probe=excluded.probe")
@@ -137,11 +141,11 @@ async fn add(app: &App, lib: &Library, f: &Found, p: probe::Probe) -> anyhow::Re
 }
 
 #[derive(FromRow)]
-struct Row { library_id: i64, kind: String, title: String, year: Option<i64>, hint: Option<String>, provider: Option<String>, provider_id: Option<String> }
+struct Row { library_id: i64, kind: String, title: String, year: Option<i64>, hint: Option<String>, provider: Option<String>, provider_id: Option<String>, pick: Option<String>, edits: Option<String> }
 
 /// Fills in one title. `pick` is a match an admin chose by hand.
 pub async fn describe(app: &App, id: i64, pick: Option<(String, String)>) -> anyhow::Result<()> {
-    let Some(r): Option<Row> = sqlx::query_as("SELECT library_id, kind, title, year, hint, provider, provider_id FROM titles WHERE id = ?").bind(id).fetch_optional(&app.db).await? else { return Ok(()) };
+    let Some(r): Option<Row> = sqlx::query_as("SELECT library_id, kind, title, year, hint, provider, provider_id, pick, edits FROM titles WHERE id = ?").bind(id).fetch_optional(&app.db).await? else { return Ok(()) };
     let files: Vec<(i64, String)> = sqlx::query_as("SELECT f.id, f.path FROM files f LEFT JOIN episodes e ON e.id = f.episode_id WHERE f.title_id = ? ORDER BY e.season = 0, e.season, e.number, f.id").bind(id).fetch_all(&app.db).await?;
     let Some((first_id, first_path)) = files.first().cloned() else { return Ok(()) };
     let lib: Library = sqlx::query_as("SELECT * FROM libraries WHERE id = ?").bind(r.library_id).fetch_one(&app.db).await?;
@@ -157,7 +161,10 @@ pub async fn describe(app: &App, id: i64, pick: Option<(String, String)>) -> any
         match roots.iter().find_map(|root| path.strip_prefix(root).ok().and_then(|p| p.iter().next()).map(|n| root.join(n))) { Some(top) if top.is_dir() => meta::local(app, &top, None, true).await, _ => Meta::default() }
     };
     let seasons: Vec<i64> = sqlx::query_scalar("SELECT DISTINCT season FROM episodes WHERE title_id = ?").bind(id).fetch_all(&app.db).await?;
-    let picked = pick.is_some();
+    // Once chosen by hand it stays that one, also when new episodes come.
+    let pick = pick.or_else(|| r.pick.as_deref().and_then(|p| p.split_once(':')).map(|(p, i)| (p.to_string(), i.to_string())));
+    let picked = pick.is_some(); let chosen = pick.as_ref().map(|(p, i)| format!("{p}:{i}"));
+    let had = picked || r.provider.is_some();
     let again = match (r.provider, r.provider_id) { (Some(p), Some(i)) => Some(format!("{p}:{i}")), _ => None };
     let hint = m.provider_id.as_ref().map(|i| format!("tmdb:{i}")).or(r.hint).or(again);
     let online = match pick {
@@ -165,6 +172,8 @@ pub async fn describe(app: &App, id: i64, pick: Option<(String, String)>) -> any
         None => meta::find(app, &r.kind, m.title.as_deref().unwrap_or(&r.title), m.year.or(r.year), hint.as_deref(), &seasons).await,
     };
     let problem = online.as_ref().err().map(|e| format!("{e:#}"));
+    // What is known already is worth more than nothing. It stays 'new', so the next scan tries again.
+    if let Some(p) = &problem && had { anyhow::bail!("{p}"); }
     // TMDB knows the films of a collection that are not here yet, so its collection wins over the name in an NFO.
     let online_set = online.as_ref().ok().and_then(|o| o.as_ref()).and_then(|o| o.set.clone());
     match online { Ok(Some(o)) if picked => { let l = std::mem::replace(&mut m, o); m.fill(l); } Ok(Some(o)) => m.fill(o), _ => {} }
@@ -180,18 +189,19 @@ pub async fn describe(app: &App, id: i64, pick: Option<(String, String)>) -> any
     let age = m.age();
     let title = m.title.clone().unwrap_or(r.title);
     // A failed lookup stays 'new' so the next scan tries again.
-    let state = if picked { "fixed" } else if problem.is_some() { "new" } else if m.provider.is_some() { "matched" } else { "local" };
+    let state = if problem.is_some() { "new" } else if picked { "fixed" } else if m.provider.is_some() { "matched" } else { "local" };
     let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
     // Empty means it was looked up and belongs to none; a failed lookup leaves it unknown for the collections to try again.
     let set = match &m.set { Some((k, _)) => Some(k.clone()), None if problem.is_none() && r.kind == "movie" => Some(String::new()), None => None };
     if let Some((k, name)) = &m.set { sqlx::query("INSERT INTO collections (key, name) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET name = CASE WHEN collections.refreshed IS NULL THEN excluded.name ELSE collections.name END").bind(k).bind(name).execute(&mut *tx).await?; }
-    sqlx::query("UPDATE titles SET title=?, sort=?, year=?, overview=?, tagline=?, runtime=?, rating=?, certificate=?, age=?, genres=?, people=?, poster=?, backdrop=?, logo=?, hue=?, provider=?, provider_id=?, state=?, set_key=COALESCE(?, set_key) WHERE id=?")
+    sqlx::query("UPDATE titles SET title=?, sort=?, year=?, overview=?, tagline=?, runtime=?, rating=?, certificate=?, age=?, genres=?, people=?, poster=?, backdrop=?, logo=?, hue=?, provider=?, provider_id=?, state=?, set_key=COALESCE(?, set_key), pick=? WHERE id=?")
         .bind(&title).bind(parse::sort_key(&title)).bind(m.year.or(r.year)).bind(&m.overview).bind(&m.tagline).bind(m.runtime).bind(m.rating).bind(&m.certificate).bind(age).bind(json!(m.genres).to_string()).bind(json!(m.people).to_string())
-        .bind(&m.poster).bind(&m.backdrop).bind(&m.logo).bind(hue).bind(&m.provider).bind(&m.provider_id).bind(state).bind(set).bind(id).execute(&mut *tx).await?;
+        .bind(&m.poster).bind(&m.backdrop).bind(&m.logo).bind(hue).bind(&m.provider).bind(&m.provider_id).bind(state).bind(set).bind(if problem.is_some() { r.pick } else { chosen }).bind(id).execute(&mut *tx).await?;
     for e in &m.episodes {
         sqlx::query("UPDATE episodes SET name = CASE WHEN ? != '' THEN ? ELSE name END, overview = ?, aired = ?, still = ?, runtime = ? WHERE title_id = ? AND season = ? AND number = ?")
             .bind(&e.name).bind(&e.name).bind(&e.overview).bind(&e.aired).bind(&e.still).bind(e.runtime).bind(id).bind(e.season).bind(e.number).execute(&mut *tx).await?;
     }
+    if let Some(e) = r.edits.as_deref().and_then(|e| serde_json::from_str::<Value>(e).ok()) { put_edits(&mut tx, id, &e).await?; }
     tx.commit().await?;
     match problem { Some(p) => anyhow::bail!(p), None => Ok(()) }
 }
@@ -296,4 +306,56 @@ pub struct Pick { provider: String, id: String }
 pub async fn set_match(State(app): S, _: Admin, P(id): P<i64>, Json(b): Json<Pick>) -> R<Json<Value>> {
     describe(&app, id, Some((b.provider, b.id))).await.map_err(|e| E::bad(format!("The details could not be fetched: {e:#}.")))?;
     Ok(Json(json!({})))
+}
+
+/* ---------- Changed by hand ---------- */
+
+const TEXTS: &[(&str, usize)] = &[("title", 300), ("overview", 5000), ("tagline", 300), ("certificate", 20), ("poster", 500), ("backdrop", 500), ("logo", 500)];
+/// Lays what the owner changed over what was found. Only names from the lists here get into the query.
+async fn put_edits(c: &mut sqlx::SqliteConnection, id: i64, e: &Value) -> anyhow::Result<()> {
+    for (k, _) in TEXTS { if let Some(v) = e[k].as_str() { sqlx::query(&format!("UPDATE titles SET {k} = ? WHERE id = ?")).bind(v).bind(id).execute(&mut *c).await?; } }
+    if let Some(t) = e["title"].as_str() { sqlx::query("UPDATE titles SET sort = ? WHERE id = ?").bind(parse::sort_key(t)).bind(id).execute(&mut *c).await?; }
+    if let Some(t) = e["sort"].as_str() { sqlx::query("UPDATE titles SET sort = ? WHERE id = ?").bind(parse::fold(t)).bind(id).execute(&mut *c).await?; }
+    if let Some(t) = e["certificate"].as_str() { sqlx::query("UPDATE titles SET age = ? WHERE id = ?").bind(parse::age_of(t)).bind(id).execute(&mut *c).await?; }
+    if let Some(y) = e["year"].as_i64() { sqlx::query("UPDATE titles SET year = ? WHERE id = ?").bind(y).bind(id).execute(&mut *c).await?; }
+    if e["genres"].is_array() { sqlx::query("UPDATE titles SET genres = ? WHERE id = ?").bind(e["genres"].to_string()).bind(id).execute(&mut *c).await?; }
+    Ok(())
+}
+/// Changes a title's details. A field that is `null` goes back to what was found. `upload` is a picture from the owner's own device.
+pub async fn edit_title(State(app): S, _: Admin, P(id): P<i64>, Json(b): Json<serde_json::Map<String, Value>>) -> R<Json<Value>> {
+    let (old, kind): (Option<String>, String) = sqlx::query_as("SELECT edits, kind FROM titles WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let mut e: serde_json::Map<String, Value> = old.and_then(|o| serde_json::from_str(&o).ok()).unwrap_or_default(); let mut back = false;
+    for (k, v) in b {
+        if k == "upload" {
+            let (what, data) = (v["what"].as_str().unwrap_or(""), v["picture"].as_str().unwrap_or("")); if !["poster", "backdrop", "logo"].contains(&what) { return Err(E::bad("Unknown picture.")); }
+            e.insert(what.into(), json!(images::take_in(&app, data).await?)); continue;
+        }
+        if v.is_null() { back |= e.remove(&k).is_some(); continue; }
+        let v = match k.as_str() {
+            "year" => json!(v.as_i64().filter(|y| (1850..=2200).contains(y)).ok_or_else(|| E::bad("Enter a year such as 1999."))?),
+            "genres" => json!(v.as_array().into_iter().flatten().filter_map(Value::as_str).map(|g| g.trim().chars().take(40).collect::<String>()).filter(|g| !g.is_empty()).take(8).collect::<Vec<_>>()),
+            "sort" => json!(v.as_str().unwrap_or("").chars().take(300).collect::<String>()),
+            _ => { let most = TEXTS.iter().find(|t| t.0 == k).ok_or_else(|| E::bad("That cannot be changed."))?.1; json!(v.as_str().unwrap_or("").trim().chars().take(most).collect::<String>()) }
+        };
+        if k == "title" && v == "" { return Err(E::bad("Enter a title.")); }
+        if ["poster", "backdrop", "logo"].contains(&&*k) && !v.as_str().is_some_and(images::known) { return Err(E::bad("That picture cannot be used.")); }
+        e.insert(k, v);
+    }
+    let e = Value::Object(e); let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("UPDATE titles SET edits = ? WHERE id = ?").bind(if e.as_object().is_some_and(|o| o.is_empty()) { None } else { Some(e.to_string()) }).bind(id).execute(&mut *tx).await?;
+    put_edits(&mut tx, id, &e).await?; tx.commit().await?;
+    // What was found before is not kept, so going back means looking again.
+    if back { describe(&app, id, None).await.map_err(|e| E::bad(format!("The original details could not be fetched: {e:#}.")))?; }
+    let (poster, backdrop): (Option<String>, Option<String>) = sqlx::query_as("SELECT poster, backdrop FROM titles WHERE id = ?").bind(id).fetch_one(&app.db).await?;
+    let mut hue = None; for p in [backdrop.as_deref().filter(|b| !b.starts_with("frame:")), poster.as_deref(), backdrop.as_deref()].into_iter().flatten() { hue = images::hue(&app, p).await; if hue.is_some() { break; } }
+    sqlx::query("UPDATE titles SET hue = ? WHERE id = ?").bind(hue).bind(id).execute(&app.db).await?; let _ = kind;
+    Ok(Json(json!({})))
+}
+/// What can be chosen for a title: its pictures from the same place as its details, and which fields were changed by hand.
+pub async fn art(State(app): S, _: Admin, P(id): P<i64>) -> R<Json<Value>> {
+    let (kind, p, pid, edits, sort): (String, Option<String>, Option<String>, Option<String>, String) = sqlx::query_as("SELECT kind, provider, provider_id, edits, sort FROM titles WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let found = match (p.as_deref(), pid) { (Some(p), Some(i)) => meta::pictures(&app, &kind, p, &i).await.unwrap_or_else(|e| { tracing::warn!("pictures of {id}: {e:#}"); json!({}) }), _ => json!({}) };
+    let edits: Value = edits.and_then(|e| serde_json::from_str(&e).ok()).unwrap_or(json!({}));
+    let list = |k: &str| found[k].as_array().cloned().unwrap_or_default();
+    Ok(Json(json!({ "poster": list("poster"), "backdrop": list("backdrop"), "logo": list("logo"), "edited": edits.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()), "sort": sort })))
 }

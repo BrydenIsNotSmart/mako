@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::FromRow;
 
-use crate::{app::{App, E, R, S, now}, auth::Admin, quality::{Event, Heard, keep_last}, stream, tuner};
+use crate::{app::{App, E, R, S, now}, auth::{Admin, User}, quality::{Event, Heard, keep_last}, stream, tuner};
 
 /* ---------- How busy the machine is ---------- */
 
@@ -163,6 +163,13 @@ pub async fn history(State(app): S, _: Admin, Query(q): Query<Past>) -> R<Json<V
     let v: Vec<Watch> = sqlx::query_as("SELECT w.id, u.name AS user, u.hue, u.face, w.kind, w.title, w.sub, w.title_id, w.device, w.platform, w.local, w.mode, w.started, w.ended, w.secs, w.duration, w.bytes, w.stalls, w.stalled, w.errors, w.startup, w.dropped, w.frames, w.facts, w.events FROM watches w JOIN users u ON u.id = w.user_id WHERE (?1 = 0 OR w.user_id = ?1) AND (NOT ?2 OR w.stalls + w.errors > 0) ORDER BY w.ended DESC LIMIT 50 OFFSET ?3").bind(q.user).bind(q.rough).bind(q.offset.max(0)).fetch_all(&app.db).await?;
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM watches WHERE (?1 = 0 OR user_id = ?1) AND (NOT ?2 OR stalls + errors > 0)").bind(q.user).bind(q.rough).fetch_one(&app.db).await?;
     Ok(Json(json!({ "total": total, "items": v })))
+}
+/// What somebody watched themselves. How well it played is the owner's business.
+pub async fn mine(State(app): S, u: User, Query(q): Query<Past>) -> R<Json<Value>> {
+    type Row = (i64, String, String, String, String, Option<i64>, Option<String>, String, i64, f64, f64);
+    let v: Vec<Row> = sqlx::query_as("SELECT w.id, w.kind, w.item, w.title, w.sub, w.title_id, COALESCE((SELECT poster FROM titles WHERE id = w.title_id), w.art), w.device, w.ended, w.secs, w.duration FROM watches w WHERE w.user_id = ? ORDER BY w.ended DESC LIMIT 60 OFFSET ?").bind(u.id).bind(q.offset.max(0)).fetch_all(&app.db).await?;
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM watches WHERE user_id = ?").bind(u.id).fetch_one(&app.db).await?;
+    Ok(Json(json!({ "total": total, "items": v.into_iter().map(|w| json!({ "id": w.0, "kind": w.1, "item": w.2, "title": w.3, "sub": w.4, "titleId": w.5, "art": w.6, "device": w.7, "ended": w.8, "secs": w.9, "duration": w.10 })).collect::<Vec<_>>() })))
 }
 pub async fn clear(State(app): S, _: Admin, Query(q): Query<Past>) -> R<Json<Value>> {
     sqlx::query("DELETE FROM watches WHERE ?1 = 0 OR user_id = ?1").bind(q.user).execute(&app.db).await?;

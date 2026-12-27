@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties, type Ref } from 'react';
 import { Link } from 'react-router';
-import { avatar, calm, cssVars, faces, HUE, icons, initials, mark, pageHue, posterColors, STYLE, useApi, type Card, type FaceName, type IconName, type Style, type Who } from '@mako/core';
+import { avatar, calm, cssVars, faces, HUE, icons, initials, mark, pageHue, posterColors, STYLE, useApi, useSend, type FaceName, type IconName, type Style, type Who } from '@mako/core';
 
 export const I = ({ n }: { n: IconName }) => <svg className="i" viewBox="0 0 24 24" aria-hidden="true">{icons[n].map((p, i) => <path key={i} d={p.d} className={'fill' in p ? 'f' : undefined} />)}</svg>;
 export const Mark = () => <svg viewBox={mark.box} aria-hidden="true"><path d={mark.glyph} fillRule="evenodd" fill={mark.white} /><path d={mark.water} fill="var(--logo)" /></svg>;
@@ -23,26 +23,33 @@ export function wear(s: Style) { worn = s; sheet.textContent = cssVars(s); docum
 export function useHue(hue: number | null | undefined) { useEffect(() => { art = hue ?? null; lean(); return () => { art = null; lean(); }; }, [hue]); }
 export function useTitleTag(t: string | undefined) { useEffect(() => { document.title = t ? `${t} · Mako` : 'Mako'; }, [t]); }
 
-export function Img({ src, w, alt = '', eager }: { src: string; w: number; alt?: string; eager?: boolean }) {
-  const api = useApi(); const [bad, set] = useState(false);
-  useEffect(() => set(false), [src]);
-  return bad ? null : <img src={api.image(src, w)} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" onError={() => set(true)} />;
+/** Pictures come in softly the first time and at once when they are there already. */
+const come = (e: HTMLImageElement | null) => { if (e && !e.complete) e.classList.add('coming'); };
+export function Img({ src, w, alt = '', eager, onBad }: { src: string; w: number; alt?: string; eager?: boolean; onBad?: () => void }) {
+  const api = useApi(); const [bad, set] = useState('');
+  return bad === src ? null : <img ref={eager ? undefined : come} src={api.image(src, w)} alt={alt} loading={eager ? 'eager' : 'lazy'} fetchPriority={eager && w > 400 ? 'high' : undefined} decoding="async" onLoad={(e) => e.currentTarget.classList.remove('coming')} onError={() => { set(src); onBad?.(); }} />;
 }
 /** Artwork with a typographic stand-in underneath, so a missing poster still looks designed. */
 export function Art({ title, src, wide, w, children }: { title: string; src: string | null; wide?: boolean; w?: number; children?: ReactNode }) {
   const c = posterColors(title), long = Math.max(...title.split(/\s+/).map((x) => x.length)), size = Math.min(17, 108 / Math.max(long, 6), 60 / Math.sqrt(title.length));
+  const [bad, set] = useState<string | null>(null);
   return <span className={`art ${wide ? 'w' : 'p'}`}>
-    {!src || src.startsWith('frame:') && !wide ? <span className="type" style={{ background: `linear-gradient(160deg, ${c.from}, ${c.to})`, color: c.ink }} aria-hidden="true"><span style={wide ? undefined : { fontSize: `${size}cqw` }}>{title}</span></span> : <Img src={src} w={w ?? (wide ? 400 : 400)} />}
+    {!src || src === bad || src.startsWith('frame:') && !wide ? <span className="type" style={{ background: `linear-gradient(160deg, ${c.from}, ${c.to})`, color: c.ink }} aria-hidden="true"><span style={wide ? undefined : { fontSize: `${size}cqw` }}>{title}</span></span> : <Img src={src} w={w ?? 400} onBad={() => set(src)} />}
     {children}
   </span>;
 }
 export const Bar = ({ at, busy }: { at?: number; busy?: boolean }) => <span className={busy ? 'bar busy' : 'bar'}><i style={busy ? undefined : { width: `${Math.round((at ?? 0) * 100)}%` }} /></span>;
-export function PosterCard({ c }: { c: Card }) {
-  const t = c.together;
-  return <Link className="card" to={t ? `/watch/${t.kind}/${t.id}?with=${t.code}` : `/title/${c.id}`} aria-label={t ? `Watch ${c.title} with ${t.who.join(' and ')}` : undefined}>
-    <Art title={c.title} src={c.poster}>{c.watched ? <span className="badge seen" title="Watched"><I n="check" /></span> : c.kind === 'show' && c.left > 0 ? <span className="badge" title={`${c.left} to watch`}>{c.left}</span> : null}{c.progress ? <Bar at={c.progress} /> : null}</Art>
-    <b className="cut">{c.title}</b><small className="cut">{t ? `With ${t.who.join(', ')}` : c.year ?? '\u00a0'}</small>
-  </Link>;
+/** Where the page will be, in grey, while it is on its way. It waits a moment: most pages are faster than that. */
+export function Bones({ of }: { of: 'home' | 'grid' | 'title' | 'list' }) {
+  const [on, set] = useState(false); useEffect(() => { const t = setTimeout(() => set(true), 160); return () => clearTimeout(t); }, []);
+  if (!on) return <div style={{ minHeight: '100vh' }} />;
+  const cards = (n: number, wide?: boolean) => Array.from({ length: n }, (_, i) => <li key={i}><span className={`art ${wide ? 'w' : 'p'}`} /><i className="bone" style={{ width: '72%' }} /><i className="bone thin" /></li>);
+  const rail = (n: number, width: string, wide?: boolean) => <div className="row-sec" style={{ '--w': width } as CSSProperties}><header><i className="bone head" /></header><div className="rail"><ul>{cards(n, wide)}</ul></div></div>;
+  const words = <><i className="bone" style={{ width: 120 }} /><i className="bone big" /><i className="bone" style={{ width: '60%' }} /><i className="bone" /><i className="bone" style={{ width: '84%' }} /><i className="bone btn" /></>;
+  return <div className="bones" role="status" aria-label="Loading">{of === 'home' ? <><div className="stage"><span className="screen" /><div className="info">{words}</div></div>{rail(6, 'clamp(210px, 21vw, 330px)', true)}{rail(12, 'clamp(116px, 11.4vw, 178px)')}</>
+    : of === 'title' ? <><div className="about">{words}</div>{rail(12, 'clamp(116px, 11.4vw, 178px)')}</>
+    : of === 'list' ? <div className="narrow"><i className="bone big" style={{ width: 260, margin: '18px 0' }} />{Array.from({ length: 8 }, (_, i) => <i key={i} className="bone line" />)}</div>
+    : <><div className="tools"><i className="bone big" style={{ width: 180 }} /></div><ul className="grid">{cards(24)}</ul></>}</div>;
 }
 export function Rail({ title, more, width, mid, children }: { title: string; more?: string; width: string; mid?: string; children: ReactNode }) {
   const ul = useRef<HTMLUListElement>(null); const [end, set] = useState({ l: true, r: true });
@@ -78,6 +85,7 @@ export function Pop({ button, children, onToggle }: { button: (p: { onClick: () 
   }, [open]);
   return <div className="has-pop" ref={box}>{button({ onClick: () => set(!open), 'aria-expanded': open, 'aria-haspopup': 'menu' })}{open && <div className="pop" role="menu" popover="manual" ref={menu}>{children(() => set(false))}</div>}</div>;
 }
+export function Confirm({ title, text, yes, run, onClose }: { title: string; text: string; yes: string; run: () => Promise<unknown>; onClose: () => void }) { const s = useSend(run, onClose); return <Dialog title={title} onClose={onClose}><p className="soft">{text}</p>{s.error && <p className="err">{s.error}</p>}<div className="acts end"><button className="btn" onClick={onClose}>Cancel</button><button className="btn main" disabled={s.busy} onClick={() => s.send()}>{yes}</button></div></Dialog>; }
 export const Field = ({ label, hint, ref, ...p }: { label: string; hint?: ReactNode; ref?: Ref<HTMLInputElement> } & React.InputHTMLAttributes<HTMLInputElement>) => <label className="field">{label}<input ref={ref} className="input" {...p} />{hint && <small>{hint}</small>}</label>;
 export const Select = ({ label, children, ...p }: { label: string } & React.SelectHTMLAttributes<HTMLSelectElement>) => <span className="select"><select aria-label={label} {...p}>{children}</select><I n="down" /></span>;
 
@@ -98,3 +106,10 @@ export const prefs = {
   get<T>(k: string, or: T): T { try { const v = localStorage.getItem(`mako.${k}`); return v === null ? or : JSON.parse(v); } catch { return or; } },
   set(k: string, v: unknown) { try { localStorage.setItem(`mako.${k}`, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
 };
+
+const KEYS: [string, [string, string][]][] = [
+  ['Anywhere', [['/', 'Search'], ['?', 'This list'], ['Esc', 'Close or go back']]],
+  ['While watching', [['Space', 'Play or pause'], ['← →', 'Back 10, forward 30 seconds'], ['↑ ↓', 'Volume'], ['M', 'Sound on or off'], ['F', 'Full screen'], ['C', 'Subtitles on or off'], ['G H', 'Subtitles earlier or later'], ['S', 'Skip intro or credits'], ['N', 'Next episode'], ['I', 'Stream details']]],
+  ['Live TV', [['↑ ↓', 'Move in the guide'], ['L', 'Back to live'], ['T', 'Theater'], ['G', 'Guide']]],
+];
+export const Keys = ({ onClose }: { onClose: () => void }) => <Dialog title="Keyboard shortcuts" onClose={onClose}><div className="keys">{KEYS.map(([name, l]) => <section key={name}><h3>{name}</h3><dl>{l.map(([k, what]) => <div key={k + what}><dt>{k.split(' ').map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{what}</dd></div>)}</dl></section>)}</div></Dialog>;

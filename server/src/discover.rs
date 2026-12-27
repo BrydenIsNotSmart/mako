@@ -18,13 +18,13 @@ impl Finds {
         if let Some((_, v)) = self.cache.lock().unwrap().get(&key).filter(|(t, _)| *t > now()) { return Ok(v.clone()); }
         let v = Arc::new(get.await?);
         let mut m = self.cache.lock().unwrap();
-        if m.len() >= 1500 { let t = now(); m.retain(|_, (until, _)| *until > t); }
+        let t = now(); m.retain(|_, (until, _)| *until > t);
         if m.len() >= 1500 { m.clear(); }
         m.insert(key, (now() + ttl, v.clone()));
         Ok(v)
     }
 }
-async fn tmdb(app: &App, path: &str, q: &[(&str, &str)], ttl: i64) -> anyhow::Result<Arc<Value>> { app.finds.keep(format!("{path}{q:?}{}", app.settings().language), ttl, meta::tmdb(app, path, q)).await }
+pub async fn tmdb(app: &App, path: &str, q: &[(&str, &str)], ttl: i64) -> anyhow::Result<Arc<Value>> { app.finds.keep(format!("{path}{q:?}{}", app.settings().language), ttl, meta::tmdb(app, path, q)).await }
 async fn ask_arr(app: &App, w: Which, path: &str, q: &[(&str, &str)], ttl: i64) -> anyhow::Result<Arc<Value>> { let c = w.conf(app); app.finds.keep(format!("{}{path}{q:?}", c.url), ttl, arr::call(app, w, &c, Method::GET, path, q, None)).await }
 
 /// Whether there is anything to show this person: for family only when things can be asked for.
@@ -50,7 +50,7 @@ fn genres_of(kind: &str) -> &'static [(i64, &'static str)] { if kind == "movie" 
 
 /// Card pictures are small, and marked as passing so they do not pile up.
 fn pic(size: &str, v: &Value) -> Option<String> { s(v).map(|p| format!("https://image.tmdb.org/t/p/{size}{p}{}", images::PASSING)) }
-fn from_tmdb(v: &Value, kind: Option<&'static str>) -> Option<Item> {
+pub fn from_tmdb(v: &Value, kind: Option<&'static str>) -> Option<Item> {
     let kind = kind.or(match v["media_type"].as_str() { Some("movie") => Some("movie"), Some("tv") => Some("show"), _ => None })?;
     let (t, d) = if kind == "movie" { ("title", "release_date") } else { ("name", "first_air_date") };
     Some(Item {
@@ -137,7 +137,7 @@ async fn row(app: &App, u: &User, id: &str, page: i64) -> anyhow::Result<Option<
 }
 
 /// Only what someone may watch. Unrated things stay hidden from people with an age limit, as they do in the library.
-async fn suitable(app: &App, u: &User, items: Vec<Item>) -> Vec<Item> {
+pub async fn suitable(app: &App, u: &User, items: Vec<Item>) -> Vec<Item> {
     let Some(a) = u.max_age.filter(|_| !u.admin) else { return items };
     stream::iter(items).map(async |mut i| {
         if i.age.is_none() && !app.tmdb_key().is_empty() && let Some(id) = i.tmdb {
@@ -171,7 +171,7 @@ impl Shelf {
 }
 pub struct Marks { shelf: Shelf, asked: Vec<Req>, known: Arc<Known> }
 impl Marks {
-    async fn load(app: &App, u: &User) -> anyhow::Result<Self> { Ok(Marks { shelf: Shelf::load(app, Some(u)).await?, asked: requests::open(app).await?, known: app.arr.known() }) }
+    pub async fn load(app: &App, u: &User) -> anyhow::Result<Self> { Ok(Marks { shelf: Shelf::load(app, Some(u)).await?, asked: requests::open(app).await?, known: app.arr.known() }) }
     fn json(&self, i: &Item) -> Value {
         let here = self.shelf.find(i.kind, i.tmdb, &i.title, i.year); let mine: Vec<&Req> = self.asked.iter().filter(|r| r.is(i.kind, i.tmdb, i.tvdb)).collect();
         let coming = || if i.kind == "movie" { i.tmdb.and_then(|t| self.known.movies.get(&t)).is_some_and(|m| m.monitored || m.has_file) } else { self.known.show(i.tmdb, i.tvdb).is_some_and(|s| s.monitored && s.seasons.iter().any(|x| x.season_number > 0 && x.monitored)) };
@@ -180,7 +180,7 @@ impl Marks {
             "titleId": here.filter(|h| h.1).map(|h| h.0), "state": state, "progress": mine.iter().find(|r| r.state == "approved").and_then(|r| r.progress) })
     }
     /// For the rows, which are about what is not here.
-    fn away(&self, items: &[Item]) -> Vec<Value> { items.iter().map(|i| self.json(i)).filter(|v| v["state"] != "here").collect() }
+    pub fn away(&self, items: &[Item]) -> Vec<Value> { items.iter().map(|i| self.json(i)).filter(|v| v["state"] != "here").collect() }
 }
 
 #[derive(Deserialize)]

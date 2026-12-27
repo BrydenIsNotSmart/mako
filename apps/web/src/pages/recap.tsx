@@ -1,13 +1,14 @@
 import { Link, useSearchParams } from 'react-router';
 import { date, plural, useApi, useRecap, type Recap, type RecapTop } from '@mako/core';
 import { Bars, KINDS, Ranked } from '../charts.tsx';
-import { Empty, Loading, Problem, useTitleTag } from '../ui.tsx';
+import { Empty, Loading, Logo, Problem, useTitleTag } from '../ui.tsx';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const LONG_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const hrs = (h: number) => (h >= 10 ? `${Math.round(h).toLocaleString()} hours` : h >= 1 ? `${h.toFixed(1)} hours` : `${Math.round(h * 60)} minutes`);
 /** The day it is where the browser is, as the server worked it out for this time zone. */
-const ymd = (t: number) => { const x = new Date(t * 1000), p = (n: number) => String(n).padStart(2, '0'); return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}`; };
+// The server counted the days with today's offset, so it is taken off the same way, also for days in the other half of the year.
+const ymd = (t: number) => new Date((t - new Date().getTimezoneOffset() * 60) * 1000).toISOString().slice(0, 10);
 const hourName = (h: number) => (h === 0 ? 'midnight' : h === 12 ? 'noon' : h < 12 ? `${h} AM` : `${h - 12} PM`);
 /** What the one word means, in a sentence. */
 const KIND_LINES: Record<string, string> = {
@@ -53,7 +54,7 @@ function Body({ d }: { d: Recap }) {
     <section className="facts-grid">
       {d.busiest && <p><small>Biggest day</small><b>{date(ymd(d.busiest.day))}</b><span>{hrs(d.busiest.hours)}</span></p>}
       {d.binge && <p><small>Longest run</small><b>{d.binge.episodes} episodes of {d.binge.title}</b><span>in one day</span></p>}
-      <p><small>Favourite time</small><b>Around {hourName(d.peak)}</b><span>{LONG_MONTHS[topMonth]} was your busiest month</span></p>
+      <p><small>Favorite time</small><b>Around {hourName(d.peak)}</b><span>{LONG_MONTHS[topMonth]} was your busiest month</span></p>
       {change !== null && <p><small>Against {d.year - 1}</small><b>{Math.abs(change) < 0.05 ? 'About the same' : `${Math.round(Math.abs(change) * 100)}% ${change > 0 ? 'more' : 'less'}`}</b><span>{hrs(d.lastYear!)} the year before</span></p>}
     </section>
     <div className="recap-ranks">
@@ -62,15 +63,16 @@ function Body({ d }: { d: Recap }) {
       {d.topChannels.length > 0 && <Ranked title="Your channels" items={d.topChannels.map((t, i) => rank(t, i, `${plural(t.times, 'visit')}`))} none="" />}
       {d.genres.length > 0 && <Ranked title="Your genres" items={d.genres.map((g) => ({ key: g.name, name: g.name, value: g.hours, text: hrs(g.hours) }))} none="" />}
     </div>
-    <Bars title="Month by month" head="Watched" show={hrs} marks={d.months.map((h, i) => ({ label: MONTHS[i], long: `${LONG_MONTHS[i]} ${d.year}`, value: h || null, note: '' }))} />
-    <Bars title="Time of day" head="Watched" show={hrs} marks={d.hoursOfDay.map((h, i) => ({ label: i % 3 === 0 ? hourName(i) : '', long: `${hourName(i)} to ${hourName((i + 1) % 24)}`, value: h || null, note: '' }))} />
-    <p className="soft small" style={{ padding: '0 var(--pad) 40px' }}>Only you see this page. It is made on your own server from what you played here, and nothing leaves it.</p>
+    <Bars unit=" h" title="Month by month" head="Watched" show={hrs} marks={d.months.map((h, i) => ({ label: MONTHS[i], long: `${LONG_MONTHS[i]} ${d.year}`, value: h || null, note: '' }))} />
+    <Bars unit=" h" title="Time of day" head="Watched" show={hrs} marks={d.hoursOfDay.map((h, i) => ({ label: hourName(i), long: `${hourName(i)} to ${hourName((i + 1) % 24)}`, value: h || null, note: '' }))} />
+    <p className="soft small" style={{ paddingBottom: 40 }}>Only you see this page. It is made on your own server from what you played here, and nothing leaves it.</p>
   </>;
 }
 function rank(t: RecapTop, i: number, note: string) {
   return { key: `${t.kind}${t.id ?? t.title}${i}`, name: t.title, value: t.hours, text: hrs(t.hours), note: note || undefined, pic: <Pic t={t} /> };
 }
 function Pic({ t }: { t: RecapTop }) {
+  if (t.kind === 'channel') return <Logo id={(t.art ?? '').replace('logo:', '')} name={t.title} has={!!t.art} />;
   const api = useApi(), src = t.kind === 'channel' || !t.art || t.art.startsWith('frame:') || t.art.startsWith('logo:') || t.art.startsWith('rec:') ? null : api.image(t.art, 120);
   const body = src ? <img src={src} alt="" loading="lazy" /> : <span aria-hidden="true">{t.title.slice(0, 1)}</span>;
   return t.id && t.kind !== 'channel' ? <Link className="recap-pic" to={`/title/${t.id}`} aria-label={t.title}>{body}</Link> : <span className="recap-pic">{body}</span>;

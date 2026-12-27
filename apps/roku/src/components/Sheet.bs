@@ -14,7 +14,7 @@ sub draw()
     end if
     if some(o.text)
         for each t in o.text
-            l = text(m.top, { t: t.t, s: pick(t.s = invalid, 14, t.s), c: pick(t.soft = true, colors().soft, colors().text), x: 644, y: y + 4, width: 292, lines: 7 })
+            l = text(m.top, { t: t.t, s: pick(t.s = invalid, 14, t.s), c: pick(t.soft = true, colors().soft, colors().text), x: 644, y: y + 4, width: 292, lines: pick(t.lines = invalid, 7, t.lines) })
             y += heightOf(l) + 10
         end for
         y += 4

@@ -19,6 +19,10 @@ sub draw()
     end for
     me = m.global.me
     items = [{ id: "list", icon: "heart", label: "My list" }]
+    if able()
+        items.push({ id: "playlists", icon: "queue", label: "Playlists" })
+        items.push({ id: "history", icon: "history", label: "History" })
+    end if
     if me.discover = true
         it = { id: "asks", icon: "list", label: "Requests" }
         if some(me.waiting) then it.hint = me.waiting.toStr() + " waiting for your answer"
@@ -37,6 +41,8 @@ function onKey(k as string, times as integer) as boolean
     if k = "OK"
         id = m.menu.id()
         if id = "list" then go("List", {})
+        if id = "playlists" then go("Playlists", {})
+        if id = "history" then go("Seen", {})
         if id = "asks" then go("Requests", {})
         if id = "look" or id = "face" then go("Look", { what: id })
         if id = "auto"

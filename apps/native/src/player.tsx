@@ -1,28 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { AppState, PanResponder, ScrollView, StyleSheet, useTVEventHandler, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
+import { AppState, Image, PanResponder, ScrollView, StyleSheet, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as Orientation from 'expo-screen-orientation';
 import { VideoView } from 'expo-video';
-import { audioLabel, clock, QUALITIES, RATES, subLabel, time, useDetails, usePlayback, type Air, type Together, type useTogether } from '@mako/core';
+import { audioLabel, clock, nextLine, nowS, previewIndex, QUALITIES, RATES, SLEEPS, time, useApi, useDetails, usePlayback, type Air, type PlaySession, type Together, type useTogether } from '@mako/core';
 import type { Player } from './engine.ts';
-import { attempt, Btn, Group, Icon, Late, Line, Sheet, Spin, T, Tap, TV, useC } from './kit.tsx';
+import { Art, attempt, Btn, Group, Icon, Late, Line, Sheet, Spin, T, Tap, TV, toast, useC } from './kit.tsx';
 import { prefs } from './store.ts';
+export { Captions, Subtitles } from './words.tsx';
 
 export function Screen({ player, style, pip }: { player: Player; style?: StyleProp<ViewStyle>; pip?: boolean }) {
   const e = player.engine, [covered, set] = useState(e.covered); useEffect(() => { e.onCover = () => set(e.covered); e.onCover(); return () => { e.onCover = undefined; }; }, [e]);
   return <><VideoView player={player.engine.player} nativeControls={false} contentFit="contain" allowsPictureInPicture={pip} startsPictureInPictureAutomatically={pip} focusable={false} style={[StyleSheet.absoluteFill, style]} />{covered && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />}</>;
 }
-export function Captions({ player, raised, size = 20 }: { player: Player; raised: boolean; size?: number }) {
-  usePlayback(player.playback);
-  return <>{[false, true].map((top) => { const l = player.playback.captions.filter((c) => c.top === top); return l.length > 0 && <View key={String(top)} pointerEvents="none" style={[{ position: 'absolute', left: '7%', right: '7%', alignItems: 'center', gap: 3 }, top ? { top: raised ? 80 : 24 } : { bottom: raised ? 130 : 26 }]}>{l.flatMap((c) => c.lines.map((x, i) => <View key={`${c.start}${i}`} style={{ backgroundColor: '#0a0f1cc8', borderRadius: 5, paddingHorizontal: 9, paddingVertical: 1 }}><T w={600} s={size} center style={x.italic && { fontStyle: 'italic' }}>{x.text}</T></View>))}</View>; })}</>;
-}
 export function State({ player, first, children }: { player: Player; first?: boolean; children?: React.ReactNode }) {
   const s = usePlayback(player.playback);
   if (s.status === 'error') return <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 }]}><T w={700} s={17} center>{s.error}</T><View style={{ flexDirection: 'row', gap: 9 }}><Btn main first={first} label="Try again" onPress={() => player.playback.toggle()} />{children}</View></View>;
   return s.status === 'loading' || s.seeking !== null ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}><Late key={s.seeking === null ? 'l' : 's'}><Spin /></Late></View> : null;
-}
-export function Subtitles({ player, open, onClose }: { player: Player; open: boolean; onClose: () => void }) {
-  const p = player.playback, s = usePlayback(p), pick = (id: string | null) => { onClose(); void p.setSubtitle(id); };
-  return <Sheet open={open} title="Subtitles" onClose={onClose}><Line label="Off" on={!s.subtitle} first={!s.subtitle} onPress={() => pick(null)} />{s.session?.subs.map((x, i) => <Line key={x.id} label={subLabel(x, i)} on={s.subtitle === x.id} first={s.subtitle === x.id} onPress={() => pick(x.id)} />)}</Sheet>;
 }
 /** Whether the stream's details lie over the picture. Remembered. */
 export function useStreamDetails() { const [on, set] = useState(() => prefs.get('details', false)); return [on, () => { prefs.set('details', !on); set(!on); }] as const; }
@@ -39,14 +32,18 @@ export function StreamDetails({ player, onClose, top, left, right }: { player: P
     {TV ? body : <><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}><T w={700} s={15}>Stream details</T><Tap onPress={onClose} hitSlop={12} accessibilityLabel="Close stream details"><Icon n="close" size={20} /></Tap></View><ScrollView>{body}</ScrollView></>}
   </View>;
 }
-export function Options({ player, open, onClose, details, group, leave }: { player: Player; open: boolean; onClose: () => void; details: readonly [boolean, () => void]; group?: ReturnType<typeof useTogether>; leave?: () => void }) {
-  const p = player.playback, s = usePlayback(p), x = s.session, how = x?.mode === 'direct' ? 'Playing the original file' : x?.mode === 'remux' ? 'Playing the original video' : 'Converted for this device';
-  return <Sheet open={open} title="Playback" onClose={onClose}>
-    {x && x.audio.length > 1 && <><Group title="Audio" />{x.audio.map((a) => <Line key={a.index} label={audioLabel(a)} on={a.index === (x.audioIndex ?? 0)} onPress={() => { onClose(); p.setAudio(a.index); }} />)}</>}
-    <Group title="Quality" />{QUALITIES.filter((q) => !q.value || !x?.height || q.value < x.height || q.value === s.quality).map((q) => <Line key={q.value} label={q.label + (!q.value && x?.height ? ` (${x.height}p)` : '')} hint={!q.value ? how : undefined} on={s.quality === q.value} onPress={() => { onClose(); p.setQuality(q.value); }} />)}
-    {!x?.live && !p.party && <><Group title="Speed" />{RATES.map((r) => <Line key={r} label={r === 1 ? 'Normal' : `${r}×`} on={s.rate === r} onPress={() => { onClose(); p.setRate(r); }} />)}</>}
-    {group && <><Group title="Watch together" />{group.party ? <Line icon="close" label="Carry on alone" hint={group.people.length > 1 ? `Now with ${group.people.join(', ')}` : 'Nobody else yet. Others can join from their Home page.'} onPress={() => { onClose(); leave?.(); }} /> : <Line icon="people" label="Start watching together" hint="Others join from their Home page and see the same moment" onPress={() => { onClose(); attempt(group.begin(), 'Others can now join from their Home page'); }} />}</>}
-    <Group title="More" /><Line label="Stream details" hint="Codecs, buffer and dropped frames, over the picture" on={details[0]} onPress={() => { onClose(); details[1](); }} />
+export function Options({ player, open, onClose, details, group, leave }: { player: Player; open: boolean; onClose: () => void; /** Left out for what plays without a server: there is only the one file, and nothing to tell about a stream */ details?: readonly [boolean, () => void]; group?: ReturnType<typeof useTogether>; leave?: () => void }) {
+  const p = player.playback, s = usePlayback(p), x = s.session, how = x?.mode === 'direct' ? 'Playing the original file' : x?.mode === 'remux' ? 'Playing the original video' : 'Converted for this device', [nap, setNap] = useState(false), [napped, setNapped] = useState(false), shut = () => { onClose(); setNap(false); setNapped(false); };
+  const left = typeof s.sleep === 'number' ? Math.max(1, Math.round(s.sleep / 60000 - nowS() / 60)) : 0;
+  if (nap) return <Sheet open={open} title="Sleep timer" onClose={shut} back={() => { setNap(false); setNapped(true); }}><Line first={s.sleep === null} label="Off" on={s.sleep === null} onPress={() => { shut(); p.setSleep(null); }} />
+    {SLEEPS.map((m) => <Line key={m} label={`In ${m} minutes`} onPress={() => { shut(); p.setSleep(m); toast(`Turns itself off in ${m} minutes`); }} />)}{!x?.live && <Line first={s.sleep === 'end'} label="When this ends" on={s.sleep === 'end'} onPress={() => { shut(); p.setSleep('end'); toast('Stops when this is over'); }} />}</Sheet>;
+  return <Sheet open={open} title="Playback" onClose={shut}>
+    {x && x.audio.length > 1 && <><Group title="Audio" />{x.audio.map((a) => <Line key={a.index} label={audioLabel(a)} on={a.index === (x.audioIndex ?? 0)} onPress={() => { shut(); p.setAudio(a.index); }} />)}</>}
+    {details && <><Group title="Quality" />{QUALITIES.filter((q) => !q.value || !x?.height || q.value < x.height || q.value === s.quality).map((q) => <Line key={q.value} label={q.label + (!q.value && x?.height ? ` (${x.height}p)` : '')} hint={!q.value ? how : undefined} on={s.quality === q.value} onPress={() => { shut(); p.setQuality(q.value); }} />)}</>}
+    {!x?.live && !p.party && <><Group title="Speed" />{RATES.map((r) => <Line key={r} label={r === 1 ? 'Normal' : `${r}×`} on={s.rate === r} onPress={() => { shut(); p.setRate(r); }} />)}</>}
+    {group && <><Group title="Watch together" />{group.party ? <Line icon="close" label="Carry on alone" hint={group.people.length > 1 ? `Now with ${group.people.join(', ')}` : 'Nobody else yet. Others can join from their Home page.'} onPress={() => { shut(); leave?.(); }} /> : <Line icon="people" label="Start watching together" hint="Others join from their Home page and see the same moment" onPress={() => { shut(); attempt(group.begin(), 'Others can now join from their Home page'); }} />}</>}
+    <Group title="More" /><Line first={napped} icon="moon" label="Sleep timer" hint={s.sleep === 'end' ? 'Stops when this is over' : left ? `${left} min left` : 'Off'} onPress={() => setNap(true)} />
+    {details && <Line icon="chart" label="Stream details" hint="Codecs, buffer and dropped frames, over the picture" on={details[0]} onPress={() => { shut(); details[1](); }} />}
   </Sheet>;
 }
 /** Remote keys. Android reports a press when the key is let go, and a held key once as "longRight" and again on release, so holding repeats here. */
@@ -67,6 +64,24 @@ export function useAwake(hold: boolean, ms: number) {
   useEffect(() => { if (hold) { clearTimeout(t.current); set(true); } else poke(); return () => clearTimeout(t.current); }, [hold]);
   return { awake: awake || hold, poke, rest: () => { clearTimeout(t.current); set(false); } };
 }
+/** What comes next, in the corner. */
+export function UpNext({ next, left, go, stay, ended }: { next: NonNullable<PlaySession['next']>; left: number; go: () => void; stay: () => void; ended: boolean }) {
+  const C = useC(); return <View style={{ width: 290, borderRadius: C.r(16), padding: 12, gap: 9, backgroundColor: C.raise }}><T w={600} s={13.5} soft>{left > 0 ? `Next${next.kind ? '' : ' episode'} in ${clock(left)}` : next.kind ? 'Next' : 'Next episode'}</T><Art title={next.name} src={next.still} wide width={266} /><T w={600} s={14.5} numberOfLines={1}>{nextLine(next)}</T><View style={{ flexDirection: 'row', gap: 8 }}><Btn main first icon="play" label="Play now" onPress={go} /><Btn label={ended ? 'Close' : 'Not yet'} onPress={stay} /></View></View>;
+}
+/** The timeline of a video. */
+export function Track({ player, focus, hold, first }: { player: Player; focus: (f: boolean) => void; hold: (h: boolean) => void; first: boolean }) {
+  const p = player.playback, s = usePlayback(p), C = useC(), [f, setF] = useState(false), [drag, setDrag] = useState<number | null>(null), w = useRef(1), start = useRef(0), len = s.duration || 1, at = drag ?? s.position, pct = (t: number) => `${Math.min(100, Math.max(0, (t / len) * 100))}%` as const;
+  const live = useRef({ p, len: 1 }); live.current = { p, len };
+  const [pan] = useState(() => PanResponder.create({ onStartShouldSetPanResponder: () => !TV, onMoveShouldSetPanResponder: () => !TV, onPanResponderTerminationRequest: () => false, onPanResponderGrant: (e) => { start.current = e.nativeEvent.locationX; hold(true); setDrag((start.current / w.current) * live.current.len); }, onPanResponderMove: (_, g) => setDrag(Math.max(0, Math.min(1, (start.current + g.dx) / w.current)) * live.current.len), onPanResponderRelease: (_, g) => { live.current.p.seek(Math.max(0, Math.min(1, (start.current + g.dx) / w.current)) * live.current.len); setDrag(null); hold(false); }, onPanResponderTerminate: () => { setDrag(null); hold(false); } }));
+  const h = f || drag !== null ? 8 : 5, api = useApi(), shots = s.session?.previews, look = drag ?? (TV ? s.seeking : null);
+  const shot = shots && look !== null ? api.url(`${shots.url}${previewIndex(shots, look)}.jpg`) : null, sw = TV ? 240 : 200;
+  return <View {...pan.panHandlers} style={{ flex: 1 }} onLayout={(e) => { w.current = e.nativeEvent.layout.width; }}><TVFocusGuideView trapFocusLeft trapFocusRight><Tap first={first} focusable={TV} accessibilityRole="adjustable" accessibilityLabel="Position" accessibilityValue={{ text: `${clock(at)} of ${clock(len)}` }} pointerEvents={TV ? 'auto' : 'none'} onFocus={() => { setF(true); focus(true); }} onBlur={() => { setF(false); focus(false); }} onPress={() => p.toggle()} style={{ height: TV ? 28 : 40, justifyContent: 'center' }}>
+    <View style={{ height: h, borderRadius: 9, backgroundColor: '#ffffff40', overflow: 'hidden' }}><View style={{ position: 'absolute', height: h, width: pct(s.buffered), backgroundColor: '#ffffff40' }} /><View style={{ position: 'absolute', height: h, width: pct(at), backgroundColor: C.main }} /></View>
+    <View style={{ position: 'absolute', left: pct(at), marginLeft: f ? -10 : -7, width: f ? 20 : 14, height: f ? 20 : 14, borderRadius: 99, backgroundColor: '#fff' }} />
+    {shot && <View pointerEvents="none" style={{ position: 'absolute', bottom: drag !== null ? 72 : 34, left: Math.max(0, Math.min(w.current - sw - 6, (look! / len) * w.current - sw / 2 - 3)), padding: 3, borderRadius: C.r(10), backgroundColor: '#000000e6' }}><Image source={{ uri: shot }} fadeDuration={0} style={{ width: sw, height: (sw * shots!.height) / shots!.width, borderRadius: C.r(7) }} /></View>}
+    {drag !== null && <View style={{ position: 'absolute', bottom: 36, left: pct(at), marginLeft: -40, width: 80, alignItems: 'center' }}><View style={{ backgroundColor: C.main, borderRadius: C.r(7), paddingHorizontal: 9, paddingVertical: 3 }}><T w={700} s={14} c={C.onMain}>{clock(drag)}</T></View></View>}
+  </Tap></TVFocusGuideView></View>;
+}
 /** A live channel's timeline: what aired, how much of it is still here, where live is and where you are. Phones can drag it; on a TV the arrow keys move along it. */
 export function AirTrack({ player, air, hold, lit }: { player: Player; air: Air; hold: (h: boolean) => void; lit?: boolean }) {
   const p = player.playback, C = useC(), [drag, setDrag] = useState<number | null>(null), w = useRef(1), x0 = useRef(0), now = useRef({ p, air }); now.current = { p, air };
@@ -84,12 +99,15 @@ export function AirTrack({ player, air, hold, lit }: { player: Player; air: Air;
 /** Turns a phone sideways while `on`, and back to how it was held afterwards: simply unlocking can leave it sideways. */
 export function useSideways(on: boolean) {
   useEffect(() => {
-    if (TV || !on) return;
-    const before = Orientation.getOrientationAsync().catch(() => Orientation.Orientation.PORTRAIT_UP), quiet = () => {};
-    void before.then(() => Orientation.lockAsync(Orientation.OrientationLock.LANDSCAPE)).catch(quiet);
-    return () => { void before.then(async (o) => { const wide = o === Orientation.Orientation.LANDSCAPE_LEFT || o === Orientation.Orientation.LANDSCAPE_RIGHT; if (!wide) { await Orientation.lockAsync(Orientation.OrientationLock.PORTRAIT_UP); await new Promise((r) => setTimeout(r, 600)); } await Orientation.unlockAsync(); }).catch(quiet); };
+    if (TV || !on) return; sideways++;
+    const before = (upright ??= Orientation.getOrientationAsync().catch(() => Orientation.Orientation.PORTRAIT_UP)), quiet = () => {};
+    void before.then(() => (sideways ? Orientation.lockAsync(Orientation.OrientationLock.LANDSCAPE) : undefined)).catch(quiet);
+    // The next episode has its own player, which is there before this one is gone. The phone stays as it is then.
+    return () => { sideways--; setTimeout(() => { if (sideways || !upright) return; upright = null; void before.then(async (o) => { const wide = o === Orientation.Orientation.LANDSCAPE_LEFT || o === Orientation.Orientation.LANDSCAPE_RIGHT; if (!wide) { await Orientation.lockAsync(Orientation.OrientationLock.PORTRAIT_UP); await new Promise((r) => setTimeout(r, 600)); } if (!sideways) await Orientation.unlockAsync(); }).catch(quiet); }, 120); };
   }, [on]);
 }
+/** How many players want the phone sideways, and how it was held before the first of them. */
+let sideways = 0, upright: Promise<Orientation.Orientation> | null = null;
 /** Leaving the app pauses. Coming back carries on, on a live channel as far as its buffer allows, and in a group where the others are by then. */
 export function useBackground(player: Player, party?: Together | null) {
   const group = useRef(party); group.current = party;

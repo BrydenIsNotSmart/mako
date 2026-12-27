@@ -38,7 +38,7 @@ export class Together {
     if (resume && this.view?.playing && !this.p.wants) this.p.play();
     void this.api.post(`/together/${this.code}/leave`, { me: this.me }).catch(() => {});
   }
-  private away() { this.run++; this.hold?.abort(); clearInterval(this.timer); this.timer = undefined; clearTimeout(this.wish?.timer); this.wish = undefined; this.pace(1); }
+  private away() { this.run++; this.hold?.abort(); clearInterval(this.timer); this.timer = undefined; if (this.wish) { clearTimeout(this.wish.timer); this.wish = undefined; this.pending--; } this.pace(1); }
   /** The app went to the background, or came back. The others do not have to stop for that. */
   asleep(on: boolean) { if (on === !this.timer) return; if (on) { this.p.quietly(() => this.p.pause()); this.stop(false); } else { this.view = null; this.told = ''; this.start(); } }
   /** The next episode, for everyone. */
