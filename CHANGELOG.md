@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 0.3.2
 
 - **Desktop and Android: updates from inside the app.** Mako says when there is a new version and what is new in it, and one button downloads and installs it. It never does anything during a video, and it can be turned off. On Linux and Android the system asks before it installs. This version still has to be installed by hand; the ones after it do not.
 - **Android: the glow behind Home** fades out smoothly instead of ending in a hard line, moves with the page and keeps to the background color you chose.
