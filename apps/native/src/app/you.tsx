@@ -6,6 +6,7 @@ import { QUALITIES, SKIP_LINES, STEREO, useApi, useMe, useSend, type Me } from '
 import { Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, STEPS, T, Tap, toast, TV } from '../kit.tsx';
 import { useSession } from '../session.tsx';
 import { prefs } from '../store.ts';
+import { UpdateLine } from '../update.tsx';
 import { deviceCaps } from '../../modules/caps';
 
 export default function You() {
@@ -22,6 +23,7 @@ export default function You() {
     {SKIP_LINES.map(([k, name]) => <Skip key={k} k={k} name={name} />)}
     {deviceCaps().surround && <Skip k={STEREO} name="Always stereo sound" icon="volume" />}
     <Line icon="sliders" label="Video quality" hint={QUALITIES.find((x) => x.value === q)?.label} onPress={() => setSheet('quality')} />
+    <UpdateLine />
     {me.admin && !TV && <><Group title="Server" /><Line icon="gear" label="Server settings" hint="Opens in your browser" onPress={() => void Linking.openURL(`${api.base}/settings`)} /></>}
     <Group title="Account" /><Line icon="out" label="Sign out" onPress={s.signOut} /><Line icon="swap" label="Use another server" onPress={() => setSheet('leave')} />
     <Sheet open={sheet === 'quality'} title="Video quality" onClose={() => setSheet(null)}>{QUALITIES.map((x) => <Line key={x.value} first={x.value === q} on={x.value === q} label={x.label} hint={x.value ? undefined : 'Best picture, uses the most data'} onPress={() => { prefs.set('quality', x.value); setQ(x.value); setSheet(null); }} />)}</Sheet>

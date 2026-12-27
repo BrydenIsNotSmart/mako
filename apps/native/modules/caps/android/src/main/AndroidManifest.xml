@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- For updates of Mako itself. Android still asks before every one. -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <application>
+    <!-- Lets Android's installer read the downloaded update, and nothing else. -->
+    <provider android:name=".UpdateFiles" android:authorities="${applicationId}.update" android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/mako_update" />
+    </provider>
+  </application>
+</manifest>

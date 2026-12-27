@@ -7,7 +7,7 @@ import { RouterProvider } from 'react-router/dom';
 import { Api, ApiError, ApiProvider, newQueryClient, STYLE, styleOf, useAct, useApi, useMe, useServer } from '@mako/core';
 import { Avatar, Brand, I, Loading, Pop, prefs, Problem, Toasts, attempt, wear } from './ui.tsx';
 import { Join, Setup, SignIn } from './pages/gate.tsx';
-import { Door, who } from './platform.tsx';
+import { Door, UpdateNote, who } from './platform.tsx';
 import { HomePage } from './pages/home.tsx';
 import { LibraryPage } from './pages/library.tsx';
 import { TitlePage } from './pages/title.tsx';
@@ -61,6 +61,7 @@ function Shell() {
     </header>
     <main className="page"><Suspense fallback={<Loading />}><Outlet /></Suspense></main>
     <nav className="tabs" aria-label="Main">{links.map(([to, icon, name]) => <NavLink key={to} to={to} end><I n={icon} />{name}{count(to)}</NavLink>)}</nav>
+    <UpdateNote />
     {find && <Search onClose={() => setFind(false)} />}
   </>;
 }

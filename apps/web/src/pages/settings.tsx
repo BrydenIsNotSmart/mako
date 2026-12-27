@@ -3,10 +3,11 @@ import { Link, Navigate, useParams } from 'react-router';
 import { accentOf, ago, avatar, BACK_NAMES, BACKS, bytes, CORNER_NAMES, CORNERS, faces, GENRES, genreHex, HUE, HUE_NAMES, HUES, LOGO_NAMES, LOGOS, palette, STYLE, plural, SKIP_LINES, span, useAct, useApi, useApps, useDevices, useInvites, useLibraries, useMe, useRecordings, useSend, useServer, useSettings, useSources, useStatus, useStyle, useUsers, type Access, type Alert, type AlertEvent, type AlertKind, type Asking, type GetApp, type IconName, type Library, type RemoteStatus, type Settings as Conf, type Step, type Style, type User } from '@mako/core';
 import { attempt, Avatar, Bar, Dialog, Field, I, Pop, prefs, Select, toast, useTitleTag, copy } from '../ui.tsx';
 import { Activity, Confirm, Devices, Log, Overview, Pane, Wait } from './admin.tsx';
+import { AppPage } from '../platform.tsx';
 import { ArrForm, FolderPicker, LibraryForm, SourceForm, TmdbForm } from './forms.tsx';
 
 const PAGES: [string, IconName, string, () => React.ReactNode][] = [['overview', 'home', 'Overview', Overview], ['activity', 'chart', 'Activity', Activity], ['libraries', 'folder', 'Libraries', Libraries], ['live', 'guide', 'Live TV', LiveTv], ['family', 'people', 'Family', Family], ['requests', 'compass', 'Requests', Asks], ['devices', 'tv', 'Devices', Devices], ['remote', 'globe', 'Away from home', Remote], ['playback', 'sliders', 'Playback', Playing], ['alerts', 'bell', 'Notifications', Alerts], ['general', 'gear', 'General', General], ['log', 'list', 'Log', Log]];
-const MINE: typeof PAGES = [['profile', 'user', 'Profile', Profile], ['look', 'brush', 'Appearance', Appearance], ['link', 'plus', 'Sign in a TV', LinkTv]];
+const MINE: typeof PAGES = [['profile', 'user', 'Profile', Profile], ['look', 'brush', 'Appearance', Appearance], ['link', 'plus', 'Sign in a TV', LinkTv], ...(AppPage ? [['app', 'refresh', 'This app', AppPage] as (typeof PAGES)[number]] : [])];
 export default function Settings() {
   const me = useMe().data!, { tab = me.admin ? 'overview' : 'profile' } = useParams(), all = me.admin ? [...PAGES, ...MINE] : MINE, page = all.find((p) => p[0] === tab); useTitleTag(page?.[2] ?? 'Settings');
   const side = useRef<HTMLElement>(null); useEffect(() => { const n = side.current, on = n?.querySelector<HTMLElement>('[aria-current]'); if (n && on) n.scrollLeft = on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2; }, [tab]);

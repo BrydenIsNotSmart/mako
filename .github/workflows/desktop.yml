@@ -42,6 +42,9 @@ jobs:
         with: { name: "pictures-${{ matrix.name }}", path: apps/desktop/pictures, if-no-files-found: ignore }
       - if: success() || failure()
         run: pnpm tauri build
+      # Installs that build, puts the program for tests in its place, and has it update itself from a pretend release.
+      - if: matrix.name != 'linux'
+        run: node test/update.mjs src-tauri/target/debug/mako-desktop${{ matrix.name == 'windows' && '.exe' || '' }} "$(ls src-tauri/target/release/bundle/${{ matrix.name == 'windows' && 'nsis/*.exe' || 'dmg/*.dmg' }})"
       - if: success() || failure()
         uses: actions/upload-artifact@v4
         with:

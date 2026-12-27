@@ -11,6 +11,7 @@ import { Intro } from '../intro.tsx';
 import { Btn, Failed, Middle, Toasts, TV, useC, Wear } from '../kit.tsx';
 import { Listen } from '../link.tsx';
 import { SessionProvider, useSession } from '../session.tsx';
+import { UpdateWatch } from '../update.tsx';
 
 void SplashScreen.preventAutoHideAsync();
 export default function Root() { return <SafeAreaProvider><SessionProvider><Dressed /></SessionProvider></SafeAreaProvider>; }
@@ -30,6 +31,6 @@ function Body() {
 function Inside() {
   const s = useSession(), me = useMe(), { bg } = useC();
   useEffect(() => { if (me.data) s.learn(me.data); }, [me.data]);
-  if (me.data) return <><Listen /><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: bg }, animation: TV ? 'fade' : 'default' }}><Stack.Screen name="watch/[kind]/[id]" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} /></Stack></>;
+  if (me.data) return <><Listen /><UpdateWatch /><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: bg }, animation: TV ? 'fade' : 'default' }}><Stack.Screen name="watch/[kind]/[id]" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} /></Stack></>;
   return me.error ? <Failed error={me.error} retry={s.retry} /> : <Middle busy />;
 }

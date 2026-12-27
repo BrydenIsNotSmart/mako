@@ -19,6 +19,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow = "1"
+# Already part of the app, for HTTPS. Here it checks the signature on updates.
+aws-lc-rs = "1"
 futures = "0.3"
 keepawake = "0.6"
 libc = "0.2"

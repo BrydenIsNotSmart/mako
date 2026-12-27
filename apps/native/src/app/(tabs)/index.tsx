@@ -1,10 +1,11 @@
 import { useCallback, useRef, useState, type RefObject } from 'react';
-import { FlatList, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Animated, FlatList, RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { episodeCode, facts, span, useAct, useDebounced, useHome, useMe, useOnNow, useTitle, type Card } from '@mako/core';
 import { Crown, CROWN, CrownArt, Going, Header, Now, Poster, POSTER, Rail, WIDE, watchPath } from '../../cards.tsx';
 import { Art, Bar, Btn, Failed, Icon, Middle, PAD, Pic, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
+import { UpdateCard } from '../../update.tsx';
 
 export default function Home() {
   const home = useHome(), me = useMe().data!, now = useOnNow(me.hasLive && (me.live || me.admin)), act = useAct();
@@ -17,12 +18,14 @@ export default function Home() {
 }
 type Props = { h: NonNullable<ReturnType<typeof useHome>['data']>; now: NonNullable<ReturnType<typeof useOnNow>['data']> };
 function Pocket({ h, now, refresh }: Props & { refresh: () => Promise<unknown> }) {
-  const C = useC(), { width, height } = useWindowDimensions(), [busy, setBusy] = useState(false), wide = width > height && width > 700, first = h.continue[0], hero = first ?? h.hero[0], e = hero?.episode, w = wide ? width * 0.55 : width - PAD * 2;
+  const C = useC(), { width, height } = useWindowDimensions(), [busy, setBusy] = useState(false), wide = width > height && width > 700, first = h.continue[0], hero = first ?? h.hero[0], e = hero?.episode, w = wide ? width * 0.55 : width - PAD * 2, [y] = useState(() => new Animated.Value(0));
   return <View style={{ flex: 1 }}>
-    {hero?.backdrop && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 460, opacity: 0.45 }}><Pic src={hero.backdrop} w={320} blurRadius={60} style={StyleSheet.absoluteFill} /><LinearGradient colors={['transparent', '#0f1626']} style={StyleSheet.absoluteFill} /></View>}
+    {/* The light of the artwork. It moves with the page, and is all gone before it ends. */}
+    {hero?.backdrop && <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 620, transform: [{ translateY: y.interpolate({ inputRange: [0, 620], outputRange: [0, -620], extrapolate: 'clamp' }) }] }}><Pic src={hero.backdrop} w={320} blurRadius={60} style={[StyleSheet.absoluteFill, { opacity: 0.45 }]} /><LinearGradient colors={[`${C.bg}00`, `${C.bg}59`, `${C.bg}b8`, `${C.bg}f0`, C.bg]} locations={[0, 0.35, 0.65, 0.87, 1]} style={StyleSheet.absoluteFill} /></Animated.View>}
     <Header />
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} refreshControl={<RefreshControl tintColor="#fff" refreshing={busy} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}>
+    <Animated.ScrollView onScroll={Animated.event([{ nativeEvent: { contentOffset: { y } } }], { useNativeDriver: true })} scrollEventThrottle={16} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} refreshControl={<RefreshControl tintColor="#fff" refreshing={busy} onRefresh={() => { setBusy(true); void refresh().finally(() => setBusy(false)); }} />}>
       {h.rows.find((r) => r.id === 'together')?.items.map((c) => c.together && <Tap key={c.together.code} accessibilityLabel={`Watch ${c.title} with ${c.together.who.join(' and ')}`} onPress={() => router.push({ pathname: '/watch/[kind]/[id]', params: { kind: c.together!.kind, id: String(c.together!.id), with: c.together!.code } })} style={[st.row, { gap: 11, marginHorizontal: PAD, marginBottom: 14, padding: 12, borderRadius: C.r(14), backgroundColor: C.raise }]}><Icon n="people" size={21} /><T w={600} s={14.5} numberOfLines={1} style={{ flex: 1 }}>{c.title} with {c.together.who.join(', ')}</T><T w={700} s={14.5} c={C.main}>Join</T></Tap>)}
+      <UpdateCard />
       {hero && <View style={[{ paddingHorizontal: PAD, gap: 14 }, wide && { flexDirection: 'row', gap: 24 }]}>
         <Tap onPress={() => router.push(first ? watchPath(hero) : `/title/${hero.id}`)} accessibilityLabel={hero.title}><Art title={hero.title} src={(e?.still?.startsWith('frame:') ? hero.backdrop ?? e.still : e?.still) ?? hero.backdrop} wide width={w} radius={14}>{first && hero.progress ? <Bar at={hero.progress} style={st.under} /> : null}</Art></Tap>
         <View style={{ flex: wide ? 1 : undefined }}><T w={600} s={14} soft>{first ? (hero.progress ? 'Continue watching' : 'Next episode') : 'Recently added'}</T><T w={800} s={30} style={{ marginTop: 4, marginBottom: 6 }}>{hero.title}</T><T w={500} s={14.5} soft>{e ? `${episodeCode(e)} · ${e.name}` : facts(hero).join('   ')}</T>
@@ -31,7 +34,7 @@ function Pocket({ h, now, refresh }: Props & { refresh: () => Promise<unknown> }
       {h.continue.length > 1 && <Rail title="Continue watching" data={h.continue.slice(1)} width={WIDE} id={(c) => c.id} render={(c) => <Going c={c} />} />}
       {now.length > 0 && <Rail title="On now" data={now} width={WIDE} id={(c) => c.id} render={(c) => <Now c={c} />} more={() => router.navigate('/live')} />}
       {h.rows.filter((r) => r.id !== 'together').map((r) => <Rail key={r.id} title={r.title} data={r.items} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} more={r.id === 'list' ? () => router.push('/list') : r.id === 'movies' ? () => router.navigate('/movies') : r.id === 'shows' ? () => router.navigate('/shows') : undefined} />)}
-    </ScrollView>
+    </Animated.ScrollView>
   </View>;
 }
 /** The TV home: whatever the remote is on fills the top of the screen, rows move underneath. */

@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Mako for the desktop: the web app in a window of its own, with a real video player behind it.
-mod keys; mod link; mod mpv; mod stage;
+mod keys; mod link; mod mpv; mod stage; mod update;
 
 use std::sync::{Arc, Mutex};
 
@@ -85,9 +85,10 @@ fn main() {
             if !path.starts_with("/api/") { answer.respond(page(&app, &path)); return; }
             let l = app.state::<Desk>().link.clone(); tauri::async_runtime::spawn(async move { answer.respond(l.pass(r).await) });
         })
-        .invoke_handler(tauri::generate_handler![start, scan, reach, connect, forget, play, on, save, gone, #[cfg(feature = "drive")] said])
+        .invoke_handler(tauri::generate_handler![start, scan, reach, connect, forget, play, on, save, gone, update::latest, update::fetch_update, update::install_update, #[cfg(feature = "drive")] said])
         .setup(move |app| {
             let link = Arc::new(Link::new(app.path().app_config_dir()?.join("server.json")));
+            app.manage(update::Update::default());
             app.manage(Desk { link, player: Mutex::new(None), layers: true.into(), keys: keys::Keys::new(app.handle().clone()) });
             let own = |u: &tauri::Url| u.scheme() == "mako" || u.host_str() == Some("mako.localhost");
             let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol("mako://localhost/".parse()?))

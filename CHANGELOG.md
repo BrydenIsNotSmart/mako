@@ -1,5 +1,10 @@
 # Changelog
 
+## Not released yet
+
+- **Desktop and Android: updates from inside the app.** Mako says when there is a new version and what is new in it, and one button downloads and installs it. It never does anything during a video, and it can be turned off. On Linux and Android the system asks before it installs. This version still has to be installed by hand; the ones after it do not.
+- **Android: the glow behind Home** fades out smoothly instead of ending in a hard line, moves with the page and keeps to the background color you chose.
+
 ## 0.3.1
 
 Playback was tried with about fifty kinds of files and channels in a browser, the desktop app, Android, Android TV and a Roku simulator. Update the server and the apps to get all of this.

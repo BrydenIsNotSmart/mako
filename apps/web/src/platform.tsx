@@ -15,6 +15,10 @@ export function Door({ children }: { api: Api; children: ReactNode }) { return <
 /** The way to a different server, for whoever is not signed in. */
 export function Elsewhere(): ReactNode { return null; }
 
+/** Newer versions of the app itself: a note about one, and a page in the settings. A browser always gets the server's own. */
+export function UpdateNote(): ReactNode { return null; }
+export const AppPage = null as null | (() => ReactNode);
+
 export const isFull = () => !!document.fullscreenElement;
 export const leaveFull = () => { if (isFull()) void document.exitFullscreen(); };
 export const fullscreen = (el: Element | null) => void (isFull() ? document.exitFullscreen() : el?.requestFullscreen?.())?.catch(() => {});

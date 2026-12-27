@@ -218,6 +218,14 @@ pnpm run build    # src-tauri/target/release/bundle
 
 Ready-made ones are in the [releases](https://github.com/BrydenIsNotSmart/mako/releases). No company vouches for them, so Windows and macOS warn before the first start: "More info, Run anyway" on Windows, and System Settings, Privacy & Security, "Open Anyway" on a Mac.
 
+### Updates
+
+The desktop and Android apps ask GitHub for the latest release when they open and once a day. That request says nothing about you or your server. If there is a newer one, they say so, never during a video, and install it when you press Update. You can turn this off under Settings, This app, or under You on Android.
+
+- An app may be newer than its server only in the last number. If the server has to go first, the app tells its owner and offers nothing to anyone else.
+- **Desktop:** every release has `SHA256SUMS`, signed with Mako's key, and an app only installs what is on that list. On Linux the package manager installs it (pacman, apt, dnf or zypper) and the system asks for your password. A copy you built yourself and run from its folder only links to the download.
+- **Android:** Android checks that an update is signed with the same key, and asks before it installs. The first time, it also wants permission for Mako to install apps.
+
 ## The Roku app
 
 The app is not in the Roku store. It goes on over the network, with the Roku in developer mode:
@@ -256,13 +264,13 @@ pnpm dev:web      # port 5173, talks to the server on 8470
 pnpm check        # types and tests
 ```
 
-A release: `node scripts/version.mjs 0.3.0`, write what changed in `CHANGELOG.md`, commit, and push the tag `v0.3.0`. GitHub builds every app and publishes them. Running the workflow "Release" by hand builds them without publishing.
+A release: `node scripts/version.mjs 0.3.0`, write what changed in `CHANGELOG.md`, commit, and push the tag `v0.3.0`. GitHub builds every app, signs the list of downloads with the secret `UPDATE_KEY` and publishes them. Only a change of the last number may work with older servers of the same line; if the apps need something new from the server, raise the middle one. Running the workflow "Release" by hand builds them without publishing.
 
 ## Not there yet
 
 - iOS: the code is shared, but it has never been built or run.
 - Skipping recaps, unless the file has a chapter for them.
-- Desktop: used for real on Linux with an AMD graphics card (Wayland and X11). On Windows and macOS only a short automatic test has run: open, play, pause, jump, full screen. The Mac build is for Apple chips, and the app does not update itself.
+- Desktop: used for real on Linux with an AMD graphics card (Wayland and X11). On Windows and macOS only a short automatic test has run: open, play, pause, jump, full screen. The Mac build is for Apple chips.
 - Roku: mostly tested in a simulator, and on one TCL Roku TV so far.
 - Downloads for offline viewing, music and photos.
 - Watching live TV or recordings together. Movies and episodes work.

@@ -10,6 +10,7 @@ import { Playback, type Engine } from '../src/playback.ts';
 import { TvLink } from '../src/tvs.ts';
 import { Together } from '../src/together.ts';
 import { requestLine, seasonsLine } from '../src/requests.ts';
+import { newer, readRelease, serverBehind, updateNote, Updates, whatsNew } from '../src/updates.ts';
 import { cuesAt, parseVtt } from '../src/subtitles.ts';
 import { calm, colors, cssVars, hex, styleOf } from '../src/theme.ts';
 
@@ -206,4 +207,23 @@ test('watching together', async () => {
   p.toggle(); await wait(20); assert.ok(sent.some((x) => x.do === 'play'));
   p.seek(300); p.seek(310); await wait(420); assert.deepEqual(sent.filter((x) => x.do === 'seek').map((x) => x.to), [310], 'quick steps are one jump');
   t.stop(); assert.equal(p.party, null); assert.ok(sent.at(-1).path.endsWith('/leave')); void p.close();
+});
+
+test('which update to offer, and what to say about it', () => {
+  assert.ok(newer('0.10.0', '0.9.9') && newer('v1.0.0', '0.99.0') && !newer('0.3.1', '0.3.1') && !newer('0.3.0', '0.3.1'));
+  assert.ok(serverBehind('0.3.1', '0.4.0') && !serverBehind('0.3.0', '0.3.2') && !serverBehind('0.4.0', '0.3.2') && !serverBehind(undefined, '9.0.0'));
+  assert.throws(() => readRelease({ tag_name: 'nightly' }, true)); assert.deepEqual(readRelease({ tag_name: 'v0.4.0', body: null }, false), { version: '0.4.0', notes: '', self: false });
+  const notes = 'Some words first.\n\n- **Android TV and Roku: Back goes up.** One step\n  at a time.\n- **Roku: only there.** Yes.\n- **A channel: carries on.** See [this](https://x.y) and `that`.\n- Web: small things.\n\n**Good to know**\n\n- Plain.\n';
+  assert.deepEqual(whatsNew(notes, ['Android TV']).map((x) => x.lead || x.text), ['Android TV and Roku: Back goes up.', 'A channel: carries on.', 'Plain.']);
+  assert.deepEqual(whatsNew(notes, ['Desktop', 'Web']), [{ lead: 'A channel: carries on.', text: ' See this and that.' }, { lead: '', text: 'Web: small things.' }, { lead: '', text: 'Plain.' }]);
+});
+test('an update waits for the end of what plays, and "not now" is remembered', async () => {
+  const kept = new Map<string, unknown>(), did: string[] = []; let busy = true, fail = '';
+  const prefs = { get: <T,>(k: string, or: T) => (kept.has(k) ? kept.get(k) as T : or), set: (k: string, v: unknown) => void kept.set(k, v) };
+  const make = () => new Updates({ current: '0.3.1', prefs, busy: () => busy, find: async () => { if (fail) throw new Error(fail); return { version: '0.4.0', notes: '', self: true }; }, get: async (v, at) => { if (fail) throw fail; at(0.5); did.push(`get ${v}`); }, install: async () => { did.push('install'); } });
+  const u = make(); fail = 'offline'; await u.check(true); assert.equal(u.state.error, ''); await u.check(); assert.equal(u.state.error, 'offline'); fail = '';
+  await u.check(); assert.equal(updateNote(u.state, '0.4.0', false), 'offer'); assert.equal(updateNote(u.state, '0.3.1', false), null); assert.equal(updateNote(u.state, '0.3.1', true), 'server');
+  fail = 'broken'; await u.get(); assert.deepEqual([u.state.step, u.state.error], ['idle', 'broken']); fail = '';
+  await u.get(); assert.equal(u.state.step, 'ready'); assert.deepEqual(did, ['get 0.4.0']); busy = false; await u.install(); assert.deepEqual(did, ['get 0.4.0', 'install']);
+  const v = make(); await v.check(); v.later(); assert.equal(updateNote(v.state, '0.4.0', true), null); const w = make(); await w.check(); assert.equal(updateNote(w.state, '0.4.0', true), null, 'also after a new start'); w.turn(false); assert.equal(make().state.on, false);
 });

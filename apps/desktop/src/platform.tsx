@@ -9,8 +9,10 @@ import { Frame } from '../../web/src/pages/gate.tsx';
 import { Field, I, Loading, Spinner, toast } from '../../web/src/ui.tsx';
 import { have } from './engine.ts';
 import { lay } from './hole.ts';
+import { playing } from './update.tsx';
 
 export { createPlayer } from './engine.ts';
+export { AppPage, UpdateNote } from './update.tsx';
 
 export const who = { device: 'Computer', platform: 'desktop' };
 
@@ -71,7 +73,7 @@ export function useFull() {
   return f;
 }
 /** The window waits a moment before it goes, so that the server learns where this stopped. */
-const open = new Set<Player>();
+const open = new Set<Player>(); playing.now = () => open.size > 0;
 const save = (what: { url?: string; name: string; text: string }) => void invoke<string>('save', what).then((n) => toast(`Saved in Downloads as ${n}`), () => toast('The file could not be saved'));
 export const saveText = (name: string, text: string) => save({ name, text });
 // A window like this one cannot download links by itself.
