@@ -1,5 +1,10 @@
 # Changelog
 
+## Not released yet
+
+- **Roku: the ring around a face** on "Who is watching?" is a circle.
+- **Roku TVs with 720p menus:** posters no longer have a thin bright line beside their rounded corners.
+
 ## 0.4.0
 
 Update the server first, then the apps.

@@ -38,8 +38,11 @@ const patch = (file, r, body) => { const n = 2 * r + 2, e = n + 2, mid = r + 1, 
 const sizes = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 for (const r of sizes(2, 96)) patch(`r${r}`, r, (n) => `<rect width="${n}" height="${n}" rx="${r}" fill="#fff"/>`);
 for (const [name, w, all] of [['ring', 6, sizes(2, 100)], ['thin', 4, sizes(4, 34)]]) for (const r of all) patch(`${name}${r}`, r, (n) => `<rect x="${w / 2}" y="${w / 2}" width="${n - w}" height="${n - w}" rx="${Math.max(0, r - w / 2)}" fill="none" stroke="#fff" stroke-width="${w}"/>`);
-/** What is outside a rounded picture, painted in the page's colour: a Roku cannot round a picture itself. */
-for (const r of sizes(2, 50)) patch(`corner${r}`, r, (n) => `<path fill-rule="evenodd" fill="#fff" d="M0 0H${n}V${n}H0ZM${r} 0A${r} ${r} 0 0 0 0 ${r}V${n - r}A${r} ${r} 0 0 0 ${r} ${n}H${n - r}A${r} ${r} 0 0 0 ${n} ${n - r}V${r}A${r} ${r} 0 0 0 ${n - r} 0Z"/>`);
+// Around the faces on "Who is watching?", which are bigger than the corners above go.
+draw('circle', svg(212, 212, '<circle cx="106" cy="106" r="103" fill="none" stroke="#fff" stroke-width="6"/>'));
+/** What is outside a rounded picture, painted in the page's colour: a Roku cannot round a picture itself.
+ *  It reaches 2 further out at the corners, because on a 720p screen the picture can end a pixel later than this does. */
+for (const r of sizes(2, 50)) { const c = r + 2, one = `M0 0H${c}V2A${r} ${r} 0 0 0 2 ${c}H0Z`; patch(`corner${r}`, c, (n) => [[0, 0, 1, 1], [n, 0, -1, 1], [0, n, 1, -1], [n, n, -1, -1]].map(([x, y, a, b]) => `<path transform="translate(${x} ${y}) scale(${a} ${b})" fill="#fff" d="${one}"/>`).join('')); }
 
 const fade = (file, w, h, stops, dir) => draw(file, svg(w, h, `<defs><linearGradient id="g" ${dir}>${stops.map(([o, a]) => `<stop offset="${o}" stop-color="#fff" stop-opacity="${a}"/>`).join('')}</linearGradient></defs><rect width="${w}" height="${h}" fill="url(#g)"/>`));
 const down = 'x1="0" y1="0" x2="0" y2="1"', across = 'x1="0" y1="0" x2="1" y2="0"';

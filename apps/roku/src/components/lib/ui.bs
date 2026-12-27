@@ -41,6 +41,10 @@ sub resize(n as object, w as dynamic, h as dynamic)
     n.width = w * 2
     n.height = h * 2
 end sub
+' Rounds off a picture by painting over its corners, and a little past them.
+function cut(parent as object, w as dynamic, h as dynamic, r as dynamic, color as string) as object
+    return add(parent, "Poster", { uri: shape("corner", corner(r), w, h), translation: [-2, -2], width: w * 2 + 4, height: h * 2 + 4, blendColor: color })
+end function
 ' The remote is here: a ring around the outside.
 function halo(parent as object, w as dynamic, h as dynamic, r = 10 as dynamic) as object
     return add(parent, "Poster", { uri: shape("ring", corner(r) + 5), translation: [-10, -10], width: w * 2 + 20, height: h * 2 + 20, blendColor: colors().main, visible: false })
@@ -162,7 +166,7 @@ class Art
         m.name.translation = [w * 0.18, 0]
         want = pick(wide, 480, 400)
         m.img = pic(m.root, invalid, 0, 0, w, m.h, want)
-        m.mask = add(m.root, "Poster", { uri: shape("corner", corner(radius), w, m.h), width: w * 2, height: m.h * 2, blendColor: colors().bg })
+        m.mask = cut(m.root, w, m.h, radius, colors().bg)
     end function
     sub set(title as string, src as dynamic)
         bare = not some(src)
@@ -249,7 +253,7 @@ class Logo
         m.name = text(m.root, { s: w * 0.24, w: "700", c: colors().soft, width: w, h: h, align: "center" })
         m.img = add(m.root, "Poster", { width: w * 2, height: h * 2, loadWidth: w * 2, loadHeight: h * 2, loadDisplayMode: "scaleToFit" })
         signed(m.img)
-        if back <> "" then m.mask = add(m.root, "Poster", { uri: shape("corner", corner(7), w, h), width: w * 2, height: h * 2, blendColor: back })
+        if back <> "" then m.mask = cut(m.root, w, h, 7, back)
     end function
     sub paper(color as string)
         if m.mask <> invalid then m.mask.blendColor = color
