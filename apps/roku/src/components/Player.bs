@@ -26,6 +26,9 @@ sub init()
     m.clock = CreateObject("roTimespan")
     m.carried = 0
     m.cut = 0
+    m.high = -1.0
+    m.dried = invalid
+    m.dries = []
     renew()
     m.top.quality = 0
     m.cues = []
@@ -84,6 +87,8 @@ sub open(kind as string, id as string, start = invalid as dynamic, queue = "" as
     m.burn = invalid
     m.track = invalid
     m.retries = 0
+    m.dried = invalid
+    m.dries = []
     m.want = true
     m.queue = queue
     m.seed = seed
@@ -204,7 +209,16 @@ sub onPlay(res as object, c as object)
         t.duration = s.duration
     end if
     m.since = t.position
-    startVideo(s)
+    ' The furthest that was shown. The first piece can begin a little before what was asked for.
+    m.high = -1.0
+    carries = m.live and c.where <> invalid
+    if carries then carries = c.where.seen <> invalid
+    if carries
+        ' The server answers once there is something new. A Roku that waits for that itself loses another five seconds.
+        api("GET", m.global.base + s.url, invalid, onFresh, s, { as: "text", timeout: 75000 })
+    else
+        startVideo(s)
+    end if
     later("ping", 10000, "onPing")
     later("guard", 45000, "onGuard")
     if m.burn = invalid and m.cues.count() = 0 then autoSubtitle(s)
@@ -217,6 +231,10 @@ function rel(o as object, k as string) as float
     if o[k + "_f"] <> invalid then f = o[k + "_f"]
     return (o[k] - m.top.base) + f
 end function
+sub onFresh(res as object, s as object)
+    if m.top.session = invalid or m.top.session.id <> s.id then return
+    if res.ok then startVideo(s) else failed(true)
+end sub
 sub startVideo(s as object)
     content = CreateObject("roSGNode", "ContentNode")
     url = m.global.base + s.url
@@ -337,7 +355,8 @@ sub onPing()
     later("ping", 10000, "onPing")
 end sub
 sub onGuard()
-    if m.started <> true and m.top.status = "loading" then failed(false)
+    ' A channel that is silent for so long is not a stream this Roku cannot play.
+    if m.started <> true and m.top.status = "loading" then failed(m.dried <> invalid)
 end sub
 
 ' ---- A channel's timeline ----
@@ -378,7 +397,14 @@ sub onState()
     end if
     if m.top.session = invalid then return
     if s = "playing"
-        if m.started <> true and m.want then m.well.startup = cint((ms() - m.asked) / 10) / 100
+        if m.dried <> invalid
+            ' Going on after the channel ran dry is the end of a wait, not a start.
+            m.well.stalls += 1
+            m.well.stalled += (ms() - m.dried) / 1000
+            m.dried = invalid
+        else if m.started <> true and m.want
+            m.well.startup = cint((ms() - m.asked) / 10) / 100
+        end if
         settled()
         m.started = true
         never("guard")
@@ -395,6 +421,7 @@ sub onState()
         end if
     else if s = "buffering"
         if m.top.status = "playing"
+            if ms() - m.moved > 1500 and ranDry() then return
             m.top.status = "loading"
             ' Waiting right after a jump is what a jump looks like.
             if ms() - m.moved > 1500 then m.stuck = ms()
@@ -442,6 +469,10 @@ sub onPosition()
             end if
             at = m.startAt + (p - m.zero)
         end if
+        ' Going back on its own, after a wait too short to be told about.
+        if m.high < 0 then m.high = at
+        if at < m.high - 1.5 and m.video.state = "playing" and ranDry() then return
+        if at > m.high then m.high = at
         t.position = at
         hug(at)
         t.edge = larger(newest() - m.behindLive, t.from)
@@ -459,6 +490,23 @@ sub onPosition()
     drawCaptions()
     changed()
 end sub
+' Nothing was left to show. A Roku then joins a channel again about 18 seconds before its newest piece, and everybody
+' sees those seconds a second time. So the server is asked for what comes after the last picture instead, and waits until it has that.
+function ranDry() as boolean
+    if not m.live or m.started <> true or not m.want or m.top.seeking >= 0 then return false
+    ' If that does not help, the Roku may do it its own way.
+    recent = []
+    for each t in m.dries
+        if ms() - t < 60000 then recent.push(t)
+    end for
+    if recent.count() >= 4 then return false
+    recent.push(ms())
+    m.dries = recent
+    since = ms()
+    begin(whereNow())
+    m.dried = since
+    return true
+end function
 ' Falls back from the file itself, to a repackaged copy, to a conversion. gone: the stream itself ended.
 sub failed(gone as boolean)
     s = m.top.session
@@ -613,8 +661,12 @@ sub goLive()
 end sub
 function whereNow() as dynamic
     ' at: invalid is live. seen: what was shown already and should not come again.
-    if m.live and m.top.behind < 6 then return { at: invalid, seen: m.top.position }
     if m.top.seeking >= 0 then return { at: m.top.seeking }
+    if m.live
+        at = larger(m.top.position, m.high)
+        if m.top.behind < 6 then return { at: invalid, seen: at }
+        return { at: at, seen: at }
+    end if
     return { at: m.top.position }
 end function
 sub setQuality(q as integer)

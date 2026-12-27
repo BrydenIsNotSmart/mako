@@ -9,19 +9,25 @@ export interface ApiOptions { base: string; /** Stays the same when the server i
 /** Talks to one Mako server. The web app uses its own origin and a cookie; native apps pass a base address and token. */
 export class Api {
   base: string; readonly key: string; token: string | null; device: string; platform: string; onSignedOut?: () => void;
+  /** Looks for the server at every address it is known by, and says whether it answers. Only for apps that keep more than one. */ find?: () => Promise<boolean>;
+  private movers = new Set<() => void>(); private open = new Set<AbortController>();
+  /** Calls back when the server is reached another way from now on. */
+  onMove = (f: () => void) => { this.movers.add(f); return () => { this.movers.delete(f); }; };
+  /** The network changed. What is on its way over the old one may never arrive, so it is given up, and whoever asked asks again. */
+  move(base: string) { const same = base === this.base; this.base = base; for (const c of [...this.open]) c.abort(); if (!same) for (const f of [...this.movers]) f(); }
   constructor(o: ApiOptions) { this.base = o.base.replace(/\/$/, ''); this.key = o.key ?? this.base; this.token = o.token ?? null; this.device = o.device; this.platform = o.platform; this.onSignedOut = o.onSignedOut; }
 
   get headers(): Record<string, string> { return this.token ? { Authorization: `Bearer ${this.token}` } : {}; }
 
   async call<T>(method: string, path: string, body?: unknown, timeout = 60_000, end?: AbortSignal): Promise<T> {
-    const stop = new AbortController(); const timer = setTimeout(() => stop.abort(), timeout), quit = () => stop.abort(); end?.addEventListener('abort', quit); if (end?.aborted) quit();
+    const stop = new AbortController(); const timer = setTimeout(() => stop.abort(), timeout), quit = () => stop.abort(); end?.addEventListener('abort', quit); if (end?.aborted) quit(); this.open.add(stop);
     let r: Response;
     try {
       r = await fetch(`${this.base}/api${path}`, { method, signal: stop.signal, headers: { ...this.headers, ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
       // The desktop app answers for a server it cannot reach.
       if (r.headers.has('x-mako-away')) throw new Error();
-    } catch { throw new ApiError('The server cannot be reached. Check that it is on and that you are connected.', 0); }
-    finally { clearTimeout(timer); end?.removeEventListener('abort', quit); }
+    } catch { if (!end?.aborted) void this.find?.(); throw new ApiError('The server cannot be reached. Check that it is on and that you are connected.', 0); }
+    finally { clearTimeout(timer); this.open.delete(stop); end?.removeEventListener('abort', quit); }
     const j = await r.json().catch(() => null);
     if (!r.ok) {
       if (r.status === 401 && path !== '/login') this.onSignedOut?.();
@@ -30,7 +36,7 @@ export class Api {
     return j as T;
   }
   get<T>(path: string, timeout?: number) { return this.call<T>('GET', path, undefined, timeout); }
-  post<T = unknown>(path: string, body: unknown = {}) { return this.call<T>('POST', path, body); }
+  post<T = unknown>(path: string, body: unknown = {}, timeout?: number) { return this.call<T>('POST', path, body, timeout); }
   patch<T = unknown>(path: string, body: unknown) { return this.call<T>('PATCH', path, body); }
   delete<T = unknown>(path: string) { return this.call<T>('DELETE', path); }
 

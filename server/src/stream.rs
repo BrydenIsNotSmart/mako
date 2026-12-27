@@ -39,7 +39,8 @@ pub struct Play {
     over: Option<f64>, started: i64, state: Mutex<Seen>, /// The last piece this player asked for
     seg: AtomicUsize, /// When the playlist was first asked for
     opened: OnceLock<Instant>, /// The app carries on by itself after a silence, see Segs::playlist
-    keen: bool, /// Starts with a short list, see FEW
+    keen: bool, /// Has watched up to where this begins, and wants none of it again
+    seen: bool, /// Starts with a short list, see FEW
     few: bool, note: Note, /// What it is made of, its file ending and the sound that was picked
     probe: Probe, ext: String, track: Option<usize>, diary: Mutex<Diary>,
 }
@@ -77,14 +78,19 @@ impl Segs {
     }
     fn at(&self, t: f64) -> usize { let i = self.list.partition_point(|s| s.t <= t); self.list.get(i.saturating_sub(1)).map(|s| s.n).unwrap_or(0) }
     fn time(&self, n: usize) -> f64 { self.list.get(n.saturating_sub(self.list.front().map(|s| s.n).unwrap_or(0))).map(|s| s.t).unwrap_or(self.end) }
+    /// Where in the list to begin for `at`. Can be one past the end: the piece that is to come.
+    fn first(&self, at: f64, seen: bool) -> usize { let i = self.list.partition_point(|s| s.t + s.len <= at); if seen && self.list.get(i).is_some_and(|s| at - s.t > s.len / 2.0) { i + 1 } else { i } }
+    /// Whether somebody who carries on at `at` has something new to see, and on a Roku (`ts`) enough not to run dry again right away.
+    fn fresh(&self, at: f64, ts: bool) -> bool { if ts { self.list.get(self.first(at, true)).is_some_and(|s| self.end - s.t >= 4.0) } else { self.end - at > 1.5 } }
     fn covers(&self, t: f64) -> bool { !self.over && self.list.front().map(|s| s.t).unwrap_or(self.end) <= t + 1.0 && t <= self.end + 4.0 }
     /// The longest piece is told in whole seconds, rounded the way the HLS rules say. Players wait that long before they look again: told 3 for pieces
     /// of 2.002 s, they found the news so late that a channel stood still for a second shortly after it was opened.
     /// But they also give up after three and a half times that, and an app that is not `keen` would then show the last pieces again. It keeps the longer time.
     /// For a Roku (`ts`) the list begins at the moment that was asked for, because it ignores the hint about where to start.
-    fn playlist(&self, at: Option<f64>, ts: bool, few: bool, keen: bool) -> String {
+    /// For somebody who has `seen` everything up to there, it is the piece that begins nearest, so that as little as possible comes twice.
+    fn playlist(&self, at: Option<f64>, seen: bool, ts: bool, few: bool, keen: bool) -> String {
         use std::fmt::Write;
-        let skip = if ts { self.list.partition_point(|s| s.t + s.len <= at.unwrap_or(0.0)).min(self.list.len().saturating_sub(1)) } else { 0 };
+        let skip = if ts { self.first(at.unwrap_or(0.0), seen).min(self.list.len().saturating_sub(1)) } else { 0 };
         let Some(f) = self.list.get(skip) else { return String::new() };
         let mut p = format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:{}\n#EXT-X-INDEPENDENT-SEGMENTS\n", if keen { self.longest.round() } else { self.longest.ceil() }.max(LIVE_SEG), f.n);
         if let Some(t) = at.filter(|_| !ts) { let last = self.list.back().unwrap().t; let _ = writeln!(p, "#EXT-X-START:TIME-OFFSET={:.3},PRECISE=YES", (t.min(last) - f.t).max(0.0)); }
@@ -695,7 +701,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
         "previews": crate::previews::about(&app, file_id, &pid).await,
     });
     let note = Note::new(&u, &label, &sub, title_id, why);
-    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides, previews: file_id }), stream, duration: p.duration, over, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), keen: a.seen.is_some(), few: !a.caps.whole, note, probe: p, ext, track: audio, diary: Default::default() }));
+    app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides, previews: file_id }), stream, duration: p.duration, over, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), keen: a.seen.is_some(), seen: a.seen.is_some_and(|s| s > 0.0), few: !a.caps.whole, note, probe: p, ext, track: audio, diary: Default::default() }));
     Ok(Json(res))
 }
 
@@ -727,9 +733,9 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let pid = random_id(24);
     let mode = if copy { "remux" } else { "transcode" };
     t.about(&v);
-    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, over: None, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new(), keen: a.seen.is_some(), few: !a.caps.whole, note: Note::new(&u, &c.name, "", None, why), probe: probe.clone(), ext: String::new(), track: audio, diary: Default::default() };
+    let make = |stream: Arc<Stream>, seg: usize| Play { id: pid.clone(), user: u.id, session: u.session, name: u.name.clone(), device_local: from.local, kind: "channel".into(), item: id.clone(), item_id: 0, label: c.name.clone(), art: None, mode, source: None, stream: Some(stream), duration: 0.0, over: None, started: now(), state: Mutex::new(Seen { at: now(), position: at, paused: false }), seg: AtomicUsize::new(seg), opened: OnceLock::new(), keen: a.seen.is_some(), seen: a.seen.is_some_and(|s| s > 0.0), few: !a.caps.whole, note: Note::new(&u, &c.name, "", None, why), probe: probe.clone(), ext: String::new(), track: audio, diary: Default::default() };
     if !app.plays.join(&key, at, make) {
-        let mark = t.mark(at).ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
+        let mark = if a.caps.ts && a.seen.is_some_and(|s| s > 0.0) { t.onward(at) } else { t.mark(at) }.ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
         let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, lead: 0.0, video, audio, copy_audio: false, adts: false, surround, live: true, ts: a.caps.ts, whole: None }, Some((key, hold, mark))).await?;
         app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(make(s, 0)));
     }
@@ -739,7 +745,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
 #[derive(Deserialize)]
 pub struct Ping { position: f64, #[serde(default)] paused: bool, /// What the player counted. Older apps leave it out.
     #[serde(default)] stats: Value }
-pub async fn ping(State(app): S, u: User, P(id): P<String>, Json(b): Json<Ping>) -> R<Json<Value>> {
+pub async fn ping(State(app): S, u: User, from: Origin, P(id): P<String>, Json(b): Json<Ping>) -> R<Json<Value>> {
     let p = app.plays.get(&id)?;
     if p.user != u.id { return Err(E::not_found()); }
     {
@@ -749,9 +755,11 @@ pub async fn ping(State(app): S, u: User, P(id): P<String>, Json(b): Json<Ping>)
     }
     record(&app, &p, !b.paused && !p.state.lock().unwrap().paused).await;
     { let mut s = p.state.lock().unwrap(); *s = Seen { at: now(), position: b.position, paused: b.paused }; }
-    if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { return Ok(Json(json!({ "window": l.hold.lock().unwrap().as_ref().map(|h| h.tuner.steady()) }))); }
+    // Whoever left the house or came home with a video has other limits now, so the app asks for it anew.
+    let again = p.device_local != from.local && app.settings().remote_kbps > 0;
+    if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { return Ok(Json(json!({ "again": again, "window": l.hold.lock().unwrap().as_ref().map(|h| h.tuner.steady()) }))); }
     if p.kind == "movie" || p.kind == "episode" { catalog::save_progress(&app, u.id, &p.kind, p.item_id, b.position, p.duration, p.over).await?; }
-    Ok(Json(json!({})))
+    Ok(Json(json!({ "again": again })))
 }
 /// Adds the time since the last word from the player to the history.
 async fn record(app: &App, p: &Play, watching: bool) {
@@ -849,9 +857,11 @@ async fn piece(app: &App, p: &Play, name: &str, req: Request) -> R<Response> {
         let mut t = s.ready(app).await?;
         let at = req.uri().query().and_then(|q| q.strip_prefix("at=")).and_then(|t| t.parse().ok());
         // Somebody who carries on where the channel fell silent waits for something new, instead of seeing the last piece again and again.
-        if let (Some(l), Some(at)) = (&s.live, at) { for _ in 0..350 { { let g = l.segs.lock().unwrap(); if g.over || g.end - at > 1.5 { break; } } tokio::time::sleep(Duration::from_millis(100)).await; } }
+        if let (Some(l), Some(at)) = (&s.live, at) { for _ in 0..350 { { let g = l.segs.lock().unwrap(); if g.over || g.fresh(at, p.seen && s.job.ts) { break; } } tokio::time::sleep(Duration::from_millis(100)).await; } }
+        // Whoever just ran dry would again at the next silence like it, so a little more is put by first, once.
+        if let (Some(l), Some(at), true, None) = (&s.live, at, p.seen && s.job.ts, p.opened.get()) { for _ in 0..20 { let short = l.hold.lock().unwrap().as_ref().is_some_and(|h| at > h.tuner.live(true)); if !short { break; } tokio::time::sleep(Duration::from_millis(100)).await; } }
         let few = p.few && s.job.ts && p.opened.get_or_init(Instant::now).elapsed() < Duration::from_millis(2500);
-        if let Some(l) = &s.live { t = l.segs.lock().unwrap().playlist(at, s.job.ts, few, p.keen); }
+        if let Some(l) = &s.live { t = l.segs.lock().unwrap().playlist(at, p.seen, s.job.ts, few, p.keen); }
         else if few { t = head(&t); }
         else { t = t.replacen("#EXT-X-PLAYLIST-TYPE:EVENT", "#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES", 1); }
         return Ok(([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl"), (header::CACHE_CONTROL, "no-store")], t).into_response());
@@ -976,19 +986,23 @@ mod tests {
         assert!(g.covers(1_800_000_001.0) && !g.covers(1_799_999_900.0) && !g.covers(1_800_000_020.0));
         g.list.pop_front();
         assert_eq!(g.time(2), 1_800_000_004.5);
-        let p = g.playlist(Some(1_800_000_004.0), false, false, false);
+        let p = g.playlist(Some(1_800_000_004.0), false, false, false, false);
         assert!(p.contains("MEDIA-SEQUENCE:1\n") && p.contains("TARGETDURATION:3\n") && p.contains("TIME-OFFSET=2.000,") && p.contains("DATE-TIME:2027-01-15T08:00:02.000Z\n") && !p.contains("ENDLIST"), "{p}");
-        g.longest = 2.002; assert!(g.playlist(None, false, false, true).contains("TARGETDURATION:2\n") && g.playlist(None, false, false, false).contains("TARGETDURATION:3\n"));
-        g.collect("#EXT-X-ENDLIST\n"); assert!(!g.covers(1_800_000_005.0) && g.playlist(None, false, false, false).ends_with("ENDLIST\n"));
+        g.longest = 2.002; assert!(g.playlist(None, false, false, false, true).contains("TARGETDURATION:2\n") && g.playlist(None, false, false, false, false).contains("TARGETDURATION:3\n"));
+        g.collect("#EXT-X-ENDLIST\n"); assert!(!g.covers(1_800_000_005.0) && g.playlist(None, false, false, false, false).ends_with("ENDLIST\n"));
     }
     #[test] fn playlists_for_roku() {
         let mut g = Segs { list: VecDeque::new(), next: 0, end: 1_800_000_000.0, longest: 0.0, over: false };
         g.collect(&(0..40).map(|n| format!("#EXTINF:2.000000,\n{n:06}.ts\n")).collect::<String>());
         // It starts with the piece that holds the moment, says when that is, and first shows only a few.
-        let p = g.playlist(Some(1_800_000_020.5), true, true, false);
+        let p = g.playlist(Some(1_800_000_020.5), false, true, true, false);
         assert!(p.contains("MEDIA-SEQUENCE:10\n") && p.contains("DATE-TIME:2027-01-15T08:00:20.000Z\n") && p.contains("000010.ts") && !p.contains("MAP") && !p.contains("START"), "{p}");
-        assert_eq!((p.matches("#EXTINF").count(), g.playlist(Some(1_800_000_020.5), true, false, false).matches("#EXTINF").count()), (FEW, 30));
-        assert_eq!(g.playlist(Some(1_900_000_000.0), true, false, false).matches("#EXTINF").count(), 1);
+        assert_eq!((p.matches("#EXTINF").count(), g.playlist(Some(1_800_000_020.5), false, true, false, false).matches("#EXTINF").count()), (FEW, 30));
+        assert_eq!(g.playlist(Some(1_900_000_000.0), false, true, false, false).matches("#EXTINF").count(), 1);
+        // Somebody who ran dry in the middle of a piece goes on where the nearest one begins, once there is enough of it.
+        let first = |at: f64| g.playlist(Some(at), true, true, false, false).lines().find(|l| l.ends_with(".ts")).unwrap().to_string();
+        assert_eq!((first(1_800_000_020.5), first(1_800_000_021.5), first(1_800_000_022.0)), ("000010.ts".into(), "000011.ts".into(), "000011.ts".into()));
+        assert!(g.fresh(1_800_000_076.0, true) && !g.fresh(1_800_000_077.5, true) && !g.fresh(1_800_000_080.0, true) && g.fresh(1_800_000_077.5, false));
         let v = format!("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n{}#EXT-X-ENDLIST\n", (0..9).map(|n| format!("#EXTINF:3.0,\n{n:06}.ts\n")).collect::<String>());
         assert!(head(&v).ends_with("000002.ts\n") && head(&v).starts_with("#EXTM3U"), "{}", head(&v));
     }

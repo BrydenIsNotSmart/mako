@@ -10,7 +10,7 @@ export interface Kept {
   /** Its folder */ key: string; /** Which server and person it belongs to */ owner: string; kind: KeptKind; id: number; titleId: number; title: string; /** Where an episode belongs and what it is called */ season: number | null; number: number | null; name: string | null; quality: number;
   /** waiting: the server has not been asked yet. making: the server converts it. coming: on its way here. */ step: 'waiting' | 'making' | 'coming' | 'paused' | 'ready' | 'failed'; error: string;
   /** What the server said about it */ d: Download | null; /** How far the server is, 0 to 1 */ made: number; /** Bytes that are here */ got: number; size: number; added: number;
-  /** Where somebody stopped, in seconds, and when that was */ position: number; seen: number; over: boolean; /** The server has not heard of it yet */ unsent: boolean;
+  /** Where somebody stopped, in seconds, and when that was */ position: number; seen: number; over: boolean; /** The server has not heard of it yet */ unsent: boolean; /** Paused because the phone left the Wi-Fi */ wifi?: boolean;
 }
 export interface Wish { kind: KeptKind; id: number; titleId: number; title: string; season?: number | null; number?: number | null; name?: string | null; file?: number }
 
@@ -42,19 +42,26 @@ export const ready = (l: Kept[]) => l.filter((k) => k.step === 'ready');
 export const picture = (k: Kept, wide: boolean) => { try { const f = file(k, wide ? 'wide.jpg' : 'poster.jpg'); return f.exists ? f.uri : null; } catch { return null; } };
 export const free = () => { try { return Paths.availableDiskSpace; } catch { return 0; } };
 
+/** Files this large should not use up what somebody pays for by surprise. Whoever starts or resumes one away from the Wi-Fi means it. */
+export function onCell(on: boolean) {
+  for (const k of open().filter((x) => x.owner === owner)) { if (on && going(k)) { hold(k.key); change(k.key, { wifi: true }); } else if (!on && k.wifi && k.step === 'paused') carryOn(k.key); }
+}
+
 let heard = () => {};
 /** Somebody is signed in and the server answers. Calls back when the server has heard of what was watched without it. Returns what to call when that ends. */
 export function attend(a: Api, user: number, then: () => void) {
   api = a; heard = then; const o = `${a.key}:${user}`; if (o !== owner) { owner = o; prefs.set('owner', o); } open(); told(); rest = 0; void send(); go();
-  return () => { if (api === a) api = null; };
+  // The old way may never say that it is closed. What is here stays, and the rest comes the new way.
+  const off = a.onMove(() => { rest = 0; if (moving) stop(moving); go(); });
+  return () => { off(); if (api === a) api = null; };
 }
 export function keep(w: Wish, quality: number) {
   if (keptOf(open().filter((k) => k.owner === owner), w.kind, w.id)) return;
   const k: Kept = { key: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, owner, kind: w.kind, id: w.id, titleId: w.titleId, title: w.title, season: w.season ?? null, number: w.number ?? null, name: w.name ?? null, quality, step: 'waiting', error: '', d: null, made: 0, got: 0, size: 0, added: nowS(), position: 0, seen: 0, over: false, unsent: false };
   all = [...open(), k]; save(); told(); go();
 }
-export function hold(key: string) { const m = moving; change(key, { step: 'paused' }); if (m?.key === key) stop(m); }
-export function carryOn(key: string) { const k = get(key); if (!k) return; rest = 0; change(key, { step: k.d ? (k.d.state === 'ready' ? 'coming' : 'making') : 'waiting', error: '' }); go(); }
+export function hold(key: string) { const m = moving; change(key, { step: 'paused', wifi: false }); if (m?.key === key) stop(m); }
+export function carryOn(key: string) { const k = get(key); if (!k) return; rest = 0; change(key, { step: k.d ? (k.d.state === 'ready' ? 'coming' : 'making') : 'waiting', error: '', wifi: false }); go(); }
 export function drop(key: string) {
   const k = get(key), m = moving; if (!k) return; all = open().filter((x) => x.key !== key); save(); told(); if (m?.key === key) stop(m);
   if (k.d && k.step !== 'ready') void api?.delete(`/downloads/${k.d.id}`).catch(() => {});

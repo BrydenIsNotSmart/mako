@@ -42,6 +42,7 @@ private class Ear : AnalyticsListener {
 /** What this device decodes, and what the TV or receiver behind it accepts. */
 class CapsModule : Module() {
   private val update by lazy { Update(context) }
+  private val road by lazy { Road() }
   private val ears = WeakHashMap<ExoPlayer, Ear>()
   /** How a player is doing. Counted since it got its present video. */
   @OptIn(UnstableApi::class)
@@ -56,6 +57,8 @@ class CapsModule : Module() {
     AsyncFunction("fetchUpdate") Coroutine { url: String -> withContext(Dispatchers.IO) { update.fetch(url) { sendEvent("update", mapOf("at" to it)) } } }
     AsyncFunction("openUpdate") { update.open() }.runOnQueue(Queues.MAIN)
     Function("get") { mapOf("video" to video(), "audio" to audio(), "hdr" to hdr(), "surround" to (channels() > 2), "most" to most(), "dolby" to dolby()) }
+    Function("road") { to: String -> road.start(to) }
+    Function("shift") { to: String -> road.shift(to) }
     // For a phone that is used as the remote.
     AsyncFunction("key") { code: Int -> press(code) }.runOnQueue(Queues.MAIN)
     AsyncFunction("stats") { player: VideoPlayer -> stats(player.player) }.runOnQueue(Queues.MAIN)

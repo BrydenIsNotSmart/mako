@@ -7,6 +7,8 @@ export async function ask(base: string, ms = 1500): Promise<Found | null> {
   const stop = new AbortController(), t = setTimeout(() => stop.abort(), ms);
   try { const r = await fetch(`${base}/api/server`, { signal: stop.signal }); const info = await r.json(); return info?.app === 'mako' ? { base, info } : null; } catch { return null; } finally { clearTimeout(t); }
 }
+/** Whether an address only works on the network at home. */
+export const home = (a: string) => /^https?:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|[^/]*\.(local|lan|home)(:|\/|$)|[^./:]+(:|\/|$))/i.test(a);
 /** Asks every address on the home network. There is no central service that knows where servers are. */
 export async function scan(found: (f: Found) => void, stopped: () => boolean) {
   const ip = await Network.getIpAddressAsync().catch(() => ''), parts = ip.split('.');

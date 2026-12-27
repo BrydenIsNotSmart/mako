@@ -3,7 +3,7 @@ import { cuesAt, parseVtt, type Cue } from './subtitles.ts';
 import type { AirWindow, Caps, Engaged, Marker, Measured, PlayKind, PlaySession, SubTrack } from './types.ts';
 
 /** What a platform has to provide: hls.js and a video element on the web, ExoPlayer or AVPlayer on native. Times are the engine's own, except on live channels: there they are moments on the channel's timeline, read from the playlist's dates. */
-export interface Engine { load(src: { url: string; hls: boolean; live: boolean; start: number; /** How long it goes on from its beginning, 0 when nobody knows */ length: number; /** The sound track in the file, when the file itself is played */ track?: number }): void; play(): void; pause(): void; seek(t: number): void; rate(r: number): void; stop(): void; /** Counted since `load` */ stats?(): Engaged; /** Switches the sound without starting over. */ sound?(track: number): void; /** Draws a subtitle that is a picture, from the file itself. Without this the server draws it in. */ picture?(track: number | null): void }
+export interface Engine { load(src: { url: string; hls: boolean; live: boolean; start: number; /** How long it goes on from its beginning, 0 when nobody knows */ length: number; /** The sound track in the file, when the file itself is played */ track?: number }): void; play(): void; pause(): void; seek(t: number): void; rate(r: number): void; stop(): void; /** Counted since `load` */ stats?(): Engaged; /** Switches the sound without starting over. */ sound?(track: number): void; /** Draws a subtitle that is a picture, from the file itself. Without this the server draws it in. */ picture?(track: number | null): void; /** Goes on by itself when the server is reached another way */ roams?: boolean }
 export interface EngineEvents { time(position: number, buffered: number, seekable: number, first?: number): void; playing(): void; paused(): void; waiting(): void; ended(): void; failed(gone: boolean): void }
 export interface Prefs { get<T>(key: string, or: T): T; set(key: string, value: unknown): void }
 
@@ -58,9 +58,9 @@ export class Playback implements EngineEvents {
   private set(p: Partial<PlayState>) { this.state = { ...this.state, ...p }; for (const l of this.listeners) l(); }
 
   /** `start` undefined resumes where this person stopped. */
-  open(item: Item, start?: number) { void this.close(); this.mode = ''; this.burn = undefined; this.drawn = false; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = this.cut = 0; this.plain = false; this.want = true; this.set({ ...IDLE, quality: this.state.quality, sleep: this.state.sleep, /* Whoever watches a show faster wants the next one like that too. */ rate: item.kind === 'channel' || this.party ? 1 : this.state.rate, item, position: start ?? 0 }); return this.begin(start); }
+  open(item: Item, start?: number) { void this.close(); this.mode = ''; this.off ??= this.api.onMove?.(() => this.moveOn()); this.burn = undefined; this.drawn = false; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = this.cut = 0; this.plain = false; this.want = true; this.set({ ...IDLE, quality: this.state.quality, sleep: this.state.sleep, /* Whoever watches a show faster wants the next one like that too. */ rate: item.kind === 'channel' || this.party ? 1 : this.state.rate, item, position: start ?? 0 }); return this.begin(start); }
   private async begin(start?: number, /** Live only: what was shown already and should not come again. */ seen?: number): Promise<void> {
-    const run = ++this.run, item = this.state.item; clearTimeout(this.seeker); this.target = null; if (!item) return;
+    const run = ++this.run, item = this.state.item; clearTimeout(this.seeker); this.stray = null; this.target = null; if (!item) return;
     const old = this.state.session, { stalls, errors } = this.measured;
     // What this stream still has to say has to arrive before it is gone.
     const said = old && `${stalls} ${errors}` !== this.told ? this.ping() : null;
@@ -69,7 +69,7 @@ export class Playback implements EngineEvents {
     // The old stream goes first: some TV providers allow only one connection.
     await Promise.race([this.leaving, new Promise((r) => setTimeout(r, 2000))]);
     if (said) await Promise.race([said, new Promise((r) => setTimeout(r, 1500))]);
-    if (old) await this.api.delete(`/play/${old.id}`).catch(() => {});
+    if (old) await Promise.race([this.api.delete(`/play/${old.id}`).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
     if (run !== this.run) return;
     try {
       const s = await this.api.play({ ...item, start, seen: item.kind === 'channel' ? seen ?? 0 : undefined, caps: this.prefs.get(STEREO, false) || this.plain ? { ...this.caps, surround: false } : this.caps, mode: this.mode, audio: this.audio, lang: this.prefs.get('audio', ''), burn: this.engine.picture && !this.drawn ? undefined : this.burn, quality: this.state.quality });
@@ -88,8 +88,11 @@ export class Playback implements EngineEvents {
       if (this.burn === undefined && !this.cues.length) this.autoSubtitle(s);
     } catch (e) {
       if (run !== this.run) return;
-      // A server that restarts is back in a moment.
-      if (e instanceof ApiError && !e.status && (old || this.retries) && this.retries++ < 6) { this.set({ session: null }); this.seeker = setTimeout(() => void this.begin(start, seen), 2500); return; }
+      // A server that restarts is back in a moment, and so is a phone between two networks.
+      if (e instanceof ApiError && !e.status) {
+        this.stray = { start, seen };
+        if ((old || this.retries || this.api.find) && this.retries++ < (this.api.find ? 20 : 6)) { this.set({ session: null }); this.seeker = setTimeout(() => void this.begin(start, seen), 2500); return; }
+      }
       this.set({ status: 'error', session: null, seeking: null, error: e instanceof ApiError ? e.message : 'Playback could not start.' });
     }
   }
@@ -98,7 +101,7 @@ export class Playback implements EngineEvents {
   close(): Promise<unknown> {
     // Kept until here, or the next one would start by itself after all.
     const sleep = this.state.sleep === 'end' && this.state.status === 'ended' ? null : this.state.sleep;
-    this.run++; clearInterval(this.watcher); clearInterval(this.pinger); clearInterval(this.ticker); clearTimeout(this.seeker); clearTimeout(this.guard);
+    this.run++; this.off?.(); this.off = undefined; this.stray = null; clearInterval(this.watcher); clearInterval(this.pinger); clearInterval(this.ticker); clearTimeout(this.seeker); clearTimeout(this.guard);
     const s = this.state.session;
     // Before the engine stops, because it forgets what it counted.
     const told = this.ping(); this.engine?.stop(); this.stuck = 0;
@@ -111,7 +114,20 @@ export class Playback implements EngineEvents {
     if (!s) return Promise.resolve();
     const stats = this.measured; this.told = `${stats.stalls} ${stats.errors}`;
     // Until the first frame, the position is only a plan.
-    return this.api.post<{ window?: AirWindow }>(`/play/${s.id}`, { position: this.started || s.live ? position : 0, paused: status === 'paused', stats }).then((r) => { if (r?.window && this.state.session?.id === s.id) this.heard(r.window); }).catch(() => {});
+    return this.api.post<{ window?: AirWindow; again?: boolean }>(`/play/${s.id}`, { position: this.started || s.live ? position : 0, paused: status === 'paused', stats }, 9_000).then((r) => { if (this.state.session?.id !== s.id) return; if (r?.window) this.heard(r.window); if (r?.again && this.started) this.again(); }).catch((e) => {
+      // An account that only works at home has left it.
+      if (e instanceof ApiError && e.status === 403 && this.state.session?.id === s.id) this.again();
+    });
+  }
+
+  /* Another way to the server */
+  private off?: () => void; /** What to go on with once the server is found again. */ private stray: { start?: number; seen?: number } | null = null; /** Since when it waits, to look for the server when that takes long. */ private dry = 0;
+  /** The server is reached at another address now, for example because a phone left the Wi-Fi. */
+  private moveOn() {
+    if (this.stray) { const { start, seen } = this.stray; this.retries = 0; void this.begin(start, seen); return; }
+    if (!this.state.session || this.state.status === 'ended' || this.state.status === 'error') return;
+    // The server may have other limits for people away from home, and says so.
+    if (this.engine.roams) void this.ping(); else this.again();
   }
 
   /* The channel's timeline */
@@ -174,18 +190,26 @@ export class Playback implements EngineEvents {
   /** Some devices say that they play while the picture stands still, and never notice. */
   private watch() {
     this.nap();
+    if (this.state.status === 'loading' && this.started) { if (++this.dry === 3) void this.api.find?.(); } else this.dry = 0;
     const { status, seeking, position } = this.state; if (status !== 'playing' || seeking !== null || position !== this.held) { this.held = position; this.still = 0; return; }
     if (++this.still >= 8) { this.still = 0; this.failed(this.steps >= 4); }
   }
   private watcher?: ReturnType<typeof setInterval>; private still = 0; private held = 0; /** How often the player's clock moved on. */ private steps = 0; private spot = NaN;
   /** Whether the server turned the sound into 5.1, because this device takes it. */
   private made51(s: PlaySession) { const a = s.audio[s.audioIndex ?? 0]; return this.caps.surround && !this.prefs.get(STEREO, false) && s.mode !== 'direct' && !!a && a.channels > 2 && (!!s.live || !this.caps.audio.includes(a.codec)); }
+  private asking = false;
   /** Trying it in stereo */ private plain = false;
   /** How much was left when a stream broke off. */
   private cut = 0;
   /** Falls back from the file itself, to a repackaged copy, to a conversion. `gone` means the stream itself ended, for example after the laptop slept. */
   failed(gone: boolean) {
     const s = this.state.session; if (!s) return;
+    // Without a server every file looks broken. Converting it would not help, so first comes the question whether anybody answers.
+    if (this.api.find && !gone && !this.asking) {
+      const run = this.run, at = this.here(), seen = s.live ? this.state.position : undefined; this.asking = true; this.set({ status: 'loading' });
+      void this.api.get('/server', 4_000).then(() => true, () => false).then((ok) => { this.asking = false; if (run !== this.run) return; if (ok) { this.asking = true; try { this.failed(false); } finally { this.asking = false; } } else { this.carried = 1; void this.begin(at, seen); } });
+      return;
+    }
     // Some TVs promise more than two loudspeakers and then never begin.
     if (!gone && this.started && this.steps < 4 && this.made51(s) && !this.plain) { this.carried = 1; this.plain = true; this.again(); return; }
     this.plain = false;

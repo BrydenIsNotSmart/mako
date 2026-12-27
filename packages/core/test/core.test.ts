@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Api } from '../src/api.ts';
+import { ApiError, type Api } from '../src/api.ts';
 import { airline } from '../src/live.ts';
 import { clock, date, facts, midnight, span } from '../src/format.ts';
 import { episodeOf, finished, moved, playOf, recordForm, ruleLine, schedule, startWith, tagOf, turn } from '../src/recording.ts';
@@ -65,6 +65,18 @@ test('counts waits, but not the start, jumps or pauses', async () => {
   // Starting again is a new count, which begins with what went wrong. The old one is handed in first.
   p.failed(true); await wait(20); assert.deepEqual([said.length, said[0].stalls], [1, 1]);
   assert.deepEqual([p.measured.stalls, p.measured.errors], [0, 2]); p.close(); assert.equal(said.length, 2);
+});
+test('goes on when the server is reached another way', async () => {
+  const moved: (() => void)[] = [], roam = (r: ReturnType<typeof rig>, more: object) => Object.assign((r.p as any).api, { find: async () => true, get: async () => ({}), onMove: (f: () => void) => { moved.push(f); return () => { moved.length = 0; }; }, ...more });
+  // A player that finds the way itself is left alone; another one gets the same moment again.
+  let r = rig({ mode: 'remux', hls: true }); roam(r, {}); (r.engine as any).roams = true; await r.p.open({ kind: 'movie', id: 1 }, 50); r.p.playing(); r.p.time(60, 90, 100); moved[0](); await wait(5); assert.equal(r.plays.length, 1); r.p.close(); assert.equal(moved.length, 0);
+  r = rig({}); roam(r, {}); await r.p.open({ kind: 'movie', id: 1 }, 50); r.p.playing(); r.p.time(60, 90, 100); moved[0](); await wait(5); assert.deepEqual([r.plays.length, r.plays[1].start, r.plays[1].mode], [2, 60, '']); r.p.close();
+  // Without a server a file only looks broken: no conversion, and on with it once there is an answer.
+  r = rig({}); roam(r, {}); await r.p.open({ kind: 'movie', id: 1 }, 50); r.p.playing(); r.p.time(70, 90, 100); const plain = (r.p as any).api.play;
+  Object.assign((r.p as any).api, { get: async () => { throw new ApiError('away', 0); }, play: async () => { throw new ApiError('away', 0); } }); r.p.failed(false); await wait(20); assert.equal(r.p.state.status, 'loading'); assert.equal(r.plays.length, 1);
+  Object.assign((r.p as any).api, { play: plain }); moved[0](); await wait(20); assert.deepEqual([r.plays.length, r.plays[1].start, r.plays[1].mode], [2, 70, '']); assert.ok(r.p.state.session); r.p.close();
+  // With a server that answers, the file really is the trouble.
+  r = rig({}); roam(r, {}); await r.p.open({ kind: 'movie', id: 1 }, 50); r.p.playing(); r.p.failed(false); await wait(20); assert.equal(r.plays[1].mode, 'remux'); r.p.close();
 });
 test('describes a stream', () => {
   const look = { why: 'The device cannot show HDR', kbps: 7900, bytes: 5e8, ahead: 1.2, channel: null, past: [], events: [{ t: 1000, at: 5, kind: 'wait', n: 2.4 }, { t: 1060, at: 65, kind: 'drop', n: 36 }], source: { container: 'MKV', video: 'HEVC Main 10', picture: '3840 × 1600', kbps: 18400, audio: 'DTS 5.1' }, sent: { container: 'HLS, MP4', video: 'H.264', audio: 'AAC stereo', encoder: 'VAAPI' } } as unknown as Look;

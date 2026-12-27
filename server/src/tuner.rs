@@ -85,6 +85,8 @@ struct Tape { chunks: VecDeque<Chunk>, /// Every place a reader can start
 impl Tape {
     fn from(&self) -> f64 { self.marks.front().map(|m| m.t).unwrap_or(self.edge) }
     fn find(&self, t: f64) -> Option<Mark> { let i = self.marks.partition_point(|m| m.t <= t); self.marks.get(i.saturating_sub(1)).copied() }
+    /// The place nearest to `t`, before or after it.
+    fn near(&self, t: f64) -> Option<Mark> { let i = self.marks.partition_point(|m| m.t <= t); let next = self.marks.get(i).copied(); self.find(t).map(|m| next.filter(|n| n.t - t < t - m.t).unwrap_or(m)) }
     /// More has come in, up to `edge`.
     fn reach(&mut self, edge: f64, now: f64) {
         if edge <= self.edge { return; }
@@ -144,6 +146,8 @@ impl Tuner {
     pub fn live(&self, copy: bool) -> f64 { let t = self.tape.lock().unwrap(); (t.edge - t.cushion(clock(), if copy { t.stride() } else { 0.0 })).max(t.from()) }
     pub fn dead(&self) -> Option<String> { self.tape.lock().unwrap().dead.clone() }
     pub fn mark(&self, t: f64) -> Option<Mark> { self.tape.lock().unwrap().find(t) }
+    /// Where somebody goes on who has seen everything up to `t`. A Roku says that a little too early or too late, and would see the last seconds again.
+    pub fn onward(&self, t: f64) -> Option<Mark> { self.tape.lock().unwrap().near(t) }
     pub fn about(&self, v: &probe::Video) { *self.about.lock().unwrap() = format!("{}, {} × {}{}", quality::codec(&v.codec), v.width, v.height, if v.interlaced { ", interlaced" } else { "" }); }
     /// How often the connection to the channel broke since it was tuned.
     pub fn drops(&self) -> u64 { self.drops.load(Relaxed) }
@@ -587,6 +591,7 @@ mod tests {
         assert_eq!(t.cushion(1849.5, 0.0), CUSHION.0);
         // Keyframes far apart make long pieces, which take longer to complete.
         for k in [1748.0, 1750.0, 1754.5, 1758.5] { t.marks.push_back(Mark { t: k, n: 0, at: 0 }); }
+        assert_eq!([1754.4, 1752.0, 1759.0, 1700.0].map(|x| t.near(x).unwrap().t), [1754.5, 1750.0, 1758.5, 1748.0]);
         assert_eq!(t.stride(), 4.5); let c = t.cushion(1849.5, t.stride()); assert!(c > 11.0 && c < 14.0, "{c}");
     }
     #[tokio::test] async fn rewinds_and_forgets() {

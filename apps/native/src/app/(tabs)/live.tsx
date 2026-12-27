@@ -68,10 +68,13 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
       {list.length ? <Guide key={filter.type === 'group' ? filter.group : filter.type} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} away={away} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
     </View>
     <View style={[box, { backgroundColor: '#000', overflow: 'hidden' }]}>
-      <Screen player={player} /><Captions player={player} raised={full && wake.awake} size={full ? 22 : 13} /><State player={player} first={TV && full} />
-      {full ? <>{TV ? !using && s.status !== 'error' && <Tap first style={StyleSheet.absoluteFill} accessibilityLabel="Show controls" onPress={() => { setHeld(true); wake.poke(); }} /> : <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Show or hide controls" onPress={() => (wake.awake ? wake.rest() : wake.poke())} />}
+      <Screen player={player} /><Captions player={player} raised={full && wake.awake} size={full ? 22 : 13} />
+      {/* Under what State shows, or it would take the taps meant for "Try again". */}
+      {!TV && <Pressable style={StyleSheet.absoluteFill} accessibilityLabel={full ? 'Show or hide controls' : 'Full screen'} onPress={() => (!full ? setFull(true) : wake.awake ? wake.rest() : wake.poke())} />}
+      <State player={player} first={TV && full}>{full && !TV && <Btn label="Go back" onPress={() => setFull(false)} />}</State>
+      {full ? <>{TV && !using && s.status !== 'error' && <Tap first style={StyleSheet.absoluteFill} accessibilityLabel="Show controls" onPress={() => { setHeld(true); wake.poke(); }} />}
         <StatusBar hidden />{!TV && <NavigationBar hidden />}{wake.awake && s.status !== 'error' && <Banner c={ch} epg={epg} air={air} player={player} using={using} note={note} onBar={setOnBar} hold={setScrub} recorded={recorded} zap={zap} poke={wake.poke} options={() => setOptions(true)} exit={() => setFull(false)} safe={safe} />}</>
-        : !TV && <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Full screen" onPress={() => setFull(true)}><View style={{ position: 'absolute', right: 8, bottom: 8, width: 36, height: 36, borderRadius: C.pill, backgroundColor: '#0a0f1c88', alignItems: 'center', justifyContent: 'center' }}><Icon n="full" size={19} /></View></Pressable>}
+        : !TV && <View pointerEvents="none" style={{ position: 'absolute', right: 8, bottom: 8, width: 36, height: 36, borderRadius: C.pill, backgroundColor: '#0a0f1c88', alignItems: 'center', justifyContent: 'center' }}><Icon n="full" size={19} /></View>}
       {full && details[0] && (TV || !wake.awake) && <StreamDetails player={player} onClose={details[1]} top={TV ? 28 : safe.top + 58} left={TV ? 48 : safe.left + 16} right={TV ? 48 : safe.right + 16} />}
       {!full && !!air?.behind && <View style={{ position: 'absolute', left: 8, bottom: 8 }}><LiveTag behind={air.behind} go={() => p.goLive()} /></View>}
     </View>

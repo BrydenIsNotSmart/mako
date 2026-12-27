@@ -77,7 +77,9 @@ sub finish(msg as object)
         return
     end if
     data = invalid
-    if a.kind = "cues" and status = 200
+    if a.kind = "text" and status = 200
+        data = body
+    else if a.kind = "cues" and status = 200
         data = cues(body)
     else if body <> invalid and body <> ""
         if a.kind = "moments" then body = split(body)

@@ -1,16 +1,16 @@
 import { createVideoPlayer, type VideoPlayer } from 'expo-video';
 import { Platform } from 'react-native';
 import { Playback, type Api, type Engaged, type Engine, type EngineEvents } from '@mako/core';
-import { deviceCaps, playerStats } from '../modules/caps';
+import { deviceCaps, playerStats, road } from '../modules/caps';
 import { prefs } from './store.ts';
 
 /** ExoPlayer or AVPlayer, reporting in the shape the shared playback logic expects. */
 export class NativeEngine implements Engine {
-  readonly player: VideoPlayer; private on: EngineEvents; private src: { start: number; live: boolean } | null = null; private placed = false; /** An empty player also reports that it reached the end. */ private moved = false; private want = false; /** Turns the player's clock into the channel's timeline. */ private shift: number | null = null; private subs: { remove(): void }[]; /** Asked for once a second, because the answer takes a moment. */ private counted: Engaged = {}; private counter?: ReturnType<typeof setInterval>;
+  readonly player: VideoPlayer; /** Where the server is now */ private base: () => string; private on: EngineEvents; private src: { start: number; live: boolean } | null = null; private placed = false; /** An empty player also reports that it reached the end. */ private moved = false; private want = false; /** Turns the player's clock into the channel's timeline. */ private shift: number | null = null; private subs: { remove(): void }[]; /** Asked for once a second, because the answer takes a moment. */ private counted: Engaged = {}; private counter?: ReturnType<typeof setInterval>;
   /** True while the picture is not yet the moment that was asked for: resuming should not flash the opening frame. */
   covered = false; onCover?: () => void; private cover(c: boolean) { if (c !== this.covered) { this.covered = c; this.onCover?.(); } }
-  constructor(on: EngineEvents) {
-    this.on = on; const p = this.player = createVideoPlayer(null);
+  constructor(on: EngineEvents, base: () => string) {
+    this.on = on; this.base = base; const p = this.player = createVideoPlayer(null);
     p.timeUpdateEventInterval = 0.25; p.audioMixingMode = 'doNotMix'; p.keepScreenOnWhilePlaying = true; p.preservesPitch = true;
     if (Platform.OS === 'android') p.bufferOptions = { preferredForwardBufferDuration: 50, minBufferForPlayback: 1.2, prioritizeTimeOverSizeThreshold: false };
     this.subs = [
@@ -38,7 +38,7 @@ export class NativeEngine implements Engine {
       }),
     ];
   }
-  load({ url, hls, live, start }: { url: string; hls: boolean; live: boolean; start: number }) { this.placed = this.moved = false; this.shift = null; this.count(); this.src = { start: Math.max(0, start), live }; this.cover(!live && start > 3); void this.player.replaceAsync({ uri: url, contentType: hls ? 'hls' : 'auto' }).catch(() => { if (this.src) this.on.failed(false); }); }
+  load({ url, hls, live, start }: { url: string; hls: boolean; live: boolean; start: number }) { this.placed = this.moved = false; this.shift = null; this.count(); this.src = { start: Math.max(0, start), live }; this.cover(!live && start > 3); const b = this.base(), uri = road && b && url.startsWith(`${b}/`) ? road.to(b) + url.slice(b.length) : url; void this.player.replaceAsync({ uri, contentType: hls ? 'hls' : 'auto' }).catch(() => { if (this.src) this.on.failed(false); }); }
   private count() {
     clearInterval(this.counter); this.counted = {}; void playerStats(this.player);
     // The first answers can still be about the last video.
@@ -50,9 +50,10 @@ export class NativeEngine implements Engine {
   seek(t: number) { if (this.src?.live) { if (this.shift === null) return; t -= this.shift; } this.player.currentTime = t; }
   /** Never twice within a second. expo-video sets the speed again when it hears that it changed, so two changes at once go back and forth forever and the video stops. */
   rate(r: number) { this.wish = r; if (this.pacer) return; if (r === this.pace) return; this.pace = this.player.playbackRate = r; this.pacer = setTimeout(() => { this.pacer = undefined; this.rate(this.wish); }, 1000); }
+  /** On Android phones the player asks the app itself, which passes it on to wherever the server is. */ readonly roams = !!road;
   private wish = 1; private pace = 1; private pacer?: ReturnType<typeof setTimeout>;
   stop() { clearInterval(this.counter); if (!this.src) return; this.src = null; this.player.pause(); void this.player.replaceAsync(null).catch(() => {}); }
   release() { this.stop(); clearTimeout(this.pacer); this.pacer = undefined; this.wish = this.pace; for (const s of this.subs) s.remove(); setTimeout(() => this.player.release(), 300); }
 }
 export interface Player { playback: Playback; engine: NativeEngine }
-export function createPlayer(api: Api): Player { const playback = new Playback(api, deviceCaps(), prefs), engine = new NativeEngine(playback); playback.engine = engine; return { playback, engine }; }
+export function createPlayer(api: Api): Player { const playback = new Playback(api, deviceCaps(), prefs), engine = new NativeEngine(playback, () => api.base); playback.engine = engine; return { playback, engine }; }

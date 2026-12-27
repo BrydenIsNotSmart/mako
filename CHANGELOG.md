@@ -1,5 +1,15 @@
 # Changelog
 
+## Not released yet
+
+Update the server first, then the apps.
+
+- **Live TV on Roku no longer repeats itself** when a channel arrives in bursts or pauses for a few seconds. A Roku that ran out of picture went back about 18 seconds. It now waits and goes on where it stopped.
+- **The Android app follows you out of the house.** When a phone changes between Wi-Fi and cellular, Mako finds the server's other address at once and the movie or channel plays on. Without any connection it waits, and goes on by itself from the same place.
+- **Downloads wait for Wi-Fi.** On cellular they pause, and carry on from there later.
+- At home, the Android app no longer starts on the address for outside when both answer.
+- "Try again" above the guide on a phone works. A tap on it opened full screen instead.
+
 ## 0.5.0
 
 Update the server first, then the apps. The new parts show up in an app once the server has them.

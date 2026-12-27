@@ -14,7 +14,7 @@ export function Screen({ player, style, pip }: { player: Player; style?: StylePr
 }
 export function State({ player, first, children }: { player: Player; first?: boolean; children?: React.ReactNode }) {
   const s = usePlayback(player.playback);
-  if (s.status === 'error') return <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 }]}><T w={700} s={17} center>{s.error}</T><View style={{ flexDirection: 'row', gap: 9 }}><Btn main first={first} label="Try again" onPress={() => player.playback.toggle()} />{children}</View></View>;
+  if (s.status === 'error') return <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 }]}><T w={700} s={17} center>{s.error}</T><View style={{ flexDirection: 'row', gap: 9 }}><Btn main first={first} label="Try again" onPress={() => player.playback.toggle()} />{children}</View></View>;
   return s.status === 'loading' || s.seeking !== null ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}><Late key={s.seeking === null ? 'l' : 's'}><Spin /></Late></View> : null;
 }
 /** Whether the stream's details lie over the picture. Remembered. */
