@@ -1,4 +1,4 @@
-import { day, initials, midnight, nowS, span, time, type Api, type Channel, type Epg, type ShowRow } from '@mako/core';
+import { day, initials, midnight, nowS, span, tagOf, time, type Api, type Channel, type Epg, type ShowRow } from '@mako/core';
 
 const HALF = 1800;
 export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -63,7 +63,12 @@ export class Guide {
     if (nowS() - this.t0 > 3 * 3600) { const t = this.at(this.el.scrollLeft); this.setBase(); this.layout(); this.el.scrollLeft = Math.max(0, this.x(t)); }
     this.drawNow(); this.refresh();
   }
-  private drawNow() { const x = this.x(nowS()); this.$.past.style.width = `${this.colW + x}px`; this.$.pill.style.left = `${this.colW + x}px`; this.$.pill.textContent = time(Math.floor(nowS() / 60) * 60); }
+  private drawNow() { const x = this.x(nowS()); this.$.past.style.width = `${this.colW + x}px`; this.$.pill.style.left = `${this.colW + x}px`; this.$.pill.textContent = time(Math.floor(nowS() / 60) * 60); this.clear(); }
+  /** The time in the red pill hides the half hour it would cover. */
+  private clear() {
+    const x = this.x(nowS()), half = this.$.pill.offsetWidth / 2 + 4;
+    for (const s of this.$.ticks.children as HTMLCollectionOf<HTMLElement>) s.classList.toggle('under', s.offsetLeft < x + half && s.offsetLeft + s.offsetWidth > x - half);
+  }
   private schedule() { this.raf ||= requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
 
   private draw() {
@@ -73,7 +78,7 @@ export class Guide {
     const step = 480, x0 = (Math.floor(scrollLeft / step) - 1) * step, x1 = (Math.ceil((scrollLeft + this.vw) / step) + 1) * step, from = Math.max(this.t0, this.at(x0)), to = Math.min(this.t1, this.at(x1));
     if (scrollLeft !== this.lastLeft) { this.lastLeft = scrollLeft; this.fit(); }
     const tk = `${x0}|${x1}|${this.t0}|${this.ppm}`;
-    if (tk !== this.tickKey) { this.tickKey = tk; let h = ''; for (let t = Math.ceil(from / HALF) * HALF; t < to; t += HALF) h += `<span style="left:${this.x(t)}px">${time(t)}</span>`; this.$.ticks.innerHTML = h; }
+    if (tk !== this.tickKey) { this.tickKey = tk; let h = ''; for (let t = Math.ceil(from / HALF) * HALF; t < to; t += HALF) h += `<span style="left:${this.x(t)}px">${time(t)}</span>`; this.$.ticks.innerHTML = h; this.clear(); }
     const sel = this.$.day as HTMLSelectElement, d = String(Math.max(0, Math.round((midnight(this.at(scrollLeft + 60)) - midnight(nowS())) / 86400))); if (sel.value !== d) sel.value = d;
     for (const [i, r] of this.live) if (i < first || i > last) { this.live.delete(i); r.remove(); this.pool.push(r); }
     const wanted = new Map<number, Set<number>>();
@@ -103,8 +108,8 @@ export class Guide {
       const s = Math.max(p[1], ix ? cur : p[1]), e = p[2]; if (e <= s) continue;
       if (s > cur) blank(cur, s); cur = Math.max(cur, e);
       const airing = p[1] <= now && p[2] > now, a = Math.max(s, this.t0), x = this.x(a), w = this.x(e) - x - 3; if (w < 3) continue;
-      const isF = f && f.t >= a && f.t < e, rec = this.recorded.has(`${c.id}:${p[1]}`);
-      h += `<div class="cell ${p[5] || c.genre || 'other'}${airing ? ' airing' : ''}${rec ? ' rec' : ''}${isF ? ' focus' : ''}" ${isF ? 'id="focus-cell"' : ''} role="gridcell" data-p="${p[0]}" style="left:${x}px;width:${w}px">${w > 34 ? `<span class="lbl"><b>${esc(p[3])}</b><small>${airing ? `${span(e - now)} left` : time(p[1])}${p[4] && w > 190 ? ` · ${esc(p[4])}` : ''}</small></span>` : ''}</div>`;
+      const isF = f && f.t >= a && f.t < e, rec = this.recorded.has(`${c.id}:${p[1]}`), tag = w > 96 ? tagOf(p) : '';
+      h += `<div class="cell ${p[5] || c.genre || 'other'}${airing ? ' airing' : ''}${rec ? ' rec' : ''}${isF ? ' focus' : ''}" ${isF ? 'id="focus-cell"' : ''} role="gridcell" data-p="${p[0]}" style="left:${x}px;width:${w}px">${w > 34 ? `<span class="lbl"><b>${esc(p[3])}</b><small>${tag ? `<i class="flag${tag === 'Live' ? ' live' : ''}">${tag}</i>` : ''}${airing ? `${span(e - now)} left` : time(p[1])}${p[4] && w > 190 ? ` · ${esc(p[4])}` : ''}</small></span>` : ''}</div>`;
     }
     if (list.length && cur < to) blank(cur, to);
     if (on && this.air) { const { from: a, edge, position } = this.air, x = this.x(Math.max(a, this.t0)); h += `<i class="kept" style="left:${x}px;width:${Math.max(0, this.x(edge) - x)}px"></i><i class="here" style="left:${this.x(position)}px"></i>`; }

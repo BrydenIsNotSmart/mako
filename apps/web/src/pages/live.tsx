@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { airing, clock, day, Epg, filterChannels, nowS, span, time, useAct, useApi, useLineup, useMe, usePlayback, useAir, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, span, tagOf, time, useAct, useApi, useLineup, useMe, usePlayback, useAir, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
 import { Guide } from '../guide.ts';
 import { createPlayer, fullscreen, isFull, leaveFull, useFull, useNowPlaying } from '../platform.tsx';
 import { AirBar, Middle, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
@@ -89,7 +89,7 @@ function OnAir({ ch, epg, air, favorite, recorded, open }: { ch: Channel; epg: E
   return <div className="info">
     <div className="who"><Logo id={ch.id} name={ch.name} has={ch.logo} big /><div><b>{ch.name}</b><span>Channel {ch.num}{ch.quality && ` · ${ch.quality}`}</span></div></div>
     <h1 className="head">{p?.[3] ?? ch.name}</h1>
-    {p ? <div className="when"><time>{time(p[1])} to {time(p[2])}</time><Bar at={(n - p[1]) / (p[2] - p[1])} />{span(p[2] - n)} left</div> : <p className="soft">{ch.guide ? 'Nothing is listed right now.' : 'This channel has no schedule.'}</p>}
+    {p ? <div className="when"><time>{time(p[1])} to {time(p[2])}</time><Bar at={(n - p[1]) / (p[2] - p[1])} />{span(p[2] - n)} left{tagOf(p) && <span className="flag">{tagOf(p)}</span>}</div> : <p className="soft">{ch.guide ? 'Nothing is listed right now.' : 'This channel has no schedule.'}</p>}
     {(p?.[4] || full?.desc) && <p className="desc clamp">{p?.[4] && <b>{p[4]}. </b>}{full?.desc}</p>}
     <div className="acts"><button className="btn" aria-pressed={favorite} onClick={() => attempt(act.favorite(ch.id, !favorite))}><I n="heart" />{favorite ? 'Favorite' : 'Add to favorites'}</button>{p && <RecordButton c={ch} p={p} on={recorded.get(`${ch.id}:${p[1]}`)} />}</div>
     {next.length > 0 && <ul className="queue">{next.map((x) => <li key={x[0]}><button onClick={() => open(x)}><span>{time(x[1])}</span><b className="cut">{x[3]}</b></button></li>)}</ul>}
@@ -104,7 +104,7 @@ function Showing({ c, p, recorded, onClose, watch, replay, whole }: { c: Channel
   const full = useProgramme(p[0]), past = p[2] < nowS(), x = airing(p);
   return <Dialog title={p[3]} onClose={onClose}>
     <div className="who"><Logo id={c.id} name={c.name} has={c.logo} big /><div><b>{c.name}</b><span>{day(p[1])}, {time(p[1])} to {time(p[2])}</span></div></div>
-    {(p[4] || x.episode || x.fresh) && <p><b>{[x.episode, p[4]].filter(Boolean).join(' · ')}</b>{x.fresh && <span className="new">New</span>}</p>}{full?.desc && <p className="soft">{full.desc}</p>}
+    {(p[4] || x.episode || x.tag) && <p><b>{[x.episode, p[4]].filter(Boolean).join(' · ')}</b>{x.tag && <span className="new">{x.tag}</span>}</p>}{full?.desc && <p className="soft">{full.desc}</p>}
     <div className="acts" style={{ minHeight: 40 }}>{replay && <button className="btn main" onClick={replay}><I n="replay" />{whole ? 'Watch from the start' : 'Watch what is kept'}</button>}{!past && <RecordButton c={c} p={p} on={recorded} main={!replay} />}<button className="btn" onClick={watch}>Watch {c.name}</button></div>
   </Dialog>;
 }

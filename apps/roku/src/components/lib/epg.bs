@@ -3,7 +3,7 @@ import "pkg:/components/lib/timers.bs"
 import "pkg:/components/lib/format.bs"
 
 ' Guide data, fetched in 6 hour blocks and only for channels on or near the screen.
-' A show is [id, start, stop, title, subtitle, genre]. onShowsHere() is called when more arrived.
+' A show is [id, start, stop, title, subtitle, genre, season, episode, new, movie, live or premiere]. onShowsHere() is called when more arrived.
 
 sub epgInit()
     m.epg = { blocks: {}, count: 0, pending: {}, wanted: {} }
@@ -34,6 +34,13 @@ function showAt(guide as integer, t as integer) as dynamic
     l = showsBetween(guide, t, t + 1).list
     if l.count() > 0 then return l[0]
     return invalid
+end function
+' The one word the guide puts with a show. A repeat gets none, and older servers say less.
+function tagOf(p as object) as string
+    if p[10] <> invalid and p[10] = 1 then return "Live"
+    if p[10] <> invalid and p[10] = 2 then return "Premiere"
+    if p[8] <> invalid and p[8] = 1 then return "New"
+    return ""
 end function
 sub wantShows(guide as integer, missing as object)
     if guide = 0 then return

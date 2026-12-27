@@ -7,8 +7,10 @@ export function episodeOf(r: { season?: number | null; episode?: number | null; 
   if ((r.season ?? 0) > 1900) return '';
   return r.season && r.episode ? `S${r.season} E${r.episode}` : r.episode ? `Episode ${r.episode}` : '';
 }
-/** What the guide says about a show in its list: the number and whether it is new. */
-export const airing = (p: ShowRow) => ({ episode: episodeOf({ season: p[6], episode: p[7] }), fresh: p[8] === 1, movie: p[9] === 1 });
+/** The one word a guide puts with a show. A repeat gets none. */
+export const tagOf = (p: ShowRow): '' | 'Live' | 'Premiere' | 'New' => p[10] === 1 ? 'Live' : p[10] === 2 ? 'Premiere' : p[8] === 1 ? 'New' : '';
+/** What the guide says about a show in its list: the number, and whether it is live or new. */
+export const airing = (p: ShowRow) => ({ episode: episodeOf({ season: p[6], episode: p[7] }), tag: tagOf(p), movie: p[9] === 1 });
 export const placeName = (d: Recordings, id: number) => d.places.find((p) => p.id === id)?.name ?? 'Recordings folder';
 
 export interface Choice { value: number | boolean; label: string }

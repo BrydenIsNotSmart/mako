@@ -18,7 +18,7 @@ const linux = /Linux/.test(navigator.userAgent), page = (r: Release) => open(`${
 
 function News({ r, go, onClose }: { r: Release; go?: () => void; onClose: () => void }) {
   const list = whatsNew(r.notes, ['Desktop', 'Web', 'Windows', 'macOS', 'Mac', 'Linux']);
-  return <Dialog title={`New in Mako ${r.version}`} onClose={onClose}>{list.length ? <ul className="news">{list.map((x, i) => <li key={i}>{x.lead && <b>{x.lead}</b>}{x.text}</li>)}</ul> : <p className="soft">Small fixes.</p>}
+  return <Dialog title={`New in Mako ${r.version}`} onClose={onClose}>{list.length ? <ul className="whats-new">{list.map((x, i) => <li key={i}>{x.lead && <b>{x.lead}</b>}{x.text}</li>)}</ul> : <p className="soft">Small fixes.</p>}
     <div className="acts end"><button className="btn quiet" onClick={() => page(r)}>All changes</button>{go && <button className="btn main" onClick={() => { onClose(); go(); }}>{r.self ? 'Update' : 'Download'}</button>}</div></Dialog>;
 }
 /** What the update is doing, in words, and the button that comes next. */

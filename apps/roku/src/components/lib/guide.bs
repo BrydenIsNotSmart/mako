@@ -38,6 +38,7 @@ sub guideInit(parent as object, y as integer)
         g.rows.push(r)
     end for
     g.red = rect(g.cells, 0, 0, 2, g.high, m.C.live)
+    g.red.opacity = 0.55
     g.cursor = group(g.cells)
     g.cursor.visible = false
     g.inner = add(g.cursor, "Poster", { uri: shape("ring", corner(7)), translation: [5, 5], blendColor: m.C.onMain })
@@ -165,6 +166,12 @@ sub guideTicks()
             i++
         end while
     end if
+    ' The red clock hides the half hour it would cover.
+    a = g.pill.translation[0] / 2
+    for each n in g.ticks
+        x = n.translation[0] / 2
+        n.opacity = pick(x < a + g.pillBack.width / 2 + 4 and x + widthOf(n) > a - 4, 0, 1)
+    end for
     shown = g.t0 + int(g.x / 0.09) + 600
     label = "Today"
     if dayNumber(shown) <> dayNumber(g.now) then label = left(weekday(shown), 3) + ", " + shortDate(shown)
@@ -241,12 +248,14 @@ sub guideCell(cell as object, s as object, c as object, on as boolean, waiting a
     tuck = 0
     if x < g.x then tuck = larger(0, smaller(g.x - x, w - 44))
     more = ""
+    tag = ""
     if p <> invalid
+        if w > 92 then tag = tagOf(p)
         if airing then more = span(p[2] - g.now) + " left" else more = timeOf(p[1])
         if w > 190 and some(p[4]) then more += " · " + p[4]
     end if
     rec = p <> invalid and g.recorded[c[0] + ":" + p[1].toStr()] = true
-    sig = s.k + "|" + x.toStr() + "|" + w.toStr() + "|" + tuck.toStr() + "|" + more + "|" + white.toStr() + "|" + rec.toStr() + "|" + waiting.toStr()
+    sig = s.k + "|" + x.toStr() + "|" + w.toStr() + "|" + tuck.toStr() + "|" + more + "|" + white.toStr() + "|" + rec.toStr() + "|" + tag + "|" + waiting.toStr()
     if cell.sig = sig then return
     cell.sig = sig
     cell.root.visible = w >= 3
@@ -267,6 +276,7 @@ sub guideCell(cell as object, s as object, c as object, on as boolean, waiting a
     cell.name.visible = show
     cell.more.visible = show and p <> invalid
     if cell.dot <> invalid then cell.dot.visible = rec
+    if cell.tag <> invalid then cell.tag.visible = tag <> ""
     if not show then return
     if p <> invalid
         shift = 0
@@ -278,8 +288,24 @@ sub guideCell(cell as object, s as object, c as object, on as boolean, waiting a
         end if
         cell.name.setFields({ text: p[3], width: larger(1, room - shift) * 2, color: pick(white, m.C.onMain, m.C.text), font: font(pick(airing, "700", "600"), 13.5) })
         cell.name.translation = [(10 + tuck + shift) * 2, 15]
-        cell.more.setFields({ text: more, width: larger(1, room) * 2, color: pick(white, m.C.lift, "0xffffffc4") })
-        cell.more.translation = [(10 + tuck) * 2, 51]
+        push = 0
+        if tag <> ""
+            if cell.tag = invalid
+                cell.tag = group(cell.root)
+                cell.tagBack = slab(cell.tag, 0, 0, 30, 14, 4, "0xffffff24")
+                cell.tagText = text(cell.tag, { s: 9.5, w: "700", x: 5, h: 14 })
+            end if
+            cell.tag.visible = true
+            cell.tagText.text = uCase(tag)
+            cell.tagText.color = pick(tag = "Live", m.C.onLive, pick(white, m.C.onMain, m.C.text))
+            wide = widthOf(cell.tagText) + 10
+            cell.tagBack.width = wide * 2
+            cell.tagBack.blendColor = pick(tag = "Live", m.C.live, pick(white, "0x00000024", "0xffffff24"))
+            place(cell.tag, 10 + tuck, 26.5)
+            push = wide + 6
+        end if
+        cell.more.setFields({ text: more, width: larger(1, room - push) * 2, color: pick(white, m.C.lift, "0xffffffc4") })
+        cell.more.translation = [(10 + tuck + push) * 2, 51]
     else
         t = ""
         if not waiting then t = pick(c[6] > 0, "Nothing listed", "No schedule")

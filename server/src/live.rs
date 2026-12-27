@@ -109,7 +109,8 @@ pub struct Show { pub ch: String, pub start: i64, pub stop: i64, pub title: Stri
     pub season: Option<i64>, pub episode: Option<i64>, /// Whether this is the first showing. Empty when the guide does not say
     pub fresh: Option<bool>, /// When it was first shown, "20251102" or just a year
     pub date: String, /// The number American guides give every programme: EP… for an episode, SH… for a show in general, MV… for a movie
-    pub pid: String }
+    pub pid: String, /// 1 when it is live, 2 when it is a premiere
+    pub tag: i64 }
 impl Show { pub fn movie(&self) -> bool { self.pid.starts_with("MV") || (!self.pid.starts_with("EP") && self.season.is_none() && self.cats.iter().any(|c| { let c = c.to_lowercase(); c == "movie" || c == "movies" || c == "film" || c == "feature film" || c == "spielfilm" })) } }
 /// "2.6." is season 3, episode 7: this format counts from nought.
 fn ns(v: &str) -> (Option<i64>, Option<i64>) { let mut p = v.split('.').map(|x| x.split('/').next().unwrap_or("").trim().parse::<i64>().ok().map(|n| n + 1)); (p.next().flatten(), p.next().flatten()) }
@@ -123,7 +124,7 @@ pub fn xmltv(r: impl BufRead, mut each: impl FnMut(Xml) -> bool) -> anyhow::Resu
     let attr = |e: &BytesStart, k: &str| e.try_get_attribute(k).ok().flatten().map(|a| a.unescape_value().map(|v| v.into_owned()).unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned())).unwrap_or_default();
     let (mut buf, mut text, mut system) = (vec![], String::new(), String::new());
     // Being on for the first time wins from having been shown before: some guides say both.
-    let said = |s: &mut Option<Show>, tag: &[u8]| if let Some(s) = s.as_mut() { match tag { b"new" | b"premiere" | b"live" => s.fresh = Some(true), b"previously-shown" => s.fresh = s.fresh.or(Some(false)), _ => {} } };
+    let said = |s: &mut Option<Show>, tag: &[u8]| if let Some(s) = s.as_mut() { match tag { b"new" => s.fresh = Some(true), b"live" => (s.fresh, s.tag) = (Some(true), 1), b"premiere" => (s.fresh, s.tag) = (Some(true), if s.tag == 1 { 1 } else { 2 }), b"previously-shown" => s.fresh = s.fresh.or(Some(false)), _ => {} } };
     let mut ch: Option<(String, Vec<String>)> = None; let mut show: Option<Show> = None;
     loop {
         buf.clear();
@@ -337,7 +338,7 @@ async fn guide(app: &App, s: &Source, path: PathBuf) -> anyhow::Result<()> {
             } };
             if let Xml::Show(p) = x {
                 let movie = p.movie(); let title = if p.title.is_empty() { "Untitled".to_string() } else { p.title };
-                sqlx::query("INSERT INTO programmes (ch, start, stop, title, sub, descr, genre, icon, season, episode, fresh, movie, date, pid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(ch).bind(p.start).bind(p.stop).bind(title).bind(p.sub).bind(p.desc).bind(genre(&p.cats.join(" | "))).bind(p.icon).bind(p.season).bind(p.episode).bind(p.fresh).bind(movie).bind(p.date).bind(p.pid).execute(&mut *db).await?;
+                sqlx::query("INSERT INTO programmes (ch, start, stop, title, sub, descr, genre, icon, season, episode, fresh, movie, date, pid, tag) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(ch).bind(p.start).bind(p.stop).bind(title).bind(p.sub).bind(p.desc).bind(genre(&p.cats.join(" | "))).bind(p.icon).bind(p.season).bind(p.episode).bind(p.fresh).bind(movie).bind(p.date).bind(p.pid).bind(p.tag).execute(&mut *db).await?;
                 n += 1; if n % 1000 == 0 { count(app, s.id, n); }
             }
         }
@@ -441,8 +442,8 @@ pub async fn lineup(State(app): S, u: User) -> R<Json<Value>> {
     Ok(Json(json!({ "groups": groups, "channels": ch, "favorites": fav, "horizon": horizon })))
 }
 #[derive(FromRow)]
-struct Prog { id: i64, ch: i64, start: i64, stop: i64, title: String, sub: String, genre: String, season: Option<i64>, episode: Option<i64>, fresh: Option<bool>, movie: bool }
-impl Prog { fn row(&self) -> Value { json!([self.id, self.start, self.stop, self.title, self.sub, self.genre, self.season, self.episode, self.fresh.map(i64::from), self.movie as i64]) } }
+struct Prog { id: i64, ch: i64, start: i64, stop: i64, title: String, sub: String, genre: String, season: Option<i64>, episode: Option<i64>, fresh: Option<bool>, movie: bool, tag: i64 }
+impl Prog { fn row(&self) -> Value { json!([self.id, self.start, self.stop, self.title, self.sub, self.genre, self.season, self.episode, self.fresh.map(i64::from), self.movie as i64, self.tag]) } }
 #[derive(Deserialize)]
 pub struct Range { from: i64, to: i64, ch: String }
 pub async fn epg(State(app): S, u: User, Query(q): Query<Range>) -> R<Json<Value>> {
@@ -451,7 +452,7 @@ pub async fn epg(State(app): S, u: User, Query(q): Query<Range>) -> R<Json<Value
     let mut out: HashMap<i64, Vec<Value>> = ids.iter().map(|i| (*i, vec![])).collect();
     if !ids.is_empty() {
         let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        let p: Vec<Prog> = sqlx::query_as(&format!("SELECT id, ch, start, stop, title, sub, genre, season, episode, fresh, movie FROM programmes WHERE ch IN ({list}) AND start < ? AND stop > ? ORDER BY ch, start")).bind(q.to.min(q.from + 2 * 86400)).bind(q.from).fetch_all(&app.db).await?;
+        let p: Vec<Prog> = sqlx::query_as(&format!("SELECT id, ch, start, stop, title, sub, genre, season, episode, fresh, movie, tag FROM programmes WHERE ch IN ({list}) AND start < ? AND stop > ? ORDER BY ch, start")).bind(q.to.min(q.from + 2 * 86400)).bind(q.from).fetch_all(&app.db).await?;
         for x in p { out.entry(x.ch).or_default().push(x.row()); }
     }
     Ok(Json(json!(out)))
@@ -523,12 +524,15 @@ mod tests {
     #[test] fn what_the_guide_says() {
         let x = r#"<tv><programme start="20261226163000" channel="a"><title>A</title><episode-num system="onscreen">S05E07</episode-num><episode-num system="dd_progid">EP04251658.0067</episode-num><episode-num system="xmltv_ns">4.6.0/2</episode-num><date>20250208</date><previously-shown start="2025"/><new /></programme>
             <programme start="20261226170000" channel="a"><title>B</title><category>Movie</category><episode-num system="onscreen">E12</episode-num><previously-shown></previously-shown><date>1999</date></programme>
-            <programme start="20261226190000" channel="a"><title>C</title><category>Movie</category></programme></tv>"#;
+            <programme start="20261226190000" channel="a"><title>C</title><category>Movie</category></programme>
+            <programme start="20261226200000" channel="a"><title>D</title><premiere>Season premiere</premiere><live /><new /></programme>
+            <programme start="20261226210000" channel="a"><title>E</title><new /><premiere /></programme></tv>"#;
         let mut out = vec![]; xmltv(x.as_bytes(), |e| { if let Xml::Show(s) = e { out.push(s); } true }).unwrap();
         let f = |s: &Show| (s.season, s.episode, s.fresh, s.date.clone(), s.pid.clone(), s.movie());
         assert_eq!(f(&out[0]), (Some(5), Some(7), Some(true), "20250208".into(), "EP04251658.0067".into(), false));
         assert_eq!(f(&out[1]), (None, Some(12), Some(false), "1999".into(), "".into(), true));
         assert_eq!(f(&out[2]), (None, None, None, "".into(), "".into(), true));
+        assert_eq!(out.iter().map(|s| (s.fresh, s.tag)).collect::<Vec<_>>(), [(Some(true), 0), (Some(false), 0), (None, 0), (Some(true), 1), (Some(true), 2)]);
         assert_eq!((onscreen("Season 3 Episode 11"), onscreen("Part one")), ((Some(3), Some(11)), (None, None)));
     }
     #[test] fn names() { assert_eq!(norm("US: Comedy Central HD (1080p) [Geo-blocked]"), "comedycentral"); assert_eq!(genre("Science Fiction"), "series"); assert_eq!(genre("Sports, HD"), "sports"); }

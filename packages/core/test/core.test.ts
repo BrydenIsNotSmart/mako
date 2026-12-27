@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { Api } from '../src/api.ts';
 import { airline } from '../src/live.ts';
 import { clock, date, facts, midnight, span } from '../src/format.ts';
-import { episodeOf, finished, moved, playOf, recordForm, ruleLine, schedule, startWith, turn } from '../src/recording.ts';
+import { episodeOf, finished, moved, playOf, recordForm, ruleLine, schedule, startWith, tagOf, turn } from '../src/recording.ts';
 import { details, dropped } from '../src/details.ts';
 import type { Look, Recording, Recordings, Rule } from '../src/types.ts';
 import { Playback, type Engine } from '../src/playback.ts';
@@ -226,4 +226,8 @@ test('an update waits for the end of what plays, and "not now" is remembered', a
   fail = 'broken'; await u.get(); assert.deepEqual([u.state.step, u.state.error], ['idle', 'broken']); fail = '';
   await u.get(); assert.equal(u.state.step, 'ready'); assert.deepEqual(did, ['get 0.4.0']); busy = false; await u.install(); assert.deepEqual(did, ['get 0.4.0', 'install']);
   const v = make(); await v.check(); v.later(); assert.equal(updateNote(v.state, '0.4.0', true), null); const w = make(); await w.check(); assert.equal(updateNote(w.state, '0.4.0', true), null, 'also after a new start'); w.turn(false); assert.equal(make().state.on, false);
+});
+test('the word a guide puts with a show', () => {
+  const row = (fresh: number | null, tag?: number): Parameters<typeof tagOf>[0] => [1, 0, 1, 'A', '', '', null, null, fresh, 0, tag];
+  assert.deepEqual([row(1, 1), row(1, 2), row(1, 0), row(0, 0), row(null, 0), row(1), row(0)].map(tagOf), ['Live', 'Premiere', 'New', '', '', 'New', '']);
 });

@@ -141,14 +141,14 @@ impl App {
             ("users", "request", "INTEGER NOT NULL DEFAULT 1"), ("users", "look", "TEXT"), ("users", "face", "TEXT NOT NULL DEFAULT ''"), ("invites", "request", "INTEGER NOT NULL DEFAULT 1"),
             // How well it played. Empty where the app did not say.
             ("watches", "stalls", "INTEGER"), ("watches", "stalled", "REAL"), ("watches", "errors", "INTEGER"), ("watches", "startup", "REAL"), ("watches", "dropped", "INTEGER"), ("watches", "frames", "INTEGER"), ("watches", "facts", "TEXT"), ("watches", "events", "TEXT"),
-            ("programmes", "season", "INTEGER"), ("programmes", "episode", "INTEGER"), ("programmes", "fresh", "INTEGER"), ("programmes", "movie", "INTEGER NOT NULL DEFAULT 0"), ("programmes", "date", "TEXT NOT NULL DEFAULT ''"), ("programmes", "pid", "TEXT NOT NULL DEFAULT ''"),
+            ("programmes", "season", "INTEGER"), ("programmes", "episode", "INTEGER"), ("programmes", "fresh", "INTEGER"), ("programmes", "movie", "INTEGER NOT NULL DEFAULT 0"), ("programmes", "date", "TEXT NOT NULL DEFAULT ''"), ("programmes", "pid", "TEXT NOT NULL DEFAULT ''"), ("programmes", "tag", "INTEGER NOT NULL DEFAULT 0"),
             ("recordings", "season", "INTEGER"), ("recordings", "episode", "INTEGER"), ("recordings", "fresh", "INTEGER"), ("recordings", "movie", "INTEGER NOT NULL DEFAULT 0"), ("recordings", "date", "TEXT NOT NULL DEFAULT ''"), ("recordings", "pid", "TEXT NOT NULL DEFAULT ''"),
             ("titles", "set_key", "TEXT"), ("recordings", "library_id", "INTEGER"), ("recordings", "early", "INTEGER"), ("recordings", "late", "INTEGER"), ("recordings", "ads", "INTEGER"), ("recordings", "size", "INTEGER"), ("recordings", "clash", "TEXT"),
         ] {
             let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?").bind(table).bind(column).fetch_one(&db).await?;
             if there == 0 { sqlx::raw_sql(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}")).execute(&db).await?; }
             // The guide on disk lacks what this column is for, so it is fetched again right away.
-            if there == 0 && (table, column) == ("programmes", "pid") { sqlx::query("UPDATE sources SET refreshed = NULL WHERE kind = 'guide'").execute(&db).await?; }
+            if there == 0 && table == "programmes" && matches!(column, "pid" | "tag") { sqlx::query("UPDATE sources SET refreshed = NULL WHERE kind = 'guide'").execute(&db).await?; }
         }
         rebuild_rules(&db).await?;
         let saved: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'settings'").fetch_optional(&db).await?;

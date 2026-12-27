@@ -867,7 +867,7 @@ sub showing(c as object, p as dynamic)
         said = []
         if p.count() > 9
             said.push(episodeOf({ season: p[6], episode: p[7], date: "" }))
-            if p[8] <> invalid and p[8] = 1 then said.push("New")
+            if tagOf(p) <> "" then said.push(tagOf(p))
         end if
         if joined(said) <> "" then words.push({ t: joined(said), s: 14 })
         t = about(p)

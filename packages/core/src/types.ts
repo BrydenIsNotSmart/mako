@@ -36,8 +36,8 @@ export interface SearchResult { titles: Card[]; episodes: EpisodeHit[]; channels
 /** id, number, name, quality, group index, genre, guide id (0 when none), has a logo */
 export type ChannelRow = [string, number, string, string, number, string, number, 0 | 1];
 /** id, start, stop, title, subtitle, genre */
-/** id, start, stop, title, episode name, genre, and from newer servers season, episode, whether it is new (1, 0 or null when the guide does not say) and whether it is a movie */
-export type ShowRow = [number, number, number, string, string, string, (number | null)?, (number | null)?, (number | null)?, number?];
+/** id, start, stop, title, episode name, genre, and from newer servers season, episode, whether it is new (1, 0 or null when the guide does not say), whether it is a movie, and 1 for live or 2 for a premiere */
+export type ShowRow = [number, number, number, string, string, string, (number | null)?, (number | null)?, (number | null)?, number?, number?];
 export interface LineupData { groups: string[]; channels: ChannelRow[]; favorites: string[]; horizon: number | null }
 export interface Programme { id: number; guide: number; start: number; stop: number; title: string; sub: string; desc: string; genre: string; icon: string; season: number | null; episode: number | null; fresh: boolean | null; movie: boolean; date: string }
 export interface OnNow { id: string; num: number; name: string; logo: boolean; genre: string; programme: { id: number; start: number; stop: number; title: string; sub: string } | null }
