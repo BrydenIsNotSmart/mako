@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+Update the server first, then the apps.
+
+- **The guide says what is new, live or a premiere,** in every app. Repeats stay as they are. Live and Premiere need the new server, which fetches the guide again when it first starts.
+- **Desktop: news and weather shows in the guide** can be read again while they play, and line up with the rest. In 0.3.2 their titles were white on white.
+- **Android and Roku: the red line for now** in the guide no longer hides letters, and the red clock no longer covers half of another time. On Android TV the ring around the channel you watch is whole.
+- **Web and desktop: a tidier guide.** Every title starts at the same distance from the edge, the red line for now is softer behind the text, the red clock no longer covers half of another time, and the ring around the channel you watch is whole.
+- **Web and desktop: with the tall guide,** a channel that does not work says so without covering the buttons of the small player.
+
 ## 0.3.2
 
 - **Desktop and Android: updates from inside the app.** Mako says when there is a new version and what is new in it, and one button downloads and installs it. It never does anything during a video, and it can be turned off. On Linux and Android the system asks before it installs. This version still has to be installed by hand; the ones after it do not.
