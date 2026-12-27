@@ -43,9 +43,13 @@ const right = list; list = `${hash('x')}  ${name}\n`; const broken = await get()
 check('nothing has changed so far', hash(readFileSync(at)) === old);
 const got = await get(); check('it downloads', /^got/.test(got), got);
 void page(`await go('install_update')`).then((x) => { if (x.startsWith('ERR')) console.log('app:', x); });
-for (let i = 0; i < 90 && !(ended && existsSync(at)); i++) await wait(1000); await wait(8000);
-check('the old one has gone', ended); check('the new one is in its place', existsSync(at) && ![old, first === file ? '' : before].includes(hash(readFileSync(at))) && (first !== file || hash(readFileSync(at)) === before));
-const running = (win ? run('tasklist', '/FI', 'IMAGENAME eq mako-desktop.exe') : run('ps', 'ax', '-o', 'command')).split('\n').filter((l) => l.trim().startsWith(win ? 'mako-desktop' : at)); check('and it runs', running.length > 0, running.join(' | '));
-if (win) run('taskkill', '/F', '/IM', 'mako-desktop.exe'); else try { run('pkill', '-f', `^${at}`); } catch { /* it was not running */ }
+for (let i = 0; i < 90 && !(ended && existsSync(at)); i++) await wait(1000);
+const now = () => { try { return hash(readFileSync(at)); } catch { return old; } }; for (let i = 0; i < 60 && now() === old; i++) await wait(1000); await wait(2000);
+check('the old one has gone', ended); check('the new one is in its place', first === file ? now() === before : ![old, before].includes(now()));
+const look = () => (win ? run('tasklist', '/FI', 'IMAGENAME eq mako-desktop.exe') : run('ps', 'ax', '-o', 'command')).split('\n').filter((l) => l.trim().startsWith(win ? 'mako-desktop' : at)); let running = [], took = 0;
+// It has to stay open too, not just start.
+for (; took < 90 && !running.length; took++) { await wait(1000); running = look(); } await wait(5000); running = look(); check('and it runs', running.length > 0, `after ${took} s, ${running.join(' | ')}`);
+if (win && !running.length) console.log(run('tasklist', '/V').split('\n').filter((l) => /mako|setup|explorer|webview/i.test(l)).join('\n'));
+try { if (win) run('taskkill', '/F', '/IM', 'mako-desktop.exe'); else run('pkill', '-f', `^${at}`); } catch { /* it was not running */ }
 if (mac) rmSync(join(homedir(), 'Applications/Mako.app'), { recursive: true, force: true });
 server.close(); console.log(bad.length ? `${bad.length} failed` : 'all well'); process.exit(bad.length ? 1 : 0);
