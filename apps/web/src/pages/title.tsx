@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { bytes, date, episodeCode, episodeDay, facts, hueOf, quality, seasonName, span, useAct, useApi, useExtras, useMatches, useMe, useSend, useTitle, type Episode, type Extras, type Title } from '@mako/core';
+import { airedOn, bytes, episodeCode, episodeDay, facts, hueOf, quality, seasonName, span, useAct, useApi, useExtras, useMatches, useMe, useSend, useTitle, type Episode, type Extras, type Title } from '@mako/core';
 import { CollectionRail } from './collections.tsx';
 import { CastRail, PosterCard, POSTERS, PutIn } from '../cards.tsx';
 import { DownloadDialog } from '../downloads.tsx';
@@ -80,7 +80,7 @@ function Ep({ e, next, title, open, put, copy }: { e: Episode; next: boolean; ti
   const act = useAct(), mark = () => attempt(act.watched('episode', e.id, !e.watched));
   return <li className={next ? 'ep next' : 'ep'} onClick={open}>
     <Art title={title} src={e.still} wide><span className="hover-play"><I n="play" /></span>{e.watched && <span className="badge seen"><I n="check" /></span>}{e.progress ? <Bar at={e.progress} /> : null}</Art>
-    <div><h3><button onClick={(x) => { x.stopPropagation(); open(); }}>{!episodeDay(e) && <span>{e.number}</span>}{e.name}</button></h3><small>{[e.runtime ? span(e.runtime * 60) : '', e.aired && !episodeDay(e) ? date(e.aired) : ''].filter(Boolean).join(' · ')}</small>{e.overview && <p className="clamp">{e.overview}</p>}</div>
+    <div><h3><button onClick={(x) => { x.stopPropagation(); open(); }}>{!episodeDay(e) && <span>{e.number}</span>}{e.name}</button></h3><small>{[e.runtime ? span(e.runtime * 60) : '', e.aired && !episodeDay(e) ? airedOn(e.aired) : ''].filter(Boolean).join(' · ')}</small>{e.overview && <p className="clamp">{e.overview}</p>}</div>
     <div className="ep-acts" onClick={(x) => x.stopPropagation()}><button className="icon-btn seen" aria-pressed={e.watched} aria-label={e.watched ? `Mark ${e.name} as not watched` : `Mark ${e.name} as watched`} title={e.watched ? 'Watched. Click to undo.' : 'Mark as watched'} onClick={mark}><I n="check" /></button>
       {(put || copy) && <Pop button={(p) => <button className="icon-btn" aria-label={`Options for ${e.name}`} title="Options" {...p}><I n="more" /></button>}>{(c) => <>{e.progress ? <Link to={`/watch/episode/${e.id}?from=0`} onClick={c}><I n="replay" />Start over</Link> : null}{put && <button onClick={() => { c(); put(); }}><I n="queue" />Add to a playlist</button>}{copy && <button onClick={() => { c(); copy(); }}><I n="save" />Download</button>}</>}</Pop>}</div>
   </li>;

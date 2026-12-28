@@ -17,6 +17,8 @@ export function day(s: number): string {
   return d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : d === -1 ? 'Yesterday' : fDay.format(s * 1000);
 }
 export const date = (iso: string) => { const t = Date.parse(iso.length === 10 ? `${iso}T12:00:00` : iso); return Number.isNaN(t) ? '' : fDate.format(t); };
+/** The day an episode was first on, in words while it is recent. */
+export function airedOn(iso: string): string { const t = Date.parse(`${iso.slice(0, 10)}T12:00:00`), d = Number.isNaN(t) ? '' : day(t / 1000); return d === 'Today' || d === 'Yesterday' || d === 'Tomorrow' ? d : date(iso); }
 export function ago(s: number | null | undefined): string {
   if (!s) return 'Never';
   const m = Math.floor((nowS() - s) / 60);

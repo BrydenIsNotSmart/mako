@@ -59,6 +59,15 @@ function dateOf(iso as dynamic) as string
     d.fromISO8601String(left(iso, 10) + "T12:00:00Z")
     return shortDate(d.asSeconds() - zone(), true)
 end function
+' The day an episode was first on, in words while it is recent.
+function airedOn(iso as dynamic) as string
+    if iso = invalid or len(iso) < 10 then return ""
+    d = CreateObject("roDateTime")
+    d.fromISO8601String(left(iso, 10) + "T12:00:00Z")
+    t = dayOf(d.asSeconds() - zone())
+    if t = "Today" or t = "Yesterday" or t = "Tomorrow" then return t
+    return dateOf(iso)
+end function
 ' "48 min", "2 h 6 min"
 function span(sec as dynamic) as string
     n = cint(sec / 60)

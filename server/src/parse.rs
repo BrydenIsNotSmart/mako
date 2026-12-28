@@ -112,6 +112,18 @@ pub fn own_name(name: &str, show: &str, season: i64) -> String {
 }
 /// The day an episode was on, when that is what its season and number stand for: 2026 and 706 are July 6.
 pub fn day_of(season: i64, number: i64) -> Option<chrono::NaiveDate> { if season < 1900 { return None; } chrono::NaiveDate::from_ymd_opt(season as i32, (number / 100) as u32, (number % 100) as u32) }
+/// The day a recorded broadcast was on, from the file alone: a tuner's file is finished when the show is. Other files say nothing about that.
+pub fn taped(path: &str, mtime: i64, duration: f64) -> Option<chrono::NaiveDate> {
+    let ext = path.rsplit('.').next()?.to_lowercase();
+    if !matches!(ext.as_str(), "ts" | "wtv" | "dvr-ms") || mtime <= 0 { return None; }
+    Some(chrono::DateTime::from_timestamp(mtime - duration.max(0.0) as i64, 0)?.with_timezone(&chrono::Local).date_naive())
+}
+/// "CBS Evening News With Norah O'Donnell" is "CBS Evening News" to everybody else. Only for a name at the end.
+pub fn without_host(title: &str) -> Option<&str> {
+    let (at, _) = [" with ", " starring "].iter().filter_map(|w| title.to_ascii_lowercase().rfind(w).map(|i| (i, i + w.len()))).max()?;
+    let host = title[at..].split_whitespace().skip(1).collect::<Vec<_>>();
+    ((2..=4).contains(&host.len()) && host.iter().all(|w| w.chars().next().is_some_and(char::is_uppercase)) && at > 0).then(|| title[..at].trim_end())
+}
 /// What an episode without a name is called.
 pub fn called(name: &str, season: i64, number: i64) -> String { if !name.is_empty() { name.into() } else { day_of(season, number).map(|d| d.format("%B %-d, %Y").to_string()).unwrap_or_else(|| format!("Episode {number}")) } }
 
@@ -146,6 +158,14 @@ pub fn age_of(cert: &str) -> Option<i64> {
 mod tests {
     use super::*;
     fn m(dirs: &[&str], s: &str) -> (String, Option<i64>) { let n = movie(dirs, s); (n.title, n.year) }
+    #[test] fn hosts_and_tapes() {
+        assert_eq!(without_host("CBS Evening News With Norah O'Donnell"), Some("CBS Evening News"));
+        assert_eq!(without_host("The Tonight Show Starring Jimmy Fallon"), Some("The Tonight Show"));
+        for t in ["Dinner With Friends", "Gone With the Wind", "With Love, Meghan", "Dancing with the Stars", "Gold Rush Mine Rescue With Freddy & Juan"] { assert_eq!(without_host(t), None, "{t}"); }
+        // Finished two minutes after midnight, so it was on the day before.
+        let end = chrono::NaiveDate::from_ymd_opt(2026, 12, 28).unwrap().and_hms_opt(0, 2, 0).unwrap().and_local_timezone(chrono::Local).unwrap().timestamp();
+        assert_eq!(taped("/r/News - S02E336.ts", end, 1900.0), chrono::NaiveDate::from_ymd_opt(2026, 12, 27)); assert_eq!(taped("/r/Film.mkv", end, 1900.0), None);
+    }
     #[test] fn dated_shows() {
         let e = episode(&["KRIS 6 News at Ten (1999)", "Season 2026"], "KRIS 6 News at Ten (1999) - 2026-07-06 22 00 00 - KRIS 6 News at Ten").unwrap();
         assert_eq!((e.season, e.number, e.name.as_str()), (2026, 706, "")); assert_eq!(called(&e.name, e.season, e.number), "July 6, 2026");

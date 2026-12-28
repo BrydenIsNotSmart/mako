@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.3
+
+- **The news has dates.** Episodes that no database lists, like last night's news, now show the day they were on, and go by it when they have no name: "Sunday, Dec 27". Mako takes the day from its own recording, or from the file of another recorder.
+- **News and talk shows list the latest episode first,** and Play starts that one. In Continue watching, the newest one waits until you watched it.
+- **"Today" and "Yesterday"** beside an episode that was just on, on every screen.
+- News and talk shows that a guide names after their host ("... With Tom Example") get their artwork and details.
+- A series keeps recording into its own folder, also after its title changed.
+
 ## 0.5.2
 
 - **Checkboxes, switches and menus look like the rest of Mako** in the web and desktop apps. Checkboxes got a slim tick and a clear outline when they are off, and "All seasons" shows a dash when only some are chosen.

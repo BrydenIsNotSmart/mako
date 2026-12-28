@@ -47,8 +47,15 @@ async fn episodes(app: &App, user: i64, titles: &[i64]) -> R<Vec<Ep>> {
     Ok(sqlx::query_as(&format!("SELECT e.id, e.title_id, e.season, e.number, e.name, e.overview, e.aired, e.still, e.runtime, (SELECT id FROM files WHERE episode_id = e.id LIMIT 1) AS file, (SELECT duration FROM files WHERE episode_id = e.id LIMIT 1) AS length, p.position, p.watched, p.updated
         FROM episodes e LEFT JOIN progress p ON p.kind = 'episode' AND p.item_id = e.id AND p.user_id = {user} WHERE e.title_id IN ({ids}) ORDER BY e.title_id, e.season = 0, e.season, e.number")).fetch_all(&app.db).await?)
 }
-/// The episode to offer: the one in progress, else the one after the last watched, else the first.
-fn up_next(eps: &[Ep]) -> Option<&Ep> {
+/// Which of these shows are about today, like the news. The latest episode matters there, not the first.
+async fn dailies(app: &App, titles: &[i64]) -> R<HashSet<i64>> {
+    if titles.is_empty() { return Ok(HashSet::new()); }
+    let ids = titles.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    Ok(sqlx::query_scalar(&format!("SELECT t.id FROM titles t WHERE t.id IN ({ids}) AND (EXISTS (SELECT 1 FROM json_each(t.genres) WHERE value IN ('News', 'Talk')) OR (t.genres = '[]' AND ' ' || LOWER(t.title) || ' ' LIKE '% news %') OR EXISTS (SELECT 1 FROM episodes e WHERE e.title_id = t.id AND e.season >= 1900))")).fetch_all(&app.db).await?.into_iter().collect())
+}
+/// The episode to offer: the one in progress, else the one after the last watched, else the first. Of a daily show the latest, until it was watched.
+fn up_next(eps: &[Ep], daily: bool) -> Option<&Ep> {
+    if daily && let Some(e) = eps.iter().rev().find(|e| e.season > 0) { return (e.watched != Some(true)).then_some(e); }
     let last = eps.iter().enumerate().filter(|(_, e)| e.updated.is_some() && (e.watched == Some(true) || e.position.unwrap_or(0.0) > 0.0)).max_by_key(|(i, e)| (e.updated, *i));
     match last {
         None => eps.first(),
@@ -65,11 +72,12 @@ async fn continue_watching(app: &App, u: &User) -> R<Vec<Value>> {
     if ids.is_empty() { return Ok(vec![]); }
     let map: HashMap<i64, Card> = fetch(app, u, &format!("AND t.id IN ({})", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))).await?.into_iter().map(|c| (c.id, c)).collect();
     let mut eps: HashMap<i64, Vec<Ep>> = HashMap::new();
+    let daily = dailies(app, &ids).await?;
     for e in episodes(app, u.id, &ids).await? { eps.entry(e.title_id).or_default().push(e); }
     Ok(ids.iter().filter_map(|id| {
         let c = map.get(id)?;
         let mut v = c.full();
-        if c.kind == "show" { let e = up_next(eps.get(id)?)?; v["episode"] = e.json(); v["progress"] = e.json()["progress"].clone(); }
+        if c.kind == "show" { let e = up_next(eps.get(id)?, daily.contains(id))?; v["episode"] = e.json(); v["progress"] = e.json()["progress"].clone(); }
         Some(v)
     }).take(24).collect())
 }
@@ -169,8 +177,9 @@ pub async fn title(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>
         if c.runtime.is_none() { v["runtime"] = json!(files.first().map(|f| (f.3 / 60.0).round() as i64)); }
         v["position"] = json!(c.position.unwrap_or(0.0));
     } else {
-        let eps = episodes(&app, u.id, &[id]).await?;
-        v["next"] = json!(up_next(&eps).map(Ep::json));
+        let mut eps = episodes(&app, u.id, &[id]).await?; let daily = !dailies(&app, &[id]).await?.is_empty();
+        v["next"] = json!(up_next(&eps, daily).map(Ep::json));
+        if daily { eps.sort_by_key(|e| (e.season == 0, std::cmp::Reverse((e.season, e.number)))); }
         v["episodes"] = json!(eps.iter().map(Ep::json).collect::<Vec<_>>());
         v["files"] = json!(files.iter().take(1).map(info).collect::<Vec<_>>());
         // Where to ask for the seasons that are not here.

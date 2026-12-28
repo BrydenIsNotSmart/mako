@@ -115,7 +115,13 @@ pub async fn find(app: &App, kind: &str, title: &str, year: Option<i64>, hint: O
     if let Some((p, id)) = hint.and_then(|h| h.split_once(':')) && id.chars().all(|c| c.is_ascii_digit()) {
         match p { "tmdb" if keyed => return fetch(app, kind, "tmdb", id, seasons).await.map(Some), "tvmaze" if kind == "show" => return fetch(app, kind, "tvmaze", id, seasons).await.map(Some), _ => {} }
     }
-    match best(search(app, kind, title, year).await?, title, year) { Some(c) => fetch(app, kind, c.provider, &c.id, seasons).await.map(Some), None => Ok(None) }
+    if let Some(c) = best(search(app, kind, title, year).await?, title, year) { return fetch(app, kind, c.provider, &c.id, seasons).await.map(Some); }
+    // Guides name the news and talk shows after whoever presents them now. The year is then that of the host.
+    if kind == "show" && let Some(short) = crate::parse::without_host(title) && let Some(c) = best(search(app, kind, short, None).await?, short, None).filter(|c| fold(&c.title) == fold(short)) {
+        let m = fetch(app, kind, c.provider, &c.id, seasons).await?;
+        if m.genres.iter().any(|g| matches!(g.as_str(), "News" | "Talk")) { return Ok(Some(m)); }
+    }
+    Ok(None)
 }
 
 pub async fn fetch(app: &App, kind: &str, provider: &str, id: &str, seasons: &[i64]) -> anyhow::Result<Meta> {

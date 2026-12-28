@@ -144,9 +144,9 @@ async fn target(app: &App, r: &Rec, lib: &Library) -> anyhow::Result<(PathBuf, S
     let roots: Vec<PathBuf> = lib.roots().into_iter().filter(|p| library::writable(p)).collect();
     anyhow::ensure!(!roots.is_empty(), "Mako is not allowed to write to its folder");
     let name = parse::fold(&r.title);
-    let there: Vec<(String, String)> = if r.movie { vec![] } else { sqlx::query_as("SELECT t.title, f.path FROM titles t JOIN files f ON f.title_id = t.id WHERE t.library_id = ? GROUP BY t.id").bind(lib.id).fetch_all(&app.db).await? };
-    // A show that is there already keeps its folder, whatever year it has in its name.
-    let known = there.iter().filter(|t| parse::fold(&t.0) == name).find_map(|t| roots.iter().find_map(|d| { let rest = Path::new(&t.1).strip_prefix(d).ok()?; if rest.components().count() < 2 { return None; } Some((d.clone(), rest.iter().next()?.to_string_lossy().into_owned())) }));
+    let there: Vec<(String, String, String)> = if r.movie { vec![] } else { sqlx::query_as("SELECT t.title, f.path, t.key FROM titles t JOIN files f ON f.title_id = t.id WHERE t.library_id = ? GROUP BY t.id").bind(lib.id).fetch_all(&app.db).await? };
+    // A show that is there already keeps its folder, whatever year it has in its name, and also when it got another title since.
+    let known = there.iter().filter(|t| parse::fold(&t.0) == name || t.2.split('|').next() == Some(&name)).find_map(|t| roots.iter().find_map(|d| { let rest = Path::new(&t.1).strip_prefix(d).ok()?; if rest.components().count() < 2 { return None; } Some((d.clone(), rest.iter().next()?.to_string_lossy().into_owned())) }));
     let (root, show) = match known { Some((d, s)) => (d, Some(s)), None => (roots[0].clone(), None) };
     let (dir, base) = place(r, show.as_deref()); let dir = root.join(dir);
     tokio::fs::create_dir_all(&dir).await.map_err(|_| anyhow::anyhow!("Mako is not allowed to write to its folder"))?;

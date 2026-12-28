@@ -106,8 +106,24 @@ async fn run(app: &Arc<App>, id: i64) -> anyhow::Result<()> {
         app.tasks.edit(id, |x| { x.done += 1; if let Err(e) = &r { let m = format!("Details could not be fetched: {e:#}"); if !x.problems.contains(&m) { x.problems.push(m); } } });
         if let Err(e) = r { tracing::warn!("title {t}: {e:#}"); }
     }
+    date_episodes(app, id).await?;
     sqlx::query("UPDATE libraries SET scanned = ? WHERE id = ?").bind(now()).bind(id).execute(&app.db).await?;
     if fresh { let app = app.clone(); tokio::spawn(async move { tokio::time::sleep(Duration::from_secs(20)).await; scan(&app, id); }); }
+    Ok(())
+}
+
+/// Gives a day to the episodes that nobody else dates, like the news: from Mako's own recording, else from the file of another recorder. One without a name is then called after its day.
+async fn date_episodes(app: &App, lib: i64) -> anyhow::Result<()> {
+    type Row = (i64, String, String, String, String, i64, f64, Option<i64>, Option<bool>, Option<String>);
+    let rows: Vec<Row> = sqlx::query_as("SELECT e.id, e.name, t.title, t.key, f.path, f.mtime, f.duration, r.start, r.fresh, r.date FROM episodes e JOIN titles t ON t.id = e.title_id JOIN files f ON f.episode_id = e.id LEFT JOIN recordings r ON r.path = f.path WHERE t.library_id = ? AND e.aired IS NULL GROUP BY e.id").bind(lib).fetch_all(&app.db).await?;
+    for (id, name, title, key, path, mtime, duration, start, fresh, date) in rows {
+        // A repeat was first on some other day, which the guide often knows.
+        let first = date.as_deref().filter(|_| fresh == Some(false)).and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y%m%d").ok());
+        let on = first.or_else(|| Some(chrono::DateTime::from_timestamp(start?, 0)?.with_timezone(&chrono::Local).date_naive())).or_else(|| parse::taped(&path, mtime, duration));
+        let Some(on) = on else { continue };
+        let n = parse::fold(&name); let bare = n.is_empty() || n == parse::fold(&title) || key.split('|').next() == Some(&n);
+        sqlx::query("UPDATE episodes SET aired = ?, name = ? WHERE id = ?").bind(on.to_string()).bind(if bare { on.format("%A, %b %-d").to_string() } else { name }).bind(id).execute(&app.db).await?;
+    }
     Ok(())
 }
 
@@ -198,7 +214,7 @@ pub async fn describe(app: &App, id: i64, pick: Option<(String, String)>) -> any
         .bind(&title).bind(parse::sort_key(&title)).bind(m.year.or(r.year)).bind(&m.overview).bind(&m.tagline).bind(m.runtime).bind(m.rating).bind(&m.certificate).bind(age).bind(json!(m.genres).to_string()).bind(json!(m.people).to_string())
         .bind(&m.poster).bind(&m.backdrop).bind(&m.logo).bind(hue).bind(&m.provider).bind(&m.provider_id).bind(state).bind(set).bind(if problem.is_some() { r.pick } else { chosen }).bind(id).execute(&mut *tx).await?;
     for e in &m.episodes {
-        sqlx::query("UPDATE episodes SET name = CASE WHEN ? != '' THEN ? ELSE name END, overview = ?, aired = ?, still = ?, runtime = ? WHERE title_id = ? AND season = ? AND number = ?")
+        sqlx::query("UPDATE episodes SET name = CASE WHEN ? != '' THEN ? ELSE name END, overview = ?, aired = COALESCE(?, aired), still = ?, runtime = ? WHERE title_id = ? AND season = ? AND number = ?")
             .bind(&e.name).bind(&e.name).bind(&e.overview).bind(&e.aired).bind(&e.still).bind(e.runtime).bind(id).bind(e.season).bind(e.number).execute(&mut *tx).await?;
     }
     if let Some(e) = r.edits.as_deref().and_then(|e| serde_json::from_str::<Value>(e).ok()) { put_edits(&mut tx, id, &e).await?; }
@@ -212,6 +228,8 @@ pub async fn watch(app: Arc<App>) {
     use notify::Watcher;
     // Movies that were left without details get another try, because Mako may have come with a key since.
     if !app.tmdb_key().is_empty() { let _ = sqlx::query("UPDATE titles SET state = 'new' WHERE state = 'local' AND kind = 'movie' AND provider IS NULL").execute(&app.db).await; }
+    // Shows that go by their host in a guide can be found since 0.5.3.
+    let _ = sqlx::query("UPDATE titles SET state = 'new' WHERE state = 'local' AND kind = 'show' AND provider IS NULL AND (title LIKE '% with %' OR title LIKE '% starring %')").execute(&app.db).await;
     loop {
         let libs: Vec<Library> = sqlx::query_as("SELECT * FROM libraries").fetch_all(&app.db).await.unwrap_or_default();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<PathBuf>();

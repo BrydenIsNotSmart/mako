@@ -245,7 +245,7 @@ sub drawEpisode(r as object, e as object)
     end if
     f = []
     if some(e.runtime) then f.push(span(e.runtime * 60))
-    if some(e.aired) and not daily then f.push(dateOf(e.aired))
+    if some(e.aired) and not daily then f.push(airedOn(e.aired))
     text(r.root, { t: joined(f), s: 13, c: K.soft, x: x, y: y + 23 })
     if about then text(r.root, { t: e.overview, s: 13.5, c: K.soft, x: x, y: y + 44, width: 560, lines: 2 })
 end sub
