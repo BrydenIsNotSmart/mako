@@ -907,7 +907,7 @@ sub drawCaptions()
 end sub
 ' How the Roku's own settings want captions to look. "Default" there is Mako's own look here.
 function captionLook() as object
-    if m.lookAt <> invalid and ms() - m.lookAt < 2000 then return m.look
+    if m.lookAt <> invalid and ms() - m.lookAt < 2000 then return m.capLook
     m.lookAt = ms()
     d = CreateObject("roDeviceInfo")
     sizes = { "extra small": 0.65, "small": 0.8, "large": 1.25, "extra large": 1.5 }
@@ -916,8 +916,8 @@ function captionLook() as object
     back = shade(d.getCaptionsOption("Background/Color"), d.getCaptionsOption("Background/Opacity"), "0a0f1c", "c8")
     ' Without a background of its own, the window around the words is what lies behind them.
     if right(back, 2) = "00" then back = shade(d.getCaptionsOption("Window/Color"), d.getCaptionsOption("Window/Opacity"), "0a0f1c", "00")
-    m.look = { size: size, back: back, ink: shade(d.getCaptionsOption("Text/Color"), d.getCaptionsOption("Text/Opacity"), "ffffff", "ff") }
-    return m.look
+    m.capLook = { size: size, back: back, ink: shade(d.getCaptionsOption("Text/Color"), d.getCaptionsOption("Text/Opacity"), "ffffff", "ff") }
+    return m.capLook
 end function
 function shade(color as string, opacity as string, usual as string, thick as string) as string
     names = { "white": "ffffff", "black": "000000", "red": "ff0000", "green": "00ff00", "blue": "0000ff", "yellow": "ffff00", "magenta": "ff00ff", "cyan": "00ffff" }

@@ -1,4 +1,4 @@
-// Finds local variables that may be read before anything was put in them. A Roku stops the app for that; compilers and simulators let it pass.
+// Finds local variables that may be read before anything was put in them, and names two files use for different things. A Roku stops the app for that; compilers and simulators let it pass.
 // build.mjs runs it on what it has just compiled.
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -74,5 +74,9 @@ for (const f of readdirSync(root, { recursive: true }).filter((x) => /\.brs$/.te
   };
   all(parser.ast?.statements ?? parser.statements);
 }
+// What a shared file keeps for itself (GetGlobalAA) lies in the same m as the page's own things. A page that uses such a name for something else gets the wrong value. Only the scene resets them, on purpose.
+const text = (f) => readFileSync(`${root}/${f}`, 'utf8'), code = readdirSync(root, { recursive: true }).filter((x) => /\.brs$/.test(x)), taken = new Map();
+for (const f of code) for (const [, v] of text(f).matchAll(/(\w+) = GetGlobalAA\(\)/gi)) for (const [, k] of text(f).matchAll(new RegExp(`\\b${v}\\.(\\w+) = `, 'gi'))) taken.set(k.toLowerCase(), f);
+for (const f of code.filter((x) => !x.endsWith('MainScene.brs'))) text(f).split('\n').forEach((l, i) => { const k = /^\s*m\.(\w+)\s*=/.exec(l)?.[1]; if (k && taken.has(k.toLowerCase()) && taken.get(k.toLowerCase()) !== f) { found++; console.log(`${f}:${i + 1} "m.${k}" belongs to ${taken.get(k.toLowerCase())}`); } });
 console.log(`${functions} functions in ${files} files, ${found} problems`);
 process.exit(found ? 1 : 0);

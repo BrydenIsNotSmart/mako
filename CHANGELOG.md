@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.5
+
+- **Movies and episodes play on Roku again.** With 0.5.4 the picture stayed black, the sound went on, and no button on the remote did anything. If you installed 0.5.4 on a Roku, replace it with this version.
+
 ## 0.5.4
 
 - **On a TV, the arrows on the position bar only look around.** The video waits while pictures show where you are going, OK plays from there, and Back returns to where you were. Fast forward and rewind do the same in bigger steps, and holding a button goes faster. With nothing on the screen, one press still jumps right away. Android TV and Roku.
