@@ -209,11 +209,12 @@ sub onWords(res as object, uid as integer)
     m.words = { synced: d.synced = true, l: [], at: -1, ix: 0, free: 0 }
     y = 4
     for each x in d.lines
-        t = x.text
-        if t = "" then t = pick(m.words.synced, "♪", " ")
+        ' The font has no note, so a break in the singing is three dots.
+        t = x.text.replace("♪", "").trim()
+        if t = "" then t = pick(m.words.synced, "• • •", " ")
         l = text(m.sheet, { t: t, s: pick(m.words.synced, 21, 16), w: pick(m.words.synced, "700", "500"), x: 16, y: y, width: 420, lines: 4 })
         h = heightOf(l)
-        m.words.l.push({ n: l, y: y, h: h, at: x.at })
+        m.words.l.push({ n: l, c: "", y: y, h: h, at: x.at })
         y += h + pick(m.words.synced, 14, 8)
     end for
     text(m.sheet, { t: "Lyrics from " + strOf(d.from), s: 12.5, c: m.K.soft, x: 16, y: y + 14, width: 420 })
@@ -248,7 +249,11 @@ sub paintWords()
         c = m.K.text
         if w.synced and i <> w.at then c = pick(i < w.at, "0xffffff70", "0xffffff8c")
         if here and i = w.ix and i <> w.at then c = m.K.live
-        if w.l[i].n.color <> c then w.l[i].n.color = c
+        ' The color is kept here too: a Roku gives a field of that kind back as a number.
+        if w.l[i].c <> c
+            w.l[i].c = c
+            w.l[i].n.color = c
+        end if
     end for
 end sub
 

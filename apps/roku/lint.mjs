@@ -78,5 +78,7 @@ for (const f of readdirSync(root, { recursive: true }).filter((x) => /\.brs$/.te
 const text = (f) => readFileSync(`${root}/${f}`, 'utf8'), code = readdirSync(root, { recursive: true }).filter((x) => /\.brs$/.test(x)), taken = new Map();
 for (const f of code) for (const [, v] of text(f).matchAll(/(\w+) = GetGlobalAA\(\)/gi)) for (const [, k] of text(f).matchAll(new RegExp(`\\b${v}\\.(\\w+) = `, 'gi'))) taken.set(k.toLowerCase(), f);
 for (const f of code.filter((x) => !x.endsWith('MainScene.brs'))) text(f).split('\n').forEach((l, i) => { const k = /^\s*m\.(\w+)\s*=/.exec(l)?.[1]; if (k && taken.has(k.toLowerCase()) && taken.get(k.toLowerCase()) !== f) { found++; console.log(`${f}:${i + 1} "m.${k}" belongs to ${taken.get(k.toLowerCase())}`); } });
+// A color is written as text, but a Roku gives it back as a number, and comparing the two stops the app. The simulator gives text.
+for (const f of code) text(f).split('\n').forEach((l, i) => { const c = /\bif\b(.*?)(?:\bthen\b|$)/i.exec(l.replace(/"[^"]*"/g, '""').replace(/'.*/, ''))?.[1]; if (c && /\.\w*color\s*(?:<>|=)|(?:<>|=)\s*[\w.[\]]+\.\w*color\b/i.test(c)) { found++; console.log(`${f}:${i + 1} compares a color with text`); } });
 console.log(`${functions} functions in ${files} files, ${found} problems`);
 process.exit(found ? 1 : 0);
