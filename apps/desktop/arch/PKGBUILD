@@ -1,6 +1,6 @@
 # Packs what `pnpm tauri build` made, for Arch and everything based on it: cd apps/desktop/arch && makepkg -si
 pkgname=mako-desktop
-pkgver=0.8.0
+pkgver=0.9.0
 pkgrel=1
 pkgdesc="Movies, TV shows and live TV from your own Mako server"
 arch=(x86_64 aarch64)
