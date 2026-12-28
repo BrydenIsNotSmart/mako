@@ -687,12 +687,9 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let mut subs: Vec<Value> = sides.iter().enumerate().map(|(i, s)| json!({ "id": format!("x{i}"), "lang": s.lang, "title": s.title, "forced": s.forced, "default": false, "text": true, "url": format!("/api/stream/{pid}/sub/x{i}.vtt") })).collect();
     if file_id > 0 { subs.extend(online::of(&app, file_id).await?.iter().map(|(i, l, t)| online::track(*i, l, t, &format!("/api/stream/{pid}")))); }
     subs.extend(p.subs.iter().enumerate().map(|(i, s)| json!({ "id": i.to_string(), "lang": s.lang, "title": s.title, "forced": s.forced, "default": s.default, "text": s.text, "index": i, "url": if s.text { Some(format!("/api/stream/{pid}/sub/{i}.vtt")) } else { None } })));
-    // Commercials are only in recordings, whose list lies next to the video.
     let mut markers = if a.kind == "recording" || a.kind == "extra" { vec![] } else { crate::marks::of(&app, file_id, &p).await };
     let over = crate::marks::over(&markers, p.duration);
-    // An intro between two commercials often counts as one of them.
-    let own = markers.iter().map(|m| (m.start, m.end)).collect::<Vec<_>>();
-    markers.extend(crate::ads::without(crate::ads::read(&path).await, &own).into_iter().map(|(start, end)| crate::marks::Mark { kind: "ads".into(), start, end }));
+    let ads = crate::ads::of(&app, file_id, &path, &markers).await; markers.extend(ads);
     let full = if sub.is_empty() { label.clone() } else { format!("{label} · {sub}") };
     let res = json!({
         "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/{}", if mode == "direct" { format!("file.{ext}") } else { "index.m3u8".into() }), "hls": mode != "direct",
@@ -920,7 +917,8 @@ pub async fn to_take(app: &App, u: &User, kind: &str, id: i64, file: Option<i64>
     type Row = (String, String, i64, i64, i64, String, Option<i64>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<String>, Option<String>);
     let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, f.size, t.id, t.title, t.year, t.poster, t.backdrop, {more} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} AND (?2 IS NULL OR f.id = ?2) ORDER BY f.size DESC LIMIT 1", u.sees())).bind(id).bind(file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
     let path = PathBuf::from(&r.0); if !path.is_file() { return Err(E(StatusCode::NOT_FOUND, "The file is not where it used to be. Is the drive connected?".into())); }
-    let probe: Probe = serde_json::from_str(&r.1)?; let markers = crate::marks::of(app, r.2, &probe).await;
+    let probe: Probe = serde_json::from_str(&r.1)?; let mut markers = crate::marks::of(app, r.2, &probe).await;
+    let ads = crate::ads::of(app, r.2, &path, &markers).await; markers.extend(ads);
     // Only text can be taken along on its own. Pictures of text stay in the file.
     let at = format!("/api/downloads/{key}/sub"); let mut subs: Vec<Value> = sidecars(&path).iter().enumerate().map(|(i, s)| json!({ "id": format!("x{i}"), "lang": s.lang, "title": s.title, "forced": s.forced, "url": format!("{at}/x{i}.vtt") })).collect();
     subs.extend(online::of(app, r.2).await?.iter().map(|(i, l, t)| json!({ "id": format!("f{i}"), "lang": l, "title": t, "forced": false, "url": format!("{at}/f{i}.vtt") })));

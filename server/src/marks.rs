@@ -293,7 +293,8 @@ pub async fn status(app: &App) -> anyhow::Result<Value> {
 /// The owner is not happy with what was found for a title.
 pub async fn again(State(app): S, _: Admin, Part(id): Part<i64>) -> R<Json<Value>> {
     sqlx::query("DELETE FROM marks WHERE file_id IN (SELECT id FROM files WHERE title_id = ?)").bind(id).execute(&app.db).await?;
-    app.marks.passed.lock().unwrap().clear(); app.marks.kick.notify_one();
+    sqlx::query("DELETE FROM ads WHERE file_id IN (SELECT f.id FROM files f JOIN libraries l ON l.id = f.library_id AND l.ads = 1 WHERE f.title_id = ?)").bind(id).execute(&app.db).await?;
+    app.marks.passed.lock().unwrap().clear(); app.marks.kick.notify_one(); app.ads.kick.notify_one();
     Ok(Json(json!({})))
 }
 

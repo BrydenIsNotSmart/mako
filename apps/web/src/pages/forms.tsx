@@ -16,13 +16,14 @@ export function FolderPicker({ start, onPick, onClose }: { start?: string; onPic
     <div className="acts end"><button className="btn main" disabled={!d || !!f.error} onClick={() => { onPick(d!.path); onClose(); }}>Use this folder</button></div>
   </Dialog>;
 }
-export function LibraryForm({ edit, done }: { edit?: Library; done: () => void }) {
-  const api = useApi(), { fresh } = useAct(), [kind, setKind] = useState<Kind>(edit?.kind ?? 'movie'), [name, setName] = useState(edit?.name ?? ''), [paths, setPaths] = useState<string[]>(edit?.paths ?? []), [pick, setPick] = useState(false);
-  const save = useSend(() => { const b = { name: name.trim() || (kind === 'movie' ? 'Movies' : 'TV shows'), kind, paths }; return edit ? api.patch(`/libraries/${edit.id}`, b) : api.post('/libraries', b); }, () => { void fresh('libraries', 'home', 'titles', 'status'); done(); });
+export function LibraryForm({ edit, ads: can, done }: { edit?: Library; /** The server can look for commercials */ ads?: boolean; done: () => void }) {
+  const api = useApi(), { fresh } = useAct(), [kind, setKind] = useState<Kind>(edit?.kind ?? 'movie'), [name, setName] = useState(edit?.name ?? ''), [paths, setPaths] = useState<string[]>(edit?.paths ?? []), [pick, setPick] = useState(false), [ads, setAds] = useState(!!edit?.ads);
+  const save = useSend(() => { const b = { name: name.trim() || (kind === 'movie' ? 'Movies' : 'TV shows'), kind, paths, ads: can ? ads : undefined }; return edit ? api.patch(`/libraries/${edit.id}`, b) : api.post('/libraries', b); }, () => { void fresh('libraries', 'home', 'titles', 'status'); done(); });
   return <><form style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); save.send(); }}>
     {!edit && <div className="choice"><button type="button" aria-pressed={kind === 'movie'} onClick={() => setKind('movie')}><b>Movies</b><small>One file or folder per movie</small></button><button type="button" aria-pressed={kind === 'show'} onClick={() => setKind('show')}><b>TV shows</b><small>A folder per show, with seasons inside</small></button></div>}
     <div className="field"><span>Folders</span>{paths.map((p) => <div key={p} className="path"><span className="grow" style={{ fontWeight: 400 }}>{p}</span><button type="button" className="icon-btn" aria-label={`Remove ${p}`} onClick={() => setPaths(paths.filter((x) => x !== p))}><I n="close" /></button></div>)}<div><button type="button" className="btn" onClick={() => setPick(true)}><I n="folder" />{paths.length ? 'Add another folder' : 'Choose a folder'}</button></div></div>
     <Field label="Name" value={name} placeholder={kind === 'movie' ? 'Movies' : 'TV shows'} onChange={(e) => setName(e.target.value)} maxLength={40} />
+    {can && <label className="line"><span className="grow"><b>Find commercials</b><p>For shows and movies recorded from TV. Mako looks through each file once, in the background, and players offer to skip what it finds. It is a guess, so leave this off for discs and downloads. Your files are not changed.</p></span><input type="checkbox" role="switch" className="switch" checked={ads} onChange={(e) => setAds(e.target.checked)} /></label>}
     {save.error && <p className="err" role="alert">{save.error}</p>}
     <div className="acts end"><button className="btn main" disabled={!paths.length || save.busy}>{edit ? 'Save' : 'Add library'}</button></div>
     </form>{pick && <FolderPicker start={paths.at(-1)} onPick={(p) => setPaths([...new Set([...paths, p])])} onClose={() => setPick(false)} />}</>;

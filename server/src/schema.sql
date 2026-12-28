@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS invites (
   code TEXT PRIMARY KEY, created INTEGER NOT NULL, expires INTEGER NOT NULL,
   max_age INTEGER, live INTEGER NOT NULL DEFAULT 1, libraries TEXT);
 CREATE TABLE IF NOT EXISTS libraries (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, paths TEXT NOT NULL, created INTEGER NOT NULL, scanned INTEGER);
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, paths TEXT NOT NULL, created INTEGER NOT NULL, scanned INTEGER, ads INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS titles (
   id INTEGER PRIMARY KEY, library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, sort TEXT NOT NULL, year INTEGER,
@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS files (
 -- What can be skipped in a file: a list of kind, start and end. `mates` is how many episodes it was compared with.
 CREATE TABLE IF NOT EXISTS marks (
   file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, size INTEGER NOT NULL, mtime INTEGER NOT NULL, mates INTEGER NOT NULL DEFAULT 0, found TEXT NOT NULL);
+-- Commercials found in the files of libraries that are looked through. Recordings have theirs in a file next to the video.
+CREATE TABLE IF NOT EXISTS ads (
+  file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, size INTEGER NOT NULL, mtime INTEGER NOT NULL, found TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS files_title ON files(title_id);
 CREATE INDEX IF NOT EXISTS files_episode ON files(episode_id);
 CREATE TABLE IF NOT EXISTS progress (

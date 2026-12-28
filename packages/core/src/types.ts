@@ -87,7 +87,7 @@ export interface Made { why: string; codec: string | null; height: number | null
 export interface Look extends Made { mode: PlaySession['mode']; kbps: number; bytes: number; started: number; ahead: number | null; channel: Tuned | null; heard: Measured | null; events: Mishap[]; past: { t: number; kbps: number; buffer: number | null }[] }
 
 export interface Task { stage: string; done: number; total: number; running: boolean; problems: string[] }
-export interface Library { id: number; name: string; kind: Kind; paths: string[]; scanned: number | null; titles: number; files: number; size: number; task: Task | null }
+export interface Library { id: number; name: string; kind: Kind; paths: string[]; scanned: number | null; titles: number; files: number; size: number; task: Task | null; /** Whether its files are looked through for commercials. An older server does not say. */ ads?: boolean; adsFound?: { done: number; now: string } | null }
 export interface Folder { path: string; parent: string | null; dirs: string[] }
 export interface Source { id: number; kind: 'playlist' | 'guide' | 'xtream' | 'hdhomerun'; name: string; host: string; shift: number; parent: number | null; count: number; error: string | null; refreshed: number | null; busy: number | null; /** Channels open at once: what the source allows, what the owner said, and what is in use. 0 is unknown. */ streams: number; streamsSet: number | null; used: number }
 export interface Sources { matched: number; channels: number; sources: Source[] }

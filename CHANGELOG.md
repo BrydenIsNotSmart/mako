@@ -7,6 +7,9 @@
 - **"Today" and "Yesterday"** beside an episode that was just on, on every screen.
 - News and talk shows that a guide names after their host ("... With Tom Example") get their artwork and details.
 - A series keeps recording into its own folder, also after its title changed.
+- **Find commercials in a whole library,** for shows and movies that another recorder made. Switch it on per library under Settings, Libraries, Edit. Mako looks through each file once, in the background, and leaves the files alone.
+- Downloads offer to skip commercials too.
+- **Skip commercials, Skip intro and Skip credits work with the mouse** in the web and desktop apps. An invisible part of the controls lay over the button and took the click.
 
 ## 0.5.2
 

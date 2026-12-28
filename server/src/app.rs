@@ -111,6 +111,7 @@ pub struct App {
     pub health: crate::insight::Health,
     pub arr: crate::arr::Watch,
     pub marks: crate::marks::Marks,
+    pub ads: crate::ads::Ads,
     pub previews: crate::previews::Previews,
     pub finds: crate::discover::Finds,
     pub subtitles: crate::subtitles::Subtitles,
@@ -141,7 +142,7 @@ impl App {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(12).connect_with(opts).await?;
         sqlx::raw_sql(include_str!("schema.sql")).execute(&db).await?;
         for (table, column, kind) in [
-            ("sources", "streams", "INTEGER NOT NULL DEFAULT 0"), ("sources", "streams_set", "INTEGER"),
+            ("sources", "streams", "INTEGER NOT NULL DEFAULT 0"), ("sources", "streams_set", "INTEGER"), ("libraries", "ads", "INTEGER NOT NULL DEFAULT 0"),
             ("users", "remote", "INTEGER NOT NULL DEFAULT 1"), ("users", "record", "INTEGER NOT NULL DEFAULT 1"), ("users", "streams", "INTEGER NOT NULL DEFAULT 0"), ("users", "paused", "INTEGER NOT NULL DEFAULT 0"),
             ("invites", "remote", "INTEGER NOT NULL DEFAULT 1"), ("invites", "record", "INTEGER NOT NULL DEFAULT 1"), ("invites", "streams", "INTEGER NOT NULL DEFAULT 0"),
             ("users", "request", "INTEGER NOT NULL DEFAULT 1"), ("users", "look", "TEXT"), ("users", "face", "TEXT NOT NULL DEFAULT ''"), ("invites", "request", "INTEGER NOT NULL DEFAULT 1"),
@@ -169,7 +170,7 @@ impl App {
         let settings: Settings = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
         let plays = crate::stream::Plays::default();
-        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), parties: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), previews: Default::default(), finds: Default::default(), subtitles: Default::default(), downloads: Default::default(), started: now(), again: Default::default() });
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), parties: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), finds: Default::default(), subtitles: Default::default(), downloads: Default::default(), started: now(), again: Default::default() });
         app.save_settings(settings).await?;
         Ok(app)
     }

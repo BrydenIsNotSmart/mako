@@ -19,7 +19,8 @@ impl Tasks {
 }
 
 #[derive(FromRow, Clone)]
-pub struct Library { pub id: i64, pub name: String, pub kind: String, pub paths: String, pub scanned: Option<i64> }
+pub struct Library { pub id: i64, pub name: String, pub kind: String, pub paths: String, pub scanned: Option<i64>, /// Look for commercials in its files
+    pub ads: bool }
 impl Library { pub fn roots(&self) -> Vec<PathBuf> { serde_json::from_str::<Vec<PathBuf>>(&self.paths).unwrap_or_default() } }
 
 /// Whether Mako may put files there. A folder that is shared with a container for reading only says no.
@@ -260,12 +261,13 @@ pub async fn list(State(app): S, _: Admin) -> R<Json<Value>> {
     let mut out = vec![];
     for l in libs {
         let (titles, files, size): (i64, i64, i64) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM titles WHERE library_id = ?1), COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE library_id = ?1").bind(l.id).fetch_one(&app.db).await?;
-        out.push(json!({ "id": l.id, "name": l.name, "kind": l.kind, "paths": l.roots(), "scanned": l.scanned, "titles": titles, "files": files, "size": size, "task": app.tasks.get(l.id) }));
+        out.push(json!({ "id": l.id, "name": l.name, "kind": l.kind, "paths": l.roots(), "scanned": l.scanned, "titles": titles, "files": files, "size": size, "task": app.tasks.get(l.id), "ads": l.ads, "adsFound": if l.ads { crate::ads::progress(&app, l.id).await? } else { Value::Null } }));
     }
     Ok(Json(json!(out)))
 }
 #[derive(Deserialize)]
-pub struct Body { name: String, #[serde(default)] kind: String, paths: Vec<String> }
+pub struct Body { name: String, #[serde(default)] kind: String, paths: Vec<String>, /// Not said by an app from before there was a choice
+    ads: Option<bool> }
 fn check(paths: &[String]) -> R<()> {
     if paths.is_empty() { return Err(E::bad("Choose at least one folder.")); }
     for p in paths { if !Path::new(p).is_absolute() || std::fs::read_dir(p).is_err() { return Err(E::bad(format!("The server cannot open {p}. Check that the folder exists and that Mako may read it."))); } }
@@ -275,18 +277,18 @@ pub async fn create(State(app): S, _: Admin, Json(b): Json<Body>) -> R<Json<Valu
     if !["movie", "show"].contains(&b.kind.as_str()) { return Err(E::bad("Choose Movies or TV shows.")); }
     check(&b.paths)?;
     let name = if b.name.trim().is_empty() { if b.kind == "movie" { "Movies" } else { "TV shows" } } else { b.name.trim() };
-    let id = sqlx::query("INSERT INTO libraries (name, kind, paths, created) VALUES (?,?,?,?)").bind(name).bind(&b.kind).bind(json!(b.paths).to_string()).bind(now()).execute(&app.db).await?.last_insert_rowid();
+    let id = sqlx::query("INSERT INTO libraries (name, kind, paths, created, ads) VALUES (?,?,?,?,?)").bind(name).bind(&b.kind).bind(json!(b.paths).to_string()).bind(now()).bind(b.ads.unwrap_or(false)).execute(&app.db).await?.last_insert_rowid();
     app.tasks.rewatch.notify_one();
     scan(&app, id);
     Ok(Json(json!({ "id": id })))
 }
 pub async fn edit(State(app): S, _: Admin, P(id): P<i64>, Json(b): Json<Body>) -> R<Json<Value>> {
     check(&b.paths)?;
-    sqlx::query("UPDATE libraries SET name = ?, paths = ? WHERE id = ?").bind(b.name.trim()).bind(json!(b.paths).to_string()).bind(id).execute(&app.db).await?;
+    sqlx::query("UPDATE libraries SET name = ?, paths = ?, ads = COALESCE(?, ads) WHERE id = ?").bind(b.name.trim()).bind(json!(b.paths).to_string()).bind(b.ads).bind(id).execute(&app.db).await?;
     // Titles from folders that were taken out go with them.
     let files: Vec<(i64, String)> = sqlx::query_as("SELECT id, path FROM files WHERE library_id = ?").bind(id).fetch_all(&app.db).await?;
     for (f, p) in files { if !b.paths.iter().any(|r| Path::new(&p).starts_with(r)) { sqlx::query("DELETE FROM files WHERE id = ?").bind(f).execute(&app.db).await?; } }
-    app.tasks.rewatch.notify_one();
+    app.tasks.rewatch.notify_one(); app.ads.kick.notify_one();
     scan(&app, id);
     Ok(Json(json!({})))
 }

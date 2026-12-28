@@ -82,7 +82,7 @@ WantedBy=multi-user.target
 | `MAKO_DATA` | `~/.local/share/mako` | Database, artwork, recordings and temporary video. Use a disk with room |
 | `MAKO_PORT`, `MAKO_TLS_PORT` | `8470`, `8471` | Home network, and HTTPS for remote access |
 | `MAKO_FFMPEG`, `MAKO_FFPROBE` | from the path | |
-| `MAKO_COMSKIP` | from the path | Finds commercials in recordings. The Docker image has it |
+| `MAKO_COMSKIP` | from the path | Finds commercials in recordings and libraries. The Docker image has it |
 | `MAKO_LOG` | `info` | For example `info,mako=debug` |
 
 ## Live TV
@@ -102,13 +102,13 @@ Press Record on anything in the guide and choose this one or the series. The Sch
 - **Into a library.** Recordings can go straight into a TV or movie library, named the way Mako and other players expect, or into a folder of their own. The default for shows and for movies is under Settings, Live TV, and every series can have its own. Mako has to be allowed to write there: with Docker, mount that folder without `:ro` (see `compose.yaml`).
 - **Series:** only new episodes or repeats too, one channel or any, how many minutes early and late, and how many to keep. Episodes that are already in your library or were recorded before are left out.
 - **When too much is on at once,** the order of the series decides. Something that does not fit is recorded at a later showing if there is one, and the schedule says what will probably be missed and why.
-- **Commercials** are looked for after recording with [Comskip](https://github.com/erikkaashoek/Comskip), if you switch that on. Nothing is cut: the breaks are saved in an `.edl` file next to the video, and players offer to skip them. It is a guess, and sometimes off by an advert.
+- **Commercials** are looked for after recording with [Comskip](https://github.com/erikkaashoek/Comskip), if you switch that on. Nothing is cut: the breaks are saved in an `.edl` file next to the video, and players offer to skip them. It is a guess, and sometimes off by an advert. A library with recordings from somewhere else can be looked through too: switch on "Find commercials" when you edit it under Settings, Libraries. Those breaks are kept in Mako's database, so the folder can be read only.
 
 A recording of a programme that is already on includes the part that is still in the buffer. One that is interrupted, by an outage or a restart of the server, goes on where it can and is joined at the end.
 
 ## Skipping intros and credits
 
-Mako looks at every movie and episode once, in the background, and players then show Skip intro, Skip credits or, in recordings, Skip commercials. Each person can also have any of them skipped without asking, per device. The next episode is offered when the credits begin.
+Mako looks at every movie and episode once, in the background, and players then show Skip intro, Skip credits or, in recordings and libraries that are looked through for them, Skip commercials. Each person can also have any of them skipped without asking, per device. The next episode is offered when the credits begin.
 
 - **Intros** are found by listening for the music that the episodes of a season share, so it takes at least two episodes. A show that only has a title card has nothing to skip.
 - **Credits** are found by looking for names on a plain background, and in shows also by the music. Credits drawn over pictures are missed. A scene after the credits is left alone.
