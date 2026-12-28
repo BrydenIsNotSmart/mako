@@ -4,6 +4,7 @@
     <field id="leave" type="boolean" alwaysNotify="true" />
     <field id="wish" type="assocarray" alwaysNotify="true" />
     <function name="showPage" />
+    <function name="showNow" />
     <function name="opened" />
     <function name="goBack" />
     <function name="say" />

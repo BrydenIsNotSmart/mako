@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { airing, clock, day, Epg, filterChannels, nowS, span, tagOf, time, useAct, useApi, useLineup, useMe, usePlayback, useAir, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, span, tagOf, time, useAct, useApi, useLineup, useMe, usePlayback, useQuiet, useAir, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
 import { Guide } from '../guide.ts';
 import { createPlayer, fullscreen, isFull, leaveFull, useFull, useNowPlaying } from '../platform.tsx';
 import { AirBar, Middle, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
@@ -37,7 +37,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const recorded = useMemo(() => new Map(recs?.recordings.filter((r) => r.state !== 'failed').map((r) => [`${r.channelId}:${r.start}`, r.state])), [recs]);
   useEffect(() => { const g = guide.current; if (!g) return; g.currentId = id; g.favorites = new Set(favorites); g.recorded = new Set(recorded.keys()); g.refresh(); }, [id, favorites, recorded]);
   const full = () => { if (!isFull()) setTheater(true); fullscreen(page.current); }, whole = useFull();
-  useNowPlaying(player, s.session, { title: air?.here?.[3] ?? ch?.name, sub: ch?.name, next: () => zap(1), previous: () => zap(-1) });
+  useQuiet(s.status === 'playing' || s.status === 'loading', () => p.pause()); useNowPlaying(player, s.session, { title: air?.here?.[3] ?? ch?.name, sub: ch?.name, next: () => zap(1), previous: () => zap(-1) });
   useEffect(() => { if (!whole) { setTheater(false); setOver(false); } }, [whole]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {

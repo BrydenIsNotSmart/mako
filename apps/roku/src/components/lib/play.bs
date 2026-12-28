@@ -268,3 +268,7 @@ function playerAnswer(id as string) as string
     end if
     return "done"
 end function
+' What music can be sent as, in kbit/s.
+function soundQualities() as object
+    return [[0, "Original"], [320, "High, 320 kbps"], [192, "Medium, 192 kbps"], [128, "Low, 128 kbps"]]
+end function

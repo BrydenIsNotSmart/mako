@@ -14,6 +14,11 @@ function onKeyEvent(k as string, down as boolean) as boolean
         end if
         return false
     end if
+    ' One button for the music, whatever is on the screen.
+    if k = "play" and musicPlays()
+        m.global.music.callFunc("pause")
+        return true
+    end if
     if m.repeater = invalid
         m.repeater = CreateObject("roSGNode", "Timer")
         m.repeater.repeat = true
@@ -98,6 +103,10 @@ end sub
 sub sheet(o as object)
     m.top.getScene().callFunc("openSheet", m.top, o)
 end sub
+function musicPlays() as boolean
+    s = m.global.music.status
+    return s = "playing" or s = "loading"
+end function
 sub toTabs()
     m.top.getScene().callFunc("focusTabs")
 end sub

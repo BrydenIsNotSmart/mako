@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import { audioLabel, bifPictures, clock, language, nowS, previewIndex, time, type Air, QUALITIES, RATES, SLEEPS, SUB_LOOKS, SUB_SIZES, subLabel, useAct, useApi, useFoundSubs, useMe, useSend, useDetails, usePlayback, type useTogether, type Facts, type FoundSub, type PlaySession, type Previews } from '@mako/core';
 import type { Player } from './engine.ts';
 import { who } from './platform.tsx';
-import { attempt, copy, Dialog, I, Pop, prefs, Select, Spinner, toast } from './ui.tsx';
+import { attempt, copy, Dialog, I, Pop, prefs, Select, Spinner, toast, useMuted } from './ui.tsx';
+export { Volume } from './ui.tsx';
 
 /** How subtitles look here: their size and their kind, in one string. */
 const looks = { ears: new Set<() => void>(), get: () => `${prefs.get('subSize', '1')} ${prefs.get('subLook', 'box')}`, on: (f: () => void) => { looks.ears.add(f); return () => { looks.ears.delete(f); }; }, set: (k: 'subSize' | 'subLook', v: string) => { prefs.set(k, v); looks.ears.forEach((f) => f()); } };
@@ -21,12 +22,6 @@ export function Middle({ player, children }: { player: Player; children?: React.
   const busy = s.status === 'loading' || s.seeking !== null;
   useEffect(() => { if (!busy) { set(false); return; } const t = setTimeout(() => set(true), 300); return () => clearTimeout(t); }, [busy]);
   return <div className="mid">{s.status === 'error' ? <div className="fail" role="alert"><b>{s.error}</b><p>{s.item?.kind === 'channel' && s.session ? 'Other channels may still work.' : ''}</p><div className="acts"><button className="btn main" onClick={() => player.playback.toggle()}>Try again</button>{children}</div></div> : busy && slow && <div className="spin" role="status" aria-label="Loading" />}</div>;
-}
-export function useMuted(player: Player) { const v = player.engine, [s, set] = useState({ muted: v.muted, volume: v.volume }); useEffect(() => { const f = () => set({ muted: v.muted, volume: v.volume }); f(); return v.onSound(f); }, [v]); return { ...s, off: s.muted || s.volume === 0 }; }
-export function Volume({ player }: { player: Player }) {
-  const { off, volume } = useMuted(player);
-  return <div className="vol keep"><button className="ctl" onClick={() => player.engine.toggleMute()} aria-label={off ? 'Unmute' : 'Mute'} title={off ? 'Unmute (M)' : 'Mute (M)'}><I n={off ? 'mute' : 'volume'} /></button>
-    <input type="range" min={0} max={1} step={0.02} value={off ? 0 : volume} aria-label="Volume" style={{ '--v': `${(off ? 0 : volume) * 100}%` } as CSSProperties} onChange={(e) => player.engine.setVolume(Number(e.target.value))} /></div>;
 }
 export function Unmute({ player }: { player: Player }) { const { muted } = useMuted(player); usePlayback(player.playback); return muted && player.engine.blocked ? <button className="btn main unmute" onClick={() => player.engine.unmute()}><I n="mute" />Turn on sound</button> : null; }
 

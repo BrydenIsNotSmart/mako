@@ -1,0 +1,753 @@
+import "pkg:/components/lib/format.bs"
+import "pkg:/components/lib/timers.bs"
+import "pkg:/components/lib/net.bs"
+
+' Plays music: what is on, what comes next, and telling the server about it. It belongs to the scene, so it goes on
+' whatever page is open. The Roku version of MusicPlayer in packages/core/src/music.ts.
+' The queue stays in here, because a Roku copies everything it hands over. Pages ask for the part they show.
+sub init()
+    m.a = m.top.createChild("Audio")
+    m.a.notificationInterval = 0.5
+    m.a.observeField("state", "onState")
+    m.a.observeField("position", "onPosition")
+    m.a.observeField("contentIndex", "onMoved")
+    ' What a Roku says it plays by itself. Everything else comes as MP3.
+    m.can = { mp3: ["mp3", "mp3"], aac: ["m4a", "mp4"] }
+    d = CreateObject("roDeviceInfo")
+    for each c in [["flac", "flac", "flac"], ["alac", "m4a", "mp4"], ["wma", "wma", "wma"]]
+        if d.canDecodeAudio({ codec: c[0] }).result = true then m.can[c[0]] = [c[1], c[2]]
+    end for
+    m.clock = CreateObject("roTimespan")
+    m.turn = 0
+    m.run = 0
+    m.uids = 0
+    m.count = 0
+    m.asking = false
+    m.top.likes = {}
+    m.top.more = pref("music.more", true)
+    blank()
+end sub
+sub blank()
+    m.queue = []
+    m.ix = -1
+    m.back = []
+    m.key = invalid
+    m.limit = 0
+    m.now = invalid
+    m.ahead = invalid
+    m.list = invalid
+    m.loading = false
+    m.waits = invalid
+    m.force = -1
+    m.goal = 0
+    m.edited = false
+    m.moving = false
+    m.tries = 0
+    m.skips = 0
+    m.told = 0
+    m.mixes = 0
+end sub
+' Tells the pages that something is different.
+sub show(o = {} as object)
+    if m.ix >= 0 and m.ix < m.queue.count()
+        q = m.queue[m.ix]
+        if m.top.uid <> q.uid
+            o.track = q.t
+            o.uid = q.uid
+        end if
+    else
+        o.track = invalid
+        o.uid = 0
+    end if
+    o.index = m.ix
+    o.count = m.queue.count()
+    m.top.setFields(o)
+    m.top.tick = m.top.tick + 1
+end sub
+sub tellPerson(t as string)
+    m.top.getScene().callFunc("say", t)
+end sub
+function ms() as integer
+    return m.clock.totalMilliseconds()
+end function
+function playsNow() as boolean
+    return m.top.status = "playing" or m.top.status = "loading"
+end function
+
+' ---- What to play ----
+
+' from: "album:3", "artist:3", "liked", "radio-track:3". Or path: a page of songs on the server.
+' at: the song it begins with. shuffle, title. open = false stays on the page that is open.
+sub start(o as object)
+    m.turn += 1
+    path = o.path
+    if path = invalid
+        path = "/music/queue?from=" + enc(o.from)
+        if o.shuffle = true and o.at = invalid then path += "&shuffle=true"
+    end if
+    api("GET", path, invalid, onStart, { turn: m.turn, o: o })
+end sub
+sub onStart(res as object, c as object)
+    if c.turn <> m.turn then return
+    if not res.ok
+        tellPerson(res.error)
+        return
+    end if
+    o = c.o
+    tracks = res.data.tracks
+    if tracks = invalid then tracks = res.data.items
+    if not some(tracks)
+        tellPerson("There is nothing to play.")
+        return
+    end if
+    first = -1
+    if o.at <> invalid
+        for i = 0 to tracks.count() - 1
+            if first < 0 and tracks[i].id = o.at then first = i
+        end for
+    end if
+    title = ""
+    if some(res.data.title) then title = res.data.title
+    if some(o.title) then title = o.title
+    queue = wrap(tracks, false)
+    m.back = []
+    ix = larger(0, first)
+    if o.shuffle = true
+        m.back = uidsOf(queue)
+        rest = queue
+        queue = []
+        if first >= 0
+            queue.push(rest[first])
+            rest.delete(first)
+        end if
+        queue.append(mixed(rest))
+        ix = 0
+    end if
+    m.queue = queue
+    m.ix = ix
+    m.tries = 0
+    m.skips = 0
+    m.top.setFields({ title: title, from: pick(o.from = invalid, "", o.from), shuffled: o.shuffle = true })
+    begin(0, true)
+    if o.open <> false then m.top.getScene().callFunc("showNow")
+end sub
+function wrap(tracks as object, added as boolean) as object
+    out = []
+    for each t in tracks
+        m.uids += 1
+        out.push({ uid: m.uids, t: t, added: added })
+    end for
+    return out
+end function
+function uidsOf(queue as object) as object
+    out = []
+    for each q in queue
+        out.push(q.uid)
+    end for
+    return out
+end function
+function mixed(list as object) as object
+    for i = list.count() - 1 to 1 step -1
+        j = rnd(i + 1) - 1
+        x = list[i]
+        list[i] = list[j]
+        list[j] = x
+    end for
+    ' Two songs of one artist in a row do not feel like a shuffle.
+    for i = 1 to list.count() - 1
+        if list[i].t.artist = list[i - 1].t.artist
+            for j = i + 1 to list.count() - 1
+                if list[j].t.artist <> list[i - 1].t.artist
+                    x = list[i]
+                    list[i] = list[j]
+                    list[j] = x
+                    exit for
+                end if
+            end for
+        end if
+    end for
+    return list
+end function
+' Puts songs right after this one, or at the end. Starts them when nothing is on.
+sub queueUp(from as string, name as string, where as string)
+    api("GET", "/music/queue?from=" + enc(from), invalid, onQueueUp, { from: from, name: name, where: where })
+end sub
+sub onQueueUp(res as object, c as object)
+    if not res.ok
+        tellPerson(res.error)
+        return
+    end if
+    n = res.data.tracks.count()
+    if n = 0
+        tellPerson("There is nothing to play.")
+        return
+    end if
+    if m.queue.count() = 0
+        m.queue = wrap(res.data.tracks, false)
+        m.ix = 0
+        m.back = []
+        m.top.setFields({ title: c.name, from: "", shuffled: false })
+        begin(0, true)
+        return
+    end if
+    at = m.ix + 1
+    if c.where = "end"
+        ' What Mako added by itself waits behind what somebody asked for.
+        at = m.queue.count()
+        for i = m.queue.count() - 1 to m.ix + 1 step -1
+            if m.queue[i].added then at = i
+        end for
+    end if
+    out = []
+    for i = 0 to at - 1
+        out.push(m.queue[i])
+    end for
+    out.append(wrap(res.data.tracks, false))
+    for i = at to m.queue.count() - 1
+        out.push(m.queue[i])
+    end for
+    m.queue = out
+    what = timesOf(n, "song")
+    if left(c.from, 6) = "track:" then what = c.name
+    tellPerson(what + pick(c.where = "end", " added to the queue", " will play next"))
+    changed()
+end sub
+function placeOf(uid as integer) as integer
+    for i = 0 to m.queue.count() - 1
+        if m.queue[i].uid = uid then return i
+    end for
+    return -1
+end function
+' The songs that follow, for the page that shows them.
+function coming(n as integer) as object
+    out = []
+    for i = m.ix + 1 to smaller(m.ix + n, m.queue.count() - 1)
+        out.push(m.queue[i])
+    end for
+    return out
+end function
+sub jump(uid as integer)
+    i = placeOf(uid)
+    if i >= 0 then jumpTo(i)
+end sub
+sub jumpTo(i as integer)
+    m.tries = 0
+    m.skips = 0
+    m.ix = i
+    begin(0, true)
+end sub
+sub takeOut(uid as integer)
+    i = placeOf(uid)
+    if i < 0 or i = m.ix then return
+    m.queue.delete(i)
+    if i < m.ix then m.ix -= 1
+    changed()
+end sub
+' Moves a song one place up or down among those that follow.
+sub shift(uid as integer, by as integer)
+    i = placeOf(uid)
+    j = i + by
+    if i <= m.ix or j <= m.ix or j >= m.queue.count() then return
+    x = m.queue[i]
+    x.added = false
+    m.queue[i] = m.queue[j]
+    m.queue[j] = x
+    changed()
+end sub
+sub cutAt(n as integer)
+    while m.queue.count() > n
+        m.queue.pop()
+    end while
+end sub
+sub wipeNext()
+    cutAt(m.ix + 1)
+    changed()
+end sub
+' Everything goes, for example when somebody signs out.
+sub wipe()
+    m.turn += 1
+    m.run += 1
+    halt()
+    if m.key <> invalid and m.global.token <> "" then api("DELETE", "/music/play/" + m.key, invalid, invalid)
+    never("sleep")
+    blank()
+    m.top.setFields({ status: "idle", title: "", from: "", shuffled: false, position: 0, sleepMode: "", likes: {} })
+    show()
+end sub
+
+' ---- Buttons ----
+
+sub toggle()
+    if playsNow() then pause() else play()
+end sub
+sub play()
+    if m.ix < 0 then return
+    if m.now = invalid
+        begin(m.top.position, true)
+        return
+    end if
+    m.a.control = "resume"
+    later("stuck", 5000, "onStuck")
+    m.top.status = "playing"
+    show()
+end sub
+sub pause()
+    if not playsNow() then return
+    ' A song that has not begun cannot be paused. It starts again from the same place.
+    if m.loading or m.now = invalid
+        m.run += 1
+        m.waits = invalid
+        halt()
+    else
+        never("stuck")
+        m.a.control = "pause"
+    end if
+    m.top.status = "paused"
+    show()
+    tell()
+end sub
+' A video is about to start: it needs what makes the sound.
+sub aside()
+    m.turn += 1
+    if m.ix < 0 then return
+    m.run += 1
+    m.waits = invalid
+    was = playsNow()
+    halt()
+    if not was then return
+    m.top.status = "paused"
+    show()
+    tell()
+end sub
+sub forward()
+    i = after(true)
+    if i >= 0
+        jumpTo(i)
+    else if m.top.more and m.ix >= 0
+        extend(true)
+    end if
+end sub
+sub previous()
+    if m.ix < 0 then return
+    if m.top.position > 4 or (m.ix = 0 and m.top.again <> "all")
+        seekTo(0)
+    else
+        jumpTo(pick(m.ix > 0, m.ix - 1, m.queue.count() - 1))
+    end if
+end sub
+sub seekTo(where as dynamic)
+    if m.ix < 0 then return
+    t = clamp(where, 0, larger(0, m.queue[m.ix].t.duration - 1))
+    m.top.position = t
+    if m.now <> invalid and m.top.status <> "paused"
+        ' Still loading: it goes there as soon as it plays.
+        if m.loading
+            m.goal = t
+        else
+            move(t)
+            later("stuck", 8000, "onStuck")
+        end if
+    else
+        ' Moving while it is paused would start it. It is loaded again when somebody presses Play.
+        halt()
+    end if
+    tell()
+end sub
+' A Roku that was told what comes next goes there when somebody moves in a song. So for that moment, next is the song itself.
+sub move(t as dynamic)
+    m.moving = true
+    m.a.nextContentIndex = larger(0, m.a.contentIndex)
+    m.a.seek = t
+end sub
+sub cycle()
+    r = m.top.again
+    m.top.again = pick(r = "off", "all", pick(r = "all", "one", "off"))
+    changed()
+end sub
+sub setShuffle(on as boolean)
+    if m.ix < 0 then return
+    q = m.queue[m.ix]
+    if on
+        m.back = uidsOf(m.queue)
+        m.queue.delete(m.ix)
+        out = [q]
+        out.append(mixed(m.queue))
+        m.queue = out
+        m.ix = 0
+    else
+        at = {}
+        for i = 0 to m.back.count() - 1
+            at[m.back[i].toStr()] = i
+        end for
+        for i = 0 to m.queue.count() - 1
+            x = m.queue[i]
+            n = at[x.uid.toStr()]
+            x.place = pick(n = invalid, 100000 + i, n)
+        end for
+        m.queue.sortBy("place")
+        m.ix = larger(0, placeOf(q.uid))
+    end if
+    m.top.shuffled = on
+    changed()
+end sub
+' Goes on with music like the last song when the queue is over.
+sub setMore(on as boolean)
+    setPref("music.more", on)
+    m.top.more = on
+    if not on
+        out = []
+        for i = 0 to m.queue.count() - 1
+            if i <= m.ix or not m.queue[i].added then out.push(m.queue[i])
+        end for
+        m.queue = out
+    end if
+    changed()
+end sub
+' "15" for minutes, "song" for the end of this one, "" for never.
+sub setSleep(mode as string)
+    never("sleep")
+    n = 0
+    if mode <> "" and mode <> "song"
+        n = val(mode, 10)
+        later("sleep", n * 60000, "onSleep")
+    end if
+    m.top.setFields({ sleepMode: mode, sleepAt: nowS() + n * 60 })
+    changed()
+end sub
+sub onSleep()
+    m.top.sleepMode = ""
+    pause()
+    show()
+end sub
+sub setQuality(q as integer)
+    setPref("music.quality", q)
+    if m.now = invalid then return
+    if m.top.status = "paused" then halt() else begin(m.top.position, true)
+end sub
+sub like(kind as string, id as integer, on as boolean)
+    mark(kind, id, on)
+    api("POST", "/music/like", { "kind": kind, "id": id, "on": on }, onLiked, { kind: kind, id: id, on: on })
+end sub
+sub mark(kind as string, id as integer, on as boolean)
+    l = m.top.likes
+    l[kind + id.toStr()] = on
+    m.top.likes = l
+    show()
+end sub
+sub onLiked(res as object, c as object)
+    if res.ok then return
+    mark(c.kind, c.id, not c.on)
+    tellPerson(res.error)
+end sub
+
+' ---- Behind the buttons ----
+
+' The place of what comes next, or -1. asked is for the button, which also gets past a song on repeat.
+function after(asked = false as boolean) as integer
+    if m.ix < 0 then return -1
+    if m.top.again = "one" and not asked then return m.ix
+    if m.ix + 1 < m.queue.count() then return m.ix + 1
+    if m.top.again = "all" then return 0
+    return -1
+end function
+' Everything that is played goes by a key, which the server can take back.
+sub needKey(what as object)
+    m.waits = what
+    if m.asking then return
+    m.asking = true
+    api("POST", "/music/play", {}, onKey)
+end sub
+sub onKey(res as object, ctx as dynamic)
+    m.asking = false
+    w = m.waits
+    m.waits = invalid
+    if not res.ok
+        if w = invalid or w.where = invalid or w.run <> m.run then return
+        halt()
+        m.top.status = "paused"
+        show()
+        tellPerson(res.error)
+        return
+    end if
+    m.key = res.data.key
+    m.limit = pick(res.data.limit = invalid, 0, res.data.limit)
+    if w = invalid then return
+    if w.where = invalid
+        prepare()
+    else if w.run = m.run
+        load(w.where)
+    end if
+end sub
+function songOf(q as object) as object
+    t = q.t
+    own = m.can[t.format]
+    if m.force = q.uid then own = invalid
+    kbps = 0
+    if own = invalid then kbps = 320
+    most = 9999
+    chosen = pref("music.quality", 0)
+    if chosen > 0 then most = chosen
+    if m.limit > 0 and m.limit < most then most = m.limit
+    if most < 9999 and (own = invalid or t.kbps > most * 1.15) then kbps = smaller(320, most)
+    if kbps > 0
+        step1 = 96
+        for each x in [128, 192, 320]
+            if x <= kbps then step1 = x
+        end for
+        kbps = step1
+    end if
+    m.count += 1
+    s = { n: m.count, uid: q.uid, kbps: kbps, t: t }
+    url = m.global.base + "/api/music/stream/" + m.key + "/" + t.id.toStr()
+    if kbps > 0
+        s.url = url + "-" + kbps.toStr() + ".mp3"
+        s.format = "mp3"
+    else
+        s.url = url + "." + own[0]
+        s.format = own[1]
+    end if
+    return s
+end function
+function contentOf(s as object) as object
+    c = CreateObject("roSGNode", "ContentNode")
+    c.addFields({ n: s.n })
+    c.setFields({ url: s.url, streamFormat: s.format, title: s.t.title, length: cint(s.t.duration) })
+    return c
+end function
+sub halt()
+    never("stuck")
+    m.now = invalid
+    m.ahead = invalid
+    m.loading = false
+    m.a.control = "stop"
+end sub
+sub begin(where as dynamic, playing as boolean)
+    m.run += 1
+    halt()
+    m.top.setFields({ position: where, status: pick(playing, "loading", "paused") })
+    show()
+    if not playing then return
+    if m.key = invalid then needKey({ run: m.run, where: where }) else load(where)
+end sub
+sub load(where as dynamic)
+    if m.ix < 0 then return
+    m.now = songOf(m.queue[m.ix])
+    m.list = CreateObject("roSGNode", "ContentNode")
+    m.list.appendChild(contentOf(m.now))
+    i = after()
+    if i >= 0 and m.top.sleepMode <> "song"
+        m.ahead = songOf(m.queue[i])
+        m.list.appendChild(contentOf(m.ahead))
+    end if
+    m.edited = false
+    m.moving = false
+    m.loading = true
+    m.a.content = m.list
+    m.a.contentIsPlaylist = true
+    m.a.nextContentIndex = -1
+    ' Going there before it plays often fails with FLAC ("malformed data").
+    m.goal = pick(where > 1, where, 0)
+    m.a.control = "play"
+    later("stuck", 25000, "onStuck")
+    tell()
+    lookAhead()
+end sub
+sub onStuck()
+    if m.loading then failed() else if m.now <> invalid and playsNow() then begin(m.top.position, true)
+end sub
+' The queue is another one now, so what is ready to follow may be the wrong song.
+sub changed()
+    show()
+    prepare()
+    lookAhead()
+end sub
+sub prepare()
+    if m.now = invalid then return
+    if m.key = invalid
+        needKey({})
+        return
+    end if
+    i = after()
+    if i < 0 or m.top.sleepMode = "song"
+        if m.ahead = invalid then return
+        m.ahead = invalid
+        m.edited = true
+        ' Nothing follows, so what waited there goes.
+        at = larger(0, m.a.contentIndex)
+        m.list.removeChildrenIndex(m.list.getChildCount() - at - 1, at + 1)
+        m.a.nextContentIndex = -1
+        return
+    end if
+    q = m.queue[i]
+    if m.ahead <> invalid and m.ahead.uid = q.uid and instr(1, m.ahead.url, m.key) > 0 then return
+    m.ahead = songOf(q)
+    ' Each one gets a place of its own at the end, so its number says for sure which song plays.
+    m.edited = true
+    m.list.appendChild(contentOf(m.ahead))
+    m.a.nextContentIndex = m.list.getChildCount() - 1
+end sub
+' On the last song, there is time to find what could follow it.
+sub lookAhead()
+    if m.top.more and m.top.again = "off" and m.ix = m.queue.count() - 1 then extend(false)
+end sub
+sub extend(jumps as boolean)
+    m.mixes += 1
+    t = m.queue[m.ix].t
+    api("GET", "/music/queue?from=radio-track:" + t.id.toStr(), invalid, onExtend, { n: m.mixes, id: t.id, jumps: jumps })
+end sub
+sub onExtend(res as object, c as object)
+    if not res.ok or c.n <> m.mixes or m.ix < 0 or not m.top.more then return
+    if m.queue[m.ix].t.id <> c.id then return
+    had = {}
+    for i = larger(0, m.queue.count() - 200) to m.queue.count() - 1
+        had[m.queue[i].t.id.toStr()] = true
+    end for
+    fresh = []
+    for each t in res.data.tracks
+        if had[t.id.toStr()] = invalid and fresh.count() < 25 then fresh.push(t)
+    end for
+    if fresh.count() = 0 then return
+    m.queue.append(wrap(fresh, true))
+    if c.jumps then jumpTo(m.ix + 1) else changed()
+end sub
+' Says what plays, so the server knows what was listened to and can show it to the owner.
+sub tell()
+    if m.key = invalid or m.ix < 0 then return
+    m.told = ms()
+    kbps = 0
+    if m.now <> invalid then kbps = m.now.kbps
+    api("POST", "/music/play/" + m.key, { "id": m.queue[m.ix].t.id, "position": m.top.position, "paused": m.top.status <> "playing", "kbps": kbps }, onTold, m.key)
+end sub
+sub onTold(res as object, key as string)
+    if m.key <> key then return
+    if (res.ok and res.data <> invalid and res.data.again = true) or res.status = 410
+        m.key = invalid
+        prepare()
+    else if res.status = 403
+        pause()
+        tellPerson(res.error)
+    end if
+end sub
+
+' ---- From what makes the sound ----
+
+sub onState()
+    s = m.a.state
+    if m.now = invalid then return
+    if s = "playing"
+        if m.goal > 0
+            t = m.goal
+            m.goal = 0
+            move(t)
+            return
+        end if
+        if m.moving
+            m.moving = false
+            m.a.nextContentIndex = pick(m.edited and m.ahead <> invalid, m.list.getChildCount() - 1, -1)
+        end if
+        never("stuck")
+        m.loading = false
+        if m.top.status <> "playing"
+            m.top.status = "playing"
+            show()
+            tell()
+        end if
+    else if s = "buffering"
+        if m.top.status = "playing" and not m.loading
+            m.top.status = "loading"
+            show()
+        end if
+    else if s = "error" or s = "failed"
+        failed()
+    else if m.loading
+        ' Late news of the song before it.
+        return
+    else if s = "finished"
+        ended()
+    else if s = "paused" or s = "stopped"
+        ' The Roku itself stopped it, for example for something somebody said.
+        if s = "stopped" then halt()
+        if m.top.status <> "paused"
+            m.top.status = "paused"
+            show()
+            tell()
+        end if
+    end if
+end sub
+sub onPosition()
+    if m.now = invalid or m.loading or m.top.status = "paused" then return
+    never("stuck")
+    m.top.position = m.a.position
+    if m.a.position > 5
+        m.tries = 0
+        m.skips = 0
+    end if
+    if ms() - m.told > 10000 then tell()
+end sub
+' It went on to the next by itself.
+sub onMoved()
+    if m.now = invalid or m.list = invalid then return
+    c = m.list.getChild(m.a.contentIndex)
+    if c = invalid or c.n = m.now.n then return
+    if m.ahead = invalid or c.n <> m.ahead.n
+        ' It went on with something that is no longer next.
+        halt()
+        ended(true)
+        return
+    end if
+    m.now = m.ahead
+    m.ahead = invalid
+    m.tries = 0
+    m.skips = 0
+    i = placeOf(m.now.uid)
+    if i >= 0 then m.ix = i
+    m.top.position = 0
+    changed()
+    tell()
+end sub
+sub ended(halted = false as boolean)
+    if m.now = invalid and not halted then return
+    if m.top.sleepMode = "song"
+        m.top.sleepMode = ""
+        i = after(true)
+        if i >= 0 then m.ix = i
+        begin(0, false)
+        return
+    end if
+    i = after()
+    if i >= 0
+        m.ix = i
+        begin(0, true)
+        return
+    end if
+    ' Over. It stays on the last song, ready to start again.
+    halt()
+    m.top.setFields({ status: "paused", position: 0 })
+    show()
+    tell()
+end sub
+sub failed()
+    if m.now = invalid then return
+    q = m.queue[m.ix]
+    m.tries += 1
+    if m.tries = 1
+        ' The key may be gone because the server started again, or this Roku cannot play the file after all.
+        m.key = invalid
+        m.force = q.uid
+        begin(m.top.position, true)
+        return
+    end if
+    m.skips += 1
+    i = after(true)
+    if m.skips <= 2 and i >= 0 and m.queue.count() > 1
+        tellPerson(q.t.title + " could not be played.")
+        m.tries = 0
+        m.ix = i
+        begin(0, true)
+        return
+    end if
+    halt()
+    m.top.status = "paused"
+    show()
+    tellPerson("The music stopped. The server cannot be reached, or the files are gone.")
+end sub

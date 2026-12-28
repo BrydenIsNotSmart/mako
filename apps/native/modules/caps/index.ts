@@ -3,7 +3,10 @@ import { Platform } from 'react-native';
 import type { VideoPlayer } from 'expo-video';
 import type { Caps, Engaged } from '@mako/core';
 
-const native = requireOptionalNativeModule<{ get(): Omit<Caps, 'containers'>; key(code: number): Promise<void>; turns(): boolean; turn(by: number): void; opens?(url: string): boolean; stats?(p: VideoPlayer): Promise<{ [K in keyof Engaged]: Engaged[K] | null }>; fetchUpdate?(url: string): Promise<void>; openUpdate(): Promise<void>; road?(to: string): string; shift?(to: string): void; addListener(name: 'update', f: (e: { at: number }) => void): { remove(): void } }>('MakoCaps');
+export interface SoundItem { n: number; url: string; level: number; title: string; artist: string; album: string; art: string | null; duration: number }
+export interface SoundNews { n: number; what: 'time' | 'playing' | 'paused' | 'waiting' | 'moved' | 'ended' | 'failed' | 'next' | 'previous' | 'play' | /** The app was swiped away, and the player with it */ 'gone'; t: number }
+const native = requireOptionalNativeModule<{ get(): Omit<Caps, 'containers'>; key(code: number): Promise<void>; turns(): boolean; turn(by: number): void; opens?(url: string): boolean; stats?(p: VideoPlayer): Promise<{ [K in keyof Engaged]: Engaged[K] | null }>; fetchUpdate?(url: string): Promise<void>; openUpdate(): Promise<void>; road?(to: string): string; shift?(to: string): void; addListener(name: 'update', f: (e: { at: number }) => void): { remove(): void }; addListener(name: 'sound', f: (e: SoundNews) => void): { remove(): void };
+  sounds?(): string[]; soundLoad(now: SoundItem, next: SoundItem | null, start: number, play: boolean, headers: Record<string, string>): Promise<void>; soundNext(next: SoundItem | null): Promise<void>; soundPlay(): Promise<void>; soundPause(): Promise<void>; soundSeek(to: number): Promise<void>; soundStop(): Promise<void>; aside(): Promise<void> }>('MakoCaps');
 /** Apple devices all decode the same short list, so only Android has to be asked. */
 export function deviceCaps(): Caps {
   if (native) { try { return { containers: ['mp4', 'm4v', 'mov', 'mkv', 'webm', 'ts'], ...native.get() }; } catch { /* fall through to what everything plays */ } }
@@ -18,3 +21,5 @@ export const road = native?.road && !Platform.isTV ? { to: (base: string) => { t
 /** Fetches a newer version of this app and opens Android's installer with it. Other systems do that in a store. */
 const plain = (e: Error) => { throw new Error(e.message.replace(/^.*?Caused by: (?:[\w.]+: )?/s, '')); };
 export const updater = native?.fetchUpdate ? { get: async (url: string, at: (n: number) => void) => { const l = native.addListener('update', (e) => at(e.at)); try { await native.fetchUpdate!(url).catch(plain); } finally { l.remove(); } }, open: () => native.openUpdate().catch(plain) } : null;
+/** Plays music, also behind other apps. Only on Android. */
+export const sound = native?.sounds ? native : null;

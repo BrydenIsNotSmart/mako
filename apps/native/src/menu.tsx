@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
-import { episodeCode, plural, span, useAct, useMe, usePlaylists, useSend, useTitle, type Card } from '@mako/core';
+import { episodeCode, plural, span, useAct, useMe, usePlaylists, useSend, useTitle, type Card, type IconName } from '@mako/core';
 import { watchPath } from './cards.tsx';
 import { attempt, Btn, Icon, Input, Late, Line, Pic, Sheet, Spin, st, T, Tap, toast, TV, useC } from './kit.tsx';
 
@@ -39,9 +39,9 @@ function Lines({ c, going, close }: Asked & { close: () => void }) {
 /** How much is in a playlist. */
 export const told = (p: { count: number; minutes: number }) => (p.count ? `${plural(p.count, 'video')} · ${span(p.minutes * 60)}` : 'Empty');
 /** What a playlist looks like: four of its posters, or one. */
-export function Mosaic({ art, size, radius = 10 }: { art: string[]; size: number; radius?: number }) {
+export function Mosaic({ art, size, radius = 10, icon = 'queue' }: { art: string[]; size: number; radius?: number; icon?: IconName }) {
   const C = useC(), l = art.slice(0, art.length > 3 ? 4 : 1), w = l.length > 1 ? size / 2 : size;
-  return <View style={{ width: size, height: size, borderRadius: C.r(radius), overflow: 'hidden', backgroundColor: C.lift, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', justifyContent: 'center' }}>{l.length ? l.map((a) => <Pic key={a} src={a} w={size > 90 ? 400 : 200} style={{ width: w, height: w }} />) : <Icon n="queue" size={size * 0.36} color={C.soft} />}</View>;
+  return <View style={{ width: size, height: size, borderRadius: C.r(radius), overflow: 'hidden', backgroundColor: C.lift, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', justifyContent: 'center' }}>{l.length ? l.map((a) => <Pic key={a} src={a} w={size > 90 ? 400 : 200} style={{ width: w, height: w }} />) : <Icon n={icon} size={size * 0.36} color={C.soft} />}</View>;
 }
 /** Puts a film, an episode, a season or a whole show in a playlist, or in a new one. */
 function PutIn({ kind, id, season, name, onClose }: Put & { onClose: () => void }) {

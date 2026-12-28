@@ -10,6 +10,8 @@ import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Display
 import android.view.InputDevice
@@ -22,6 +24,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import com.facebook.react.bridge.ReactContext
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
@@ -53,7 +56,18 @@ class CapsModule : Module() {
   }
   override fun definition() = ModuleDefinition {
     Name("MakoCaps")
-    Events("update")
+    Events("update", "sound")
+    OnCreate { Sound.tell = { n, what, at -> sendEvent("sound", mapOf("n" to n, "what" to what, "t" to at)) }; MusicService.react = { appContext.reactContext as? ReactContext } }
+    OnDestroy { Sound.tell = null; Handler(Looper.getMainLooper()).post { Sound.stop(context) } }
+    Function("sounds") { sounds() }
+    AsyncFunction("soundLoad") { now: SongRecord, next: SongRecord?, start: Double, play: Boolean, headers: Map<String, String> -> Sound.load(context, now, next, start, play, headers) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("soundNext") { next: SongRecord? -> Sound.next(next) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("soundPlay") { Sound.play() }.runOnQueue(Queues.MAIN)
+    AsyncFunction("soundPause") { Sound.pause() }.runOnQueue(Queues.MAIN)
+    AsyncFunction("soundSeek") { to: Double -> Sound.seek(to) }.runOnQueue(Queues.MAIN)
+    // Out of the way, but not closed: closing would end the music.
+    AsyncFunction("aside") { appContext.currentActivity?.moveTaskToBack(true) }.runOnQueue(Queues.MAIN)
+    AsyncFunction("soundStop") { Sound.stop(context) }.runOnQueue(Queues.MAIN)
     AsyncFunction("fetchUpdate") Coroutine { url: String -> withContext(Dispatchers.IO) { update.fetch(url) { sendEvent("update", mapOf("at" to it)) } } }
     AsyncFunction("openUpdate") { update.open() }.runOnQueue(Queues.MAIN)
     Function("get") { mapOf("video" to video(), "audio" to audio(), "hdr" to hdr(), "surround" to (channels() > 2), "most" to most(), "dolby" to dolby()) }
@@ -122,6 +136,8 @@ class CapsModule : Module() {
     if (decodes("audio/vnd.dts") || AudioFormat.ENCODING_DTS in passes) out += "dts"
     return out
   }
+  /** Files with music that play as they are. */
+  private fun sounds(): List<String> = listOfNotNull("mp3", "aac", "adts", "wav", "flac".takeIf { decodes("audio/flac") }, "opus".takeIf { decodes("audio/opus") }, "vorbis".takeIf { decodes("audio/vorbis") }, "alac".takeIf { decodes("audio/alac") })
   @Suppress("DEPRECATION")
   private fun hdr(): Boolean {
     val d = (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY) ?: return false

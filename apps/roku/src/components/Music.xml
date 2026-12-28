@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="Music" extends="Group">
+  <interface>
+    <field id="status" type="string" value="idle" />
+    <field id="track" type="assocarray" />
+    <field id="uid" type="integer" />
+    <field id="index" type="integer" value="-1" />
+    <field id="count" type="integer" />
+    <field id="title" type="string" />
+    <field id="from" type="string" />
+    <field id="shuffled" type="boolean" />
+    <field id="again" type="string" value="off" />
+    <field id="more" type="boolean" value="true" />
+    <field id="position" type="float" />
+    <field id="sleepMode" type="string" />
+    <field id="sleepAt" type="integer" />
+    <field id="likes" type="assocarray" />
+    <field id="tick" type="integer" alwaysNotify="true" />
+    <function name="start" />
+    <function name="toggle" />
+    <function name="play" />
+    <function name="pause" />
+    <function name="forward" />
+    <function name="previous" />
+    <function name="seekTo" />
+    <function name="jump" />
+    <function name="takeOut" />
+    <function name="shift" />
+    <function name="queueUp" />
+    <function name="wipeNext" />
+    <function name="wipe" />
+    <function name="setShuffle" />
+    <function name="cycle" />
+    <function name="setMore" />
+    <function name="setSleep" />
+    <function name="setQuality" />
+    <function name="like" />
+    <function name="coming" />
+    <function name="aside" />
+  </interface>
+</component>

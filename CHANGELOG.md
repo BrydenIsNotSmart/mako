@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- **Music.** Add a library of the kind Music under Settings, Libraries, and every app gets a Music tab: web, desktop, Android phones and tablets, Android TV and Roku. Browse albums, artists, songs, playlists and genres, sort and filter them, and find them in the search. Home shows what you heard lately and what is new.
+- **A player for it.** Songs go on while you look around the app. What is next can be moved, removed and added to, with shuffle, repeat, a sleep timer and a choice of quality. When the queue ends, music like it can go on. On a phone it plays with the screen off, with buttons on the lock screen; on a computer the media keys work.
+- **Lyrics** that move along with the song, from a file next to it, from the song itself, or from LRCLIB.
+- **Songs you like, Most played, Played recently,** mixes made from what you play, and music playlists that can be shared with the family.
+- **The same loudness for all songs,** if you want it, in the web, desktop and Android apps.
+- **Covers, artist pictures and texts** are found without any setup. Mako reads what the files say about themselves and never changes them.
+- **An album that is there twice,** say as MP3 and as FLAC, shows each song once and plays the better one.
+
 ## 0.5.5
 
 - **Movies and episodes play on Roku again.** With 0.5.4 the picture stayed black, the sound went on, and no button on the remote did anything. If you installed 0.5.4 on a Roku, replace it with this version.

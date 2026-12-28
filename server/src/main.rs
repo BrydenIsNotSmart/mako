@@ -1,4 +1,4 @@
-mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod images; mod insight; mod library; mod live; mod look; mod marks; mod meta; mod parse; mod people; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod stream; mod subtitles; mod together; mod tuner;
+mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod images; mod insight; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod stream; mod subtitles; mod together; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -30,6 +30,9 @@ fn router(app: Arc<app::App>) -> Router {
         .route("/libraries", get(library::list).post(library::create)).route("/libraries/{id}", patch(library::edit).delete(library::remove)).route("/libraries/{id}/scan", post(library::rescan)).route("/folders", get(library::browse))
         .route("/home", get(catalog::home)).route("/titles", get(catalog::titles)).route("/titles/{id}", get(catalog::title).patch(library::edit_title)).route("/titles/{id}/art", get(library::art)).route("/titles/{id}/extras", get(extras::list)).route("/titles/{id}/pass", post(catalog::pass)).route("/people", get(people::one))
         .route("/playlists", get(playlists::list).post(playlists::create)).route("/playlists/{id}", get(playlists::one).patch(playlists::edit).delete(playlists::remove)).route("/playlists/{id}/items", post(playlists::add)).route("/playlists/{id}/items/{item}", delete(playlists::take)).route("/playlists/{id}/order", post(playlists::order)).route("/queue", get(playlists::first))
+        .route("/music", get(listen::front)).route("/music/albums", get(listen::all_albums)).route("/music/artists", get(listen::all_artists)).route("/music/tracks", get(listen::all_tracks)).route("/music/queue", get(listen::queue)).route("/music/like", post(listen::like))
+        .route("/music/albums/{id}", get(listen::album).patch(listen::edit_album)).route("/music/albums/{id}/again", post(listen::again_album)).route("/music/artists/{id}", get(listen::artist).patch(listen::edit_artist)).route("/music/artists/{id}/again", post(listen::again_artist)).route("/music/tracks/{id}/lyrics", get(listen::words))
+        .route("/music/playlists", get(listen::lists)).route("/music/playlists/{id}", get(listen::one_list).post(listen::put)).route("/music/play", post(listen::open)).route("/music/play/{id}", post(listen::heard).delete(listen::close))
         .route("/subtitles", get(subtitles::search).post(subtitles::add)).route("/subtitles/check", post(subtitles::check)).route("/subtitles/{id}", delete(subtitles::remove))
         .route("/downloads", post(downloads::start)).route("/downloads/{id}", get(downloads::one).delete(downloads::stop)).route("/progress", post(catalog::late)).route("/titles/{id}/list", post(catalog::set_listed)).route("/collections", get(collections::list)).route("/collections/{id}", get(collections::one))
         .route("/titles/{id}/marks", post(marks::again)).route("/titles/{id}/matches", get(library::matches).post(library::set_match)).route("/watched", post(catalog::set_watched)).route("/search", get(catalog::search)).route("/image", get(images::get))
@@ -48,7 +51,7 @@ fn router(app: Arc<app::App>) -> Router {
     let h = |n, v: &'static str| SetResponseHeaderLayer::if_not_present(n, HeaderValue::from_static(v));
     // Video skips compression: it cannot shrink, and byte ranges must stay exact.
     Router::new().nest("/api", api).fallback(web).layer(CompressionLayer::new())
-        .route("/api/stream/{id}/{*file}", get(stream::file)).route("/api/downloads/{id}/file", get(downloads::file)).route("/api/downloads/{id}/sub/{name}", get(downloads::words))
+        .route("/api/stream/{id}/{*file}", get(stream::file)).route("/api/music/stream/{id}/{file}", get(listen::file)).route("/api/downloads/{id}/file", get(downloads::file)).route("/api/downloads/{id}/sub/{name}", get(downloads::words))
         .layer(h(header::CONTENT_SECURITY_POLICY, csp)).layer(h(header::X_CONTENT_TYPE_OPTIONS, "nosniff")).layer(h(header::REFERRER_POLICY, "no-referrer"))
         .with_state(app)
 }
@@ -69,7 +72,7 @@ async fn main() -> anyhow::Result<()> {
     let l = tokio::net::TcpListener::bind(("0.0.0.0", app.cfg.port)).await?;
     tracing::info!("Mako is on http://localhost:{}{}", app.cfg.port, remote::lan_ip().map(|i| format!(" and http://{i}:{}", app.cfg.port)).unwrap_or_default());
     { let a = app.clone(); tokio::spawn(async move { stream::detect(&a).await }); }
-    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(marks::run(app.clone())); tokio::spawn(ads::run(app.clone())); tokio::spawn(collections::run(app.clone())); tokio::spawn(previews::run(app.clone())); tokio::spawn(alerts::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone()));
+    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(listen::tidy(app.clone())); tokio::spawn(music::run(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(marks::run(app.clone())); tokio::spawn(ads::run(app.clone())); tokio::spawn(collections::run(app.clone())); tokio::spawn(previews::run(app.clone())); tokio::spawn(alerts::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone()));
     tokio::spawn(remote::serve_tls(app.clone(), r.clone()));
     let _mdns = remote::announce(&app);
     let quit = async {

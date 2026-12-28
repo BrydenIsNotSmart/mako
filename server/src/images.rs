@@ -10,7 +10,7 @@ use crate::{app::{App, E, R, S, sha}, auth::User};
 
 static WORK: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(6));
 static FRAMES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
-const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/", "https://i.ytimg.com/vi/"];
+const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/", "https://i.ytimg.com/vi/", "https://cdn-images.dzcdn.net/", "https://e-cdns-images.dzcdn.net/"];
 const WIDTHS: &[u32] = &[96, 200, 400, 780, 1280, 1920];
 /// Waits for its turn, so many pictures at once do not take all the memory.
 pub async fn busy() -> R<tokio::sync::SemaphorePermit<'static>> { Ok(WORK.acquire().await?) }
@@ -48,6 +48,13 @@ pub async fn keep(app: &App, path: &Path) -> Option<String> {
     let src = format!("art:{}", &sha(format!("{}|{:?}|{}", path.display(), m.modified().ok()?, m.len()))[..32]);
     let to = slot(app, &src);
     if !to.exists() { let b = tokio::fs::read(path).await.ok()?; write(&to, &b).await.ok()?; }
+    Some(src)
+}
+/// Keeps a picture that was inside another file. Whatever cannot be read as one is left out.
+pub async fn keep_bytes(app: &App, b: Vec<u8>) -> Option<String> {
+    if b.len() < 100 || b.len() > MAX_BYTES { return None; }
+    let src = format!("art:{}", &sha(&b)[..32]); let to = slot(app, &src);
+    if !to.exists() { image::guess_format(&b).ok()?; write(&to, &b).await.ok()?; }
     Some(src)
 }
 

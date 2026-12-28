@@ -305,6 +305,8 @@ class PersonCard
         end if
         m.name.text = p.name
         m.role.text = pick(some(p.role), p.role, "")
+        ' Somebody who makes music, from the music library.
+        if p.albums <> invalid then m.role.text = timesOf(p.albums, "album")
     end sub
     sub focus(on as boolean)
         m.ring.visible = on
@@ -370,6 +372,148 @@ class PlaylistCard
     end sub
 end class
 
+' An album, a mix or a song: a square picture with two lines under it.
+class SquareCard
+    root as object
+    art as object
+    name as object
+    more as object
+    ring as object
+    item as object
+    shade as object
+    over as object
+    sign as object
+    w as float
+    function new(parent as object, w = 126 as dynamic)
+        m.w = w
+        m.root = group(parent)
+        m.root.scaleRotateCenter = [w, w]
+        m.art = new Art(m.root, w, false, 10, true)
+        m.name = text(m.root, { s: 13, w: "600", y: w + 8, width: w })
+        m.more = text(m.root, { s: 12.5, c: colors().soft, y: w + 25.5, width: w })
+        m.ring = halo(m.root, w, w)
+    end function
+    sub set(x as object)
+        m.item = x
+        mix = x.note <> invalid
+        if mix and m.shade = invalid
+            ' Under the corners, so those stay round.
+            m.shade = image(m.art.root, "fade-down", 0, 0, m.w, m.w, "0x0a0f1cf0")
+            m.over = text(m.art.root, { s: 15, w: "700", x: 10, width: m.w - 20, lines: 2, c: "0xffffffff" })
+            m.sign = icon(m.art.root, "radio", 10, 10, 18, "0xffffffff")
+            m.art.root.appendChild(m.art.mask)
+        end if
+        if m.shade <> invalid
+            m.shade.visible = mix
+            m.over.visible = mix
+            m.sign.visible = mix
+        end if
+        if mix
+            m.art.set(x.title, x.image)
+            m.art.name.visible = false
+            m.over.text = x.title
+            place(m.over, 10, m.w - 10 - heightOf(m.over))
+            m.name.text = ""
+            m.more.text = x.note
+            place(m.more, 0, m.w + 10)
+            return
+        end if
+        m.art.set(pick(x.album <> invalid, strOf(x.album), x.title), x.cover)
+        m.name.text = x.title
+        place(m.more, 0, m.w + 25.5)
+        t = [x.artist]
+        if some(x.year) then t.push(x.year.toStr())
+        if x.plain = true
+            sorts = { ep: "EP", single: "Single", live: "Live", compilation: "Compilation" }
+            t[0] = sorts[x.kind]
+        end if
+        m.more.text = joined(t)
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.06, 1.06], [1, 1])
+    end sub
+end class
+
+' A kind of music.
+class GenreCard
+    root as object
+    back as object
+    dusk as object
+    img as object
+    name as object
+    mask as object
+    ring as object
+    item as object
+    function new(parent as object, w = 165 as dynamic)
+        h = w / 2
+        m.root = group(parent)
+        m.root.scaleRotateCenter = [w, h]
+        m.back = rect(m.root, 0, 0, w, h, colors().raise)
+        m.dusk = image(m.root, "fade-down", 0, 0, w, h)
+        m.img = pic(m.root, invalid, w - h * 0.66, h * 0.34, h * 0.66, h * 0.66, 200)
+        m.name = text(m.root, { s: 15.5, w: "700", x: 12, y: 9, width: w * 0.6, lines: 2 })
+        m.mask = cut(m.root, w, h, 10, colors().bg)
+        m.ring = halo(m.root, w, h)
+    end function
+    sub set(g as object)
+        m.item = g
+        p = posterColors(g.name)
+        m.back.color = p.from
+        m.dusk.blendColor = p.to
+        m.name.color = p.ink
+        m.name.text = g.name
+        m.img.uri = pick(some(g.cover), imageUrl(strOf(g.cover), 200), "")
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.05, 1.05], [1, 1])
+    end sub
+end class
+
+' A music playlist, or a list that makes itself: { auto: icon, name, note, color }.
+class ListCard
+    root as object
+    art as object
+    plate as object
+    sign as object
+    name as object
+    more as object
+    ring as object
+    item as object
+    function new(parent as object, w = 113 as dynamic)
+        m.root = group(parent)
+        m.root.scaleRotateCenter = [w, w]
+        m.art = new Mosaic(m.root, w)
+        m.art.sign.uri = "pkg:/images/icons/music.png"
+        m.plate = slab(m.root, 0, 0, w, w, 10, colors().glass)
+        m.sign = icon(m.root, "heart", w * 0.34, w * 0.34, w * 0.32, "0xffffffff")
+        m.name = text(m.root, { s: 13, w: "600", y: w + 8, width: w })
+        m.more = text(m.root, { s: 12.5, c: colors().soft, y: w + 25.5, width: w })
+        m.ring = halo(m.root, w, w)
+    end function
+    sub set(l as object)
+        m.item = l
+        auto = l.auto <> invalid
+        m.art.root.visible = not auto
+        m.plate.visible = auto
+        m.sign.visible = auto
+        m.name.text = l.name
+        if auto
+            m.plate.blendColor = l.color
+            m.sign.uri = "pkg:/images/icons/" + l.auto + ".png"
+            m.more.text = l.note
+        else
+            m.art.set(l.art)
+            m.more.text = joined([pick(l.mine = true, "", l.by), pick(some(l.songs), timesOf(l.songs, "song"), "Empty")])
+        end if
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.05, 1.05], [1, 1])
+    end sub
+end class
+
 ' The card behind the last one, which opens the whole list. Slots are used again, so it can become an ordinary one.
 function lastCard(card as object, c as object, w as dynamic, h as dynamic) as boolean
     on = c.all = true
@@ -396,6 +540,10 @@ function newCard(kind as string, parent as object, w as dynamic) as object
     if kind = "now" then return new NowCard(parent, w)
     if kind = "person" then return new PersonCard(parent, w)
     if kind = "extra" then return new ExtraCard(parent, w)
+    if kind = "album" then return new SquareCard(parent, w)
+    if kind = "artist" then return new PersonCard(parent, w)
+    if kind = "genre" then return new GenreCard(parent, w)
+    if kind = "list" then return new ListCard(parent, w)
     return new PosterCard(parent, w)
 end function
 
@@ -423,7 +571,7 @@ class Rail
         m.kind = kind
         m.items = items
         m.title = title
-        sizes = { poster: [112, 262], going: [216, 217], wide: [216, 217], now: [216, 186], asked: [260, 152], season: [164, 124], person: [104, 188], extra: [216, 217] }
+        sizes = { poster: [112, 262], going: [216, 217], wide: [216, 217], now: [216, 186], asked: [260, 152], season: [164, 124], person: [104, 188], extra: [216, 217], album: [126, 226], artist: [104, 188], genre: [165, 146] }
         m.w = sizes[kind][0]
         m.h = sizes[kind][1]
         m.root = group(parent, 0, y)
@@ -522,7 +670,7 @@ function sameId(a as dynamic, b as dynamic) as boolean
     return a = b
 end function
 
-' Posters in rows of seven. The row with the remote is brought to the top.
+' Posters in rows of seven, or other cards. The row with the remote is brought to the top.
 class Grid
     root as object
     inner as object
@@ -536,13 +684,22 @@ class Grid
     h as float
     top as integer
     total as integer
-    function new(host as object, parent as object, y as dynamic)
+    kind as string
+    cols as integer
+    pool as integer
+    function new(host as object, parent as object, y as dynamic, kind = "poster" as string)
+        m.kind = kind
+        m.cols = pick(kind = "genre", 5, 7)
+        m.pool = pick(kind = "poster", 28, 35)
         m.root = group(parent, 0, y)
         m.root.clippingRect = [0, 0, 1920, 1080 - y * 2]
         m.inner = group(m.root, 40, 10)
         m.slide = new Slide(host, m.inner)
-        m.w = 113
+        m.w = pick(kind = "genre", 165, 113)
         m.h = 113 * 1.5 + 42.5 + 18
+        if kind = "album" or kind = "list" then m.h = 113 + 42.5 + 18
+        if kind = "artist" then m.h = 92 + 42.5 + 18
+        if kind = "genre" then m.h = 82.5 + 14
         m.items = []
         m.slots = []
         m.shown = []
@@ -557,10 +714,10 @@ class Grid
             m.top = 0
         end if
         m.ix = clamp(m.ix, 0, larger(0, items.count() - 1))
-        m.top = m.ix \ 7
-        need = smaller(28, items.count())
+        m.top = m.ix \ m.cols
+        need = smaller(m.pool, items.count())
         while m.slots.count() < need
-            m.slots.push(new PosterCard(m.inner, m.w))
+            m.slots.push(newCard(m.kind, m.inner, m.w))
         end while
         m.shown = []
         for i = 0 to m.slots.count() - 1
@@ -580,14 +737,14 @@ class Grid
     sub fill()
         n = m.slots.count()
         if n = 0 then return
-        first = larger(0, m.top - 1) * 7
+        first = larger(0, m.top - 1) * m.cols
         for i = first to smaller(first + n, m.items.count()) - 1
             s = i mod n
             if m.shown[s] <> i
                 m.shown[s] = i
                 c = m.slots[s]
                 c.set(m.items[i])
-                place(c.root, (i mod 7) * (m.w + 14), (i \ 7) * m.h)
+                place(c.root, (i mod m.cols) * (m.w + 14), (i \ m.cols) * m.h)
                 c.root.visible = true
                 c.focus(false)
             end if
@@ -602,18 +759,18 @@ class Grid
     end sub
     function go(k as string) as boolean
         n = m.ix
-        if k = "left" and n mod 7 > 0 then n--
-        if k = "right" and n mod 7 < 6 and n < m.items.count() - 1 then n++
+        if k = "left" and n mod m.cols > 0 then n--
+        if k = "right" and n mod m.cols < m.cols - 1 and n < m.items.count() - 1 then n++
         if k = "up"
-            if n < 7 then return false
-            n -= 7
+            if n < m.cols then return false
+            n -= m.cols
         end if
-        if k = "down" and n \ 7 < (m.items.count() - 1) \ 7 then n = smaller(n + 7, m.items.count() - 1)
+        if k = "down" and n \ m.cols < (m.items.count() - 1) \ m.cols then n = smaller(n + m.cols, m.items.count() - 1)
         if n = m.ix then return true
         m.slots[m.ix mod m.slots.count()].focus(false)
         m.ix = n
-        moved = m.top <> n \ 7
-        m.top = n \ 7
+        moved = m.top <> n \ m.cols
+        m.top = n \ m.cols
         if moved then m.fill()
         m.slots[n mod m.slots.count()].focus(m.lit)
         if moved then m.slide.go(40, 10 - m.top * m.h)

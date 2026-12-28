@@ -10,9 +10,9 @@ use crate::{app::{App, E, R, S, now}, auth::User, catalog};
 const MOST: i64 = 2000;
 
 #[derive(FromRow)]
-struct List { id: i64, user_id: i64, name: String, shared: bool, updated: i64, who: String }
-const LISTS: &str = "SELECT l.id, l.user_id, l.name, l.shared, l.updated, u.name AS who FROM playlists l JOIN users u ON u.id = l.user_id";
-impl List { fn json(&self, u: &User) -> Value { json!({ "id": self.id, "name": self.name, "shared": self.shared, "updated": self.updated, "mine": self.user_id == u.id, "by": self.who }) } }
+pub struct List { pub id: i64, pub user_id: i64, pub name: String, shared: bool, updated: i64, who: String }
+pub const LISTS: &str = "SELECT l.id, l.user_id, l.name, l.shared, l.updated, u.name AS who FROM playlists l JOIN users u ON u.id = l.user_id";
+impl List { pub fn json(&self, u: &User) -> Value { json!({ "id": self.id, "name": self.name, "shared": self.shared, "updated": self.updated, "mine": self.user_id == u.id, "by": self.who }) } }
 
 #[derive(FromRow)]
 struct Item { entry: i64, kind: String, item_id: i64, title_id: i64, title: String, year: Option<i64>, poster: Option<String>, backdrop: Option<String>, runtime: Option<i64>, season: Option<i64>, number: Option<i64>, name: Option<String>, still: Option<String>, file: Option<i64>, length: Option<f64>, position: Option<f64>, watched: Option<bool> }
@@ -61,16 +61,16 @@ pub async fn after(app: &App, u: &User, queue: &str, seed: i64, at: Option<(&str
 pub struct Start { queue: String, #[serde(default)] seed: i64 }
 pub async fn first(State(app): S, u: User, Query(q): Query<Start>) -> R<Json<Value>> { Ok(Json(after(&app, &u, &q.queue, q.seed, None).await?.ok_or_else(|| E::bad("There is nothing in it to play."))?)) }
 
-async fn list_of(app: &App, u: &User, id: i64) -> R<List> {
+pub async fn list_of(app: &App, u: &User, id: i64) -> R<List> {
     sqlx::query_as(&format!("{LISTS} WHERE l.id = ? AND (l.user_id = ? OR l.shared)")).bind(id).bind(u.id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)
 }
-async fn mine(app: &App, u: &User, id: i64) -> R<List> { let l = list_of(app, u, id).await?; if l.user_id == u.id { Ok(l) } else { Err(E::denied(format!("Only {} can change this playlist.", l.who))) } }
+pub async fn mine(app: &App, u: &User, id: i64) -> R<List> { let l = list_of(app, u, id).await?; if l.user_id == u.id { Ok(l) } else { Err(E::denied(format!("Only {} can change this playlist.", l.who))) } }
 
 #[derive(Deserialize)]
 pub struct Holds { #[serde(default)] kind: String, #[serde(default)] id: i64 }
 /// Your own first, then those of others here. With a film or an episode, says which of yours have it.
 pub async fn list(State(app): S, u: User, Query(q): Query<Holds>) -> R<Json<Value>> {
-    let all: Vec<List> = sqlx::query_as(&format!("{LISTS} WHERE l.user_id = ?1 OR l.shared ORDER BY l.user_id != ?1, l.updated DESC")).bind(u.id).fetch_all(&app.db).await?;
+    let all: Vec<List> = sqlx::query_as(&format!("{LISTS} WHERE l.music = 0 AND (l.user_id = ?1 OR l.shared) ORDER BY l.user_id != ?1, l.updated DESC")).bind(u.id).fetch_all(&app.db).await?;
     let mut out = vec![];
     for l in all {
         let items = items(&app, &u, &format!("p{}", l.id)).await?;
@@ -92,11 +92,12 @@ pub async fn one(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>> 
 }
 fn named(n: &str) -> R<String> { let n: String = n.trim().chars().take(80).collect(); if n.is_empty() { Err(E::bad("Give the playlist a name.")) } else { Ok(n) } }
 #[derive(Deserialize)]
-pub struct New { name: String, #[serde(default)] shared: bool }
+pub struct New { name: String, #[serde(default)] shared: bool, /// For songs instead of videos
+    #[serde(default)] music: bool }
 pub async fn create(State(app): S, u: User, Json(b): Json<New>) -> R<Json<Value>> {
     let have: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM playlists WHERE user_id = ?").bind(u.id).fetch_one(&app.db).await?;
     if have >= 200 { return Err(E::bad("Two hundred playlists is the most. Delete one first.")); }
-    let id = sqlx::query("INSERT INTO playlists (user_id, name, shared, created, updated) VALUES (?1,?2,?3,?4,?4)").bind(u.id).bind(named(&b.name)?).bind(b.shared).bind(now()).execute(&app.db).await?.last_insert_rowid();
+    let id = sqlx::query("INSERT INTO playlists (user_id, name, shared, created, updated, music) VALUES (?1,?2,?3,?4,?4,?5)").bind(u.id).bind(named(&b.name)?).bind(b.shared).bind(now()).bind(b.music).execute(&app.db).await?.last_insert_rowid();
     Ok(Json(json!({ "id": id })))
 }
 #[derive(Deserialize)]
@@ -116,6 +117,7 @@ pub struct Add { kind: String, id: i64, season: Option<i64> }
 /// A film, an episode, a season or a whole show. What is in the list already stays where it is.
 pub async fn add(State(app): S, u: User, Path(id): Path<i64>, Json(b): Json<Add>) -> R<Json<Value>> {
     mine(&app, &u, id).await?;
+    if sqlx::query_scalar::<_, bool>("SELECT music FROM playlists WHERE id = ?").bind(id).fetch_one(&app.db).await? { return Err(E::bad("That playlist is for music.")); }
     let title = match b.kind.as_str() { "movie" | "show" => b.id, "episode" => sqlx::query_scalar("SELECT title_id FROM episodes WHERE id = ?").bind(b.id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?, _ => return Err(E::bad("Unknown item.")) };
     catalog::fetch(&app, &u, &format!("AND t.id = {title} AND t.kind = '{}'", if b.kind == "movie" { "movie" } else { "show" })).await?.first().ok_or_else(E::not_found)?;
     let (kind, ids): (&str, Vec<i64>) = match b.kind.as_str() {
@@ -138,7 +140,7 @@ pub async fn take(State(app): S, u: User, Path((id, item)): Path<(i64, i64)>) ->
 pub struct Order { ids: Vec<i64> }
 pub async fn order(State(app): S, u: User, Path(id): Path<i64>, Json(b): Json<Order>) -> R<Json<Value>> {
     mine(&app, &u, id).await?; let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
-    for (n, i) in b.ids.iter().enumerate().take(MOST as usize) { sqlx::query("UPDATE playlist_items SET ord = ? WHERE playlist_id = ? AND id = ?").bind(n as i64 + 1).bind(id).bind(i).execute(&mut *tx).await?; }
+    for (n, i) in b.ids.iter().enumerate().take(5000) { sqlx::query("UPDATE playlist_items SET ord = ? WHERE playlist_id = ? AND id = ?").bind(n as i64 + 1).bind(id).bind(i).execute(&mut *tx).await?; }
     tx.commit().await?; Ok(Json(json!({})))
 }
 

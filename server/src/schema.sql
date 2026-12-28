@@ -125,3 +125,31 @@ CREATE TRIGGER IF NOT EXISTS titles_gone AFTER DELETE ON titles BEGIN
   DELETE FROM progress WHERE kind = 'movie' AND item_id = OLD.id; DELETE FROM playlist_items WHERE kind = 'movie' AND item_id = OLD.id; UPDATE watches SET title_id = NULL WHERE title_id = OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS episodes_gone AFTER DELETE ON episodes BEGIN
   DELETE FROM progress WHERE kind = 'episode' AND item_id = OLD.id; DELETE FROM playlist_items WHERE kind = 'episode' AND item_id = OLD.id; END;
+-- Music. An artist here is whoever an album is by. `related` and `popular` are names and songs from online, matched with what is here when they are shown.
+CREATE TABLE IF NOT EXISTS music_artists (
+  id INTEGER PRIMARY KEY, library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE, key TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
+  image TEXT, hue INTEGER, bio TEXT NOT NULL DEFAULT '', mbid TEXT, related TEXT NOT NULL DEFAULT '[]', popular TEXT NOT NULL DEFAULT '[]', edits TEXT, state TEXT NOT NULL DEFAULT 'new', added INTEGER NOT NULL,
+  UNIQUE (library_id, key));
+CREATE TABLE IF NOT EXISTS albums (
+  id INTEGER PRIMARY KEY, library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE, artist_id INTEGER NOT NULL REFERENCES music_artists(id) ON DELETE CASCADE,
+  key TEXT NOT NULL, title TEXT NOT NULL, sort TEXT NOT NULL, year INTEGER, genres TEXT NOT NULL DEFAULT '[]', cover TEXT, hue INTEGER, kind TEXT NOT NULL DEFAULT 'album', label TEXT NOT NULL DEFAULT '',
+  edits TEXT, state TEXT NOT NULL DEFAULT 'new', added INTEGER NOT NULL, UNIQUE (artist_id, key));
+CREATE INDEX IF NOT EXISTS albums_added ON albums(added);
+-- `tags` is what the file says about itself. `people` is everybody on it, folded and between bars, to find what someone appears on.
+-- `gain` is how many decibels louder or quieter it has to be to match the others; empty is not known yet.
+CREATE TABLE IF NOT EXISTS tracks (
+  id INTEGER PRIMARY KEY, library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE, album_id INTEGER REFERENCES albums(id) ON DELETE SET NULL,
+  path TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, tags TEXT NOT NULL, title TEXT NOT NULL, sort TEXT NOT NULL, artist TEXT NOT NULL DEFAULT '', people TEXT NOT NULL DEFAULT '',
+  disc INTEGER NOT NULL DEFAULT 1, number INTEGER NOT NULL DEFAULT 0, duration REAL NOT NULL, format TEXT NOT NULL, kbps INTEGER NOT NULL, rate INTEGER NOT NULL, bits INTEGER NOT NULL, channels INTEGER NOT NULL,
+  gain REAL, explicit INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL, UNIQUE (library_id, path));
+CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album_id, disc, number);
+-- What was listened to, one row per time.
+CREATE TABLE IF NOT EXISTS spins (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS spins_user ON spins(user_id, at);
+CREATE INDEX IF NOT EXISTS spins_track ON spins(track_id, user_id);
+CREATE TABLE IF NOT EXISTS hearts (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, item_id INTEGER NOT NULL, added INTEGER NOT NULL, PRIMARY KEY (user_id, kind, item_id));
+-- Words that were found online. Empty ones are not looked for again until some weeks have passed.
+CREATE TABLE IF NOT EXISTS lyrics (track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE, words TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS tracks_gone AFTER DELETE ON tracks BEGIN DELETE FROM playlist_items WHERE kind = 'track' AND item_id = OLD.id; DELETE FROM hearts WHERE kind = 'track' AND item_id = OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS albums_gone AFTER DELETE ON albums BEGIN DELETE FROM hearts WHERE kind = 'album' AND item_id = OLD.id; END;
+CREATE TRIGGER IF NOT EXISTS artists_gone AFTER DELETE ON music_artists BEGIN DELETE FROM hearts WHERE kind = 'artist' AND item_id = OLD.id; END;

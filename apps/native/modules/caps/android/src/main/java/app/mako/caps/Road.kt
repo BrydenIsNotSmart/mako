@@ -49,7 +49,7 @@ class Road {
         val first = line(from) ?: return; val head = HashMap<String, String>()
         while (true) { val l = line(from) ?: return; if (l.isEmpty()) break; val i = l.indexOf(':'); if (i > 0) head[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim() }
         val (method, path) = first.split(' ').let { (it.getOrNull(0) ?: "") to (it.getOrNull(1) ?: "") }
-        if (method != "GET" || !path.startsWith("/$key/api/stream/")) { to.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); to.flush(); return }
+        if (method != "GET" || !path.startsWith("/$key/api/stream/") && !path.startsWith("/$key/api/music/stream/")) { to.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); to.flush(); return }
         if (!pass(path.substring(key.length + 1), head["range"], to)) return
       }
     } catch (_: IOException) { /* the player hung up, which it does whenever it has enough */ }

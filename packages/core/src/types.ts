@@ -1,4 +1,5 @@
 import type { Style, Who } from './theme.ts';
+import type { Album, MusicHits } from './music.ts';
 
 export type Kind = 'movie' | 'show';
 export type PlayKind = 'movie' | 'episode' | 'channel' | 'recording' | 'extra';
@@ -6,7 +7,7 @@ export type PlayKind = 'movie' | 'episode' | 'channel' | 'recording' | 'extra';
 export interface User { id: number; name: string; admin: boolean; hue: number; /** A drawing's name, `photo:…`, or nothing for the first letters. Servers before the looks do not have it. */ face?: string; maxAge: number | null; live: boolean; libraries: number[] | null; /** Works away from home */ remote: boolean; record: boolean; request: Asking; /** May keep copies on their own devices. Older servers leave it out */ download?: boolean; /** Devices at once, 0 is any number */ streams: number; paused: boolean; seen?: number | null }
 /** Discover and requests: 0 is off, 1 needs the owner's yes, 2 starts straight away. */
 export type Asking = 0 | 1 | 2;
-export interface Me extends User { /** How this person wants Mako to look, on every device. Older servers do not have it. */ look?: Partial<Style>; addresses: Addresses; local: boolean; hasLive: boolean; /** Whether there is a Discover page */ discover: boolean; /** The server can look for subtitles on the internet. Missing on servers from before playlists, extras and downloads */ findsSubs?: boolean; asks: { movie: boolean; show: boolean }; /** Requests the owner has not answered yet */ waiting: number }
+export interface Me extends User { /** How this person wants Mako to look, on every device. Older servers do not have it. */ look?: Partial<Style>; addresses: Addresses; local: boolean; hasLive: boolean; /** There is a music library this person may open. Older servers have none. */ hasMusic?: boolean; /** Whether there is a Discover page */ discover: boolean; /** The server can look for subtitles on the internet. Missing on servers from before playlists, extras and downloads */ findsSubs?: boolean; asks: { movie: boolean; show: boolean }; /** Requests the owner has not answered yet */ waiting: number }
 export interface Addresses { lan: string | null; remote: string | null }
 export interface ServerInfo { app: 'mako'; id: string; name: string; version: string; /** Nobody has made the owner account yet. */ setup: boolean; local: boolean; users: Who[] }
 
@@ -38,13 +39,13 @@ export type CollectionItem = (Card & { here: true }) | MissingPart;
 export interface Collection { id: number; name: string; poster: string | null; backdrop: string | null; have: number; total: number; watched: number }
 export interface CollectionPage extends Collection { items: CollectionItem[]; overview?: string; /** Where to carry on */ next?: Card | null; /** May ask for the missing ones */ ask?: boolean }
 export interface Row { id: string; title: string; items: Card[] }
-export interface Home { continue: Card[]; hero: Card[]; rows: Row[]; empty: boolean }
+export interface Home { continue: Card[]; hero: Card[]; rows: Row[]; empty: boolean; /** Albums played last, and new ones. Null without a music library */ music?: { again: Album[]; new: Album[] } | null }
 export interface Page { total: number; items: Card[]; genres: string[]; decades?: number[]; /** Where each letter begins, in a long list by name */ letters?: [string, number][] }
 
 export interface ProgrammeHit { id: number; start: number; stop: number; title: string; sub: string; genre: string; channelId: string; channel: string; logo: boolean }
 export interface ChannelHit { id: string; num: number; name: string; genre: string; logo: boolean }
 export interface EpisodeHit { id: number; titleId: number; season: number; number: number; name: string; show: string; still: string }
-export interface SearchResult { titles: Card[]; episodes: EpisodeHit[]; channels: ChannelHit[]; programmes: ProgrammeHit[] }
+export interface SearchResult { titles: Card[]; episodes: EpisodeHit[]; channels: ChannelHit[]; programmes: ProgrammeHit[]; music?: MusicHits | null }
 
 /** id, number, name, quality, group index, genre, guide id (0 when none), has a logo */
 export type ChannelRow = [string, number, string, string, number, string, number, 0 | 1];
@@ -87,11 +88,12 @@ export interface Made { why: string; codec: string | null; height: number | null
 export interface Look extends Made { mode: PlaySession['mode']; kbps: number; bytes: number; started: number; ahead: number | null; channel: Tuned | null; heard: Measured | null; events: Mishap[]; past: { t: number; kbps: number; buffer: number | null }[] }
 
 export interface Task { stage: string; done: number; total: number; running: boolean; problems: string[] }
-export interface Library { id: number; name: string; kind: Kind; paths: string[]; scanned: number | null; titles: number; files: number; size: number; task: Task | null; /** Whether its files are looked through for commercials. An older server does not say. */ ads?: boolean; adsFound?: { done: number; now: string } | null }
+export type LibraryKind = Kind | 'music';
+export interface Library { id: number; name: string; kind: LibraryKind; paths: string[]; scanned: number | null; titles: number; files: number; size: number; task: Task | null; /** Whether its files are looked through for commercials. An older server does not say. */ ads?: boolean; adsFound?: { done: number; now: string } | null }
 export interface Folder { path: string; parent: string | null; dirs: string[] }
 export interface Source { id: number; kind: 'playlist' | 'guide' | 'xtream' | 'hdhomerun'; name: string; host: string; shift: number; parent: number | null; count: number; error: string | null; refreshed: number | null; busy: number | null; /** Channels open at once: what the source allows, what the owner said, and what is in use. 0 is unknown. */ streams: number; streamsSet: number | null; used: number }
 export interface Sources { matched: number; channels: number; sources: Source[] }
-export interface Stream { id: string; user: string; kind: PlayKind; item: string; label: string; art: string | null; mode: PlaySession['mode']; local: boolean; position: number; duration: number; paused: boolean; started: number; behind: number | null; session: number; device: string; platform: string; hue: number; face?: string; /** What made converting necessary */ why: string; kbps: number; height: number | null; /** A TV that messages can be sent to */ on: boolean; facts: Made; /** Null for an app from before it counted */ heard: Measured | null; ahead: number | null }
+export interface Stream { id: string; user: string; kind: PlayKind | 'track'; item: string; label: string; art: string | null; mode: PlaySession['mode']; local: boolean; position: number; duration: number; paused: boolean; started: number; behind: number | null; session: number; device: string; platform: string; hue: number; face?: string; /** What made converting necessary */ why: string; kbps: number; height: number | null; /** A TV that messages can be sent to */ on: boolean; facts: Made; /** Null for an app from before it counted */ heard: Measured | null; ahead: number | null }
 export interface Tuned { channel: string; name: string; viewers: number; recording: boolean; buffered: number; kbps: number; /** Times the connection broke since it was tuned */ drops: number; /** The longest it sent nothing lately */ silence: number | null; video: string }
 export interface Step { state: '' | 'ok' | 'working' | 'manual' | 'problem'; detail: string }
 export interface RemoteStatus { state: 'off' | 'working' | 'ready' | 'problem' | ''; url: string | null; ip: string | null; router: Step; certificate: Step }

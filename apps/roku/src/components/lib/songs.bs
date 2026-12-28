@@ -1,0 +1,251 @@
+import "pkg:/components/lib/menu.bs"
+
+' What the music pages share: rows of songs, the panel with everything that can be done with one, and playlists.
+' Each page that imports this gives onSheet to songAnswer(id) first.
+
+' o: from or path, at, shuffle, title. See start in Music.bs.
+sub playSongs(o as object)
+    m.global.music.callFunc("start", o)
+end sub
+' Whether what was started here is on right now.
+function isOn(from as string) as boolean
+    p = m.global.music
+    return p.count > 0 and p.from = from
+end function
+function likes(kind as string, x as object) as boolean
+    now = m.global.music.likes[kind + x.id.toStr()]
+    if now <> invalid then return now
+    return x.liked = true
+end function
+function hueFor(x as object, name as string) as integer
+    if x.hue <> invalid then return x.hue
+    return hueOf(name)
+end function
+' Pages follow the music while they are open: onMusic() runs when something about it changes.
+sub hear()
+    p = m.global.music
+    p.unobserveFieldScoped("tick")
+    p.observeFieldScoped("tick", "onMusic")
+end sub
+sub deaf()
+    m.global.music.unobserveFieldScoped("tick")
+end sub
+
+' ---- Rows ----
+
+' One song in a list. o: number, or a cover without it; bg is the color of the page behind it.
+sub songRow(r as object, t as object, o as object)
+    K = o.K
+    h = r.h
+    r.t = t
+    x = 48
+    if o.number <> invalid
+        r.num = text(r.root, { t: o.number.toStr(), s: 14, w: "500", c: K.soft, x: 6, h: h, width: 32, align: "center" })
+        r.sign = icon(r.root, "volume", 13, (h - 18) / 2, 18, K.main)
+    else
+        s = h - 12
+        r.art = new Thumb(r.root, 8, 6, s, pick(o.square = true, 0, 6))
+        r.art.set(t.cover)
+        r.veil = rect(r.art.root, 0, 0, s, s, "0x0a0f1c99")
+        r.art.root.appendChild(r.art.mask)
+        r.sign = icon(r.root, "volume", 8 + (s - 20) / 2, (h - 20) / 2, 20, "0xffffffff")
+        x = 8 + s + 12
+    end if
+    ends = r.w - 12
+    if o.short <> true
+        text(r.root, { t: clockOf(t.duration), s: 13, c: K.soft, x: ends - 50, h: h, width: 50, align: "right" })
+        ends -= 62
+        r.heart = icon(r.root, "heart", ends - 16, (h - 15) / 2, 15, K.live)
+        ends -= 28
+    end if
+    half = ends - x
+    if some(o.album)
+        half = (ends - x) * 0.56
+        text(r.root, { t: t.album, s: 13.5, c: K.soft, x: x + half + 16, h: h, width: ends - x - half - 16 })
+    end if
+    who = t.artist
+    if o.artist <> invalid and o.artist = who then who = ""
+    if t.explicit = true then who = joined(["Explicit", who])
+    y = (h - 38) / 2
+    if who = "" then y = (h - 20) / 2
+    r.name = text(r.root, { t: t.title, s: 15, w: "600", x: x, y: y, width: half })
+    if who <> "" then text(r.root, { t: who, s: 13, c: K.soft, x: x, y: y + 20, width: half })
+    airRow(r)
+end sub
+sub airRow(r as object)
+    p = m.global.music
+    on = false
+    if p.track <> invalid then on = p.track.id = r.t.id
+    r.sign.visible = on
+    r.sign.uri = "pkg:/images/icons/" + pick(p.status = "paused", "pause", "volume") + ".png"
+    if r.num <> invalid then r.num.visible = not on
+    if r.veil <> invalid then r.veil.visible = on
+    if r.heart <> invalid then r.heart.visible = likes("track", r.t)
+end sub
+' The row of what plays looks different, on every list that shows it.
+sub airRows(l as dynamic)
+    if l = invalid then return
+    for each k in l.drawn
+        if l.drawn[k].t <> invalid then airRow(l.drawn[k])
+    end for
+end sub
+
+' A small square cover.
+class Thumb
+    root as object
+    img as object
+    mask as object
+    s as float
+    function new(parent as object, x as dynamic, y as dynamic, s as dynamic, r as integer)
+        m.s = s
+        m.root = group(parent, x, y)
+        rect(m.root, 0, 0, s, s, colors().lift)
+        icon(m.root, "music", s * 0.28, s * 0.28, s * 0.44, colors().soft)
+        m.img = pic(m.root, invalid, 0, 0, s, s, 200)
+        m.mask = cut(m.root, s, s, r, colors().bg)
+        ' On a page with light behind it there is no one color to round it off with.
+        m.mask.visible = r > 0
+    end function
+    sub set(src as dynamic)
+        u = ""
+        if some(src) then u = imageUrl(src, pick(m.s > 110, 780, 200))
+        if m.img.uri <> u
+            m.img.uri = ""
+            m.img.uri = u
+        end if
+    end sub
+    sub paper(color as string)
+        m.mask.blendColor = color
+    end sub
+end class
+
+' The light of a cover at the right of a page: the picture in a few dots, which the Roku smooths out by itself.
+' The left stays plain, because the round corners of a picture are painted in the color of the page.
+function glowOf(parent as object, src as dynamic, K as object, h = 330 as integer, thick = 0.5 as float) as object
+    g = group(parent, 320, 0)
+    p = add(g, "Poster", { width: 1280, height: h * 2, loadWidth: 16, loadHeight: 9, loadDisplayMode: "scaleToZoom", opacity: thick })
+    signed(p)
+    if some(src) then p.uri = imageUrl(src, 200)
+    image(g, "home-side", 0, 0, 640, h, K.bg)
+    image(g, "home-foot", 0, 0, 640, h, K.bg)
+    return g
+end function
+
+' ---- Everything that can be done ----
+
+' kind: track, album, artist or list. o: spot ("queue" or "now"), out, up, down, uid.
+sub songMenu(kind as string, x as object, o = {} as object)
+    name = ""
+    mix = ""
+    from = kind + ":" + x.id.toStr()
+    if kind = "list" then from = "playlist:" + x.id.toStr() else mix = "radio-" + from
+    if kind = "track" or kind = "album" then name = x.title else name = x.name
+    m.mu = { kind: kind, x: x, o: o, name: name, from: from, mix: mix }
+    items = []
+    if o.up = true then items.push({ id: "mu:up", icon: "up", label: "Move up" })
+    if o.down = true then items.push({ id: "mu:down", icon: "down", label: "Move down" })
+    if kind <> "track"
+        items.push({ id: "mu:play", icon: "play", label: "Play" })
+        items.push({ id: "mu:shuffle", icon: "shuffle", label: "Shuffle" })
+    end if
+    if o.spot = invalid
+        items.push({ id: "mu:next", icon: "next", label: "Play next" })
+        items.push({ id: "mu:end", icon: "queue", label: "Add to the queue" })
+    end if
+    items.push({ id: "mu:put", icon: "plus", label: "Add to a playlist" })
+    if mix <> "" then items.push({ id: "mu:mix", icon: "radio", label: "Start a mix" })
+    if kind <> "list" then items.push({ id: "mu:like", icon: "heart", label: pick(likes(kind, x), "Do not like any more", "Like") })
+    if kind = "track" then items.push({ id: "mu:album", icon: "disc", label: "Go to the album" })
+    if (kind = "track" or kind = "album") and x.artistId <> invalid then items.push({ id: "mu:artist", icon: "mic", label: "Go to the artist" })
+    if o.out = true then items.push({ id: "mu:out", icon: "trash", label: pick(o.spot = "queue", "Remove from the queue", "Remove from this playlist") })
+    spec = { title: name, items: items }
+    if kind = "track" then spec.text = [{ t: joined([x.artist, x.album]), soft: true, lines: 2 }, { t: soundOf(x), s: 13, soft: true }]
+    sheet(spec)
+end sub
+' "FLAC 24-bit, 96 kHz" or "MP3, 320 kbps".
+function soundOf(t as object) as string
+    names = { mp3: "MP3", flac: "FLAC", aac: "AAC", adts: "AAC", alac: "Apple Lossless", opus: "Opus", vorbis: "Ogg Vorbis", wav: "WAV", wma: "WMA" }
+    f = names[t.format]
+    if f = invalid then f = ucase(t.format.split("-")[0])
+    if t.bits > 0
+        k = t.rate / 1000
+        return f + " " + t.bits.toStr() + "-bit, " + pick(abs(k - cint(k)) < 0.05, cint(k).toStr(), oneDecimal(k)) + " kHz"
+    end if
+    return f + ", " + cint(t.kbps).toStr() + " kbps"
+end function
+function songAnswer(id as string) as boolean
+    if left(id, 3) = "sp:"
+        putAnswer(mid(id, 4))
+        return true
+    end if
+    if left(id, 3) <> "mu:" then return menuAnswer(id)
+    u = m.mu
+    if u = invalid then return true
+    what = mid(id, 4)
+    p = m.global.music
+    if what = "play" then playSongs({ from: u.from, title: u.name })
+    if what = "shuffle" then playSongs({ from: u.from, title: u.name, shuffle: true })
+    if what = "mix" then playSongs({ from: u.mix })
+    if what = "next" or what = "end" then p.callFunc("queueUp", u.from, u.name, what)
+    if what = "put" then putSongs(u.from, u.name, u.kind = "track")
+    if what = "like" then p.callFunc("like", u.kind, u.x.id, not likes(u.kind, u.x))
+    if what = "album" then go("Album", { id: u.x.albumId, replace: u.o.spot <> invalid })
+    if what = "artist" then go("Artist", { id: u.x.artistId, replace: u.o.spot <> invalid })
+    if what = "up" or what = "down" or what = "out" then onOwn(what, u)
+    return true
+end function
+
+' ---- Playlists ----
+
+sub putSongs(from as string, name as string, one = false as boolean)
+    m.sp = { from: from, name: name, one: one, lists: [] }
+    api("GET", "/music/playlists", invalid, onPutLists)
+end sub
+sub onPutLists(res as object, ctx as dynamic)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    items = [{ id: "sp:new", icon: "plus", label: "New playlist" }]
+    first = "sp:new"
+    for each l in res.data.lists
+        if l.mine = true
+            m.sp.lists.push(l)
+            items.push({ id: "sp:" + l.id.toStr(), icon: "music", label: l.name, hint: pick(some(l.songs), timesOf(l.songs, "song"), "Empty") })
+        end if
+    end for
+    if m.sp.lists.count() > 0 then first = "sp:" + m.sp.lists[0].id.toStr()
+    sheet({ title: "Add to a playlist", items: items, first: first })
+end sub
+sub putAnswer(id as string)
+    if m.sp = invalid then return
+    if id = "new"
+        askFor({ title: "New playlist" }, onPutNamed)
+        return
+    end if
+    for each l in m.sp.lists
+        if l.id.toStr() = id then putInto(l.id, l.name)
+    end for
+end sub
+sub onPutNamed(words as string)
+    name = left(words.trim(), 80)
+    if name <> "" then api("POST", "/playlists", { "name": name, "music": true }, onPutMade, name)
+end sub
+sub onPutMade(res as object, name as string)
+    if res.ok then putInto(res.data.id, name) else toast(res.error)
+end sub
+sub putInto(id as integer, name as string)
+    api("POST", "/music/playlists/" + id.toStr(), { "from": m.sp.from }, onPut, name)
+end sub
+sub onPut(res as object, name as string)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    n = res.data.added
+    if n = 0
+        toast("Already in " + name)
+    else
+        toast(pick(m.sp.one, m.sp.name, timesOf(n, "song")) + " added to " + name)
+    end if
+end sub

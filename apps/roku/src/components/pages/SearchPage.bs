@@ -1,5 +1,5 @@
 import "pkg:/components/lib/finds.bs"
-import "pkg:/components/lib/menu.bs"
+import "pkg:/components/lib/songs.bs"
 
 ' Letters at the left, answers at the right. The Roku phone app and voice remotes can type here as well.
 sub init()
@@ -37,7 +37,11 @@ sub init()
     note("")
     typed()
 end sub
+sub leave()
+    deaf()
+end sub
 sub enter()
+    hear()
     ' Typed on a phone.
     if m.top.args.q = invalid then return
     m.words = left(m.top.args.q, 40)
@@ -45,7 +49,9 @@ sub enter()
     typed()
 end sub
 sub note(t as string)
-    if t = "" then t = pick(m.global.me.hasLive = true, "Movies, shows, channels, what is on", "Movies, shows, people")
+    me = m.global.me
+    if t = "" and me.hasMusic = true then t = pick(me.hasLive = true, "Movies, shows, music, channels", "Movies, shows, artists, songs")
+    if t = "" then t = pick(me.hasLive = true, "Movies, shows, channels, what is on", "Movies, shows, people")
     m.page.removeChildrenIndex(m.page.getChildCount(), 0)
     m.blocks = []
     m.b = 0
@@ -114,6 +120,19 @@ sub arrange(keep as boolean)
         m.blocks.push({ id: "titles", rail: r, y: y, h: 262 })
         y += 262
     end if
+    tunes = d.music
+    if m.global.me.hasMusic <> true then tunes = invalid
+    if tunes <> invalid
+        for each s in [["Artists", "artist", tunes.artists], ["Albums", "album", tunes.albums]]
+            if s[2].count() > 0
+                r = new Rail(m.top, m.page, s[1], s[0], s[2], y)
+                r.start = 24
+                r.build()
+                m.blocks.push({ id: s[1], rail: r, y: y, h: r.h })
+                y += r.h
+            end if
+        end for
+    end if
     if m.away.count() > 0
         r = new Rail(m.top, m.page, "poster", "Not on this server", m.away, y)
         r.start = 24
@@ -122,13 +141,19 @@ sub arrange(keep as boolean)
         y += 262
     end if
     lists = [{ t: "Channels", l: d.channels, kind: "channel" }, { t: "On TV", l: d.programmes, kind: "programme" }, { t: "Episodes", l: d.episodes, kind: "episode" }]
+    if tunes <> invalid
+        while tunes.tracks.count() > 8
+            tunes.tracks.pop()
+        end while
+        lists.unshift({ t: "Songs", l: tunes.tracks, kind: "track" })
+    end if
     for each s in lists
         if s.l.count() > 0
             for each x in s.l
                 x.what = s.kind
             end for
             text(m.page, { t: s.t, s: 17, w: "700", x: 24, y: y + 14 })
-            rowH = pick(s.kind = "episode", 68, 56)
+            rowH = pick(s.kind = "episode", 68, pick(s.kind = "track", 50, 56))
             l = new Lines(m.page, 16, y + 42, 600, rowH, drawFound)
             l.set(s.l)
             m.blocks.push({ id: s.kind, lines: l, y: y, h: 42 + s.l.count() * rowH })
@@ -156,6 +181,10 @@ sub arrange(keep as boolean)
 end sub
 sub drawFound(r as object, x as object)
     page = GetGlobalAA()
+    if x.what = "track"
+        songRow(r, x, { K: page.C })
+        return
+    end if
     at = 90
     if x.what = "episode"
         r.art = new Art(r.root, 92, true)
@@ -271,7 +300,9 @@ function onKey(k as string, times as integer) as boolean
     if k = "OK" or k = "play" or k = "hold"
         if b.rail <> invalid
             c = b.rail.item()
-            if k = "hold" and b.id = "titles"
+            if b.id = "album" or b.id = "artist"
+                if k = "hold" then songMenu(b.id, c) else go(pick(b.id = "album", "Album", "Artist"), { id: c.id })
+            else if k = "hold" and b.id = "titles"
                 cardMenu(c, {})
             else if b.id = "away"
                 go("Found", { kind: c.kind, id: c.id })
@@ -282,7 +313,9 @@ function onKey(k as string, times as integer) as boolean
             end if
         else
             x = b.lines.item()
-            if k = "hold" and x.what = "episode"
+            if x.what = "track"
+                if k = "hold" then songMenu("track", x) else playSongs({ from: "radio-track:" + strOf(x.id), at: x.id, title: x.title })
+            else if k = "hold" and x.what = "episode"
                 episodeMenu(x, x.show, { details: true, noSeen: true })
             else
                 if x.what = "channel" then go("Live", { ch: x.id })
@@ -299,5 +332,12 @@ sub reload()
     ask()
 end sub
 sub onSheet(id as string)
-    menuAnswer(id)
+    songAnswer(id)
+end sub
+sub onMusic()
+    for each b in m.blocks
+        if b.id = "track" then airRows(b.lines)
+    end for
+end sub
+sub onOwn(what as string, u as object)
 end sub

@@ -152,11 +152,12 @@ class Art
     badge as object
     badgeText as object
     tick as object
-    function new(parent as object, w as dynamic, wide as boolean, radius = 10 as integer)
+    function new(parent as object, w as dynamic, wide as boolean, radius = 10 as integer, square = false as boolean)
         m.w = w
         m.wide = wide
         m.h = w * 1.5
         if wide then m.h = w * 0.5625
+        if square then m.h = w
         m.root = group(parent)
         m.from = rect(m.root, 0, 0, w, m.h, colors().raise)
         m.dusk = image(m.root, "fade-down", 0, 0, w, m.h)

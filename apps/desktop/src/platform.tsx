@@ -3,18 +3,24 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { usePlayback, useSend, type Api, type PlaySession } from '@mako/core';
+import { MusicPlayer, useApi, useMusicState, usePlayback, useSend, type Api, type PlaySession } from '@mako/core';
 import type { Player } from '../../web/src/engine.ts';
 import { Frame } from '../../web/src/pages/gate.tsx';
-import { Field, I, Loading, Spinner, toast } from '../../web/src/ui.tsx';
+import { soundFormats, WebSound } from '../../web/src/sound.ts';
+import { Field, I, Loading, prefs, Spinner, toast } from '../../web/src/ui.tsx';
 import { have } from './engine.ts';
 import { lay } from './hole.ts';
+import { FORMATS, MpvSound } from './sound.ts';
 import { playing } from './update.tsx';
 
 export { createPlayer } from './engine.ts';
 export { AppPage, UpdateNote } from './update.tsx';
 
 export const who = { device: 'Computer', platform: 'desktop' };
+
+/** The page plays the music until the app has said that there is mpv, which is before there is any. */
+let music: MusicPlayer | null = null; const can = soundFormats();
+export function createMusic(api: Api) { music = new MusicPlayer(api, can, prefs); music.deck = new WebSound(music); return music; }
 
 /* ---------- Which server ---------- */
 
@@ -24,7 +30,7 @@ interface Found { base: string; id: string; name: string }
 const again = () => location.replace('/');
 
 export function Door({ api, children }: { api: Api; children: ReactNode }) {
-  const [s, set] = useState<Start | null>(null), go = () => { set(null); void invoke<Start>('start').then((x) => { api.device = x.device; if (x.player && !have.mpv) { have.mpv = true; lay(); } set(x); }); };
+  const [s, set] = useState<Start | null>(null), go = () => { set(null); void invoke<Start>('start').then((x) => { api.device = x.device; if (x.player && !have.mpv) { have.mpv = true; lay(); can.splice(0, can.length, ...FORMATS); music!.deck = new MpvSound(music!); } set(x); }); };
   useEffect(go, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'F11') { e.preventDefault(); fullscreen(); } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); history.go(e.key === 'ArrowLeft' ? -1 : 1); } };
@@ -73,12 +79,14 @@ export function useFull() {
   return f;
 }
 /** The window waits a moment before it goes, so that the server learns where this stopped. */
-const open = new Set<Player>(); playing.now = () => open.size > 0;
+const open = new Set<Player>(); playing.now = () => open.size > 0 || music?.state.status === 'playing';
 const save = (what: { url?: string; name: string; text: string }) => void invoke<string>('save', what).then((n) => toast(`Saved in Downloads as ${n}`), () => toast('The file could not be saved'));
 export const saveText = (name: string, text: string) => save({ name, text });
 // A window like this one cannot download links by itself.
 addEventListener('click', (e) => { const a = (e.target as HTMLElement).closest?.('a[download]'); if (a) { e.preventDefault(); save({ url: a.getAttribute('href')!, name: '', text: '' }); } });
-void listen('bye', () => void Promise.all([...open].map((p) => p.playback.close())).finally(() => void invoke('gone')));
+void listen('bye', () => void Promise.all([...[...open].map((p) => p.playback.close()), farewell()]).finally(() => void invoke('gone')));
+/** The same for music. The queue stays on this computer. */
+const farewell = async () => { const w = music?.lastWord(); if (w) await music!.tellLast(w); };
 export function useLastWord(player: Player) { useEffect(() => { open.add(player); return () => { open.delete(player); }; }, [player]); }
 
 export function useNowPlaying(player: Player, ses: PlaySession | null, o: { title?: string; sub?: string; next?: (() => void) | null; previous?: () => void }) {
@@ -92,4 +100,18 @@ export function useNowPlaying(player: Player, ses: PlaySession | null, o: { titl
     const off = listen<[string, number]>('key', ({ payload: [what, by] }) => ({ play: () => p.play(), pause: () => p.pause(), toggle: () => p.toggle(), stop: () => p.pause(), skip: () => p.skip(by), seek: () => { if (!p.state.session?.live) p.seek(by); }, next: () => latest.current.next?.(), previous: () => (latest.current.previous ? latest.current.previous() : p.seek(0)) } as Record<string, () => void>)[what]?.());
     return () => { void off.then((f) => f()); void invoke('on', { now: null }); };
   }, [player]);
+}
+
+/** The media keys and the panel, for music. While there is a video on the page they are the video's. */
+export function useMusicPanel(m: MusicPlayer) {
+  const s = useMusicState(), api = useApi(), q = s.queue[s.index], id = q?.uid, on = s.status === 'playing' || s.status === 'loading', shown = useRef(false);
+  useEffect(() => {
+    if (!q) { if (shown.current && !open.size) void invoke('on', { now: null }); shown.current = false; return; } if (!on && !shown.current) return; const t = q.track;
+    const tell = () => { if (open.size) return; shown.current = true; void invoke('on', { now: { title: t.title, sub: t.artist, album: t.album, art: t.cover ? api.image(t.cover, 780) : null, paused: !on, position: m.position, duration: t.duration } }); };
+    tell(); if (!on) return; const k = setInterval(tell, 5000); return () => clearInterval(k);
+  }, [id, on]);
+  useEffect(() => {
+    const off = listen<[string, number]>('key', ({ payload: [what, by] }) => { if (open.size || !m.track) return; if (what === 'skip') m.skip(by); else if (what === 'seek') m.seek(by); else if (what === 'play' || what === 'pause' || what === 'toggle' || what === 'next' || what === 'previous' || what === 'stop') m.order(what); });
+    return () => { void off.then((f) => f()); };
+  }, [m]);
 }

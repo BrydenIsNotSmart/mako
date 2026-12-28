@@ -1,0 +1,86 @@
+import "pkg:/components/lib/songs.bs"
+
+' The albums of one kind of music.
+sub init()
+    m.on = "row"
+    m.items = []
+end sub
+sub enter()
+    name = m.top.args.name
+    if m.grid = invalid
+        m.K = colors(hueOf(name))
+        text(m.top, { t: name, s: 26, w: "800", x: 40, y: 26, h: 38, width: 680 })
+        m.row = new Strip(m.top, 40, 26, 300)
+        m.row.set([{ id: "shuffle", icon: "shuffle", label: "Shuffle", up: true }])
+        place(m.row.root, 920 - m.row.span + 8, 26)
+        m.grid = new Grid(m.top, m.top, 78, "album")
+        spin()
+    end if
+    m.top.getScene().callFunc("setPaper", m.K.bg)
+    reload()
+end sub
+sub reload()
+    api("GET", "/music/albums?limit=500&genre=" + enc(m.top.args.name), invalid, onAlbums)
+end sub
+sub onAlbums(res as object, ctx as dynamic)
+    clearMiddle()
+    if not res.ok
+        if m.items.count() = 0 then middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        return
+    end if
+    keep = m.items.count() > 0
+    m.items = res.data.items
+    m.grid.set(m.items, keep)
+    for each c in m.grid.slots
+        c.art.paper(m.K.bg)
+    end for
+    paint()
+end sub
+sub paint()
+    if m.grid = invalid then return
+    on = m.top.isInFocusChain()
+    m.row.focus(on and m.on = "row")
+    m.grid.focus(on and m.on = "grid")
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    paint()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.midRow <> invalid
+        if k = "OK"
+            clearMiddle()
+            spin()
+            reload()
+        end if
+        return k = "OK"
+    end if
+    if m.on = "row"
+        if k = "down" and m.items.count() > 0
+            m.on = "grid"
+            paint()
+        else if k = "OK" or k = "play"
+            playSongs({ from: "genre:" + m.top.args.name, title: m.top.args.name, shuffle: true })
+        end if
+        return k <> "back"
+    end if
+    if k = "left" or k = "right" or k = "up" or k = "down"
+        if not m.grid.go(k) and times = 0
+            m.on = "row"
+            paint()
+        end if
+        return true
+    end if
+    a = m.grid.item()
+    if k = "OK" then go("Album", { id: a.id })
+    if k = "hold" then songMenu("album", a)
+    if k = "play" then playSongs({ from: "album:" + strOf(a.id), title: a.title })
+    return k <> "back"
+end function
+sub onSheet(id as string)
+    songAnswer(id)
+end sub
+sub onMusic()
+end sub
+sub onOwn(what as string, u as object)
+end sub

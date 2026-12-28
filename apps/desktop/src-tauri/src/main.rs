@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Mako for the desktop: the web app in a window of its own, with a real video player behind it.
-mod keys; mod link; mod mpv; mod stage; mod update;
+mod keys; mod link; mod mpv; mod sound; mod stage; mod update;
 
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, http::{Response, StatusCode, header}, ipc::Channel};
 
 /// What runs behind the page.
-struct Desk { link: Arc<Link>, player: Mutex<Option<&'static Player>>, /// Windows can be laid over each other, which showing video needs
+struct Desk { link: Arc<Link>, player: Mutex<Option<&'static Player>>, /// The music, once there is any
+    sound: Mutex<Option<&'static sound::Sound>>, /// Windows can be laid over each other, which showing video needs
     layers: std::sync::atomic::AtomicBool, keys: keys::Keys }
 type D<'a> = State<'a, Desk>;
 
@@ -37,6 +38,13 @@ fn play(d: D, mut order: Order) {
     if let Order::Load { url, .. } = &mut order { let Some(b) = d.link.base().filter(|_| url.starts_with("/api/stream/")) else { return }; *url = format!("{b}{url}"); }
     if let Some(p) = *d.player.lock().unwrap() { p.order(order); }
 }
+/// Music. Its player is only made once there is something to play.
+#[tauri::command]
+fn tune(app: tauri::AppHandle, d: D, mut order: sound::Tune) {
+    let base = d.link.base(); let load = matches!(order, sound::Tune::Load { .. } | sound::Tune::Volume { .. }); for s in order.songs() { let Some(b) = base.as_ref().filter(|_| s.url.starts_with("/api/music/stream/")) else { return }; s.url = format!("{b}{}", s.url); }
+    let mut s = d.sound.lock().unwrap(); if s.is_none() && load { *s = sound::Sound::new(move |b| { let _ = app.emit_to("main", "sound", b); }); }
+    if let Some(s) = *s { s.order(order); }
+}
 /// Puts a file of the server, or a text of the page, in the Downloads folder. Says what it is called there.
 #[tauri::command]
 async fn save(app: tauri::AppHandle, d: D<'_>, url: Option<String>, name: String, text: String) -> Result<String, String> {
@@ -46,7 +54,15 @@ async fn save(app: tauri::AppHandle, d: D<'_>, url: Option<String>, name: String
 }
 /// What is on, for the keyboard's play key and the system's media panel. None when nothing is.
 #[tauri::command]
-fn on(d: D, now: Option<keys::On>) { d.keys.set(now); }
+async fn on(app: tauri::AppHandle, d: D<'_>, now: Option<keys::On>) -> Result<(), ()> {
+    let art = now.as_ref().and_then(|n| n.art.clone()).filter(|a| a.starts_with("/api/image?")); let new = d.keys.set(now); let Some(art) = art.filter(|_| new) else { return Ok(()) };
+    // The panel wants a file, and the picture is on the server.
+    let Ok(dir) = app.path().app_cache_dir() else { return Ok(()) }; let Ok(q) = tauri::http::Request::get(format!("mako://localhost{art}")).body(vec![]) else { return Ok(()) };
+    let r = d.link.pass(q).await; if r.status() != StatusCode::OK || std::fs::create_dir_all(&dir).is_err() { return Ok(()) }
+    // Another name every time, because panels remember a picture by its name.
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0); let i = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed); let p = dir.join(format!("playing-{i}.jpg"));
+    if std::fs::write(&p, r.body()).is_ok() { if i > 1 { let _ = std::fs::remove_file(dir.join(format!("playing-{}.jpg", i - 2))); } d.keys.picture(&art, p); } Ok(())
+}
 
 /// The page has told the server where it stopped.
 #[tauri::command]
@@ -85,11 +101,11 @@ fn main() {
             if !path.starts_with("/api/") { answer.respond(page(&app, &path)); return; }
             let l = app.state::<Desk>().link.clone(); tauri::async_runtime::spawn(async move { answer.respond(l.pass(r).await) });
         })
-        .invoke_handler(tauri::generate_handler![start, scan, reach, connect, forget, play, on, save, gone, update::latest, update::fetch_update, update::install_update, #[cfg(feature = "drive")] said])
+        .invoke_handler(tauri::generate_handler![start, scan, reach, connect, forget, play, tune, on, save, gone, update::latest, update::fetch_update, update::install_update, #[cfg(feature = "drive")] said])
         .setup(move |app| {
             let link = Arc::new(Link::new(app.path().app_config_dir()?.join("server.json")));
             app.manage(update::Update::default());
-            app.manage(Desk { link, player: Mutex::new(None), layers: true.into(), keys: keys::Keys::new(app.handle().clone()) });
+            app.manage(Desk { link, player: Mutex::new(None), sound: Mutex::new(None), layers: true.into(), keys: keys::Keys::new(app.handle().clone()) });
             let own = |u: &tauri::Url| u.scheme() == "mako" || u.host_str() == Some("mako.localhost");
             let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol("mako://localhost/".parse()?))
                 .title("Mako").inner_size(1280.0, 800.0).min_inner_size(420.0, 420.0).transparent(true).background_color(tauri::window::Color(15, 22, 38, 0)).focused(true).theme(Some(tauri::Theme::Dark))

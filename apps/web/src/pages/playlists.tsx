@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { hueOf, nextLine, plural, span, useAct, usePlaylist, usePlaylists, useSend, type PlaylistPage, type QueueItem } from '@mako/core';
 import { Mosaic } from '../cards.tsx';
-import { Art, attempt, Bar, Bones, Confirm, Dialog, Empty, Field, I, Pop, Problem, useHue, useTitleTag } from '../ui.tsx';
+import { Art, attempt, Bar, Bones, Confirm, Dialog, Empty, Field, I, Pop, Problem, useHue, useReorder, useTitleTag } from '../ui.tsx';
 
 const told = (p: { count: number; minutes: number }) => (p.count ? `${plural(p.count, 'video')} · ${span(p.minutes * 60)}` : 'Empty');
 export function PlaylistsPage() {
@@ -18,7 +18,7 @@ export function PlaylistsPage() {
     {make && <Named title="New playlist" yes="Create" onClose={() => setMake(false)} run={async (name) => { go(`/playlist/${await act.makePlaylist(name)}`); }} />}
   </>;
 }
-function Named({ title, start = '', yes, run, onClose }: { title: string; start?: string; yes: string; run: (name: string) => Promise<unknown>; onClose: () => void }) {
+export function Named({ title, start = '', yes, run, onClose }: { title: string; start?: string; yes: string; run: (name: string) => Promise<unknown>; onClose: () => void }) {
   const [v, set] = useState(start), s = useSend(() => run(v.trim()), onClose);
   return <Dialog title={title} onClose={onClose}><form style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); if (v.trim()) s.send(); }}><Field label="Name" value={v} maxLength={80} autoFocus onChange={(e) => set(e.target.value)} />{s.error && <p className="err" role="alert">{s.error}</p>}<div className="acts end"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn main" disabled={!v.trim() || s.busy}>{yes}</button></div></form></Dialog>;
 }
@@ -48,15 +48,9 @@ function Whole({ p }: { p: PlaylistPage }) {
   </div>;
 }
 function Items({ p }: { p: PlaylistPage }) {
-  const act = useAct(), go = useNavigate(), [list, setList] = useState(p.items), held = useRef<number | null>(null), [drag, setDrag] = useState<number | null>(null), box = useRef<HTMLOListElement>(null);
-  useEffect(() => { if (held.current === null) setList(p.items); }, [p.items]);
-  const put = (l: QueueItem[]) => attempt(act.orderList(p.id, l.map((x) => x.entry)));
-  const move = (from: number, to: number) => { const l = [...list]; l.splice(Math.max(0, Math.min(l.length - 1, to)), 0, ...l.splice(from, 1)); setList(l); return l; };
-  // The row goes where the pointer is, and is sent once it is let go.
-  const over = (y: number) => { const rows = [...box.current!.children], at = list.findIndex((x) => x.entry === held.current), to = rows.findIndex((r) => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2; }), want = to < 0 ? rows.length - 1 : to > at ? to - 1 : to; if (want !== at) move(at, want); };
+  const act = useAct(), go = useNavigate(), { list, drag, box, grip } = useReorder<QueueItem>(p.items, (x) => x.entry, (l) => attempt(act.orderList(p.id, l.map((x) => x.entry))));
   return <ol className="queue-list" ref={box}>{list.map((x, i) => <li key={x.entry} className={drag === x.entry ? 'held' : undefined}>
-    {p.mine && list.length > 1 ? <button className="grip" aria-label={`Move ${x.name}. Place ${i + 1} of ${list.length}. Use the arrow keys.`} title="Drag to move" onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); held.current = x.entry; setDrag(x.entry); e.currentTarget.focus(); }} onPointerMove={(e) => { if (held.current === x.entry) over(e.clientY); }} onLostPointerCapture={() => { if (held.current === null) return; held.current = null; setDrag(null); if (list.some((y, n) => y.entry !== p.items[n]?.entry)) put(list); }}
-      onKeyDown={(e) => { const d = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (d && list[i + d]) { e.preventDefault(); put(move(i, i + d)); } }}><I n="grip" /></button> : <span className="rank">{i + 1}</span>}
+    {p.mine && list.length > 1 ? grip(x, i, x.name) : <span className="rank">{i + 1}</span>}
     <button className="open" onClick={() => go(`/watch/${x.kind}/${x.id}?queue=p${p.id}`)}><Art title={x.title} src={x.kind === 'movie' ? x.backdrop : x.still} wide w={300}><span className="hover-play"><I n="play" /></span>{x.watched && <span className="badge seen"><I n="check" /></span>}{x.progress ? <Bar at={x.progress} /> : null}</Art>
       <span className="grow"><b className="cut">{x.title}</b><small className="cut">{x.kind === 'movie' ? [x.year, x.runtime ? span(x.runtime * 60) : ''].filter(Boolean).join(' · ') : [nextLine(x), x.runtime ? span(x.runtime * 60) : ''].filter(Boolean).join(' · ')}</small></span></button>
     <Pop button={(b) => <button className="icon-btn" aria-label={`Options for ${x.name}`} {...b}><I n="more" /></button>}>{(c) => <><Link to={`/title/${x.titleId}`} onClick={c}><I n={x.kind === 'movie' ? 'film' : 'shows'} />{x.kind === 'movie' ? 'Details' : 'Go to the show'}</Link>{p.mine && <button onClick={() => { c(); attempt(act.takeOut(p.id, x.entry)); }}><I n="trash" />Remove from this playlist</button>}</>}</Pop>

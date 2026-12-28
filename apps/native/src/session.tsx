@@ -3,10 +3,11 @@ import { AppState, Platform } from 'react-native';
 import * as Device from 'expo-device';
 import * as Network from 'expo-network';
 import { focusManager, QueryClientProvider } from '@tanstack/react-query';
-import { Api, ApiProvider, newQueryClient, styleOf, type Me, type ServerInfo, type Style } from '@mako/core';
+import { Api, ApiProvider, MusicProvider, newQueryClient, styleOf, type Me, type ServerInfo, type Style } from '@mako/core';
 import { road } from '../modules/caps';
 import { ask, home, type Found } from './find.ts';
 import { onCell } from './kept.ts';
+import { createMusic } from './sound.ts';
 import { saved, type Saved } from './store.ts';
 
 type Where = 'loading' | 'connect' | 'signin' | 'lost' | 'in';
@@ -18,8 +19,10 @@ const device = Device.deviceName ?? Device.modelName ?? (Platform.isTV ? 'TV' : 
 /** Remembers one server and every address it answers on, and uses whichever works from here. */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [where, setWhere] = useState<Where>('loading'), [server, setServer] = useState<ServerInfo | null>(null), [api, setApi] = useState<Api | null>(null), keep = useRef<Saved | null>(saved.get()), [queries] = useState(newQueryClient), link = useRef<Api | null>(null), /** On a connection that is not the Wi-Fi at home */ cell = useRef(false), found = useRef(0), looking = useRef<Promise<boolean> | null>(null), again = useRef<() => Promise<boolean>>(async () => false), /** Counts what happened, so a search for the server that began before it is ignored */ run = useRef(0), [look, setLook] = useState(() => styleOf(keep.current?.look));
+  // One player for as long as it is the same server.
+  const tune = useRef<ReturnType<typeof createMusic> | null>(null), tuned = useRef<Api | null>(null); if (tuned.current !== api) { tune.current?.release(); tuned.current = api; tune.current = api && createMusic(api); }
   const store = (s: Saved | null) => { keep.current = s; saved.set(s); };
-  const signedOut = useCallback(() => { run.current++; if (keep.current?.token) store({ ...keep.current, token: null, look: null }); setLook(styleOf(null)); queries.clear(); setWhere('signin'); }, []);
+  const signedOut = useCallback(() => { run.current++; tune.current?.music.clear(); if (keep.current?.token) store({ ...keep.current, token: null, look: null }); setLook(styleOf(null)); queries.clear(); setWhere('signin'); }, []);
   const use = useCallback((f: Found, token: string | null) => { setServer(f.info); const old = link.current; if (old?.key === f.info.id && old.token === token) { const moved = old.base !== f.base; old.move(f.base); road?.shift(f.base); if (moved) void queries.invalidateQueries(); else void queries.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' }); } else setApi((link.current = Object.assign(new Api({ base: f.base, key: f.info.id, token, device, platform: Platform.isTV ? 'tv' : 'phone', onSignedOut: signedOut }), { find: () => again.current() }))); setWhere(token ? 'in' : 'signin'); }, []);
   /** Looks for the server at all its addresses, `tries` times with growing breaks. Only the newest search counts. */
   const find = useCallback((tries = 1): Promise<boolean> => {
@@ -67,8 +70,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     where, api, server, name: server?.name ?? keep.current?.name ?? '', known: !!keep.current?.token,
     connect(f) { run.current++; const old = keep.current?.id === f.info.id ? keep.current : null; store({ id: f.info.id, name: f.info.name, addresses: [...new Set([f.base, ...(old?.addresses ?? [])])], token: old?.token ?? null }); use(f, old?.token ?? null); },
     signedIn() { run.current++; store({ ...keep.current!, token: api!.token }); queries.clear(); setWhere('in'); },
-    signOut() { void api?.post('/logout').catch(() => {}); if (api) api.token = null; signedOut(); },
-    forget() { run.current++; store(null); queries.clear(); setApi((link.current = null)); setServer(null); setLook(styleOf(null)); setWhere('connect'); },
+    signOut() { tune.current?.music.clear(); void api?.post('/logout').catch(() => {}); if (api) api.token = null; signedOut(); },
+    forget() { run.current++; tune.current?.music.clear(); store(null); queries.clear(); setApi((link.current = null)); setServer(null); setLook(styleOf(null)); setWhere('connect'); },
     retry() { setWhere('loading'); void find(); },
     learn({ addresses: a, look: l0 }) {
       let s = keep.current; if (!s) return; if (JSON.stringify(l0) !== JSON.stringify(s.look ?? undefined)) { s = { ...s, look: l0 ?? null }; store(s); setLook(styleOf(l0)); }
@@ -76,5 +79,5 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     },
     look,
   }), [where, api, server, look]);
-  return <Ctx.Provider value={value}><QueryClientProvider client={queries}>{/* Always there: adding it later would build every screen again, and the opening animation would start over. */}<ApiProvider value={api}>{children}</ApiProvider></QueryClientProvider></Ctx.Provider>;
+  return <Ctx.Provider value={value}><QueryClientProvider client={queries}>{/* Always there: adding it later would build every screen again, and the opening animation would start over. */}<ApiProvider value={api}><MusicProvider value={tune.current?.music ?? null}>{children}</MusicProvider></ApiProvider></QueryClientProvider></Ctx.Provider>;
 }

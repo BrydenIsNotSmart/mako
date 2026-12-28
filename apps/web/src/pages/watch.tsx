@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { clock, nextLine, SKIP_NAMES, useAct, useApi, usePlayback, useTogether, type PlayKind } from '@mako/core';
+import { clock, nextLine, SKIP_NAMES, useAct, useApi, usePlayback, useQuiet, useTogether, type PlayKind } from '@mako/core';
 import { createPlayer, fullscreen, leaveFull, useFull, useLastWord, useNowPlaying } from '../platform.tsx';
 import { Captions, Middle, Screen, Scrubber, SettingsMenu, StreamDetails, SubtitleMenu, TogetherMenu, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
 import { Art, I, prefs, toast, useTitleTag } from '../ui.tsx';
@@ -9,7 +9,7 @@ export default function Watch() {
   const { kind, id } = useParams() as { kind: PlayKind; id: string }, [q] = useSearchParams(), api = useApi(), act = useAct(), go = useNavigate(), at = useLocation();
   const [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), ses = s.session, box = useRef<HTMLDivElement>(null), full = useFull(), details = useStreamDetails();
   const [menu, setMenu] = useState(false), [stay, setStay] = useState(false), wake = useAwake(menu || s.status !== 'playing');
-  useLastWord(player); useTitleTag(ses?.title);
+  useQuiet(s.status === 'playing' || s.status === 'loading', () => p.pause()); useLastWord(player); useTitleTag(ses?.title);
   const queue = q.get('queue') ?? undefined, seed = Number(q.get('seed')) || undefined, along = queue ? `?queue=${queue}${seed ? `&seed=${seed}` : ''}` : '';
   const open = () => { const from = q.get('from'); void p.open({ kind, id: kind === 'extra' ? id : Number(id), queue, seed }, from === null ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
   const code = q.get('with'), group = useTogether(p, code, {

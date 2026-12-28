@@ -1,8 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
+import { memo, useEffect, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { episodeCode, initials, plural, useAct, useApi, useMe, usePlaylists, useSend, type Card, type Person } from '@mako/core';
-import { Art, attempt, Bar, Dialog, I, Img, Rail, Spinner, toast } from './ui.tsx';
+import { episodeCode, initials, plural, useAct, useApi, useMe, usePlaylists, useSend, type Card, type IconName, type Person } from '@mako/core';
+import { Art, attempt, Bar, Dialog, Floating, I, Img, Rail, Spinner, toast } from './ui.tsx';
 
 export const POSTERS = 'clamp(116px, 11.4vw, 178px)';
 export const watchPath = (c: Card) => (c.kind === 'movie' ? `/watch/movie/${c.id}` : c.episode ? `/watch/episode/${c.episode.id}` : `/title/${c.id}`);
@@ -37,20 +37,10 @@ export function GoingCard({ c, sub }: { c: Card; sub: React.ReactNode }) {
   </Link>{near && <More c={c} going />}</>;
 }
 export function CardMenu() {
-  const a = useSyncExternalStore((f) => { ears.add(f); return () => { ears.delete(f); }; }, () => asked), box = useRef<HTMLDivElement>(null), act = useAct(), go = useNavigate(), me = useMe().data!, [put, setPut] = useState<Card | null>(null), qc = useQueryClient(), api = useApi();
+  const a = useSyncExternalStore((f) => { ears.add(f); return () => { ears.delete(f); }; }, () => asked), act = useAct(), go = useNavigate(), me = useMe().data!, [put, setPut] = useState<Card | null>(null), qc = useQueryClient(), api = useApi();
   useEffect(() => { fetchAhead = (id) => void qc.prefetchQuery({ queryKey: [api.key, 'title', id], queryFn: () => api.get(`/titles/${id}`), staleTime: 20_000 }); return () => { fetchAhead = null; }; }, [qc, api]);
-  useLayoutEffect(() => {
-    const m = box.current; if (!a || !m) return; m.showPopover?.(); const from = document.activeElement as HTMLElement | null;
-    const w = m.offsetWidth, h = m.offsetHeight; m.style.left = `${Math.max(8, Math.min(a.x, innerWidth - w - 8))}px`; m.style.top = `${a.y + h > innerHeight - 8 ? Math.max(8, a.y - h - 12) : a.y}px`;
-    m.querySelector<HTMLElement>('a, button')?.focus({ preventScroll: true }); return () => from?.focus?.({ preventScroll: true });
-  }, [a]);
-  useEffect(() => {
-    if (!a) return; const shut = () => ask(null), down = (e: Event) => { if (!box.current?.contains(e.target as Node)) shut(); };
-    const key = (e: KeyboardEvent) => { const n = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); shut(); } else if (n) { e.preventDefault(); const l = [...box.current!.querySelectorAll<HTMLElement>('a, button')]; l[(l.indexOf(document.activeElement as HTMLElement) + n + l.length) % l.length].focus(); } };
-    document.addEventListener('pointerdown', down); document.addEventListener('keydown', key, true); addEventListener('scroll', shut, { passive: true, capture: true }); addEventListener('resize', shut); return () => { document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key, true); removeEventListener('scroll', shut, true); removeEventListener('resize', shut); };
-  }, [a]);
   const c = a?.c, done = (f: () => void) => () => { ask(null); f(); }, movie = c?.kind === 'movie';
-  return <>{a && c && <div className="pop" role="menu" popover="manual" ref={box} style={{ minWidth: 240 }}><h3 className="cut" style={{ maxWidth: 260 }}>{c.title}</h3>
+  return <>{a && c && <Floating x={a.x} y={a.y} title={c.title} onClose={() => ask(null)}>
     {(movie || c.episode) && <Link role="menuitem" to={watchPath(c)} onClick={() => ask(null)}><I n="play" />{c.progress ? 'Resume' : c.episode ? `Play ${episodeCode(c.episode)}` : 'Play'}</Link>}
     <Link role="menuitem" to={`/title/${c.id}`} onClick={() => ask(null)}><I n={movie ? 'film' : 'shows'} />{movie ? 'Details' : 'All episodes'}</Link>
     {!movie && me.findsSubs !== undefined && <button role="menuitem" onClick={done(() => attempt(act.shuffle(`t${c.id}`).then((p) => go(p))))}><I n="shuffle" />Shuffle episodes</button>}
@@ -58,7 +48,7 @@ export function CardMenu() {
     <button role="menuitem" onClick={done(() => attempt(act.listed(c.id, true), 'Added to your list'))}><I n="heart" />Add to my list</button>
     {me.findsSubs !== undefined && <button role="menuitem" onClick={done(() => setPut(c))}><I n="queue" />Add to a playlist</button>}
     {a.going && me.findsSubs !== undefined && <button role="menuitem" onClick={done(() => attempt(act.pass(c.id), 'Removed. It comes back when you play it again.'))}><I n="close" />Remove from this row</button>}
-  </div>}{put && <PutIn kind={put.kind} id={put.id} name={put.title} onClose={() => setPut(null)} />}</>;
+  </Floating>}{put && <PutIn kind={put.kind} id={put.id} name={put.title} onClose={() => setPut(null)} />}</>;
 }
 
 /** Puts a film, an episode, a season or a whole show in a playlist, or in a new one. */
@@ -74,7 +64,7 @@ export function PutIn({ kind, id, season, name, onClose }: { kind: 'movie' | 'ep
   </Dialog>;
 }
 /** What a playlist looks like: four of its posters, or one. */
-export const Mosaic = ({ art, big }: { art: string[]; big?: boolean }) => <span className={big ? 'mosaic big' : 'mosaic'} data-n={art.length > 3 ? 4 : art.length ? 1 : 0}>{art.length ? art.slice(0, art.length > 3 ? 4 : 1).map((a) => <Img key={a} src={a} w={big ? 400 : 120} />) : <I n="queue" />}</span>;
+export const Mosaic = ({ art, big, icon = 'queue' }: { art: string[]; big?: boolean; icon?: IconName }) => <span className={big ? 'mosaic big' : 'mosaic'} data-n={art.length > 3 ? 4 : art.length ? 1 : 0}>{art.length ? art.slice(0, art.length > 3 ? 4 : 1).map((a) => <Img key={a} src={a} w={big ? 400 : 120} />) : <I n={icon} />}</span>;
 
 /** Actors and makers. Each leads to what else they are in, where the server knows that. */
 export function CastRail({ people, open }: { people: Person[]; open: boolean }) {

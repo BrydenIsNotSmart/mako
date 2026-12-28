@@ -2,19 +2,20 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Animated, FlatList, RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import { episodeCode, facts, span, useAct, useDebounced, useHome, useMe, useOnNow, useTitle, type Card } from '@mako/core';
+import { albumLine, episodeCode, facts, span, useAct, useDebounced, useHome, useMe, useOnNow, useTitle, type Album, type Card, type MusicRow } from '@mako/core';
 import { openMenu } from '../../menu.tsx';
 import { Crown, CROWN, CrownArt, Going, Header, Now, Poster, POSTER, Rail, WIDE, watchPath } from '../../cards.tsx';
 import { Art, Bar, Bone, BoneRail, Bones, Btn, Failed, Icon, Middle, PAD, Pic, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
+import { MusicRail, useHasMusic } from '../../music.tsx';
 import { UpdateCard } from '../../update.tsx';
 
 export default function Home() {
-  const home = useHome(), me = useMe().data!, now = useOnNow(me.hasLive && (me.live || me.admin)), act = useAct();
+  const home = useHome(), me = useMe().data!, tunes = useHasMusic(), now = useOnNow(me.hasLive && (me.live || me.admin)), act = useAct();
   useFocusEffect(useCallback(() => { void act.fresh('home'); }, []));
   if (home.error && !home.data) return <Failed error={home.error} retry={() => void home.refetch()} />;
   if (!home.data) return <HomeBones />;
-  const h = home.data;
-  if (h.empty && !now.data?.length) return <><Header /><Middle title={me.admin ? 'Your server is ready' : 'Nothing to watch yet'} text={me.admin ? 'Add a folder of movies or shows in the web app, and they will appear here.' : 'The owner of this server has not added anything yet.'} /></>;
+  const h = tunes || !home.data.music ? home.data : { ...home.data, music: null };
+  if (h.empty && !now.data?.length && !tunes) return <><Header /><Middle title={me.admin ? 'Your server is ready' : 'Nothing to watch yet'} text={me.admin ? 'Add a folder of movies or shows in the web app, and they will appear here.' : 'The owner of this server has not added anything yet.'} /></>;
   return TV ? <Couch h={h} now={now.data ?? []} /> : <Pocket h={h} now={now.data ?? []} refresh={() => act.fresh('home', 'now')} />;
 }
 /** The shape of Home while it is on its way. */
@@ -41,29 +42,35 @@ function Pocket({ h, now, refresh }: Props & { refresh: () => Promise<unknown> }
       {h.continue.length > 1 && <Rail title="Continue watching" data={h.continue.slice(1)} width={WIDE} id={(c) => c.id} render={(c) => <Going c={c} />} />}
       {now.length > 0 && <Rail title="On now" data={now} width={WIDE} id={(c) => c.id} render={(c) => <Now c={c} />} more={() => router.navigate('/live')} />}
       {h.rows.filter((r) => r.id !== 'together').map((r) => <Rail key={r.id} title={r.title} data={r.items} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} more={r.id === 'list' ? () => router.push('/list') : r.id === 'movies' ? () => router.navigate('/movies') : r.id === 'shows' ? () => router.navigate('/shows') : undefined} />)}
+      {tunesOf(h).map((r) => <MusicRail key={r.id} r={r} more={() => router.navigate('/music')} />)}
     </Animated.ScrollView>
   </View>;
 }
+const tunesOf = (h: Props['h']): (MusicRow & { kind: 'album' })[] => [{ id: 'again', title: 'Listen again', kind: 'album' as const, items: h.music?.again ?? [] }, { id: 'tunes', title: 'New music', kind: 'album' as const, items: h.music?.new ?? [] }].filter((r) => r.items.length > 0);
 /** The TV home: whatever the remote is on fills the top of the screen, rows move underneath. */
 function Couch({ h, now }: Props) {
   // Only the top of the screen changes with the remote. Kept out of here, or every poster would be drawn again on every press.
-  const spot = useRef<(c: Card) => void>(() => {}), opening = h.continue[0] ?? h.hero[0] ?? h.rows[0]?.items[0];
-  type Row = { id: string; title: string; kind: 'going' | 'now' | 'poster'; items: never[] };
+  const spot = useRef<(c: Card | Album) => void>(() => {}), opening = h.continue[0] ?? h.hero[0] ?? h.rows[0]?.items[0] ?? h.music?.new[0];
+  type Row = { id: string; title: string; kind: 'going' | 'now' | 'poster' | 'tunes'; items: never[] };
   const asRow = (r: (typeof h.rows)[number]): Row => ({ id: r.id, title: r.title, kind: 'poster', items: r.items as never[] }), joins = h.rows.filter((r) => r.id === 'together'), rest = h.rows.filter((r) => r.id !== 'together');
-  const rows: Row[] = [...joins.map(asRow), ...(h.continue.length ? [{ id: 'going', title: 'Continue watching', kind: 'going' as const, items: h.continue as never[] }] : []), ...rest.slice(0, 2).map(asRow), ...(now.length ? [{ id: 'now', title: 'On now', kind: 'now' as const, items: now as never[] }] : []), ...rest.slice(2).map(asRow)];
-  const start = rows.findIndex((r) => r.kind !== 'now'), page = useRef<FlatList<Row>>(null), on = useRef(''), top = rows[0]?.id, step = (id: string, c: Card) => { on.current = id; spot.current(c); };
+  const rows: Row[] = [...joins.map(asRow), ...(h.continue.length ? [{ id: 'going', title: 'Continue watching', kind: 'going' as const, items: h.continue as never[] }] : []), ...rest.slice(0, 2).map(asRow), ...(now.length ? [{ id: 'now', title: 'On now', kind: 'now' as const, items: now as never[] }] : []), ...rest.slice(2).map(asRow), ...tunesOf(h).map((r): Row => ({ id: r.id, title: r.title, kind: 'tunes', items: r.items as never[] }))];
+  const start = rows.findIndex((r) => r.kind !== 'now'), page = useRef<FlatList<Row>>(null), on = useRef(''), top = rows[0]?.id, step = (id: string, c: Card | Album) => { on.current = id; spot.current(c); };
   // When the first row goes away, the remote is already on the next one, which was further down a moment ago.
   useEffect(() => { const t = setTimeout(() => { if (on.current === top) page.current?.scrollToOffset({ offset: 0 }); }, 200); return () => clearTimeout(t); }, [top]);
   return <View style={{ flex: 1 }}>
     {opening && <Spot first={opening} show={spot} />}
     <FlatList ref={page} {...STEPS} data={rows} removeClippedSubviews={false} keyExtractor={(r) => r.id} style={{ marginTop: CROWN }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 260 }} initialNumToRender={3} windowSize={7}
       renderItem={({ item: r, index }) => <View collapsable={false} scrollSnapAlign="start">{r.kind === 'now' ? <Rail title={r.title} data={r.items as Props['now']} width={WIDE} id={(c) => c.id} render={(c) => <Now c={c} />} />
+        : r.kind === 'tunes' ? <MusicRail r={{ id: r.id, title: r.title, kind: 'album', items: r.items }} onFocus={(a) => step(r.id, a)} />
         : r.kind === 'going' ? <Rail title={r.title} data={r.items as Card[]} width={WIDE} id={(c) => c.id} render={(c, i) => <Going c={c} first={index === start && i === 0} onFocus={() => step(r.id, c)} />} />
           : <Rail title={r.title} data={r.items as Card[]} width={POSTER} id={(c) => c.id} render={(c, i) => <Poster c={c} first={index === start && i === 0} onFocus={() => step(r.id, c)} />} />}</View>} />
   </View>;
 }
-function Spot({ first, show }: { first: Card; show: RefObject<(c: Card) => void> }) {
-  const [c, set] = useState(first); show.current = set;
+function Spot({ first, show }: { first: Card | Album; show: RefObject<(c: Card | Album) => void> }) {
+  const [c, set] = useState<Card | Album>(first); show.current = set;
+  return 'artist' in c ? <><CrownArt src={c.cover} /><Crown title={c.title} line={albumLine(c)} /></> : <Showing c={c} />;
+}
+function Showing({ c }: { c: Card }) {
   const C = useC(), slow = useDebounced(c, 160), more = useTitle(slow.id).data, e = c.episode, text = e?.overview || (more?.id === c.id ? more.overview : c.overview) || '';
   return <><CrownArt src={slow.backdrop} />
     <Crown title={c.title} line={e ? `${episodeCode(e)} · ${e.name}${e.runtime ? ` · ${span(e.runtime * 60 * (1 - (c.progress ?? 0)))}${c.progress ? ' left' : ''}` : ''}` : facts(c).join('   ')} text={text} /></>;

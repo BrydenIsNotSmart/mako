@@ -1,6 +1,6 @@
 # Mako
 
-A media server for your home: movies, TV shows and live TV with a guide, recordings and rewind, skipping of intros and credits, playlists, downloads for the road, subtitles from the internet, watching together, and requests through Radarr and Sonarr. It runs on your own computer. There is no Mako account and no central service; people sign in to your server.
+A media server for your home: movies, TV shows, music, and live TV with a guide, recordings and rewind, skipping of intros and credits, playlists, downloads for the road, subtitles from the internet, watching together, and requests through Radarr and Sonarr. It runs on your own computer. There is no Mako account and no central service; people sign in to your server.
 
 ![The web app on live TV: a rewound channel with the kept part, live and your place marked](docs/live.png)
 
@@ -134,6 +134,15 @@ The server keeps the clock and forgets the group when the last one leaves. It al
 ## Playlists and shuffle
 
 The menu on any poster, episode or season has "Add to a playlist". A playlist holds movies and episodes in any order, up to whole shows, and plays one after the other or shuffled. It is yours alone until you share it with the family; they can then play it, and everyone still only sees what they may open. Shows can be shuffled without a playlist.
+
+## Music
+
+Add a library of the kind Music and choose its folder. The usual layout is `Music/Artist/Album/01 Song.flac`, but Mako goes by what the files say about themselves first, and by folders and names where they say nothing. It reads MP3, FLAC, AAC, Apple Lossless, Ogg, Opus, WAV, AIFF, WMA and more, and never changes a file. An album that is there twice shows each song once, from the better file.
+
+- **Original first.** A device gets the file as it is when it can play it, and MP3 made on the server when it cannot, or when somebody chooses a lower quality to save data.
+- **Covers** come from the folder or the file. What is missing, and pictures of artists, comes from Deezer, and texts about artists from MusicBrainz and Wikipedia. For that, Mako sends them names of artists and albums.
+- **Lyrics** come from an `.lrc` or `.txt` file next to the song or from the song itself, or else from LRCLIB, which gets the artist, title, album and length.
+- **Mixes and what comes next** are worked out on your server from what is in the library and what was played there.
 
 ## Trailers and extras
 
@@ -292,7 +301,8 @@ A release: `node scripts/version.mjs 0.3.0`, write what changed in `CHANGELOG.md
 - Skipping recaps, unless the file has a chapter for them.
 - Desktop: used for real on Linux with an AMD graphics card (Wayland and X11). On Windows and macOS only a short automatic test has run: open, play, pause, jump, full screen. The Mac build is for Apple chips.
 - Roku: mostly tested in a simulator, and on one TCL Roku TV so far.
-- Music and photos.
+- Photos.
+- Music: used on a real Roku TV; the Android apps have only run in emulators so far. No downloads of songs yet, and the remote in the phone app does not control music on a TV. On Roku the loudness cannot be evened out, and music ends when the app closes.
 - A download on a phone keeps its own place: it does not know how far you got on another device.
 - Watching live TV or recordings together. Movies and episodes work.
 - Teletext and DVB subtitles on live channels.

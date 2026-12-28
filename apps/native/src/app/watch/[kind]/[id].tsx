@@ -6,7 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { clock, SKIP_NAMES, stepTo, useAct, useApi, useMe, usePlayback, useTogether, type PlayKind } from '@mako/core';
+import { clock, SKIP_NAMES, stepTo, useAct, useApi, useMe, usePlayback, useQuiet, useTogether, type PlayKind } from '@mako/core';
 import { createPlayer } from '../../../engine.ts';
 import { Big, Btn, Icon, st, T, Tap, toast, TV } from '../../../kit.tsx';
 import { onStage } from '../../../link.tsx';
@@ -21,7 +21,7 @@ export default function Watch() {
     go: (k, i) => { if (k !== here.current.kind || String(i) !== here.current.id) router.setParams({ kind: k, id: String(i) }); },
     enter: (c) => router.setParams({ with: c }), gone: (text) => { toast(text); if (!p.state.item) open(); router.setParams({ with: undefined }); },
   });
-  useKeepAwake(); useBackground(player, group.party);
+  useKeepAwake(); useBackground(player, group.party); useQuiet(s.status === 'playing' || s.status === 'loading', () => p.pause());
   useEffect(() => () => { player.engine.release(); }, []);
   // In a group, what plays and from where comes from the group.
   useEffect(() => { setStay(false); setLook(null); if (!code) open(); void act.fresh('home', 'title', 'titles'); }, [kind, id]);

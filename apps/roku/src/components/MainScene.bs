@@ -15,6 +15,7 @@ sub init()
     m.global.addField("signedOut", "boolean", true)
     m.global.addField("net", "node", false)
     m.global.addField("player", "node", false)
+    m.global.addField("music", "node", false)
     s = CreateObject("roRegistrySection", "mako")
     if s.exists("prefs")
         p = ParseJson(s.read("prefs"))
@@ -29,6 +30,8 @@ sub init()
     m.global.player = m.top.createChild("Player")
     m.pages = m.top.createChild("Group")
     makeTabs()
+    m.global.music = m.top.createChild("Music")
+    m.global.music.observeField("tick", "onMusic")
     m.over = m.top.createChild("Group")
     m.note = group(m.top)
     m.note.visible = false
@@ -215,6 +218,7 @@ sub onSignedOut()
         s.token = invalid
         saveServer(s)
     end if
+    m.global.music.callFunc("wipe")
     setToken("")
     m.global.player.callFunc("shut")
     reset("SignIn")
@@ -222,6 +226,7 @@ end sub
 sub forgetServer()
     linkStop()
     saveServer(invalid)
+    m.global.music.callFunc("wipe")
     setToken("")
     m.global.server = {}
     m.global.player.callFunc("shut")
@@ -231,7 +236,7 @@ end sub
 ' ---- Which screen ----
 
 function isTab(name as string) as boolean
-    return name = "Home" or name = "Movies" or name = "Shows" or name = "Live" or name = "Discover"
+    return name = "Home" or name = "Movies" or name = "Shows" or name = "Live" or name = "Discover" or name = "Music"
 end function
 ' Starts over with one screen.
 sub reset(name as string)
@@ -250,6 +255,7 @@ end sub
 function make(name as string, args as object) as object
     kind = name
     if name = "Movies" or name = "Shows" then kind = "Library"
+    if name = "Album" or name = "MusicList" then kind = "Songs"
     p = CreateObject("roSGNode", kind + "Page")
     p.name = name
     p.args = args
@@ -290,6 +296,14 @@ sub showPage(name as string, args = {} as object)
     end if
     m.stack.push(p)
     enter(p, args.tab = true)
+end sub
+' The large player comes up with the music, unless something else fills the screen by now.
+sub showNow()
+    p = m.stack.peek().name
+    if p <> "Now" and p <> "Watch" and p <> "Live" then showPage("Now")
+end sub
+sub onMusic()
+    m.tabs.callFunc("tune")
 end sub
 ' The tabs somebody went through. It starts over at Home, so Back always gets there.
 sub onTrail(name as string)
@@ -338,7 +352,7 @@ sub onFreshMe(res as object, ctx as dynamic)
         dress(me)
         return
     end if
-    if was.waiting <> me.waiting or was.discover <> me.discover or was.hasLive <> me.hasLive or was.live <> me.live then m.tabs.me = me
+    if was.waiting <> me.waiting or was.discover <> me.discover or was.hasLive <> me.hasLive or was.live <> me.live or was.hasMusic <> me.hasMusic then m.tabs.me = me
 end sub
 ' Back goes up one step at a time: first inside the page, then to the tabs, then to the tab before.
 sub stepUp()
@@ -371,7 +385,7 @@ sub goBack()
 end sub
 sub onTab(event as object)
     name = event.getData()
-    if name = "Search" or name = "You"
+    if name = "Search" or name = "You" or name = "Now"
         m.viaTabs = name
         showPage(name, {})
     else if name <> m.stack.peek().name
@@ -394,6 +408,11 @@ function onKeyEvent(k as string, press as boolean) as boolean
     if not press then return false
     if k = "back"
         stepUp()
+        return true
+    end if
+    ' Nothing on the page wanted these, so they are for the music.
+    if m.global.music.count > 0 and (k = "play" or k = "fastforward" or k = "rewind")
+        m.global.music.callFunc(pick(k = "play", "toggle", pick(k = "rewind", "previous", "forward")))
         return true
     end if
     if m.tabs.isInFocusChain() and k = "down"

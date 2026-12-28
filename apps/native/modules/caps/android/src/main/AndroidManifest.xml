@@ -1,7 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <!-- For updates of Mako itself. Android still asks before every one. -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <!-- Music goes on while another app is in front. -->
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
   <application>
+    <service android:name=".MusicService" android:exported="true" android:foregroundServiceType="mediaPlayback">
+      <intent-filter><action android:name="androidx.media3.session.MediaSessionService" /></intent-filter>
+    </service>
     <!-- Lets Android's installer read the downloaded update, and nothing else. -->
     <provider android:name=".UpdateFiles" android:authorities="${applicationId}.update" android:exported="false" android:grantUriPermissions="true">
       <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/mako_update" />

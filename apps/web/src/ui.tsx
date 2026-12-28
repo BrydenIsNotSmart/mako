@@ -30,13 +30,32 @@ export function Img({ src, w, alt = '', eager, onBad }: { src: string; w: number
   return bad === src ? null : <img ref={eager ? undefined : come} src={api.image(src, w)} alt={alt} loading={eager ? 'eager' : 'lazy'} fetchPriority={eager && w > 400 ? 'high' : undefined} decoding="async" onLoad={(e) => e.currentTarget.classList.remove('coming')} onError={() => { set(src); onBad?.(); }} />;
 }
 /** Artwork with a typographic stand-in underneath, so a missing poster still looks designed. */
-export function Art({ title, src, wide, w, children }: { title: string; src: string | null; wide?: boolean; w?: number; children?: ReactNode }) {
+export function Art({ title, src, wide, square, w, children }: { title: string; src: string | null; wide?: boolean; square?: boolean; w?: number; children?: ReactNode }) {
   const c = posterColors(title), long = Math.max(...title.split(/\s+/).map((x) => x.length)), size = Math.min(17, 108 / Math.max(long, 6), 60 / Math.sqrt(title.length));
   const [bad, set] = useState<string | null>(null);
-  return <span className={`art ${wide ? 'w' : 'p'}`}>
+  return <span className={`art ${wide ? 'w' : square ? 's' : 'p'}`}>
     {!src || src === bad || src.startsWith('frame:') && !wide ? <span className="type" style={{ background: `linear-gradient(160deg, ${c.from}, ${c.to})`, color: c.ink }} aria-hidden="true"><span style={wide ? undefined : { fontSize: `${size}cqw` }}>{title}</span></span> : <Img src={src} w={w ?? 400} onBad={() => set(src)} />}
     {children}
   </span>;
+}
+/** Anything with a volume: a video, or the music. */
+export interface Loud { engine: { readonly volume: number; readonly muted: boolean; setVolume(v: number): void; toggleMute(): void; onSound(fn: () => void): () => void } }
+export function useMuted(player: Loud) { const v = player.engine, [s, set] = useState({ muted: v.muted, volume: v.volume }); useEffect(() => { const f = () => set({ muted: v.muted, volume: v.volume }); f(); return v.onSound(f); }, [v]); return { ...s, off: s.muted || s.volume === 0 }; }
+export function Volume({ player }: { player: Loud }) {
+  const { off, volume } = useMuted(player);
+  return <div className="vol keep"><button className="ctl" onClick={() => player.engine.toggleMute()} aria-label={off ? 'Unmute' : 'Mute'} title={off ? 'Unmute (M)' : 'Mute (M)'}><I n={off ? 'mute' : 'volume'} /></button>
+    <input type="range" min={0} max={1} step={0.02} value={off ? 0 : volume} aria-label="Volume" style={{ '--v': `${(off ? 0 : volume) * 100}%` } as CSSProperties} onChange={(e) => player.engine.setVolume(Number(e.target.value))} /></div>;
+}
+/** Rows in an order of their own: dragged by their grip, or moved with the arrow keys. `save` hears where a row was and where it went, once it is let go. */
+export function useReorder<T>(items: T[], id: (x: T) => number, save: (list: T[], from: number, to: number) => void) {
+  const [list, setList] = useState(items), held = useRef<number | null>(null), from = useRef(0), [drag, setDrag] = useState<number | null>(null), box = useRef<HTMLOListElement>(null);
+  useEffect(() => { if (held.current === null) setList(items); }, [items]);
+  const move = (a: number, b: number) => { const l = [...list]; l.splice(Math.max(0, Math.min(l.length - 1, b)), 0, ...l.splice(a, 1)); setList(l); return l; };
+  // The row goes where the pointer is.
+  const over = (y: number) => { const rows = [...box.current!.children], at = list.findIndex((x) => id(x) === held.current), to = rows.findIndex((r) => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2; }), want = to < 0 ? rows.length - 1 : to > at ? to - 1 : to; if (want !== at) move(at, want); };
+  const grip = (x: T, i: number, name: string) => <button className="grip" aria-label={`Move ${name}. Place ${i + 1} of ${list.length}. Use the arrow keys.`} title="Drag to move" onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); held.current = id(x); from.current = i; setDrag(id(x)); e.currentTarget.focus({ preventScroll: true }); }} onPointerMove={(e) => { if (held.current === id(x)) over(e.clientY); }} onLostPointerCapture={() => { if (held.current === null) return; const to = list.findIndex((y) => id(y) === held.current); held.current = null; setDrag(null); if (to !== from.current) save(list, from.current, to); }}
+    onKeyDown={(e) => { const d = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (d && list[i + d]) { e.preventDefault(); save(move(i, i + d), i, i + d); } }}><I n="grip" /></button>;
+  return { list, drag, box, grip };
 }
 export const Bar = ({ at, busy }: { at?: number; busy?: boolean }) => <span className={busy ? 'bar busy' : 'bar'}><i style={busy ? undefined : { width: `${Math.round((at ?? 0) * 100)}%` }} /></span>;
 /** Where the page will be, in grey, while it is on its way. It waits a moment: most pages are faster than that. */
@@ -100,6 +119,22 @@ export function Pop({ button, children, onToggle, list }: { button: (p: { onClic
   // A click made with the keyboard has no number of clicks.
   return <div className="has-pop" ref={box}>{button({ onClick: (e) => { keys.current = e.detail === 0; set(!open); }, 'aria-expanded': open, 'aria-haspopup': list ? 'listbox' : 'menu' })}{open && <div className={list ? 'pop pick' : 'pop'} role={list ? 'listbox' : 'menu'} aria-label={list} popover="manual" ref={menu}>{children(shut)}</div>}</div>;
 }
+/** The same menu at a place on the page, for things there are thousands of. */
+export function Floating({ x, y, title, onClose, children }: { x: number; y: number; title: string; onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null), shut = useRef(onClose); shut.current = onClose;
+  useLayoutEffect(() => {
+    const m = box.current!; m.showPopover?.(); const from = document.activeElement as HTMLElement | null;
+    const w = m.offsetWidth, h = m.offsetHeight; m.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`; m.style.top = `${y + h > innerHeight - 8 ? Math.max(8, y - h - 12) : y}px`;
+    m.querySelector<HTMLElement>('a, button')?.focus({ preventScroll: true }); return () => from?.focus?.({ preventScroll: true });
+  }, [x, y]);
+  useEffect(() => {
+    const close = () => shut.current(), down = (e: Event) => { if (!box.current?.contains(e.target as Node)) close(); };
+    const key = (e: KeyboardEvent) => { const n = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); close(); } else if (n) { e.preventDefault(); const l = [...box.current!.querySelectorAll<HTMLElement>('a, button')]; l[(l.indexOf(document.activeElement as HTMLElement) + n + l.length) % l.length].focus(); } };
+    const roll = (e: Event) => { if (!box.current?.contains(e.target as Node)) close(); };
+    document.addEventListener('pointerdown', down); document.addEventListener('keydown', key, true); addEventListener('scroll', roll, { passive: true, capture: true }); addEventListener('resize', close); return () => { document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key, true); removeEventListener('scroll', roll, true); removeEventListener('resize', close); };
+  }, []);
+  return <div className="pop" role="menu" popover="manual" ref={box} style={{ minWidth: 240 }}><h3 className="cut" style={{ maxWidth: 260 }}>{title}</h3>{children}</div>;
+}
 export function Confirm({ title, text, yes, run, onClose }: { title: string; text: string; yes: string; run: () => Promise<unknown>; onClose: () => void }) { const s = useSend(run, onClose); return <Dialog title={title} onClose={onClose}><p className="soft">{text}</p>{s.error && <p className="err">{s.error}</p>}<div className="acts end"><button className="btn" onClick={onClose}>Cancel</button><button className="btn main" disabled={s.busy} onClick={() => s.send()}>{yes}</button></div></Dialog>; }
 export const Field = ({ label, hint, ref, ...p }: { label: string; hint?: ReactNode; ref?: Ref<HTMLInputElement> } & React.InputHTMLAttributes<HTMLInputElement>) => <label className="field">{label}<input ref={ref} className="input" {...p} />{hint && <small>{hint}</small>}</label>;
 /** One choice out of several. It takes options like the browser's own, but its list looks like the rest of Mako on every system. */
@@ -140,6 +175,7 @@ export const prefs = {
 const KEYS: [string, [string, string][]][] = [
   ['Anywhere', [['/', 'Search'], ['?', 'This list'], ['Esc', 'Close or go back']]],
   ['While watching', [['Space', 'Play or pause'], ['← →', 'Back 10, forward 30 seconds'], ['↑ ↓', 'Volume'], ['M', 'Sound on or off'], ['F', 'Full screen'], ['C', 'Subtitles on or off'], ['G H', 'Subtitles earlier or later'], ['S', 'Skip intro or credits'], ['N', 'Next episode'], ['I', 'Stream details']]],
+  ['Music', [['Space', 'Play or pause'], ['Shift ← →', 'Previous or next song'], ['← →', 'Back or forward 10 seconds, in the open player']]],
   ['Live TV', [['↑ ↓', 'Move in the guide'], ['L', 'Back to live'], ['T', 'Theater'], ['G', 'Guide']]],
 ];
 export const Keys = ({ onClose }: { onClose: () => void }) => <Dialog title="Keyboard shortcuts" onClose={onClose}><div className="keys">{KEYS.map(([name, l]) => <section key={name}><h3>{name}</h3><dl>{l.map(([k, what]) => <div key={k + what}><dt>{k.split(' ').map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{what}</dd></div>)}</dl></section>)}</div></Dialog>;

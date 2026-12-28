@@ -1,0 +1,182 @@
+import "pkg:/components/lib/songs.bs"
+
+' Somebody who makes music: the songs people play most, their albums, and others like them.
+sub init()
+    m.rowH = 48
+    m.b = 0
+    m.blocks = []
+end sub
+sub enter()
+    hear()
+    if m.p = invalid then spin() else wear()
+    reload()
+end sub
+sub leave()
+    deaf()
+end sub
+sub reload()
+    api("GET", "/music/artists/" + strOf(m.top.args.id), invalid, onArtist)
+end sub
+sub wear()
+    m.top.getScene().callFunc("setPaper", m.K.bg)
+end sub
+sub onArtist(res as object, ctx as dynamic)
+    if not res.ok
+        if m.p = invalid then middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        return
+    end if
+    clearMiddle()
+    wearing = m.p <> invalid
+    m.p = res.data
+    ' Nothing on this page changes while somebody looks at it, except the hearts.
+    if wearing then return
+    m.K = colors(hueFor(m.p, m.p.name))
+    wear()
+    fill()
+    paint()
+end sub
+sub fill()
+    p = m.p
+    K = m.K
+    m.page = group(m.top)
+    m.slide = new Slide(m.top, m.page)
+    glowOf(m.page, p.image, K)
+    s = 150
+    rect(m.page, 40, 34, s, s, K.raise)
+    if some(p.image) then pic(m.page, p.image, 40, 34, s, s, 400) else text(m.page, { t: initialsOf(p.name), s: 40, w: "700", c: K.soft, x: 40, y: 34, width: s, h: s, align: "center" })
+    m.mask = add(m.page, "Poster", { uri: "pkg:/images/circle-cut.png", translation: [78, 66], width: s * 2 + 4, height: s * 2 + 4, blendColor: K.bg })
+    x = 40 + s + 26
+    y = 38
+    l = text(m.page, { t: p.name, s: 36, w: "800", x: x, y: y, width: 690, lines: 2 })
+    y = under(l, y, 36) + 4
+    text(m.page, { t: joined([timesOf(p.albums, "album"), timesOf(p.songs, "song"), span(p.duration)]), s: 14.5, w: "500", c: K.soft, x: x, y: y, width: 690 })
+    y += 26
+    if some(p.bio)
+        l = text(m.page, { t: p.bio, s: 14, c: K.soft, x: x, y: y, width: 680, lines: 2 })
+        y = under(l, y, 14) + 4
+    end if
+    y = larger(34 + s - 38, y + 8)
+    m.row = new Strip(m.page, x, y, 690)
+    drawRow()
+    m.blocks.push({ row: m.row, y: 0, h: y + 38 })
+    y += 38 + 18
+    if p.popular.count() > 0
+        text(m.page, { t: "Popular", s: 16, w: "700", x: 40, y: y })
+        while p.popular.count() > 5
+            p.popular.pop()
+        end while
+        m.list = new Lines(m.page, 32, y + 30, 896, m.rowH, drawSong, K.bg)
+        m.list.set(p.popular)
+        m.blocks.push({ list: m.list, y: y, h: 30 + p.popular.count() * m.rowH })
+        y += 30 + p.popular.count() * m.rowH + 8
+    end if
+    for each shelf in [["Albums", "|album|"], ["Singles and EPs", "|single|ep|"], ["Live albums", "|live|"], ["Compilations", "|compilation|"]]
+        items = []
+        for each a in p.discography
+            kind = pick(some(a.kind), a.kind, "album")
+            a.plain = true
+            if instr(1, shelf[1], "|" + kind + "|") > 0 then items.push(a)
+        end for
+        y = shelfOf("album", shelf[0], items, y)
+    end for
+    y = shelfOf("album", "Appears on", p.appears, y)
+    y = shelfOf("artist", "Others like this", p.similar, y)
+end sub
+function shelfOf(kind as string, title as string, items as object, y as float) as float
+    if items.count() = 0 then return y
+    r = new Rail(m.top, m.page, kind, title, items, y)
+    r.paper = m.K.bg
+    r.build()
+    m.blocks.push({ rail: r, kind: kind, y: y, h: r.h })
+    return y + r.h
+end function
+sub drawRow()
+    on = isOn("artist:" + strOf(m.p.id)) and musicPlays()
+    m.row.set([{ id: "play", icon: pick(on, "pause", "play"), label: pick(on, "Pause", "Play"), up: true }, { id: "shuffle", icon: "shuffle", label: "Shuffle" }, { id: "mix", icon: "radio", label: "Mix" }, { id: "like", icon: "heart", label: "", on: likes("artist", m.p) }, { id: "more", icon: "more", label: "" }])
+end sub
+sub onMusic()
+    if m.p = invalid then return
+    drawRow()
+    airRows(m.list)
+end sub
+sub drawSong(r as object, t as object)
+    songRow(r, t, { K: GetGlobalAA().K, album: true })
+end sub
+sub paint()
+    on = m.top.isInFocusChain()
+    for i = 0 to m.blocks.count() - 1
+        b = m.blocks[i]
+        here = on and i = m.b
+        if b.row <> invalid then b.row.focus(here)
+        if b.list <> invalid then b.list.focus(here)
+        if b.rail <> invalid then b.rail.focus(here)
+    end for
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    paint()
+end sub
+sub scroll()
+    b = m.blocks[m.b]
+    y = b.y + b.h - 540 + 20
+    if b.list <> invalid then y = b.y + 30 + (b.list.ix + 1) * m.rowH - 540 + 60
+    m.slide.go(0, -larger(0, y))
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.p = invalid
+        if k = "OK" and m.midRow <> invalid
+            clearMiddle()
+            spin()
+            reload()
+            return true
+        end if
+        return false
+    end if
+    b = m.blocks[m.b]
+    if k = "up" or k = "down"
+        d = pick(k = "up", -1, 1)
+        if b.list = invalid or not b.list.move(d) then m.b = clamp(m.b + d, 0, m.blocks.count() - 1)
+        paint()
+        scroll()
+        return true
+    end if
+    if k = "left" or k = "right"
+        d = pick(k = "left", -1, 1)
+        if b.row <> invalid then b.row.move(d)
+        if b.rail <> invalid then b.rail.step(d)
+        return true
+    end if
+    if k <> "OK" and k <> "play" and k <> "hold" then return false
+    p = m.global.music
+    from = "artist:" + strOf(m.p.id)
+    if b.row <> invalid
+        id = b.row.id()
+        if k = "play" then id = "play"
+        if id = "play"
+            if isOn(from) then p.callFunc("toggle") else playSongs({ from: from, title: m.p.name })
+        end if
+        if id = "shuffle" then playSongs({ from: from, title: m.p.name, shuffle: true })
+        if id = "mix" then playSongs({ from: "radio-" + from })
+        if id = "like" then p.callFunc("like", "artist", m.p.id, not likes("artist", m.p))
+        if id = "more" then songMenu("artist", m.p)
+    else if b.list <> invalid
+        t = b.list.item()
+        if k = "hold"
+            songMenu("track", t)
+        else if p.track <> invalid and p.track.id = t.id
+            if p.status = "paused" then p.callFunc("play")
+            go("Now", {})
+        else
+            playSongs({ from: "popular:" + strOf(m.p.id), at: t.id, title: m.p.name })
+        end if
+    else
+        x = b.rail.item()
+        if k = "hold" then songMenu(b.kind, x) else go(pick(b.kind = "album", "Album", "Artist"), { id: x.id })
+    end if
+    return true
+end function
+sub onSheet(id as string)
+    songAnswer(id)
+end sub
+sub onOwn(what as string, u as object)
+end sub

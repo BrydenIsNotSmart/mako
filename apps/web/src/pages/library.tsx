@@ -41,8 +41,8 @@ export function LibraryPage({ kind }: { kind: Kind | '' }) {
 }
 const ALPHABET = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 /** Jumps to a letter in a long library. What lies in between is loaded on the way. */
-function Letters({ at, more }: { at: [string, number][]; more: () => Promise<boolean> }) {
-  const [here, setHere] = useState(at[0][0]), [busy, setBusy] = useState(''), rows = () => document.querySelectorAll<HTMLElement>('.grid > li'), run = useRef(0);
+export function Letters({ at, more, rows: what = '.grid > li' }: { at: [string, number][]; more: () => Promise<boolean>; rows?: string }) {
+  const [here, setHere] = useState(at[0][0]), [busy, setBusy] = useState(''), rows = () => document.querySelectorAll<HTMLElement>(what), run = useRef(0);
   useEffect(() => {
     let raf = 0; const look = () => { raf ||= requestAnimationFrame(() => {
       raf = 0; const l = rows(), top = l[0]?.offsetTop; if (top === undefined) return;

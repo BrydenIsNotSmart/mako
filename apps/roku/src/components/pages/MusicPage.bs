@@ -1,0 +1,465 @@
+import "pkg:/components/lib/songs.bs"
+
+' The Music tab: what to play now, and everything there is.
+sub init()
+    m.tab = ""
+    m.on = "chips"
+    m.liked = false
+    m.decade = 0
+    m.genre = ""
+    m.asked = 0
+    m.rails = []
+    m.items = []
+    m.rowH = 50
+    text(m.top, { t: "Music", s: 24, w: "800", x: 40, y: 62, h: 38 })
+    m.chips = new Strip(m.top, 132, 64, 600, "chip")
+    m.tools = new Strip(m.top, 0, 62, 300)
+    m.clip = group(m.top, 0, 108)
+    m.clip.clippingRect = [0, 0, 1920, 864]
+end sub
+sub enter()
+    hear()
+    if m.body = invalid then openTab("") else load(true)
+end sub
+sub leave()
+    deaf()
+end sub
+sub reload()
+    load(true)
+end sub
+sub drawTabs()
+    items = []
+    for each t in [["", "For you"], ["albums", "Albums"], ["artists", "Artists"], ["tracks", "Songs"], ["lists", "Playlists"], ["genres", "Genres"]]
+        items.push({ id: "t:" + t[0], label: t[1], on: t[0] = m.tab })
+    end for
+    m.chips.set(items)
+    tools = []
+    if browses()
+        tools.push({ id: "filter", icon: "sliders", label: "Filter", count: filters() })
+    else if m.tab = ""
+        tools.push({ id: "all", icon: "shuffle", label: "Shuffle all" })
+    else if m.tab = "lists"
+        tools.push({ id: "new", icon: "plus", label: "New playlist" })
+    end if
+    m.tools.set(tools)
+    place(m.tools.root, 920 - m.tools.span + 8, 62)
+end sub
+function browses() as boolean
+    return m.tab = "albums" or m.tab = "artists" or m.tab = "tracks"
+end function
+function filters() as integer
+    return pick(m.liked, 1, 0) + pick(m.decade > 0, 1, 0) + pick(m.genre <> "", 1, 0)
+end function
+sub openTab(which as string)
+    m.tab = which
+    m.liked = false
+    m.decade = 0
+    m.genre = ""
+    m.items = []
+    m.rails = []
+    m.row = 0
+    m.grid = invalid
+    m.list = invalid
+    if m.body <> invalid then m.clip.removeChild(m.body)
+    m.body = group(m.clip)
+    drawTabs()
+    clearMiddle()
+    spin()
+    load(false)
+end sub
+
+' ---- Getting it ----
+
+function browseUrl(offset as integer, limit as integer) as string
+    q = "/music/" + m.tab + "?sort=" + pref("music.sort." + m.tab, "title") + "&offset=" + offset.toStr() + "&limit=" + limit.toStr()
+    if m.liked then q += "&liked=true"
+    if m.decade > 0 then q += "&decade=" + m.decade.toStr()
+    if m.genre <> "" then q += "&genre=" + enc(m.genre)
+    return q
+end function
+' keep: only fresh contents, the remote stays where it is
+sub load(keep as boolean)
+    m.asked += 1
+    path = "/music"
+    if browses() then path = browseUrl(0, clamp(m.items.count(), 120, 500))
+    if m.tab = "lists" then path = "/music/playlists"
+    api("GET", path, invalid, onLoaded, { n: m.asked, keep: keep })
+end sub
+sub onLoaded(res as object, c as object)
+    if c.n <> m.asked then return
+    if not res.ok
+        if c.keep and m.midRow = invalid and (m.items.count() > 0 or m.rails.count() > 0) then return
+        middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        toMiddle()
+        return
+    end if
+    clearMiddle()
+    d = res.data
+    if m.tab = "" or m.tab = "genres"
+        if d.counts.tracks = 0
+            middle({ title: "No music yet", text: pick(m.global.me.admin = true, "Add the folder where your music is kept in the web app, and it will appear here.", "The owner of this server has not added any.") })
+            toMiddle()
+            return
+        end if
+    end if
+    if m.tab = ""
+        forYou(d)
+    else if m.tab = "genres"
+        tiles("genre", d.genres, c.keep)
+    else if m.tab = "lists"
+        lists(d, c.keep)
+    else
+        m.total = d.total
+        m.styles = d.genres
+        m.decades = d.decades
+        m.busy = false
+        if d.items.count() = 0
+            m.items = []
+            m.body.visible = false
+            middle({ title: "Nothing matches", text: pick(m.liked, "Press the heart on what you like, and it is kept here.", "Try fewer filters."), buttons: [{ id: "clear", label: "Clear filters", up: true }] })
+            toMiddle()
+        else if m.tab = "tracks"
+            songs(d.items, c.keep)
+        else
+            tiles(pick(m.tab = "albums", "album", "artist"), d.items, c.keep)
+        end if
+    end if
+    if m.on = "middle" and m.midRow = invalid then m.on = "body"
+    drawTabs()
+    paint()
+end sub
+sub toMiddle()
+    if m.on = "body" or m.on = "middle" then m.on = pick(m.midRow <> invalid, "middle", "chips")
+    paint()
+end sub
+sub tiles(kind as string, items as object, keep as boolean)
+    m.body.visible = true
+    m.items = items
+    if m.grid = invalid
+        m.grid = new Grid(m.top, m.body, 0, kind)
+        m.grid.root.clippingRect = [0, 0, 1920, 864]
+    end if
+    m.grid.set(items, keep)
+end sub
+sub lists(d as object, keep as boolean)
+    items = [{ auto: "heart", from: "liked", name: "Songs you like", note: pick(some(d.liked), timesOf(larger(1, d.liked), "song"), "Press the heart"), color: "0xa8425aff" }]
+    if some(d.heard)
+        items.push({ auto: "chart", from: "top", name: "Most played", note: "What you play the most", color: "0x2f7f5bff" })
+        items.push({ auto: "history", from: "recent", name: "Played recently", note: "As you heard it", color: "0x4663b8ff" })
+    end if
+    for each mine in [true, false]
+        for each l in d.lists
+            if (l.mine = true) = mine then items.push(l)
+        end for
+    end for
+    tiles("list", items, keep)
+end sub
+sub songs(items as object, keep as boolean)
+    m.body.visible = true
+    m.items = items
+    if m.list = invalid
+        m.sheetOfSongs = group(m.body)
+        m.slide = new Slide(m.top, m.sheetOfSongs)
+        m.list = new Lines(m.sheetOfSongs, 32, 6, 896, m.rowH, drawSong)
+    end if
+    if not keep then m.list.ix = 0
+    m.list.set(items)
+    scroll(true)
+end sub
+sub drawSong(r as object, t as object)
+    songRow(r, t, { K: GetGlobalAA().C, album: true })
+end sub
+' The next part of a long list, before anybody gets there.
+sub reach()
+    if not browses() or m.busy = true or m.items.count() >= m.total then return
+    at = 0
+    if m.grid <> invalid then at = m.grid.ix else if m.list <> invalid then at = m.list.ix
+    if at < m.items.count() - 45 then return
+    m.busy = true
+    api("GET", browseUrl(m.items.count(), 120), invalid, onMore, m.asked)
+end sub
+sub onMore(res as object, n as integer)
+    if n <> m.asked then return
+    m.busy = false
+    if not res.ok then return
+    m.items.append(res.data.items)
+    if m.grid <> invalid then m.grid.grow(m.items)
+    if m.list <> invalid
+        m.list.items = m.items
+        m.list.near()
+    end if
+end sub
+sub forYou(d as object)
+    rows = []
+    for each r in d.rows
+        kind = pick(r.kind = "artist", "artist", "album")
+        if r.items.count() > 0 then rows.push({ id: r.id, title: r.title, kind: kind, what: r.kind, items: r.items })
+    end for
+    if d.genres.count() > 1 then rows.push({ id: "genres", title: "Genres", kind: "genre", what: "genre", items: d.genres })
+    same = rows.count() = m.rails.count()
+    if same
+        for i = 0 to rows.count() - 1
+            if m.rails[i].id <> rows[i].id then same = false
+        end for
+    end if
+    if same
+        for i = 0 to rows.count() - 1
+            m.rails[i].line.update(rows[i].items)
+        end for
+        return
+    end if
+    here = ""
+    if m.rails.count() > 0 then here = m.rails[m.row].id
+    m.body.removeChildrenIndex(m.body.getChildCount(), 0)
+    m.page = group(m.body)
+    m.slide = new Slide(m.top, m.page)
+    m.rails = []
+    m.row = 0
+    y = 0
+    for each r in rows
+        line = new Rail(m.top, m.page, r.kind, r.title, r.items, y)
+        m.rails.push({ id: r.id, what: r.what, line: line })
+        if r.id = here then m.row = m.rails.count() - 1
+        y += line.h
+    end for
+    c = d.counts
+    text(m.page, { t: joined([timesOf(c.artists, "artist"), timesOf(c.albums, "album"), timesOf(c.tracks, "song")]), s: 13, c: m.C.soft, x: 40, y: y + 8, width: 880 })
+    m.total = y + 40
+    near()
+    scroll(true)
+end sub
+sub near()
+    for i = larger(0, m.row - 1) to smaller(m.row + 2, m.rails.count() - 1)
+        m.rails[i].line.build()
+    end for
+end sub
+
+' ---- The remote ----
+
+sub paint()
+    on = m.top.isInFocusChain()
+    m.chips.focus(on and m.on = "chips")
+    m.tools.focus(on and m.on = "tools")
+    if m.midRow <> invalid then m.midRow.focus(on and m.on = "middle")
+    here = on and m.on = "body"
+    if m.grid <> invalid then m.grid.focus(here)
+    if m.list <> invalid then m.list.focus(here)
+    for i = 0 to m.rails.count() - 1
+        l = m.rails[i].line
+        if l.inner <> invalid then l.focus(here and i = m.row)
+    end for
+end sub
+sub scroll(now = false as boolean)
+    if m.tab = "" and m.rails.count() > 0
+        m.slide.go(0, -clamp(m.rails[m.row].line.y, 0, larger(0, m.total - 432)), now)
+    else if m.list <> invalid
+        y = m.list.ix * m.rowH + m.rowH / 2 - 200
+        m.slide.go(0, -clamp(y, 0, larger(0, m.items.count() * m.rowH - 390)), now)
+    end if
+end sub
+sub onLit(on as boolean)
+    if m.tools <> invalid then paint()
+end sub
+sub onMusic()
+    airRows(m.list)
+end sub
+function hasBody() as boolean
+    return m.midRow = invalid and (m.items.count() > 0 or m.rails.count() > 0)
+end function
+function onKey(k as string, times as integer) as boolean
+    ' Up to the filters first. The tabs come after that.
+    if k = "back" and (m.on = "body" or m.on = "middle")
+        toChips()
+        return true
+    end if
+    if k = "back" then return false
+    if m.on = "body" and hasBody() then return onBody(k, times)
+    if k = "down"
+        if m.midRow <> invalid then m.on = "middle" else if hasBody() then m.on = "body"
+        paint()
+        return true
+    end if
+    if k = "up"
+        if m.on = "middle" then toChips() else if times = 0 then toTabs()
+        return true
+    end if
+    if k = "left" or k = "right"
+        d = pick(k = "left", -1, 1)
+        if m.on = "chips"
+            if not m.chips.move(d) and d > 0 and m.tools.items.count() > 0
+                m.on = "tools"
+                m.tools.ix = 0
+            end if
+        else if m.on = "tools"
+            if not m.tools.move(d) and d < 0 then toChips(true)
+        end if
+        paint()
+        return true
+    end if
+    if k <> "OK" then return false
+    if m.on = "chips"
+        which = mid(m.chips.id(), 3)
+        if which <> m.tab
+            openTab(which)
+        else if hasBody()
+            m.on = "body"
+            paint()
+        end if
+    else if m.on = "tools"
+        id = m.tools.id()
+        if id = "all" then playSongs({ from: "all", shuffle: true, title: "All your music" })
+        if id = "filter" then filterSheet()
+        if id = "new" then askFor({ title: "New playlist" }, onNamed)
+    else if m.midRow <> invalid
+        if m.midRow.id() = "clear"
+            m.liked = false
+            m.decade = 0
+            m.genre = ""
+        end if
+        clearMiddle()
+        spin()
+        load(false)
+    end if
+    return true
+end function
+sub toChips(last = false as boolean)
+    m.on = "chips"
+    if last then m.chips.ix = m.chips.items.count() - 1 else m.chips.choose("t:" + m.tab)
+    paint()
+end sub
+function onBody(k as string, times as integer) as boolean
+    if m.tab = ""
+        r = m.rails[m.row]
+        if k = "left" or k = "right"
+            r.line.step(pick(k = "left", -1, 1))
+            return true
+        end if
+        if k = "up" or k = "down"
+            n = m.row + pick(k = "up", -1, 1)
+            if n < 0
+                if times = 0 then toChips()
+            else if n < m.rails.count()
+                m.row = n
+                near()
+                paint()
+                scroll()
+            end if
+            return true
+        end if
+        x = r.line.item()
+        what = r.what
+    else if m.list <> invalid
+        if k = "up" or k = "down"
+            if m.list.move(pick(k = "up", -1, 1))
+                scroll()
+                reach()
+            else if k = "up" and times = 0
+                toChips()
+            end if
+            return true
+        end if
+        if k = "left" or k = "right" then return true
+        x = m.list.item()
+        what = "track"
+    else
+        if k = "left" or k = "right" or k = "up" or k = "down"
+            if not m.grid.go(k)
+                if times = 0 then toChips()
+            end if
+            reach()
+            return true
+        end if
+        x = m.grid.item()
+        what = m.grid.kind
+    end if
+    if k <> "OK" and k <> "play" and k <> "hold" then return false
+    if what = "mix"
+        playSongs({ from: x.from, title: x.title })
+    else if what = "genre"
+        go("Genre", { name: x.name })
+    else if what = "track"
+        onTrack(k, x)
+    else if what = "list"
+        if x.auto <> invalid
+            if k = "play" then playSongs({ from: x.from, title: x.name }) else go("Songs", { from: x.from })
+        else if k = "hold"
+            songMenu("list", x)
+        else if k = "play" and some(x.songs)
+            playSongs({ from: "playlist:" + strOf(x.id), title: x.name })
+        else
+            go("MusicList", { id: x.id })
+        end if
+    else if k = "hold"
+        songMenu(what, x)
+    else if k = "play"
+        playSongs({ from: what + ":" + strOf(x.id), title: pick(what = "album", x.title, x.name) })
+    else
+        go(pick(what = "album", "Album", "Artist"), { id: x.id })
+    end if
+    return true
+end function
+sub onTrack(k as string, t as object)
+    p = m.global.music
+    if k = "hold"
+        songMenu("track", t)
+    else if p.track <> invalid and p.track.id = t.id
+        if p.status = "paused" then p.callFunc("play")
+        go("Now", {})
+    else if m.tab = ""
+        playSongs({ from: "top", at: t.id })
+    else
+        ' What comes after it in the list plays after it, also when that part is not here yet.
+        playSongs({ path: browseUrl(larger(0, m.list.ix - 50), 500), from: "songs", at: t.id, title: "Songs" })
+    end if
+end sub
+sub filterSheet()
+    all = { albums: [["title", "By name"], ["artist", "By artist"], ["added", "Newest first"], ["year", "By year"], ["played", "Most played"]], artists: [["title", "By name"], ["added", "Newest first"], ["played", "Most played"]], tracks: [["title", "By name"], ["artist", "By artist"], ["album", "By album"], ["added", "Newest first"], ["played", "Most played"], ["duration", "Shortest first"]] }
+    now = pref("music.sort." + m.tab, "title")
+    items = [{ group: "Show" }, { id: "liked", icon: "heart", label: "Only what I like", on: m.liked }]
+    if some(m.decades) then items.push({ id: "decades", icon: "history", label: "From the", hint: pick(m.decade > 0, m.decade.toStr() + "s", "Any time"), on: m.decade > 0 })
+    if some(m.styles) then items.push({ id: "kinds", icon: "music", label: "Genre", hint: pick(m.genre = "", "Any", m.genre), on: m.genre <> "" })
+    if filters() > 0 then items.push({ id: "clear", icon: "close", label: "Clear filters" })
+    items.push({ group: "Sort by" })
+    for each s in all[m.tab]
+        items.push({ id: "sort:" + s[0], label: s[1], on: s[0] = now })
+    end for
+    sheet({ title: "Sort and filter", items: items, first: "sort:" + now })
+end sub
+sub onSheet(id as string)
+    if songAnswer(id) or id = "" then return
+    if left(id, 5) = "sort:" then setPref("music.sort." + m.tab, mid(id, 6))
+    if id = "liked" then m.liked = not m.liked
+    if id = "clear"
+        m.liked = false
+        m.decade = 0
+        m.genre = ""
+    end if
+    if id = "decades"
+        items = [{ id: "d:0", label: "Any time", on: m.decade = 0 }]
+        for each d in m.decades
+            items.push({ id: "d:" + d.toStr(), label: d.toStr() + "s", on: m.decade = d })
+        end for
+        sheet({ title: "From the", items: items, first: "d:" + m.decade.toStr() })
+        return
+    end if
+    if id = "kinds"
+        items = [{ id: "g:", label: "Any", on: m.genre = "" }]
+        for each g in m.styles
+            items.push({ id: "g:" + g, label: g, on: m.genre = g })
+        end for
+        sheet({ title: "Genre", items: items, first: "g:" + m.genre })
+        return
+    end if
+    if left(id, 2) = "d:" then m.decade = val(mid(id, 3), 10)
+    if left(id, 2) = "g:" then m.genre = mid(id, 3)
+    load(false)
+end sub
+sub onNamed(words as string)
+    name = left(words.trim(), 80)
+    if name <> "" then api("POST", "/playlists", { "name": name, "music": true }, onMade)
+end sub
+sub onMade(res as object, ctx as dynamic)
+    if res.ok then go("MusicList", { id: res.data.id }) else toast(res.error)
+end sub
+sub onOwn(what as string, u as object)
+end sub

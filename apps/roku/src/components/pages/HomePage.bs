@@ -1,5 +1,5 @@
 import "pkg:/components/lib/stage.bs"
-import "pkg:/components/lib/menu.bs"
+import "pkg:/components/lib/songs.bs"
 
 ' Whatever the remote is on fills the top of the screen, the rows move underneath.
 sub init()
@@ -87,6 +87,10 @@ sub show()
         if more[i].items.count() > 0 then rows.push({ id: more[i].id, title: more[i].title, kind: "poster", items: more[i].items })
     end for
     if more.count() < 3 and m.now.count() > 0 then rows.push({ id: "now", title: "On now", kind: "now", items: m.now })
+    if h.music <> invalid and m.global.me.hasMusic = true
+        if h.music.again.count() > 0 then rows.push({ id: "again", title: "Listen again", kind: "album", items: h.music.again })
+        if h.music.new.count() > 0 then rows.push({ id: "tunes", title: "New music", kind: "album", items: h.music.new })
+    end if
     clearMiddle()
     m.top.getScene().callFunc("opened")
     if rows.count() = 0
@@ -150,6 +154,12 @@ sub spot(now = false as boolean)
     end if
     m.card = c
     crownTitle(c.title)
+    if r.kind = "album"
+        m.line.text = joined([c.artist, pick(some(c.year), strOf(c.year), "")])
+        m.about.text = ""
+        later("spot", pick(now, 1, 170), "onSettled")
+        return
+    end if
     e = c.episode
     if e <> invalid
         t = episodeLine(e)
@@ -176,6 +186,10 @@ end sub
 sub onSettled()
     c = m.card
     if c = invalid then return
+    if c.artist <> invalid
+        showArt(c.cover)
+        return
+    end if
     if m.stories[c.id.toStr()] = invalid then api("GET", "/titles/" + c.id.toStr(), invalid, onStory, c.id)
     showArt(c.backdrop)
 end sub
@@ -184,7 +198,7 @@ sub onStory(res as object, id as dynamic)
     t = ""
     if some(res.data.overview) then t = res.data.overview
     m.stories[id.toStr()] = t
-    if m.card <> invalid and m.card.id = id then story()
+    if m.card <> invalid and m.card.id = id and m.card.artist = invalid then story()
 end sub
 
 sub onLit(on as boolean)
@@ -222,6 +236,16 @@ function onKey(k as string, times as integer) as boolean
         return true
     end if
     c = r.item()
+    if r.kind = "album" and (k = "OK" or k = "play" or k = "hold")
+        if k = "hold"
+            songMenu("album", c)
+        else if k = "play"
+            playSongs({ from: "album:" + strOf(c.id), title: c.title })
+        else
+            go("Album", { id: c.id })
+        end if
+        return true
+    end if
     if k = "hold" and r.kind <> "now" and c.together = invalid
         cardMenu(c, { going: r.kind = "going" })
         return true
@@ -243,7 +267,11 @@ function onKey(k as string, times as integer) as boolean
     return false
 end function
 sub onSheet(id as string)
-    menuAnswer(id)
+    songAnswer(id)
+end sub
+sub onMusic()
+end sub
+sub onOwn(what as string, u as object)
 end sub
 sub watch(c as object)
     if c.kind = "movie"

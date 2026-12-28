@@ -6,5 +6,6 @@
     <field id="landOn" type="string" />
     <field id="picked" type="string" alwaysNotify="true" />
     <function name="remote" />
+    <function name="tune" />
   </interface>
 </component>

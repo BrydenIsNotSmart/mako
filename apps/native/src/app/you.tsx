@@ -2,21 +2,23 @@ import { useState } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { bytes, plural, QUALITIES, SKIP_LINES, STEREO, useApi, useMe, useSend, type Me } from '@mako/core';
+import { bytes, plural, QUALITIES, SKIP_LINES, SOUND_QUALITIES, STEREO, useApi, useMe, useMusic, useSend, type Me } from '@mako/core';
 import { Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, STEPS, T, Tap, toast, TV } from '../kit.tsx';
 import { useMayKeep } from '../downloads.tsx';
 import { useKept } from '../kept.ts';
+import { useHasMusic } from '../music.tsx';
 import { useSession } from '../session.tsx';
 import { prefs } from '../store.ts';
 import { UpdateLine } from '../update.tsx';
 import { deviceCaps } from '../../modules/caps';
 
 export default function You() {
-  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), kept = useKept(), keeps = useMayKeep(), [sheet, setSheet] = useState<'quality' | 'link' | 'leave' | null>(null);
+  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), kept = useKept(), keeps = useMayKeep(), [sheet, setSheet] = useState<'quality' | 'sound' | 'link' | 'leave' | null>(null), tunes = useHasMusic(), m = useMusic();
   return <ScrollView {...STEPS} contentContainerStyle={{ paddingTop: safe.top + (TV ? 36 : 12), paddingBottom: safe.bottom + 30, paddingHorizontal: PAD - 12, alignSelf: 'center', width: '100%', maxWidth: 620 }}>
     <View style={[st.row, { gap: 14, paddingHorizontal: 12, marginBottom: 10 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<Avatar name={me.name} hue={me.hue} face={me.face} size={52} /><View style={{ flex: 1 }}><T w={800} s={24}>{me.name}</T><T soft s={14}>{s.name} · {api.base.startsWith('https') ? 'Away from home' : 'At home'}</T></View></View>
     <Line first icon="heart" label="My list" onPress={() => router.push('/list')} />
     {me.findsSubs !== undefined && <><Line icon="queue" label="Playlists" onPress={() => router.push('/playlists')} /><Line icon="history" label="History" hint="What you watched" onPress={() => router.push('/seen')} /></>}
+    {tunes && <Line icon="music" label="Songs you like" onPress={() => router.push('/music/songs/liked')} />}
     {!TV && (keeps || kept.length > 0) && <Line icon="save" label="Downloads" hint={kept.length ? `${plural(kept.length, 'video')}, ${bytes(kept.reduce((n, k) => n + k.got, 0))}` : 'To watch without a connection'} onPress={() => router.push('/downloads')} />}
     {me.discover && <Line icon="list" label="Requests" hint={me.waiting ? `${me.waiting} waiting for your answer` : undefined} onPress={() => router.push('/requests')} />}
     <Line icon="user" label="Profile picture" onPress={() => router.push('/face')} /><Line icon="brush" label="Appearance" hint="Colors, corners and the guide" onPress={() => router.push('/look')} />
@@ -27,10 +29,12 @@ export default function You() {
     {SKIP_LINES.map(([k, name]) => <Skip key={k} k={k} name={name} />)}
     {deviceCaps().surround && <Skip k={STEREO} name="Always stereo sound" icon="volume" />}
     <Line icon="sliders" label="Video quality" hint={QUALITIES.find((x) => x.value === q)?.label} onPress={() => setSheet('quality')} />
+    {tunes && <Line icon="music" label="Music quality" hint={SOUND_QUALITIES.find((x) => x[0] === m.quality)?.[1]} onPress={() => setSheet('sound')} />}
     <UpdateLine />
     {me.admin && !TV && <><Group title="Server" /><Line icon="gear" label="Server settings" hint="Opens in your browser" onPress={() => void Linking.openURL(`${api.base}/settings`)} /></>}
     <Group title="Account" /><Line icon="out" label="Sign out" onPress={s.signOut} /><Line icon="swap" label="Use another server" onPress={() => setSheet('leave')} />
     <Sheet open={sheet === 'quality'} title="Video quality" onClose={() => setSheet(null)}>{QUALITIES.map((x) => <Line key={x.value} first={x.value === q} on={x.value === q} label={x.label} hint={x.value ? undefined : 'Best picture, uses the most data'} onPress={() => { prefs.set('quality', x.value); setQ(x.value); setSheet(null); }} />)}</Sheet>
+    <Sheet open={sheet === 'sound'} title="Music quality" onClose={() => setSheet(null)}>{SOUND_QUALITIES.map(([k, n]) => <Line key={k} first={k === m.quality} on={k === m.quality} label={n} hint={k ? undefined : 'As it is on the server, uses the most data'} onPress={() => { m.setQuality(k); setSheet(null); }} />)}</Sheet>
     <Sheet open={sheet === 'leave'} title="Use another server?" onClose={() => setSheet(null)}><T soft style={{ paddingHorizontal: 12, paddingBottom: 8 }}>This device forgets {s.name}. You can add it again at any time.</T><Line first label="Cancel" onPress={() => setSheet(null)} /><Line label="Forget this server" onPress={s.forget} /></Sheet>
     <Sheet open={sheet === 'link'} title="Sign in a TV" onClose={() => setSheet(null)}><LinkTv me={me} done={() => setSheet(null)} /></Sheet>
   </ScrollView>;

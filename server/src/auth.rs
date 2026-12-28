@@ -19,7 +19,7 @@ impl User {
     pub fn json(&self) -> Value {
         json!({ "id": self.id, "name": self.name, "admin": self.admin, "hue": self.hue, "face": self.face, "maxAge": self.max_age, "live": self.live, "libraries": self.libs(), "remote": self.remote, "record": self.record, "download": self.download, "streams": self.streams, "request": self.request, "paused": self.paused })
     }
-    fn libs(&self) -> Option<Vec<i64>> { self.libraries.as_deref().and_then(|s| serde_json::from_str(s).ok()) }
+    pub fn libs(&self) -> Option<Vec<i64>> { self.libraries.as_deref().and_then(|s| serde_json::from_str(s).ok()) }
     /// Whether this person may open a library. 0 stands for none in particular.
     pub fn may_open(&self, library: i64) -> bool { library == 0 || self.admin || self.libs().is_none_or(|l| l.contains(&library)) }
     /// SQL that keeps a query on table alias `t` to titles this person may see. Built from integers only.
@@ -197,6 +197,7 @@ pub async fn me(State(app): S, u: User, from: Origin) -> R<Json<Value>> {
     v["addresses"] = json!(app.remote.addresses(&app));
     v["local"] = json!(from.local); v["look"] = json!(crate::look::Look::read(u.look.as_deref()));
     v["hasLive"] = json!(sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM channels)").fetch_one(&app.db).await? == 1);
+    v["hasMusic"] = json!(crate::listen::has(&app, &u).await?);
     v["asks"] = crate::requests::asks(&app, &u); v["findsSubs"] = json!(crate::subtitles::on(&app)); v["discover"] = json!(crate::discover::may(&app, &u));
     v["waiting"] = json!(if u.admin { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM requests WHERE state = 'waiting'").fetch_one(&app.db).await? } else { 0 });
     Ok(Json(v))

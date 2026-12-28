@@ -14,8 +14,8 @@ pub struct Task { pub stage: &'static str, pub done: usize, pub total: usize, pu
 pub struct Tasks { map: Mutex<HashMap<i64, Task>>, pub rewatch: tokio::sync::Notify }
 impl Tasks {
     pub fn get(&self, id: i64) -> Option<Task> { self.map.lock().unwrap().get(&id).cloned() }
-    fn edit(&self, id: i64, f: impl FnOnce(&mut Task)) { f(self.map.lock().unwrap().entry(id).or_default()) }
-    fn stage(&self, id: i64, stage: &'static str, total: usize) { self.edit(id, |t| { t.stage = stage; t.done = 0; t.total = total; }) }
+    pub fn edit(&self, id: i64, f: impl FnOnce(&mut Task)) { f(self.map.lock().unwrap().entry(id).or_default()) }
+    pub fn stage(&self, id: i64, stage: &'static str, total: usize) { self.edit(id, |t| { t.stage = stage; t.done = 0; t.total = total; }) }
 }
 
 #[derive(FromRow, Clone)]
@@ -49,20 +49,22 @@ pub fn scan(app: &Arc<App>, id: i64) {
     });
 }
 
-struct Found { path: PathBuf, dirs: Vec<String>, stem: String, size: i64, mtime: i64 }
-fn walk(roots: Vec<PathBuf>) -> (Vec<Found>, Vec<PathBuf>, bool) {
+pub struct Found { pub path: PathBuf, pub dirs: Vec<String>, pub stem: String, pub size: i64, pub mtime: i64 }
+/// Folders that a NAS or a system keeps for itself. In a music library an album may well be called Extras.
+fn passed_over(name: &str, music: bool) -> bool { if music { name.starts_with('.') || matches!(name.to_lowercase().as_str(), "@eadir" | "#recycle" | "$recycle.bin" | "lost+found") } else { parse::skip_dir(name) } }
+pub fn walk(roots: Vec<PathBuf>, music: bool) -> (Vec<Found>, Vec<PathBuf>, bool) {
     let (mut out, mut gone, mut fresh) = (vec![], vec![], false);
     for root in roots {
         // An unplugged drive looks like an empty folder. Its titles are kept until files can be seen again.
         if std::fs::read_dir(&root).map(|mut d| d.next().is_none()).unwrap_or(true) { gone.push(root); continue; }
-        let it = walkdir::WalkDir::new(&root).follow_links(true).into_iter().filter_entry(|e| e.depth() == 0 || !(e.file_type().is_dir() && parse::skip_dir(&e.file_name().to_string_lossy())));
+        let it = walkdir::WalkDir::new(&root).follow_links(true).into_iter().filter_entry(|e| e.depth() == 0 || !(e.file_type().is_dir() && passed_over(&e.file_name().to_string_lossy(), music)));
         for e in it {
             // A folder that cannot be read for a moment, as on a network drive, says nothing about what is in it.
             let e = match e { Ok(e) => e, Err(e) => { if let (Some(p), Some(io)) = (e.path(), e.io_error()) && io.kind() != std::io::ErrorKind::NotFound { gone.push(p.to_path_buf()); } continue } };
             if !e.file_type().is_file() { continue; }
             let p = e.path();
             let (Some(stem), Some(ext)) = (p.file_stem().and_then(|s| s.to_str()), p.extension().and_then(|s| s.to_str())) else { continue };
-            if !parse::VIDEO.contains(&ext.to_lowercase().as_str()) || stem.starts_with('.') || parse::skip_file(stem) { continue; }
+            if !(if music { crate::music::AUDIO } else { parse::VIDEO }).contains(&ext.to_lowercase().as_str()) || stem.starts_with('.') || !music && parse::skip_file(stem) { continue; }
             let Ok(m) = e.metadata() else { if p.exists() { gone.push(p.to_path_buf()); } continue };
             let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
             // Still being copied: leave it for the next pass.
@@ -78,8 +80,9 @@ async fn run(app: &Arc<App>, id: i64) -> anyhow::Result<()> {
     let Some(lib): Option<Library> = sqlx::query_as("SELECT * FROM libraries WHERE id = ?").bind(id).fetch_optional(&app.db).await? else { return Ok(()) };
     app.tasks.edit(id, |t| t.problems.clear());
     app.tasks.stage(id, "Looking for files", 0);
+    if lib.kind == "music" { return crate::music::scan(app, &lib).await; }
     let roots = lib.roots();
-    let (found, gone, fresh) = tokio::task::spawn_blocking(move || walk(roots)).await?;
+    let (found, gone, fresh) = tokio::task::spawn_blocking(move || walk(roots, false)).await?;
     for g in gone.iter().take(200) { app.tasks.edit(id, |t| t.problems.push(format!("{} is empty or cannot be read. Anything already added from it was kept.", g.display()))); }
     let known: HashMap<String, (i64, i64)> = sqlx::query_as::<_, (String, i64, i64)>("SELECT path, size, mtime FROM files WHERE library_id = ?").bind(id).fetch_all(&app.db).await?.into_iter().map(|(p, s, m)| (p, (s, m))).collect();
     let here: HashSet<String> = found.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
@@ -261,6 +264,7 @@ pub async fn list(State(app): S, _: Admin) -> R<Json<Value>> {
     let mut out = vec![];
     for l in libs {
         let (titles, files, size): (i64, i64, i64) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM titles WHERE library_id = ?1), COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE library_id = ?1").bind(l.id).fetch_one(&app.db).await?;
+        let (titles, files, size) = if l.kind != "music" { (titles, files, size) } else { sqlx::query_as("SELECT (SELECT COUNT(*) FROM albums WHERE library_id = ?1), COUNT(*), COALESCE(SUM(size), 0) FROM tracks WHERE library_id = ?1").bind(l.id).fetch_one(&app.db).await? };
         out.push(json!({ "id": l.id, "name": l.name, "kind": l.kind, "paths": l.roots(), "scanned": l.scanned, "titles": titles, "files": files, "size": size, "task": app.tasks.get(l.id), "ads": l.ads, "adsFound": if l.ads { crate::ads::progress(&app, l.id).await? } else { Value::Null } }));
     }
     Ok(Json(json!(out)))
@@ -274,9 +278,9 @@ fn check(paths: &[String]) -> R<()> {
     Ok(())
 }
 pub async fn create(State(app): S, _: Admin, Json(b): Json<Body>) -> R<Json<Value>> {
-    if !["movie", "show"].contains(&b.kind.as_str()) { return Err(E::bad("Choose Movies or TV shows.")); }
+    if !["movie", "show", "music"].contains(&b.kind.as_str()) { return Err(E::bad("Choose Movies, TV shows or Music.")); }
     check(&b.paths)?;
-    let name = if b.name.trim().is_empty() { if b.kind == "movie" { "Movies" } else { "TV shows" } } else { b.name.trim() };
+    let name = if b.name.trim().is_empty() { match b.kind.as_str() { "movie" => "Movies", "music" => "Music", _ => "TV shows" } } else { b.name.trim() };
     let id = sqlx::query("INSERT INTO libraries (name, kind, paths, created, ads) VALUES (?,?,?,?,?)").bind(name).bind(&b.kind).bind(json!(b.paths).to_string()).bind(now()).bind(b.ads.unwrap_or(false)).execute(&app.db).await?.last_insert_rowid();
     app.tasks.rewatch.notify_one();
     scan(&app, id);
@@ -288,6 +292,8 @@ pub async fn edit(State(app): S, _: Admin, P(id): P<i64>, Json(b): Json<Body>) -
     // Titles from folders that were taken out go with them.
     let files: Vec<(i64, String)> = sqlx::query_as("SELECT id, path FROM files WHERE library_id = ?").bind(id).fetch_all(&app.db).await?;
     for (f, p) in files { if !b.paths.iter().any(|r| Path::new(&p).starts_with(r)) { sqlx::query("DELETE FROM files WHERE id = ?").bind(f).execute(&app.db).await?; } }
+    let songs: Vec<(i64, String)> = sqlx::query_as("SELECT id, path FROM tracks WHERE library_id = ?").bind(id).fetch_all(&app.db).await?;
+    for (f, p) in songs { if !b.paths.iter().any(|r| Path::new(&p).starts_with(r)) { sqlx::query("DELETE FROM tracks WHERE id = ?").bind(f).execute(&app.db).await?; } }
     app.tasks.rewatch.notify_one(); app.ads.kick.notify_one();
     scan(&app, id);
     Ok(Json(json!({})))
@@ -299,6 +305,9 @@ pub async fn remove(State(app): S, _: Admin, P(id): P<i64>) -> R<Json<Value>> {
 }
 pub async fn rescan(State(app): S, _: Admin, P(id): P<i64>) -> R<Json<Value>> {
     sqlx::query("UPDATE titles SET state = 'new' WHERE library_id = ? AND state = 'local'").bind(id).execute(&app.db).await?;
+    // What has no picture yet gets another try.
+    sqlx::query("UPDATE albums SET state = 'new' WHERE library_id = ? AND cover IS NULL").bind(id).execute(&app.db).await?;
+    sqlx::query("UPDATE music_artists SET state = 'new' WHERE library_id = ? AND (image IS NULL OR bio = '') AND state = 'done'").bind(id).execute(&app.db).await?;
     scan(&app, id);
     Ok(Json(json!({})))
 }

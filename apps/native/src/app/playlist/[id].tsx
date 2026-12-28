@@ -1,21 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, FlatList, PanResponder, TVFocusGuideView, View, type ViewProps } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { FlatList, TVFocusGuideView, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hueOf, nextLine, span, useAct, usePlaylist, type PlaylistPage, type QueueItem } from '@mako/core';
 import { Art, attempt, Bar, BoneRows, Btn, Failed, Icon, Line, Middle, PAD, Sheet, st, STEPS, T, Tap, Tint, Title, TV, useC } from '../../kit.tsx';
+import { cellOf, Held, Slot } from '../../drag.tsx';
 import { Mosaic, Naming, Sure, told, useShuffle } from '../../menu.tsx';
 
-const ART = TV ? 128 : 112, ROW = ART * 0.5625 + 16;
+const ART = TV ? 128 : 112, ROW = ART * 0.5625 + 16, EntryCell = cellOf((x: QueueItem) => x.entry);
 export default function Page() {
   const id = Number(useLocalSearchParams<{ id: string }>().id), q = usePlaylist(id), act = useAct(), safe = useSafeAreaInsets();
   useFocusEffect(useCallback(() => { void act.fresh('playlist'); }, []));
   if (q.data) return <Tint hue={hueOf(q.data.name)}><Whole key={id} p={q.data} /></Tint>;
   return q.error ? <Failed error={q.error} retry={() => void q.refetch()} /> : <View style={{ flex: 1, paddingTop: safe.top + (TV ? 28 : 6) }}><Title name="" /><BoneRows /></View>;
 }
-/** The row that is being dragged lies over the others. */
-const Held = createContext<number | null>(null);
-const Cell = ({ item, index, style, ...p }: ViewProps & { item: QueueItem; index: number }) => { const held = useContext(Held); return <View {...p} style={[style, held === item.entry && { zIndex: 2 }]} />; };
 type Node = { requestTVFocus?: () => void };
 
 function Whole({ p }: { p: PlaylistPage }) {
@@ -37,9 +35,9 @@ function Whole({ p }: { p: PlaylistPage }) {
     {p.mine && <Btn first={!n} icon="more" accessibilityLabel="More" onPress={() => setSheet('more')} />}
   </TVFocusGuideView>; }
   return <View style={{ flex: 1, paddingTop: safe.top + (TV ? 28 : 6) }}>{!TV && <Title name="" />}
-    <Held.Provider value={drag ? list[drag.from]?.entry ?? null : null}><FlatList {...STEPS} snapToItemPadding={24} data={list} scrollEnabled={!drag} extraData={drag} CellRendererComponent={TV ? undefined : Cell} keyExtractor={(x) => String(x.entry)} ListHeaderComponent={head} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingBottom: safe.bottom + 40 }} initialNumToRender={10} windowSize={9}
+    <Held.Provider value={drag ? list[drag.from]?.entry ?? null : null}><FlatList {...STEPS} snapToItemPadding={24} data={list} scrollEnabled={!drag} extraData={drag} CellRendererComponent={TV ? undefined : EntryCell} keyExtractor={(x) => String(x.entry)} ListHeaderComponent={head} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingBottom: safe.bottom + 40 }} initialNumToRender={10} windowSize={9}
       ListEmptyComponent={<Middle title="Nothing in it yet" text={p.mine ? `Hold ${TV ? 'OK' : 'your finger'} on any movie, show or episode and choose Add to a playlist.` : 'Whoever made it has not added anything, or nothing you may watch.'} />}
-      renderItem={({ item: x, index: i }) => <Slot drag={drag} i={i} grip={sorts && !TV ? { len: list.length, set: setDrag, drop: move } : undefined}>{(grip) => <Tap ref={(r: Node | null) => { if (r) rows.current.set(x.entry, r); else rows.current.delete(x.entry); }} scrollSnapAlign="center" onPress={() => play(x)} onLongPress={() => setOpen(x)} lit={{ backgroundColor: C.glassUp }} accessibilityLabel={`${x.title}${x.kind === 'episode' ? `, ${nextLine(x)}` : ''}`} style={[st.row, { height: ROW, gap: 14, padding: 8, marginHorizontal: PAD - 8, borderRadius: C.r(14), backgroundColor: drag?.from === i ? C.lift : 'transparent' }]}>
+      renderItem={({ item: x, index: i }) => <Slot high={ROW} drag={drag} i={i} grip={sorts && !TV ? { len: list.length, set: setDrag, drop: move } : undefined}>{(grip) => <Tap ref={(r: Node | null) => { if (r) rows.current.set(x.entry, r); else rows.current.delete(x.entry); }} scrollSnapAlign="center" onPress={() => play(x)} onLongPress={() => setOpen(x)} lit={{ backgroundColor: C.glassUp }} accessibilityLabel={`${x.title}${x.kind === 'episode' ? `, ${nextLine(x)}` : ''}`} style={[st.row, { height: ROW, gap: 14, padding: 8, marginHorizontal: PAD - 8, borderRadius: C.r(14), backgroundColor: drag?.from === i ? C.lift : 'transparent' }]}>
         {grip}<Art title={x.title} src={x.kind === 'movie' ? x.backdrop : x.still} wide width={ART}>{x.watched && <View style={[st.badge, { backgroundColor: '#0d1424d8' }]}><Icon n="check" size={14} /></View>}{x.progress ? <Bar at={x.progress} style={st.under} /> : null}</Art>
         <View style={{ flex: 1 }}><T w={600} s={15.5} numberOfLines={1}>{x.title}</T><T soft s={13} numberOfLines={TV ? 1 : 2} style={{ marginTop: 2 }}>{[x.kind === 'movie' ? x.year : nextLine({ ...x, title: undefined }), x.runtime ? span(x.runtime * 60) : ''].filter(Boolean).join(' · ')}</T></View>
         {!TV && <Tap onPress={() => setOpen(x)} accessibilityLabel={`Options for ${x.name || x.title}`} style={{ width: 44, height: 44, marginRight: -6, alignItems: 'center', justifyContent: 'center' }}><Icon n="more" color={C.soft} /></Tap>}</Tap>}</Slot>} /></Held.Provider>
@@ -51,15 +49,4 @@ function Whole({ p }: { p: PlaylistPage }) {
     {sheet === 'name' && <Sheet title="Rename playlist" onClose={() => setSheet(null)}><Naming start={p.name} yes="Save" run={async (name) => { await act.editList(p.id, { name }); setSheet(null); }} /></Sheet>}
     {sheet === 'drop' && <Sure title={`Delete ${p.name}?`} text="Only the playlist goes away. Everything in it stays on the server." yes="Delete" onClose={() => setSheet(null)} run={() => attempt(act.dropList(p.id).then(() => (router.canGoBack() ? router.back() : router.replace('/playlists'))), 'Playlist deleted')} />}
   </View>;
-}
-interface Grip { len: number; set: (d: { from: number; to: number } | null) => void; drop: (from: number, to: number) => void }
-/** One place in the list. While a row is dragged it follows the finger, and the others make room. */
-function Slot({ drag, i, grip, children }: { drag: { from: number; to: number } | null; i: number; grip?: Grip; children: (grip: ReactNode) => ReactNode }) {
-  const C = useC(), [y] = useState(() => new Animated.Value(0)), now = useRef({ i, grip }), to = useRef(i), by = !drag || drag.from === i ? 0 : i > drag.from && i <= drag.to ? -ROW : i < drag.from && i >= drag.to ? ROW : 0; now.current = { i, grip };
-  useEffect(() => { if (drag?.from === i) return; if (drag) Animated.timing(y, { toValue: by, duration: 130, useNativeDriver: true }).start(); else { y.stopAnimation(); y.setValue(0); } }, [by, !drag]);
-  const [pan] = useState(() => PanResponder.create({ onStartShouldSetPanResponder: () => true, onMoveShouldSetPanResponder: () => true, onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => { const n = now.current; to.current = n.i; n.grip?.set({ from: n.i, to: n.i }); },
-    onPanResponderMove: (_, g) => { const n = now.current; if (!n.grip) return; const dy = Math.max(-n.i * ROW, Math.min((n.grip.len - 1 - n.i) * ROW, g.dy)), t = n.i + Math.round(dy / ROW); y.setValue(dy); if (t !== to.current) { to.current = t; n.grip.set({ from: n.i, to: t }); } },
-    onPanResponderRelease: () => { const n = now.current; n.grip?.drop(n.i, to.current); n.grip?.set(null); }, onPanResponderTerminate: () => now.current.grip?.set(null) }));
-  return <Animated.View style={{ transform: [{ translateY: y }] }}>{children(grip && <View {...pan.panHandlers} accessibilityLabel="Drag to move" style={{ width: 34, height: 44, marginLeft: -6, marginRight: -8, alignItems: 'center', justifyContent: 'center' }}><Icon n="grip" color={C.soft} /></View>)}</Animated.View>;
 }

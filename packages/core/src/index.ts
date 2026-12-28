@@ -15,3 +15,4 @@ export * from './recording.ts';
 export * from './previews.ts';
 export * from './together.ts';
 export * from './updates.ts';
+export * from './music.ts';

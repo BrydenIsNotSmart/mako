@@ -7,7 +7,7 @@ import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useApi, useDebounced, useLineup, useMe, usePlayback, useRecordings, useTick, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useApi, useDebounced, useLineup, useMe, usePlayback, useQuiet, useRecordings, useTick, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow } from '@mako/core';
 import { createPlayer, type Player } from '../../engine.ts';
 import { Guide } from '../../guide.tsx';
 import { RecordSheet } from '../../dvr.tsx';
@@ -24,7 +24,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const C = useC(), api = useApi(), nav = useNavigation(), { ch: asked } = useLocalSearchParams<{ ch?: string }>(), recs = useRecordings().data, { width, height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails();
   const [player] = useState(() => createPlayer(api)), [epg] = useState(() => new Epg(api)), p = player.playback, s = usePlayback(p), [recents, setRecents] = useState<string[]>(() => prefs.get('recents', [])), [filter, setFilter] = useState<Filter>(() => prefs.get('filter', { type: 'all' })), here = useRef(false), [aim, setAim] = useState(TV), was = useRef(false), [digits, setDigits] = useState('');
   const [id, setId] = useState(() => [asked, ...recents, ...favorites].find((x) => x && lineup.byId.has(x)) ?? lineup.channels[0].id), ch = lineup.byId.get(id) ?? lineup.channels[0], [full, setFull] = useState(false), [options, setOptions] = useState(false), [info, setInfo] = useState<{ c: Channel; p?: ShowRow } | null>(null), spot = useRef<(x: Shown) => void>(() => {}), [held, setHeld] = useState(false), [onBar, setOnBar] = useState(false), [note, setNote] = useState(''), [scrub, setScrub] = useState(false), wake = useAwake(options || scrub || s.status === 'paused' && (TV || !details[0]), TV ? 6000 : 4500), air = useAir(p, epg, s.item?.id === ch.id ? ch.guide : 0);
-  useBackground(player);
+  useBackground(player); useQuiet(s.status === 'playing' || s.status === 'loading', () => p.pause());
   /** The remote is on the controls. When it is not, up and down change the channel. */
   const using = TV && full && held && wake.awake && s.status !== 'error';
   useEffect(() => { if (!wake.awake) setHeld(false); }, [wake.awake]);

@@ -56,7 +56,7 @@ fn drive(p: &Path) -> Option<u64> { use std::os::unix::fs::MetadataExt; std::fs:
 #[cfg(not(unix))]
 fn drive(p: &Path) -> Option<u64> { std::fs::metadata(p).ok().map(|_| 0) }
 pub async fn storage(State(app): S, _: Admin) -> R<Json<Value>> {
-    let libs: Vec<(String, String, String, i64, i64)> = sqlx::query_as("SELECT l.name, l.kind, l.paths, COALESCE(SUM(f.size), 0), COUNT(f.id) FROM libraries l LEFT JOIN files f ON f.library_id = l.id GROUP BY l.id ORDER BY 4 DESC").fetch_all(&app.db).await?;
+    let libs: Vec<(String, String, String, i64, i64)> = sqlx::query_as("SELECT l.name, l.kind, l.paths, COALESCE(SUM(f.size), 0), COUNT(f.id) FROM libraries l LEFT JOIN (SELECT id, library_id, size FROM files UNION ALL SELECT id, library_id, size FROM tracks) f ON f.library_id = l.id GROUP BY l.id ORDER BY 4 DESC").fetch_all(&app.db).await?;
     let (data, rec) = (app.cfg.data.clone(), app.record_dir());
     Ok(Json(tokio::task::spawn_blocking(move || {
         let mut places: Vec<(PathBuf, String)> = vec![(data.clone(), "Mako's own files".into()), (rec.clone(), "Recordings".into()), (data.join("cache"), "Rewinding".into())];

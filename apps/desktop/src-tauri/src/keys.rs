@@ -6,14 +6,16 @@ use souvlaki::{MediaControlEvent as E, MediaControls, MediaMetadata, MediaPlayba
 use tauri::{AppHandle, Emitter};
 
 #[derive(Deserialize, Clone, PartialEq, Debug)]
-pub struct On { title: String, sub: String, paused: bool, position: f64, duration: f64 }
-pub struct Keys { app: AppHandle, controls: Mutex<Option<MediaControls>>, last: Mutex<Option<On>>, awake: Mutex<Option<keepawake::KeepAwake>> }
+pub struct On { title: String, sub: String, #[serde(default)] album: String, /// Where the server has its picture
+    #[serde(default)] pub art: Option<String>, paused: bool, position: f64, duration: f64 }
+pub struct Keys { app: AppHandle, controls: Mutex<Option<MediaControls>>, last: Mutex<Option<On>>, /// The picture of what is on, as a file
+    pic: Mutex<Option<(String, String)>>, awake: Mutex<Option<keepawake::KeepAwake>> }
 // SAFETY: only used under its lock.
 unsafe impl Send for Keys {}
 unsafe impl Sync for Keys {}
 
 impl Keys {
-    pub fn new(app: AppHandle) -> Keys { Keys { app, controls: Mutex::new(None), last: Mutex::new(None), awake: Mutex::new(None) } }
+    pub fn new(app: AppHandle) -> Keys { Keys { app, controls: Mutex::new(None), last: Mutex::new(None), pic: Mutex::new(None), awake: Mutex::new(None) } }
     /// Only made once something plays, so that Mako does not sit in the panel for nothing.
     fn make(&self) -> Option<MediaControls> {
         #[cfg(windows)] let hwnd = { use tauri::Manager; Some(self.app.get_webview_window("main")?.hwnd().ok()?.0.cast()) };
@@ -25,13 +27,23 @@ impl Keys {
         }).ok()?;
         Some(c)
     }
-    pub fn set(&self, now: Option<On>) {
+    /// Says whether this is something else than before.
+    pub fn set(&self, now: Option<On>) -> bool {
         let mut c = self.controls.lock().unwrap(); let mut last = self.last.lock().unwrap();
-        let Some(n) = now else { *last = None; if let Some(mut c) = c.take() { let _ = c.set_playback(MediaPlayback::Stopped); let _ = c.detach(); } *self.awake.lock().unwrap() = None; return };
-        if c.is_none() { *c = self.make(); } let Some(c) = c.as_mut() else { return };
-        if last.as_ref().is_none_or(|l| (&l.title, &l.sub, l.duration) != (&n.title, &n.sub, n.duration)) { let _ = c.set_metadata(MediaMetadata { title: Some(&n.title), artist: (!n.sub.is_empty()).then_some(n.sub.as_str()), duration: (n.duration > 0.0).then(|| Duration::from_secs_f64(n.duration)), ..Default::default() }); }
+        let Some(n) = now else { *last = None; if let Some(mut c) = c.take() { let _ = c.set_playback(MediaPlayback::Stopped); let _ = c.detach(); } *self.awake.lock().unwrap() = None; return false };
+        if c.is_none() { *c = self.make(); } let Some(c) = c.as_mut() else { return false };
+        let new = last.as_ref().is_none_or(|l| (&l.title, &l.sub, l.duration) != (&n.title, &n.sub, n.duration)); if new { self.tell(c, &n); }
         let at = Some(MediaPosition(Duration::from_secs_f64(n.position.max(0.0))));
-        let _ = c.set_playback(if n.paused { MediaPlayback::Paused { progress: at } } else { MediaPlayback::Playing { progress: at } }); *last = Some(n);
+        let _ = c.set_playback(if n.paused { MediaPlayback::Paused { progress: at } } else { MediaPlayback::Playing { progress: at } }); *last = Some(n); new
+    }
+    fn tell(&self, c: &mut MediaControls, n: &On) {
+        let pic = self.pic.lock().unwrap().clone().filter(|p| Some(&p.0) == n.art.as_ref()).map(|p| p.1); let some = |s: &'_ str| !s.is_empty();
+        let _ = c.set_metadata(MediaMetadata { title: Some(&n.title), artist: some(&n.sub).then_some(n.sub.as_str()), album: some(&n.album).then_some(n.album.as_str()), cover_url: pic.as_deref(), duration: (n.duration > 0.0).then(|| Duration::from_secs_f64(n.duration)) });
+    }
+    /// The picture is here now.
+    pub fn picture(&self, art: &str, file: std::path::PathBuf) {
+        *self.pic.lock().unwrap() = Some((art.into(), format!("file://{}", file.display())));
+        let mut c = self.controls.lock().unwrap(); let last = self.last.lock().unwrap(); if let (Some(c), Some(n)) = (c.as_mut(), last.as_ref()) && n.art.as_deref() == Some(art) { self.tell(c, n); }
     }
     /// The screen stays on while the picture moves, and may go dark when it is paused.
     pub fn awake(&self, what: &str) {

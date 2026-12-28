@@ -1,0 +1,360 @@
+import "pkg:/components/lib/songs.bs"
+
+' A page that is mostly songs: an album, a playlist, or a list that makes itself (args.from: liked, top or recent).
+sub init()
+    m.on = "row"
+    m.rowH = 48
+end sub
+sub enter()
+    hear()
+    if m.p = invalid then spin() else wear()
+    reload()
+end sub
+sub leave()
+    deaf()
+end sub
+sub reload()
+    a = m.top.args
+    if m.top.name = "Album"
+        path = "/music/albums/" + strOf(a.id)
+    else if m.top.name = "MusicList"
+        path = "/music/playlists/" + strOf(a.id)
+    else
+        path = "/music/queue?from=" + a.from
+    end if
+    api("GET", path, invalid, onSongs)
+end sub
+sub wear()
+    m.top.getScene().callFunc("setPaper", m.K.bg)
+end sub
+' What a list looks like that makes itself.
+function autoOf(from as string) as object
+    all = { liked: { name: "Songs you like", icon: "heart", hue: 12, color: "0xa8425aff", none: "Press the heart on a song, and it is kept here on every device." }, top: { name: "Most played", icon: "chart", hue: 150, color: "0x2f7f5bff", none: "It fills up while you listen." }, recent: { name: "Played recently", icon: "history", hue: 264, color: "0x4663b8ff", none: "It fills up while you listen." } }
+    return all[from]
+end function
+sub onSongs(res as object, ctx as dynamic)
+    if not res.ok
+        if m.p = invalid
+            middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        else
+            toast(res.error)
+        end if
+        return
+    end if
+    clearMiddle()
+    first = m.p = invalid
+    m.p = res.data
+    if m.top.name = "Album"
+        m.from = "album:" + strOf(m.p.id)
+        m.name = m.p.title
+        hue = hueFor(m.p, m.name)
+    else if m.top.name = "MusicList"
+        m.from = "playlist:" + strOf(m.p.id)
+        m.name = m.p.name
+        hue = hueOf(m.name)
+    else
+        m.from = m.top.args.from
+        m.auto = autoOf(m.from)
+        m.name = m.auto.name
+        hue = m.auto.hue
+    end if
+    if first
+        m.K = colors(hue)
+        m.page = group(m.top)
+        m.slide = new Slide(m.top, m.page)
+        src = m.p.cover
+        if some(m.p.art) then src = m.p.art[0]
+        glowOf(m.page, src, m.K)
+        m.head = group(m.page)
+    end if
+    wear()
+    fill()
+    paint()
+end sub
+sub fill()
+    p = m.p
+    K = m.K
+    m.head.removeChildrenIndex(m.head.getChildCount(), 0)
+    s = 150
+    kicker = "Made for you"
+    if m.top.name = "Album"
+        cover = new Art(m.head, s, false, 12, true)
+        cover.paper(K.bg)
+        cover.set(p.title, p.cover)
+        place(cover.root, 40, 34)
+        kinds = { ep: "EP", single: "Single", live: "Live album", compilation: "Compilation" }
+        kicker = kinds[p.kind]
+        if kicker = invalid then kicker = "Album"
+        facts1 = [pick(some(p.year), strOf(p.year), ""), timesOf(p.tracks.count(), "song"), span(p.duration)]
+    else if m.top.name = "MusicList"
+        mos = new Mosaic(m.head, s, 12)
+        mos.sign.uri = "pkg:/images/icons/music.png"
+        mos.paper(K.bg)
+        mos.set(p.art)
+        place(mos.root, 40, 34)
+        kicker = pick(p.mine = true, pick(p.shared = true, "Playlist, shared with everyone here", "Playlist"), "Playlist by " + strOf(p.by))
+        facts1 = [pick(some(p.songs), timesOf(p.tracks.count(), "song"), "Empty"), pick(some(p.songs), span(p.duration), "")]
+    else
+        slab(m.head, 40, 34, s, s, 12, m.auto.color)
+        icon(m.head, m.auto.icon, 40 + s * 0.33, 34 + s * 0.33, s * 0.34, "0xffffffff")
+        long = 0
+        for each t in p.tracks
+            long += t.duration
+        end for
+        facts1 = [pick(long > 0, timesOf(p.tracks.count(), "song"), ""), pick(long > 0, span(long), "")]
+    end if
+    x = 40 + s + 26
+    y = 36
+    text(m.head, { t: kicker, s: 13.5, w: "600", c: K.soft, x: x, y: y, width: 690 })
+    y += 20
+    l = text(m.head, { t: m.name, s: 34, w: "800", x: x, y: y, width: 690, lines: 2 })
+    y = under(l, y, 34) + 4
+    text(m.head, { t: joined(facts1), s: 14.5, w: "500", c: K.soft, x: x, y: y, width: 690 })
+    m.rowY = larger(34 + s - 38, y + 32)
+    if m.row = invalid then m.row = new Strip(m.page, x, m.rowY, 690)
+    place(m.row.root, x, m.rowY)
+    drawRow()
+
+    m.listY = m.rowY + 38 + 20
+    m.rows = []
+    disc = 0
+    parts = m.top.name = "Album" and p.tracks.count() > 0 and p.tracks[0].disc <> p.tracks[p.tracks.count() - 1].disc
+    n = 0
+    for each t in p.tracks
+        n++
+        if parts and t.disc <> disc
+            disc = t.disc
+            m.rows.push({ part: "Disc " + strOf(disc) })
+        end if
+        t._n = pick(m.top.name = "Album" and some(t.number), t.number, n)
+        m.rows.push(t)
+    end for
+    y = m.listY
+    if m.rows.count() = 0
+        if m.list <> invalid then m.page.removeChild(m.list.root)
+        m.list = invalid
+        text(m.head, { t: pick(m.auto = invalid, "Nothing in it yet", "Nothing here yet"), s: 20, w: "700", x: 40, y: y + 16, width: 720 })
+        if m.auto <> invalid
+            hint = m.auto.none
+        else
+            hint = pick(p.mine = true, "Hold OK on any song, album or artist and choose Add to a playlist.", "Whoever made it has not added anything, or nothing you may hear.")
+        end if
+        text(m.head, { t: hint, s: 14.5, c: K.soft, x: 40, y: y + 48, width: 640, lines: 3 })
+        m.on = "row"
+    else
+        if m.list = invalid then m.list = new Lines(m.page, 32, y, 896, m.rowH, drawSong, K.bg)
+        place(m.list.root, 32, y)
+        m.list.set(m.rows)
+        if m.rows[m.list.ix].part <> invalid then m.list.move(1)
+        y += m.rows.count() * m.rowH + 14
+    end if
+    if m.top.name = "Album" then foot(y)
+end sub
+' Where it comes from, and what else this artist made.
+sub foot(y as float)
+    p = m.p
+    sounds = {}
+    for each t in p.tracks
+        sounds[soundOf(t)] = true
+    end for
+    f = [joined(p.genres, ", "), p.label]
+    if sounds.count() = 1 then f.push(sounds.keys()[0])
+    if joined(f) <> ""
+        text(m.head, { t: joined(f), s: 13, c: m.K.soft, x: 40, y: y, width: 880 })
+        y += 26
+    end if
+    m.moreY = y
+    if not some(p.more) then return
+    for each a in p.more
+        a.plain = true
+    end for
+    if m.more = invalid
+        m.more = new Rail(m.top, m.page, "album", "More by " + p.artist, p.more, y)
+        m.more.paper = m.K.bg
+        m.more.build()
+    else
+        m.more.update(p.more)
+        place(m.more.root, 0, y)
+    end if
+end sub
+sub drawRow()
+    p = m.p
+    items = []
+    if p.tracks.count() > 0
+        items.push({ id: "play", icon: pick(isOn(m.from) and musicPlays(), "pause", "play"), label: pick(isOn(m.from) and musicPlays(), "Pause", "Play"), up: true })
+        if p.tracks.count() > 1 then items.push({ id: "shuffle", icon: "shuffle", label: "Shuffle" })
+    end if
+    if m.top.name = "Album"
+        items.push({ id: "artist", icon: "mic", label: left(p.artist, 28) })
+        items.push({ id: "like", icon: "heart", label: "", on: likes("album", p) })
+        items.push({ id: "more", icon: "more", label: "" })
+    end if
+    if m.top.name = "MusicList" and p.mine = true then items.push({ id: "more", icon: "more", label: "" })
+    m.row.set(items)
+end sub
+sub onMusic()
+    if m.p = invalid then return
+    drawRow()
+    airRows(m.list)
+end sub
+sub drawSong(r as object, t as object)
+    page = GetGlobalAA()
+    if t.part <> invalid
+        icon(r.root, "disc", 12, 15, 17, page.K.text)
+        text(r.root, { t: t.part, s: 15, w: "700", x: 40, h: r.h })
+        return
+    end if
+    if page.top.name = "Album"
+        songRow(r, t, { K: page.K, number: t._n, artist: page.p.artist })
+    else
+        songRow(r, t, { K: page.K, album: true })
+    end if
+end sub
+
+sub paint()
+    if m.row = invalid then return
+    on = m.top.isInFocusChain()
+    m.row.focus(on and m.on = "row")
+    if m.list <> invalid then m.list.focus(on and m.on = "list")
+    if m.more <> invalid then m.more.focus(on and m.on = "more")
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    paint()
+end sub
+sub scroll()
+    y = 0
+    if m.on = "list" and m.list.ix > 0 then y = m.listY + m.list.ix * m.rowH + m.rowH / 2 - 270
+    if m.on = "more" then y = m.moreY + 226 - 540 + 14
+    m.slide.go(0, -larger(0, y))
+end sub
+' The next song in a direction, past the names of the discs.
+function along(d as integer) as boolean
+    n = m.list.ix + d
+    if n >= 0 and n < m.rows.count() and m.rows[n].part <> invalid
+        if n + d < 0 or n + d >= m.rows.count() then return false
+        m.list.move(d)
+    end if
+    return m.list.move(d)
+end function
+function onKey(k as string, times as integer) as boolean
+    if m.p = invalid
+        if k = "OK" and m.midRow <> invalid
+            clearMiddle()
+            spin()
+            reload()
+            return true
+        end if
+        return false
+    end if
+    if k = "up" or k = "down"
+        d = pick(k = "up", -1, 1)
+        if m.on = "list"
+            if not along(d) and times = 0
+                if d < 0 and m.row.items.count() > 0 then m.on = "row"
+                if d > 0 and m.more <> invalid then m.on = "more"
+            end if
+        else if m.on = "row" and d > 0
+            if m.list <> invalid then m.on = "list" else if m.more <> invalid then m.on = "more"
+        else if m.on = "more" and d < 0
+            m.on = pick(m.list <> invalid, "list", "row")
+        end if
+        paint()
+        scroll()
+        return true
+    end if
+    if k = "left" or k = "right"
+        d = pick(k = "left", -1, 1)
+        if m.on = "row" then m.row.move(d)
+        if m.on = "more" then m.more.step(d)
+        return true
+    end if
+    if k = "play" and m.on <> "list" and m.on <> "more"
+        press("play")
+        return true
+    end if
+    if k <> "OK" and k <> "play" and k <> "hold" then return false
+    if m.on = "row" and m.row.items.count() > 0 then press(m.row.id())
+    if m.on = "more"
+        a = m.more.item()
+        if k = "hold" then songMenu("album", a) else go("Album", { id: a.id })
+    end if
+    if m.on = "list"
+        t = m.list.item()
+        ix = m.list.ix
+        mine = m.top.name = "MusicList" and m.p.mine = true
+        if k = "hold"
+            songMenu("track", t, { out: mine, up: mine and ix > 0, down: mine and ix < m.rows.count() - 1, ix: ix })
+        else if m.global.music.track <> invalid and m.global.music.track.id = t.id and isOn(m.from)
+            if m.global.music.status = "paused" then m.global.music.callFunc("play")
+            go("Now", {})
+        else
+            playSongs({ from: m.from, at: t.id, title: m.name })
+        end if
+    end if
+    return true
+end function
+sub press(id as string)
+    p = m.p
+    if id = "play" and p.tracks.count() > 0
+        if isOn(m.from) then m.global.music.callFunc("toggle") else playSongs({ from: m.from, title: m.name })
+    end if
+    if id = "shuffle" then playSongs({ from: m.from, title: m.name, shuffle: true })
+    if id = "artist" then go("Artist", { id: p.artistId })
+    if id = "like" then m.global.music.callFunc("like", "album", p.id, not likes("album", p))
+    if id = "more"
+        if m.top.name = "Album"
+            songMenu("album", p)
+        else
+            sheet({ title: p.name, items: [{ id: "rename", icon: "pencil", label: "Rename" }, { id: "share", icon: pick(p.shared = true, "lock", "people"), label: pick(p.shared = true, "Keep it to myself", "Share with everyone here") }, { id: "drop", icon: "trash", label: "Delete" }] })
+        end if
+    end if
+end sub
+sub onSheet(id as string)
+    if songAnswer(id) or id = "" then return
+    p = m.p
+    path = "/playlists/" + strOf(p.id)
+    if id = "rename" then askFor({ title: "Rename playlist", start: p.name }, onRenamed)
+    if id = "share"
+        now = not (p.shared = true)
+        api("PATCH", path, { "shared": now }, onSaved, pick(now, "Everyone on this server sees it now", "Only you see it now"))
+    end if
+    if id = "drop" then sheet({ title: "Delete " + p.name + "?", text: [{ t: "Only the playlist goes away. The songs stay on the server.", soft: true }], items: [{ id: "", label: "Cancel" }, { id: "confirmDrop", icon: "trash", label: "Delete" }] })
+    if id = "confirmDrop" then api("DELETE", path, invalid, onDropped)
+end sub
+' A song in somebody's own playlist: up, down or out.
+sub onOwn(what as string, u as object)
+    path = "/playlists/" + strOf(m.p.id)
+    if what = "out"
+        api("DELETE", path + "/items/" + strOf(u.x.entry), invalid, onSaved, "Removed from " + m.p.name)
+        return
+    end if
+    ids = []
+    for each t in m.p.tracks
+        ids.push(t.entry)
+    end for
+    a = u.o.ix
+    b = a + pick(what = "up", -1, 1)
+    x = ids[a]
+    ids[a] = ids[b]
+    ids[b] = x
+    m.list.ix = b
+    scroll()
+    api("POST", path + "/order", { "ids": ids }, onSaved, "")
+end sub
+sub onRenamed(words as string)
+    name = left(words.trim(), 80)
+    if name <> "" then api("PATCH", "/playlists/" + strOf(m.p.id), { "name": name }, onSaved, "Renamed")
+end sub
+sub onSaved(res as object, words as string)
+    if not res.ok then toast(res.error) else if words <> "" then toast(words)
+    reload()
+end sub
+sub onDropped(res as object, ctx as dynamic)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    toast("Playlist deleted")
+    goBack()
+end sub

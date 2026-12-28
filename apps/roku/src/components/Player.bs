@@ -74,6 +74,8 @@ end function
 
 ' start: seconds, or invalid to resume where this person stopped
 sub open(kind as string, id as string, start = invalid as dynamic, queue = "" as string, seed = 0 as integer)
+    ' A video needs what makes the sound.
+    m.global.music.callFunc("aside")
     letGo()
     m.run += 1
     never("seek")

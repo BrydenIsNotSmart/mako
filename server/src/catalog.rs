@@ -113,7 +113,7 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
     hero.sort_by_key(|c| (c.backdrop.as_deref().is_some_and(|b| b.starts_with("frame:")), c.overview.is_empty()));
     let hero: Vec<Value> = hero.into_iter().take(6).map(Card::full).collect();
     let empty = movies.is_empty() && shows.is_empty();
-    Ok(Json(json!({ "continue": going, "hero": hero, "rows": rows, "empty": empty })))
+    Ok(Json(json!({ "continue": going, "hero": hero, "rows": rows, "empty": empty, "music": crate::listen::for_home(&app, &u).await? })))
 }
 
 /// Says under each show what is new about it: the last episode, or how many came in the last two weeks.
@@ -130,7 +130,7 @@ pub struct Browse { kind: String, genre: String, sort: String, unwatched: bool, 
     quality: String }
 impl Default for Browse { fn default() -> Self { Browse { kind: String::new(), genre: String::new(), sort: "title".into(), unwatched: false, list: false, offset: 0, limit: 120, decade: 0, quality: String::new() } } }
 /// The place of the first title for each letter. Numbers and signs count as "#", and only those in front of the letters do.
-fn letters<'a>(first: impl Iterator<Item = &'a String>) -> Vec<(char, usize)> {
+pub fn letters<'a>(first: impl Iterator<Item = &'a String>) -> Vec<(char, usize)> {
     let mut l: Vec<(char, usize)> = vec![];
     for (i, s) in first.enumerate() {
         let c = s.chars().next().map(|c| c.to_ascii_uppercase()).filter(char::is_ascii_uppercase).unwrap_or('#');
@@ -260,7 +260,7 @@ pub async fn late(State(app): S, u: User, Json(b): Json<Vec<Late>>) -> R<Json<Va
 pub struct Search { q: String }
 pub async fn search(State(app): S, u: User, Query(q): Query<Search>) -> R<Json<Value>> {
     let f = crate::parse::fold(&q.q);
-    if f.is_empty() { return Ok(Json(json!({ "titles": [], "episodes": [], "channels": [], "programmes": [] }))); }
+    if f.is_empty() { return Ok(Json(json!({ "titles": [], "episodes": [], "channels": [], "programmes": [], "music": null }))); }
     let like = |s: &str| format!("%{}%", s.replace('%', "").replace('_', " "));
     let words = f.split(' ').take(6).collect::<Vec<_>>();
     // `sort` has no accents or punctuation, so it is what gets searched; people are matched by plain name.
@@ -274,7 +274,7 @@ pub async fn search(State(app): S, u: User, Query(q): Query<Search>) -> R<Json<V
     let mut seen = HashSet::new();
     Ok(Json(json!({ "titles": titles.iter().filter(|c| seen.insert(c.id)).map(Card::json).collect::<Vec<_>>(),
         "episodes": eps.into_iter().map(|(id, t, s, n, name, show, still, file)| json!({ "id": id, "titleId": t, "season": s, "number": n, "name": crate::parse::called(&name, s, n), "show": show, "still": still.unwrap_or(format!("frame:{file}")) })).collect::<Vec<_>>(),
-        "channels": channels, "programmes": programmes })))
+        "channels": channels, "programmes": programmes, "music": crate::listen::search(&app, &u, &q.q).await? })))
 }
 
 #[cfg(test)]

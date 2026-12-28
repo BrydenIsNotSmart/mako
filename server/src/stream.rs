@@ -448,9 +448,9 @@ async fn end(app: &App, id: &str) {
     last.stop().await;
 }
 /// Everything one person has open, on every device.
-pub async fn end_person(app: &App, user: i64) { for p in app.plays.all() { if p.user == user { end(app, &p.id).await; } } }
+pub async fn end_person(app: &App, user: i64) { app.listens.end_person(user); for p in app.plays.all() { if p.user == user { end(app, &p.id).await; } } }
 /// Signed out, so what it was playing ends too.
-pub async fn end_session(app: &App, session: i64) { for p in app.plays.all() { if p.session == session { end(app, &p.id).await; } } }
+pub async fn end_session(app: &App, session: i64) { app.listens.end_session(session); for p in app.plays.all() { if p.session == session { end(app, &p.id).await; } } }
 pub async fn end_all(app: &App) { for p in app.plays.all() { end(app, &p.id).await; } tuner::stop_all(app).await; }
 
 /* ---------- Subtitles that sit next to the file ---------- */
@@ -587,12 +587,15 @@ fn reason(v: &Video, a: &Ask, limit: i64, kbps: i64) -> &'static str {
     else if !has(&a.caps.video, &v.codec) || v.bits > 8 || v.fine || v.dolby == 5 { "The device cannot play this kind of video" }
     else { "Playing the original failed" }
 }
+/// Why this device may not play anything for the moment, if so.
+pub fn halted(app: &App, session: i64) -> Option<String> { let mut h = app.plays.halted.lock().unwrap(); h.retain(|_, (t, _)| *t > now()); h.get(&session).map(|x| x.1.clone()) }
 /// The limits the owner set. This device's own streams do not count: they are about to end.
-fn room(app: &App, u: &User) -> R<()> {
+pub fn room(app: &App, u: &User) -> R<()> {
     let s = app.settings(); let full = |m: String| Err(E(StatusCode::TOO_MANY_REQUESTS, m));
-    { let mut h = app.plays.halted.lock().unwrap(); h.retain(|_, (t, _)| *t > now()); if let Some((_, m)) = h.get(&u.session) { return Err(E::denied(m.clone())); } }
+    if let Some(m) = halted(app, u.session) { return Err(E::denied(m)); }
     let mut mine = std::collections::HashSet::new(); let mut all = std::collections::HashSet::new();
     for p in app.plays.all() { if p.session == u.session { continue; } all.insert(p.session); if p.user == u.id { mine.insert(p.session); } }
+    for (session, user) in app.listens.busy() { if session == u.session { continue; } all.insert(session); if user == u.id { mine.insert(session); } }
     if !u.admin && u.streams > 0 && mine.len() as i64 >= u.streams { return full(if u.streams == 1 { "You are already watching on another device.".into() } else { format!("You are already watching on {} devices.", mine.len()) }); }
     if !u.admin && s.max_streams > 0 && all.len() as i64 >= s.max_streams { return full("The server is busy: as many people are watching as its owner allows. Try again later.".into()); }
     Ok(())
@@ -778,15 +781,15 @@ async fn record(app: &App, p: &Play, watching: bool) {
     if let Err(e) = r { tracing::warn!("history: {e:#}"); }
 }
 /// How fast each stream goes, smoothed: pieces are fetched in bursts.
-pub fn rates(app: &App, secs: u64) { for p in app.plays.all() { let n = &p.note; let b = n.bytes.load(Relaxed); let now = (b - n.before.swap(b, Relaxed)) * 8 / 1000 / secs; let was = n.kbps.load(Relaxed); let k = if was == 0 { now } else { (was * 3 + now) / 4 }; n.kbps.store(k, Relaxed); p.diary.lock().unwrap().point(k); } }
+pub fn rates(app: &App, secs: u64) { app.listens.rates(secs); for p in app.plays.all() { let n = &p.note; let b = n.bytes.load(Relaxed); let now = (b - n.before.swap(b, Relaxed)) * 8 / 1000 / secs; let was = n.kbps.load(Relaxed); let k = if was == 0 { now } else { (was * 3 + now) / 4 }; n.kbps.store(k, Relaxed); p.diary.lock().unwrap().point(k); } }
 #[derive(Deserialize)]
 pub struct Bye { #[serde(default)] message: String }
 /// The owner stops someone's stream. It stays stopped for a minute, or the player would simply start it again.
 pub async fn end_for(State(app): S, _: Admin, P(id): P<String>, Json(b): Json<Bye>) -> R<Json<Value>> {
-    let p = app.plays.get(&id)?;
+    let session = match app.listens.session_of(&id) { Some(s) => s, None => app.plays.get(&id)?.session };
     let m: String = b.message.trim().chars().take(200).collect();
-    app.plays.halted.lock().unwrap().insert(p.session, (now() + 60, if m.is_empty() { "The owner of this server stopped this stream.".into() } else { m }));
-    for x in app.plays.all() { if x.session == p.session { end(&app, &x.id).await; } }
+    app.plays.halted.lock().unwrap().insert(session, (now() + 60, if m.is_empty() { "The owner of this server stopped this stream.".into() } else { m }));
+    end_session(&app, session).await;
     Ok(Json(json!({})))
 }
 pub async fn stop(State(app): S, u: User, P(id): P<String>) -> R<Json<Value>> {
@@ -824,7 +827,7 @@ pub fn active_list(app: &App) -> Vec<Value> {
     let mut v = app.plays.all();
     v.sort_by_key(|p| p.started);
     let hw = app.plays.hw();
-    v.iter().map(|p| { let facts = p.facts(&hw); let heard = p.diary.lock().unwrap().heard.clone(); let s = p.state.lock().unwrap(); let behind = p.stream.as_ref().and_then(|s| s.live.as_ref()).and_then(|l| Some((l.hold.lock().unwrap().as_ref()?.tuner.steady().edge - s.position).max(0.0))); json!({ "facts": facts, "heard": heard, "ahead": p.ahead(), "behind": behind, "session": p.session, "device": p.note.device, "platform": p.note.platform, "hue": p.note.hue, "face": p.note.face, "why": p.note.why, "kbps": p.note.kbps.load(Relaxed), "on": app.controls.on(p.session), "height": p.probe.video.as_ref().map(|v| v.height), "id": p.id, "user": p.name, "kind": p.kind, "item": p.item, "label": p.label, "art": p.art, "mode": p.mode, "local": p.device_local, "position": s.position, "duration": p.duration, "paused": s.paused, "started": p.started }) }).collect()
+    let mut out: Vec<Value> = v.iter().map(|p| { let facts = p.facts(&hw); let heard = p.diary.lock().unwrap().heard.clone(); let s = p.state.lock().unwrap(); let behind = p.stream.as_ref().and_then(|s| s.live.as_ref()).and_then(|l| Some((l.hold.lock().unwrap().as_ref()?.tuner.steady().edge - s.position).max(0.0))); json!({ "facts": facts, "heard": heard, "ahead": p.ahead(), "behind": behind, "session": p.session, "device": p.note.device, "platform": p.note.platform, "hue": p.note.hue, "face": p.note.face, "why": p.note.why, "kbps": p.note.kbps.load(Relaxed), "on": app.controls.on(p.session), "height": p.probe.video.as_ref().map(|v| v.height), "id": p.id, "user": p.name, "kind": p.kind, "item": p.item, "label": p.label, "art": p.art, "mode": p.mode, "local": p.device_local, "position": s.position, "duration": p.duration, "paused": s.paused, "started": p.started }) }).collect(); out.extend(app.listens.active()); out
 }
 
 /// The random play id is the key here: players fetch these without cookies or headers.

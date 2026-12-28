@@ -21,10 +21,22 @@ sub draw()
     items = [{ id: "Home", label: "Home" }, { id: "Movies", label: "Movies" }, { id: "Shows", label: "TV shows" }]
     if me.hasLive = true and (me.live = true or me.admin = true) then items.push({ id: "Live", label: "Live TV" })
     if me.discover = true then items.push({ id: "Discover", label: "Discover", count: me.waiting })
+    if me.hasMusic = true then items.push({ id: "Music", label: "Music" })
     items.push({ spring: true })
+    t = m.global.music.track
+    m.uid = m.global.music.uid
+    if t <> invalid then items.push({ id: "Now", icon: "volume", label: t.title.left(18).trim() + pick(len(t.title) > 18, "…", "") })
     items.push({ id: "Search", icon: "search", label: "Search" })
     items.push({ id: "You", label: "", wide: 46 })
     m.strip.set(items)
+    ' Without room for its name, the song is only a sign.
+    if t <> invalid and m.strip.span > 768
+        for each it in items
+            if it.id = "Now" then it.label = ""
+        end for
+        m.strip.set(items)
+    end if
+    tune()
     onCurrent()
     ' Drawn again while the remote is here: it stays where it was.
     if was <> ""
@@ -32,6 +44,18 @@ sub draw()
         m.strip.focus(true)
         m.ring.visible = m.strip.id() = "You"
     end if
+end sub
+' What plays is another song now, or it stopped.
+sub tune()
+    if m.strip = invalid then return
+    p = m.global.music
+    if m.uid <> p.uid
+        draw()
+        return
+    end if
+    for i = 0 to m.strip.items.count() - 1
+        if m.strip.items[i].id = "Now" then m.strip.drawn[i].face.uri = "pkg:/images/icons/" + pick(p.status = "paused", "pause", "volume") + ".png"
+    end for
 end sub
 sub onCurrent()
     if m.strip = invalid then return

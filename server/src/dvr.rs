@@ -85,7 +85,7 @@ async fn forget(app: &Arc<App>, r: &Rec) -> anyhow::Result<()> {
     if let Some(l) = r.library_id.filter(|l| *l > 0) { library::scan(app, l); }
     Ok(())
 }
-async fn libraries(app: &App) -> Vec<Library> { sqlx::query_as("SELECT * FROM libraries ORDER BY id").fetch_all(&app.db).await.unwrap_or_default() }
+async fn libraries(app: &App) -> Vec<Library> { sqlx::query_as("SELECT * FROM libraries WHERE kind != 'music' ORDER BY id").fetch_all(&app.db).await.unwrap_or_default() }
 /// Only files Mako itself wrote are ever deleted: those in the recordings folder, and in a library those that are still exactly what was saved.
 async fn erase(app: &App, r: &Rec) {
     let Some(p) = r.path.as_ref().map(PathBuf::from) else {
