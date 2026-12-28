@@ -106,7 +106,8 @@ async fn next(app: &App) -> anyhow::Result<bool> {
         .bind(key).bind(size).bind(mtime).bind(every).bind(count).bind(w).bind(h).bind(now()).execute(&app.db).await?;
     Ok(true)
 }
-/// Only whole pictures are decoded, which keeps even 4K quick; each picture is the one nearest its time.
+/// Only whole pictures are decoded, which keeps even 4K quick. ffmpeg's fps takes the last one before the middle of each stretch, so picture n
+/// is from about (n + 0.5) * `every`. The players count on that.
 async fn make(app: &App, file: &Path, key: i64, every: f64, most: i64) -> anyhow::Result<(i64, i64, i64)> {
     let tmp = dir(app).join(format!("making-{key}"));
     let _ = tokio::fs::remove_dir_all(&tmp).await; tokio::fs::create_dir_all(&tmp).await?;

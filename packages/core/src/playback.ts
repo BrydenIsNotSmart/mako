@@ -256,6 +256,12 @@ export class Playback implements EngineEvents {
     this.set({ seeking: t, position: t });
     this.seeker = setTimeout(() => void this.begin(t), 350);
   }
+  /** Goes there and plays, also when it was paused. A stream that has to be made for it starts by itself, so the old one is not heard again meanwhile. */
+  goTo(to: number) {
+    const s = this.state.session; if (!s) return;
+    const rel = Math.max(0, Math.min(to, s.duration - 1)) - s.offset, here = !s.hls || (rel >= 0 && rel <= this.seekable + 1), on = this.want && this.state.status !== 'paused';
+    this.seek(to); if (on) return; if (here) this.play(); else { this.want = true; this.did('play'); }
+  }
   /** Moves within what the engine has. A run of quick steps ends in one move: jumping for each of them stalls slower devices. */
   private jump(t: number, to: number) {
     const go = () => { this.settle(); this.jumped = this.moved = Date.now(); this.target = to; this.engine.seek(to); this.set({ seeking: null }); };

@@ -33,6 +33,7 @@
     <function name="play" />
     <function name="pause" />
     <function name="skip" />
+    <function name="stand" />
     <function name="seekTo" />
     <function name="goLive" />
     <function name="setQuality" />

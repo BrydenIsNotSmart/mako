@@ -1,7 +1,8 @@
 import "pkg:/components/lib/play.bs"
 import "pkg:/components/lib/together.bs"
 
-' A movie, an episode or a recording. OK pauses, the arrows move through it, the buttons are one press down.
+' A movie, an episode or a recording. OK pauses, the buttons are one press down. While nothing is on the screen the arrows
+' jump right away; on the bar they look around, and OK goes there.
 sub init()
     m.slow = true
     m.p = m.global.player
@@ -23,11 +24,22 @@ sub init()
     m.dot = slab(m.track, 0, 7, 14, 14, 7, "0xffffffff")
     m.big = slab(m.track, 0, 4, 20, 20, 10, "0xffffffff")
     ' The picture of where a jump would land, while the arrows move along the bar.
-    m.shot = group(m.ui, 48, 330)
+    m.shot = group(m.ui, 48, 285)
     m.shot.visible = false
-    slab(m.shot, -3, -3, 166, 96, 8, "0x000000e6")
-    m.shotPic = add(m.shot, "Poster", { width: 320, height: 180, loadDisplayMode: "scaleToFit" })
+    m.shotBox = group(m.shot)
+    slab(m.shotBox, -3, -3, 246, 141, 8, "0x000000e6")
+    m.shotPic = add(m.shotBox, "Poster", { width: 480, height: 270, loadDisplayMode: "scaleToFit" })
+    slab(m.shot, 82, 104, 76, 25, 12.5, "0x0a0f1ce6")
+    m.shotTime = text(m.shot, { s: 14, w: "700", x: 82, y: 104, width: 76, h: 25, align: "center" })
     m.row = new Strip(m.ui, 48, 476, 864)
+    m.hint = text(m.ui, { t: "OK plays from here. Back returns to where you were.", s: 14, w: "600", c: m.C.soft, x: 48, y: 480, width: 864, h: 28, align: "center" })
+    m.hint.visible = false
+    ' Where somebody is looking on the bar, or invalid, and whether it played until then.
+    m.look = invalid
+    m.wasOn = false
+    m.hopped = -9999
+    m.lookedAt = 0
+    m.clock = CreateObject("roTimespan")
     m.made = ""
     m.skip = new Strip(m.top, 0, 0, 200)
     m.skip.root.visible = false
@@ -73,8 +85,11 @@ sub onTick()
     p = m.p
     st = p.status
     s = p.session
+    ' Something else moved it, like a phone.
+    if m.look <> invalid and m.tg = invalid and st = "playing" and ms() - m.lookedAt > 1500 then lookAway()
     if s <> invalid and m.shown <> s.id
         m.shown = s.id
+        lookAway()
         m.title.text = s.title
         m.more.text = pick(some(s.subtitle), s.subtitle, "")
         place(m.title, 48, 28 + 22 * 0.131)
@@ -134,9 +149,11 @@ end sub
 sub drawBar(given = invalid as dynamic)
     if m.wide = invalid then return
     p = m.p
-    m.at.text = clockOf(p.position)
+    here = p.position
+    if m.look <> invalid then here = m.look
+    m.at.text = clockOf(here)
     at = 0
-    if p.duration > 0 then at = clamp(p.position / p.duration, 0, 1)
+    if p.duration > 0 then at = clamp(here / p.duration, 0, 1)
     lit = m.on = "bar" and m.top.isInFocusChain() and m.err = invalid
     h = pick(lit, 8, 5)
     for each n in [m.back, m.done]
@@ -153,14 +170,20 @@ sub drawBar(given = invalid as dynamic)
     if s = invalid then s = p.session
     shots = invalid
     if s <> invalid then shots = s.previews
-    if shots <> invalid and p.seeking >= 0 and shots.count > 0
-        n = clamp(Int(p.seeking / shots.every + 0.5), 0, shots.count - 1)
-        m.shotPic.uri = m.global.base + shots.url + n.toStr() + ".jpg"
-        place(m.shot, clamp(m.x0 + at * m.wide - 80, 48, 752), 330)
+    spot = p.seeking
+    if m.look <> invalid then spot = m.look
+    m.shotBox.visible = shots <> invalid and shots.count > 0
+    if spot >= 0 and (m.shotBox.visible or m.look <> invalid)
+        ' Each picture is from the middle of its stretch.
+        if m.shotBox.visible then m.shotPic.uri = m.global.base + shots.url + clamp(Int(spot / shots.every), 0, shots.count - 1).toStr() + ".jpg"
+        m.shotTime.text = clockOf(spot)
+        place(m.shot, clamp(m.x0 + at * m.wide - 120, 48, 672), 285)
         m.shot.visible = true
     else
         m.shot.visible = false
     end if
+    m.hint.visible = m.look <> invalid
+    m.row.root.visible = m.look = invalid
     playing = p.status = "playing" or p.status = "loading"
     canSub = (s <> invalid and s.subs.count() > 0) or (m.global.me.findsSubs = true and (p.kind = "movie" or p.kind = "episode"))
     has = [playing, s <> invalid and s.next <> invalid, canSub, p.subtitle, p.sleepMode]
@@ -292,6 +315,49 @@ sub order(what as string, by as integer)
     if what = "next" then playNext()
 end sub
 
+' ---- Looking around on the bar ----
+
+function ms() as integer
+    return m.clock.totalMilliseconds()
+end function
+' Moves the spot on the bar and leaves the video where it is, which waits meanwhile. Steps go from picture to picture, so OK lands on what is shown.
+sub lookBy(k as string, times as integer)
+    p = m.p
+    s = p.session
+    if s = invalid or p.duration <= 0 then return
+    if m.look = invalid
+        m.look = p.position
+        if p.seeking >= 0 then m.look = p.seeking
+        m.wasOn = p.status = "playing" or p.status = "loading"
+        ' A group goes on; only this person looks around.
+        if m.wasOn and m.tg = invalid then p.callFunc("stand")
+    end if
+    m.lookedAt = ms()
+    every = 10
+    if s.previews <> invalid and s.previews.every > 0 then every = s.previews.every
+    n = larger(1, cint(10 / every))
+    if k = "rewind" or k = "fastforward" then n = n * 3
+    if times > 18
+        n = n * 12
+    else if times > 10
+        n = n * 6
+    else if times > 4
+        n = n * 3
+    end if
+    if k = "left" or k = "rewind" or k = "replay" then n = -n
+    m.look = clamp((Int(m.look / every) + n + 0.5) * every, 0, larger(0, p.duration - 1))
+end sub
+sub lookGo()
+    at = m.look
+    m.look = invalid
+    m.p.callFunc("seekTo", at)
+end sub
+sub lookAway(back = false as boolean)
+    if m.look = invalid then return
+    m.look = invalid
+    if back and m.wasOn and m.tg = invalid then m.p.callFunc("play")
+end sub
+
 ' ---- The remote ----
 
 sub poke()
@@ -305,7 +371,7 @@ sub poke()
 end sub
 sub onRest()
     st = m.p.status
-    if st = "paused" or st = "ended" or st = "error" or not m.top.isInFocusChain() then return
+    if m.look <> invalid or st = "paused" or st = "ended" or st = "error" or not m.top.isInFocusChain() then return
     hide()
 end sub
 sub hide()
@@ -339,6 +405,18 @@ function onKey(k as string, times as integer) as boolean
         if k = "OK" and m.errRow.id() = "back" then goBack()
         return k <> "back"
     end if
+    if m.look <> invalid
+        if k = "OK" or k = "play"
+            lookGo()
+            poke()
+            return true
+        end if
+        if k = "back" or k = "up" or k = "down"
+            lookAway(true)
+            poke()
+            return true
+        end if
+    end if
     if k = "back"
         if m.awake and p.status = "playing" and m.card = invalid
             hide()
@@ -351,8 +429,14 @@ function onKey(k as string, times as integer) as boolean
         poke()
         return true
     end if
-    if k = "rewind" or k = "fastforward" or k = "replay"
-        if k = "replay" then p.callFunc("replayed")
+    if k = "rewind" or k = "fastforward" or (k = "replay" and m.look <> invalid)
+        m.on = "bar"
+        lookBy(k, times)
+        poke()
+        return true
+    end if
+    if k = "replay"
+        p.callFunc("replayed")
         p.callFunc("skip", stride(k, times))
         poke()
         return true
@@ -373,7 +457,16 @@ function onKey(k as string, times as integer) as boolean
         return true
     end if
     if k = "left" or k = "right"
-        if m.on = "row" and m.awake then m.row.move(pick(k = "left", -1, 1)) else p.callFunc("skip", stride(k, times))
+        if m.on = "row" and m.awake
+            m.row.move(pick(k = "left", -1, 1))
+        else if m.look = invalid and times < 2 and (not m.awake or ms() - m.hopped < 1500)
+            ' Out of the video, one press is one jump, and so are the presses right after it.
+            m.hopped = ms()
+            p.callFunc("skip", stride(k, times))
+        else
+            m.on = "bar"
+            lookBy(k, times)
+        end if
         poke()
         return true
     end if

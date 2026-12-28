@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.4
+
+- **On a TV, the arrows on the position bar only look around.** The video waits while pictures show where you are going, OK plays from there, and Back returns to where you were. Fast forward and rewind do the same in bigger steps, and holding a button goes faster. With nothing on the screen, one press still jumps right away. Android TV and Roku.
+- **The pictures match what plays.** They were about 5 seconds late, and up to 10 at worst. This is fixed in every app, for the pictures that are already made too. On a TV each step goes to the next picture, with its time.
+
 ## 0.5.3
 
 - **The news has dates.** Episodes that no database lists, like last night's news, now show the day they were on, and go by it when they have no name: "Sunday, Dec 27". Mako takes the day from its own recording, or from the file of another recorder.

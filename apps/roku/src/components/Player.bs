@@ -592,6 +592,17 @@ sub quiet(what as string, at as dynamic)
     end if
     m.hush = false
 end sub
+' Stops where the picture is now, also when a jump was about to happen. For looking around along the bar.
+sub stand()
+    t = m.top
+    if t.session = invalid then return
+    if t.seeking >= 0 and not m.live
+        never("seek")
+        t.seeking = -1
+        if m.started = true and m.video.position <> invalid then t.position = m.offset + m.video.position
+    end if
+    if t.status = "playing" or t.status = "loading" then pause()
+end sub
 sub skip(by as dynamic)
     t = m.top
     if t.session = invalid then return

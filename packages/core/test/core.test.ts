@@ -144,6 +144,12 @@ test('jumping while paused stays paused, also when it needs a new stream', async
   const { p, plays } = rig({ mode: 'remux', hls: true, offset: 0 }); await p.open({ kind: 'movie', id: 1 }, 0); p.playing(); p.time(5, 20, 30); p.pause();
   p.skip(300); await wait(400); assert.equal(plays[1].start, 305); assert.equal(p.state.status, 'loading'); p.paused(); assert.equal(p.state.status, 'paused'); await p.close();
 });
+test('going to a spot plays from there, also after a pause', async () => {
+  const { p, plays, seeks, engine } = rig({ mode: 'remux', hls: true, offset: 0 }), calls: string[] = []; engine.play = () => void calls.push('play'); await p.open({ kind: 'movie', id: 1 }, 0); p.playing(); p.time(5, 20, 30); p.pause(); p.paused();
+  calls.length = 0; p.goTo(12); assert.equal(seeks.at(-1), 12); assert.deepEqual(calls, ['play'], 'within what is there it plays at once');
+  p.playing(); p.time(12, 20, 30); p.pause(); p.paused(); calls.length = 0; p.goTo(400); assert.deepEqual(calls, [], 'the old stream is not heard while the new one is made');
+  await wait(400); assert.equal(plays[1].start, 400); p.playing(); assert.equal(p.state.status, 'playing'); await p.close();
+});
 test('a TV does what a phone asks, once, and reports what matters', async () => {
   const { p } = rig({ title: 'Heat' }), sent: any[] = [], did: string[] = []; let give: ((v: unknown) => void) | undefined, asked: any;
   const api = { call: (_m: string, _p: string, b: unknown) => { asked = b; return new Promise((r) => { give = r; }); }, post: async (_p: string, b: unknown) => { sent.push(b); return {}; } };
@@ -200,7 +206,7 @@ test('a look follows the person, and artwork only where they want it', () => {
 });
 
 test('scrub pictures come out of a BIF file one by one', async () => {
-  const { bifPictures, previewIndex } = await import('../src/previews.ts');
+  const { bifPictures, previewIndex, stepTo } = await import('../src/previews.ts');
   const pics = [[0xff, 0xd8, 1], [0xff, 0xd8, 2, 3]], n = pics.length, head = 64 + (n + 1) * 8, b = new Uint8Array(head + 7), v = new DataView(b.buffer);
   b.set([0x89, 0x42, 0x49, 0x46, 0x0d, 0x0a, 0x1a, 0x0a]); v.setUint32(12, n, true); v.setUint32(16, 10_000, true);
   let at = head; pics.forEach((p, i) => { v.setUint32(64 + i * 8, i, true); v.setUint32(68 + i * 8, at, true); b.set(p, at); at += p.length; });
@@ -209,7 +215,10 @@ test('scrub pictures come out of a BIF file one by one', async () => {
   assert.deepEqual(got.map((x) => [...x]), pics);
   assert.equal(bifPictures(new ArrayBuffer(80)), null);
   const p = { every: 10, count: 2, width: 320, height: 180, url: '', bif: '' };
-  assert.equal(previewIndex(p, 4), 0); assert.equal(previewIndex(p, 6), 1); assert.equal(previewIndex(p, 999), 1);
+  assert.equal(previewIndex(p, 4), 0); assert.equal(previewIndex(p, 9.9), 0); assert.equal(previewIndex(p, 11), 1); assert.equal(previewIndex(p, 999), 1);
+  // Steps land in the middle of a picture's stretch, which is where that picture is from.
+  assert.equal(stepTo(p, 123, 1, 600), 135); assert.equal(stepTo(p, 135, -1, 600), 125); assert.equal(stepTo(p, 3, -1, 600), 0); assert.equal(stepTo(p, 590, 3, 600), 599);
+  assert.equal(stepTo({ ...p, every: 5 }, 62, 1, 600), 72.5); assert.equal(stepTo(null, 62, 1, 600), 75);
 });
 
 test('watching together', async () => {
