@@ -20,7 +20,8 @@ sub enter()
     reload()
 end sub
 sub reload()
-    api("GET", "/music/albums?limit=500&genre=" + enc(m.top.args.name), invalid, onAlbums)
+    a = m.top.args
+    api("GET", "/music/albums?limit=500&genre=" + enc(a.name) + pick(some(a.library), "&library=" + strOf(a.library), ""), invalid, onAlbums)
 end sub
 sub onAlbums(res as object, ctx as dynamic)
     clearMiddle()
@@ -60,7 +61,8 @@ function onKey(k as string, times as integer) as boolean
             m.on = "grid"
             paint()
         else if k = "OK" or k = "play"
-            playSongs({ from: "genre:" + m.top.args.name, title: m.top.args.name, shuffle: true })
+            a = m.top.args
+            playSongs({ from: "genre" + pick(some(a.library), "@" + strOf(a.library), "") + ":" + a.name, title: a.name, shuffle: true })
         end if
         return k <> "back"
     end if

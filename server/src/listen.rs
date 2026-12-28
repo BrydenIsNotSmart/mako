@@ -16,7 +16,10 @@ use crate::{app::{App, E, R, S, now, random_id}, auth::{Admin, Origin, User}, im
 /* ---------- What there is ---------- */
 
 /// SQL that keeps a query to what this person may hear. `t` is the alias of a table with a library.
-fn hears(u: &User, t: &str) -> String { match u.libs() { Some(l) if !u.admin => format!("{t}.library_id IN ({})", l.iter().map(i64::to_string).collect::<Vec<_>>().join(",")), _ => "1".into() } }
+fn hears(u: &User, t: &str) -> String {
+    let all = match u.libs() { Some(l) if !u.admin => format!("{t}.library_id IN ({})", l.iter().map(i64::to_string).collect::<Vec<_>>().join(",")), _ => "1".into() };
+    if u.only > 0 { format!("{all} AND {t}.library_id = {}", u.only) } else { all }
+}
 /// Songs with strong words stay away from those who may not see films for grown-ups.
 fn clean(u: &User) -> bool { !u.admin && u.max_age.is_some_and(|a| a < 17) }
 fn sees_track(u: &User) -> String { format!("{}{}", hears(u, "k"), if clean(u) { " AND NOT k.explicit" } else { "" }) }
@@ -54,8 +57,12 @@ const ORDER: &str = "ORDER BY a.year, a.sort, a.id, k.disc, k.number, k.sort, k.
 
 pub async fn has(app: &App, u: &User) -> R<bool> { Ok(sqlx::query_scalar::<_, i64>(&format!("SELECT EXISTS (SELECT 1 FROM libraries l WHERE l.kind = 'music' AND {})", hears(u, "l").replace("l.library_id", "l.id"))).fetch_one(&app.db).await? == 1) }
 
+#[derive(Deserialize)]
+pub struct In { /// 0 is all of them
+    #[serde(default)] library: i64 }
 /// The front page. Rows that would be empty are left out.
-pub async fn front(State(app): S, u: User) -> R<Json<Value>> {
+pub async fn front(State(app): S, u: User, Query(q): Query<In>) -> R<Json<Value>> {
+    let u = u.within(q.library);
     let (me, t) = (u.id, now()); let mut rows = vec![]; let row = |id: &str, title: &str, kind: &str, items: Vec<Value>| json!({ "id": id, "title": title, "kind": kind, "items": items });
     let count = |sql: String| { let db = app.db.clone(); async move { sqlx::query_scalar::<_, i64>(&sql).fetch_one(&db).await } };
     let (na, nb, nt) = tokio::try_join!(count(format!("SELECT COUNT(*) FROM music_artists m WHERE {}", sees_artist(&u))), count(format!("SELECT COUNT(*) FROM albums a WHERE {}", sees_album(&u))), count(format!("SELECT COUNT(*) FROM tracks k WHERE k.album_id IS NOT NULL AND {}", sees_track(&u))))?;
@@ -91,7 +98,7 @@ async fn genres(app: &App, u: &User) -> R<Vec<Value>> {
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-pub struct Browse { sort: String, genre: String, liked: bool, decade: i64, offset: i64, limit: i64 }
+pub struct Browse { sort: String, genre: String, liked: bool, decade: i64, offset: i64, limit: i64, library: i64 }
 impl Browse { fn page(&self) -> String { format!("LIMIT {} OFFSET {}", if self.limit > 0 { self.limit.min(500) } else { 120 }, self.offset.max(0)) } }
 /// `?` in a genre's place would need a bind in every query here, so its quotes are doubled instead.
 fn quoted(s: &str) -> String { format!("'{}'", s.replace('\0', "").replace('\'', "''")) }
@@ -99,6 +106,7 @@ async fn letters(app: &App, sql: &str) -> R<Vec<(char, usize)>> { Ok(crate::cata
 fn genre_is(g: &str) -> String { if g.is_empty() { String::new() } else { format!(" AND EXISTS (SELECT 1 FROM json_each(a.genres) WHERE value = {} COLLATE NOCASE)", quoted(g)) } }
 
 pub async fn all_albums(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<Value>> {
+    let u = u.within(q.library);
     let order = match q.sort.as_str() { "artist" => "m.sort, a.year, a.sort", "year" => "a.year IS NULL, a.year DESC, a.sort", "added" => "a.added DESC, a.id DESC", "random" => "RANDOM()", "played" => &format!("(SELECT COUNT(*) FROM spins s JOIN tracks k ON k.id = s.track_id WHERE s.user_id = {} AND k.album_id = a.id) DESC, a.sort", u.id), _ => "a.sort, a.year" };
     let mut w = genre_is(&q.genre); if q.liked { w += &format!(" AND {}", liked(&u, "album", "a.id")); } if q.decade > 0 { w += &format!(" AND a.year BETWEEN {} AND {}", q.decade, q.decade + 9); }
     let from = format!("FROM albums a JOIN music_artists m ON m.id = a.artist_id WHERE {} {w}", sees_album(&u));
@@ -110,6 +118,7 @@ pub async fn all_albums(State(app): S, u: User, Query(q): Query<Browse>) -> R<Js
     Ok(Json(json!({ "total": total, "items": albums(&app, &u, &format!("{w} ORDER BY {order} {}", q.page())).await?.iter().map(Album::json).collect::<Vec<_>>(), "letters": letters, "genres": names, "decades": decades })))
 }
 pub async fn all_artists(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<Value>> {
+    let u = u.within(q.library);
     let order = match q.sort.as_str() { "added" => "m.added DESC, m.id DESC", "random" => "RANDOM()", "played" => &format!("(SELECT COUNT(*) FROM spins s JOIN tracks k ON k.id = s.track_id JOIN albums a ON a.id = k.album_id WHERE s.user_id = {} AND a.artist_id = m.id) DESC, m.sort", u.id), _ => "m.sort" };
     let mut w = String::new(); if q.liked { w += &format!(" AND {}", liked(&u, "artist", "m.id")); } if !q.genre.is_empty() { w += &format!(" AND EXISTS (SELECT 1 FROM albums a WHERE a.artist_id = m.id{})", genre_is(&q.genre)); }
     let from = format!("FROM music_artists m WHERE {} {w}", sees_artist(&u)); let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) {from}")).fetch_one(&app.db).await?;
@@ -117,6 +126,7 @@ pub async fn all_artists(State(app): S, u: User, Query(q): Query<Browse>) -> R<J
     Ok(Json(json!({ "total": total, "items": artists(&app, &u, &format!("{w} ORDER BY {order} {}", q.page())).await?.iter().map(Artist::json).collect::<Vec<_>>(), "letters": letters })))
 }
 pub async fn all_tracks(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<Value>> {
+    let u = u.within(q.library);
     let order = match q.sort.as_str() { "artist" => "m.sort, a.year, a.sort, k.disc, k.number", "album" => "a.sort, a.id, k.disc, k.number", "added" => "k.added DESC, k.album_id, k.disc, k.number", "played" => "plays DESC, k.sort", "duration" => "k.duration, k.sort", "random" => "RANDOM()", "liked" => &format!("(SELECT added FROM hearts WHERE user_id = {} AND kind = 'track' AND item_id = k.id) DESC, k.sort", u.id), _ => "k.sort, k.id" };
     let mut w = genre_is(&q.genre); if q.liked { w += &format!(" AND {}", liked(&u, "track", "k.id")); } if q.decade > 0 { w += &format!(" AND a.year BETWEEN {} AND {}", q.decade, q.decade + 9); }
     let from = format!("FROM tracks k JOIN albums a ON a.id = k.album_id WHERE {} {w}", sees_track(&u)); let (total, secs): (i64, f64) = sqlx::query_as(&format!("SELECT COUNT(*), COALESCE(SUM(k.duration), 0.0) {from}")).fetch_one(&app.db).await?;
@@ -178,6 +188,11 @@ pub async fn search(app: &App, u: &User, q: &str) -> R<Value> {
     let t = tracks(app, u, &format!("{} {}, plays DESC, k.sort LIMIT 30", all("(k.sort || ' ' || k.people || ' ' || a.sort)"), first("k.sort"))).await?;
     Ok(json!({ "artists": a.iter().map(Artist::json).collect::<Vec<_>>(), "albums": b.iter().map(Album::json).collect::<Vec<_>>(), "tracks": js(&t) }))
 }
+/// How many albums there are, and the newest covers.
+pub async fn shelf(app: &App, u: &User) -> R<(i64, Vec<(String, Option<i64>)>)> {
+    let w = sees_album(u);
+    Ok((sqlx::query_scalar(&format!("SELECT COUNT(*) FROM albums a WHERE {w}")).fetch_one(&app.db).await?, sqlx::query_as(&format!("SELECT a.cover, a.hue FROM albums a WHERE {w} AND a.cover IS NOT NULL GROUP BY a.cover ORDER BY MAX(a.added) DESC, a.id DESC LIMIT 4")).fetch_all(&app.db).await?))
+}
 /// For the home page: what was played last, and what is new.
 pub async fn for_home(app: &App, u: &User) -> R<Value> {
     if !has(app, u).await? { return Ok(Value::Null); }
@@ -191,9 +206,9 @@ pub async fn for_home(app: &App, u: &User) -> R<Value> {
 const MOST: usize = 1000;
 #[derive(Deserialize)]
 pub struct From { from: String, #[serde(default)] shuffle: bool }
-/// The songs behind anything with a play button: `album:3`, `artist:3`, `playlist:3`, `genre:Rock`, `liked`, `top`, `recent`, `new`, `all`, or a mix that begins with `radio-track:3`, `radio-album:3` or `radio-artist:3`.
+/// The songs behind anything with a play button: `album:3`, `artist:3`, `playlist:3`, `genre:Rock`, `liked`, `top`, `recent`, `new`, `all`, or a mix that begins with `radio-track:3`, `radio-album:3` or `radio-artist:3`. `all@12` and `genre@12:Rock` stay in library 12.
 async fn behind(app: &App, u: &User, from: &str, shuffle: bool) -> R<(String, Vec<Track>)> {
-    let (what, rest) = from.split_once(':').unwrap_or((from, "")); let id = || rest.parse::<i64>().map_err(|_| E::not_found()); let me = u.id;
+    let (what, rest) = from.split_once(':').unwrap_or((from, "")); let (what, library) = what.split_once('@').unwrap_or((what, "0")); let u = &u.clone().within(library.parse().map_err(|_| E::not_found())?); let id = || rest.parse::<i64>().map_err(|_| E::not_found()); let me = u.id;
     let order = |o: &str| if shuffle { format!("ORDER BY RANDOM() LIMIT {MOST}") } else { format!("{o} LIMIT {MOST}") };
     let r = match what {
         "track" => { let t = tracks(app, u, &format!("AND k.id = {}", id()?)).await?; (t.first().map(|t| t.title.clone()).unwrap_or_default(), t) }

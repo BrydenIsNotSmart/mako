@@ -18,7 +18,15 @@ sub enter()
     if m.grid = invalid
         m.kind = pick(m.top.name = "Movies", "movie", pick(m.top.name = "Shows", "show", ""))
         m.y0 = pick(m.kind = "", 24, 62)
-        m.title = text(m.top, { t: pick(m.kind = "movie", "Movies", pick(m.kind = "show", "TV shows", "My list")), s: 24, w: "800", x: 40, y: m.y0, h: 38 })
+        ' One library, for those who keep theirs separate, or everything of its kind.
+        m.only = 0
+        m.called = pick(m.kind = "movie", "Movies", pick(m.kind = "show", "TV shows", "My list"))
+        a = m.top.args
+        if m.kind <> "" and some(a.library)
+            m.only = a.library
+            m.called = a.title
+        end if
+        m.title = text(m.top, { t: m.called, s: 24, w: "800", x: 40, y: m.y0, h: 38 })
         m.chipsX = 40 + widthOf(m.title) + 18
         m.chips = new Strip(m.top, m.chipsX, m.y0 + 2, 500, "chip")
         m.tools = new Strip(m.top, 882, m.y0, 320)
@@ -48,6 +56,7 @@ function queryUrl(offset as integer, limit as integer, sortVal = "" as string) a
     if m.decade > 0 then q += "&decade=" + m.decade.toStr()
     if m.quality <> "" then q += "&quality=" + m.quality
     if m.kind = "" then q += "&list=true"
+    if m.only > 0 then q += "&library=" + m.only.toStr()
     return q
 end function
 sub drawTools()

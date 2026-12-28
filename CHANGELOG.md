@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- **Fewer tabs.** Movies, TV shows and Music moved into one Browse tab, in every app. Each has a tile with its newest posters or covers, and My list and Playlists are there too. On a phone, four tabs have room again.
+- **Keep libraries separate,** if you want to. Libraries of one kind are shown together unless you switch this on. Then every library has its own tile in Browse, and movie and TV libraries get their own rows on Home. It is under Appearance in the web and desktop apps, in your account on phones and TVs, and at the bottom of Browse when you have more than one library of a kind. Everybody chooses for themselves, and it is the same on all their devices.
+
 ## 0.6.1
 
 - **Music.** Add a library of the kind Music under Settings, Libraries, and every app gets a Music tab: web, desktop, Android phones and tablets, Android TV and Roku. Browse albums, artists, songs, playlists and genres, sort and filter them, and find them in the search. Home shows what you heard lately and what is new.

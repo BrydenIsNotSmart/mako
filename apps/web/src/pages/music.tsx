@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Link, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { bytes, discs, hueOf, initials, lineAt, plural, query, SLEEPS, SOUND_QUALITIES, soundOf, span, useAlbum, useApi, useArtist, useLyrics, useMe, useMusic, useMusicAct, useMusicFront, useMusicList, useMusicLists, useMusicPages, useMusicQueue, useMusicState, useOnAir, useSend, type Album, type AlbumPage, type Artist, type ArtistPage, type Genre, type MusicBrowse, type MusicListPage, type MusicPage, type Queued, type Track } from '@mako/core';
+import { bytes, discs, hueOf, initials, lineAt, plural, query, SLEEPS, SOUND_QUALITIES, soundOf, span, useAlbum, useApi, useArtist, useLyrics, useMe, useMusic, useMusicAct, useMusicFront, useMusicList, useMusicLists, useMusicPages, useMusicQueue, useMusicState, useOnAir, useSend, useShelf, type Album, type AlbumPage, type Artist, type ArtistPage, type Genre, type MusicBrowse, type MusicListPage, type MusicPage, type Queued, type Track } from '@mako/core';
 import { Mosaic } from '../cards.tsx';
 import { AlbumCard, ArtistCard, asks, Heart, ListCard, MusicKeys, MusicRail, MusicScrub, PutSongs, Songs, usePlay, useSound, whereFrom } from '../music.tsx';
 import { Art, attempt, Bones, Chips, Confirm, Dialog, Empty, Field, I, Img, Pop, prefs, Problem, Rail, Select, toast, useHue, useReorder, useTitleTag, Volume } from '../ui.tsx';
@@ -8,21 +8,23 @@ import { Letters } from './library.tsx';
 import { Named } from './playlists.tsx';
 
 const TABS = [['', 'For you'], ['albums', 'Albums'], ['artists', 'Artists'], ['songs', 'Songs'], ['playlists', 'Playlists'], ['genres', 'Genres']] as const;
+/** The library this page stays in, for those who keep theirs separate: its number, and what follows an address or the name of a queue. */
+function useInside() { const [q] = useSearchParams(), { library, name } = useShelf('music', Number(q.get('in')) || 0); return { library, name, to: (path: string) => (library ? `${path}${path.includes('?') ? '&' : '?'}in=${library}` : path), at: library ? `@${library}` : '' }; }
 /** The music library, one tab at a time. */
 export function MusicPageView() {
-  const tab = useParams().tab ?? '', me = useMe().data!, front = useMusicFront(), play = usePlay(), f = front.data; useTitleTag(TABS.find((t) => t[0] === tab)?.[1] === 'For you' ? 'Music' : TABS.find((t) => t[0] === tab)?.[1]);
+  const tab = useParams().tab ?? '', me = useMe().data!, lib = useInside(), front = useMusicFront(lib.library), play = usePlay(), f = front.data; useTitleTag(TABS.find((t) => t[0] === tab)?.[1] === 'For you' ? lib.name : TABS.find((t) => t[0] === tab)?.[1]);
   if (front.error) return <Problem error={front.error} retry={() => void front.refetch()} />;
   if (!f) return <Bones of="grid" />;
   if (!f.counts.tracks) return <Empty title="No music yet"><p>{me.admin ? 'Point Mako at the folder where your music is kept. MP3, FLAC, AAC, Opus and more all work.' : 'The owner of this server has not added any.'}</p>{me.admin && <Link className="btn main" to="/settings/libraries"><I n="plus" />Add a library</Link>}</Empty>;
   return <>
-    <div className="tools music-top"><h1>Music</h1><Chips nav label="Music">{TABS.map(([k, n]) => <NavLink key={k} end to={k ? `/music/${k}` : '/music'} className="chip" replace>{n}</NavLink>)}</Chips><button className="btn slim" title="Play everything in any order" onClick={() => play('all', { shuffle: true })}><I n="shuffle" /><span className="wide">Shuffle all</span></button></div>
+    <div className="tools music-top"><h1>{lib.name}</h1><Chips nav label="Music">{TABS.map(([k, n]) => <NavLink key={k} end to={lib.to(k ? `/music/${k}` : '/music')} className="chip" replace>{n}</NavLink>)}</Chips><button className="btn slim" title="Play everything in any order" onClick={() => play(`all${lib.at}`, { shuffle: true })}><I n="shuffle" /><span className="wide">Shuffle all</span></button></div>
     {tab === 'albums' ? <Albums /> : tab === 'artists' ? <Artists /> : tab === 'songs' ? <AllSongs /> : tab === 'playlists' ? <Lists /> : tab === 'genres' ? <Genres all={f.genres} /> : <>
-      {f.rows.map((r) => <MusicRail key={r.id} r={r} more={{ new: '/music/albums?sort=added', top: '/music/songs/top', artists: '/music/artists' }[r.id]} />)}
-      {f.genres.length > 1 && <Rail title="Genres" more="/music/genres" width="clamp(150px, 15vw, 220px)" mid="50%">{f.genres.slice(0, 20).map((g) => <li key={g.name}><GenreTile g={g} /></li>)}</Rail>}
+      {f.rows.map((r) => <MusicRail key={r.id} r={r} more={{ new: lib.to('/music/albums?sort=added'), top: '/music/songs/top', artists: lib.to('/music/artists') }[r.id]} />)}
+      {f.genres.length > 1 && <Rail title="Genres" more={lib.to('/music/genres')} width="clamp(150px, 15vw, 220px)" mid="50%">{f.genres.slice(0, 20).map((g) => <li key={g.name}><GenreTile g={g} /></li>)}</Rail>}
       <p className="soft small music-count">{[plural(f.counts.artists, 'artist'), plural(f.counts.albums, 'album'), plural(f.counts.tracks, 'song')].join(' · ')}</p></>}
   </>;
 }
-const GenreTile = ({ g }: { g: Genre }) => <Link className="genre-tile" to={`/music/genre/${encodeURIComponent(g.name)}`} style={{ '--c': g.hue ?? hueOf(g.name) } as CSSProperties}><b>{g.name}</b>{g.cover && <Img src={g.cover} w={200} />}</Link>;
+const GenreTile = ({ g }: { g: Genre }) => <Link className="genre-tile" to={useInside().to(`/music/genre/${encodeURIComponent(g.name)}`)} style={{ '--c': g.hue ?? hueOf(g.name) } as CSSProperties}><b>{g.name}</b>{g.cover && <Img src={g.cover} w={200} />}</Link>;
 const Genres = ({ all }: { all: Genre[] }) => <ul className="genre-grid">{all.map((g) => <li key={g.name}><GenreTile g={g} /></li>)}</ul>;
 
 /** Loads the next part once the end comes near. */
@@ -33,9 +35,9 @@ function More({ q }: { q: { hasNextPage: boolean; isFetchingNextPage: boolean; f
 }
 const SORTS = { albums: [['title', 'By name'], ['artist', 'By artist'], ['added', 'Newest first'], ['year', 'By year'], ['played', 'Most played']], artists: [['title', 'By name'], ['added', 'Newest first'], ['played', 'Most played']], tracks: [['title', 'By name'], ['artist', 'By artist'], ['album', 'By album'], ['added', 'Newest first'], ['played', 'Most played'], ['duration', 'Shortest first']] } as const;
 function useBrowse(what: keyof typeof SORTS, genre?: string) {
-  const [q, setQ] = useSearchParams(), sort = q.get('sort') ?? prefs.get(`music.sort.${what}`, 'title'), liked = q.has('liked'), decade = Number(q.get('decade')) || undefined, inside = genre ?? q.get('genre') ?? '';
+  const [q, setQ] = useSearchParams(), sort = q.get('sort') ?? prefs.get(`music.sort.${what}`, 'title'), liked = q.has('liked'), decade = Number(q.get('decade')) || undefined, { library } = useInside(), inside = genre ?? q.get('genre') ?? '';
   const set = (k: string, v: string) => setQ((p) => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true, preventScrollReset: true });
-  const want: MusicBrowse = { sort, genre: inside || undefined, liked: liked || undefined, decade }, picked = [liked, decade, !genre && inside].filter(Boolean).length;
+  const want: MusicBrowse = { sort, genre: inside || undefined, liked: liked || undefined, decade, library: library || undefined }, picked = [liked, decade, !genre && inside].filter(Boolean).length;
   const bar = (total: number, one: string, top?: MusicPage<unknown>): ReactNode => <div className="tools lib music-lib"><span className="soft total">{plural(total, one)}</span><span className="grow" />
     <Pop button={(p) => <button className="btn slim" {...p}><I n="filter" />Filter{picked > 0 && <span className="count plain">{picked}</span>}</button>}>{() => <div className="filter-pop">
       <label className="line"><b className="grow">Only what I like</b><input type="checkbox" role="switch" className="switch" checked={liked} onChange={(e) => set('liked', e.target.checked ? '1' : '')} /></label>
@@ -43,7 +45,7 @@ function useBrowse(what: keyof typeof SORTS, genre?: string) {
       {!genre && !!top?.genres?.length && <><h3>Genre</h3><div className="wraps">{top.genres.slice(0, 40).map((g) => <button key={g} className="chip" aria-pressed={g === inside} onClick={() => set('genre', g === inside ? '' : g)}>{g}</button>)}</div></>}
       {picked > 0 && <button onClick={() => setQ((p) => { const n = new URLSearchParams(p); for (const k of ['liked', 'decade', 'genre']) n.delete(k); return n; }, { replace: true, preventScrollReset: true })}><I n="close" />Clear these filters</button>}</div>}</Pop>
     <Select label="Sort by" value={sort} onChange={(e) => { prefs.set(`music.sort.${what}`, e.target.value); set('sort', e.target.value); }}>{SORTS[what].map(([k, n]) => <option key={k} value={k}>{n}</option>)}</Select></div>;
-  const none = <Empty title="Nothing matches"><p>{liked ? 'Press the heart on what you like, and it is kept here.' : 'Try fewer filters.'}</p>{picked > 0 && <button className="btn" onClick={() => setQ({}, { replace: true })}>Clear filters</button>}</Empty>;
+  const none = <Empty title="Nothing matches"><p>{liked ? 'Press the heart on what you like, and it is kept here.' : 'Try fewer filters.'}</p>{picked > 0 && <button className="btn" onClick={() => setQ(new URLSearchParams(library ? { in: String(library) } : {}), { replace: true })}>Clear filters</button>}</Empty>;
   return { want, bar, none };
 }
 function Albums({ genre }: { genre?: string }) {
@@ -66,7 +68,7 @@ function AllSongs() {
   const play = (t: Track) => { const i = q.items.indexOf(t), a = Math.max(0, i - 50); attempt(api.get<MusicPage<Track>>(`/music/tracks${query({ ...b.want, offset: a, limit: 500 })}`).then((p) => { const at = p.items.findIndex((x) => x.id === t.id); m.playList(at < 0 ? [t] : p.items, { at: Math.max(0, at), title: 'Songs', from: 'songs' }); })); };
   return <>{b.bar(q.top.total, 'song', q.top)}<div className="song-page" style={q.isPlaceholderData ? { opacity: 0.5 } : undefined}>{q.items.length ? <Songs tracks={q.items} from="songs" cover album play={play} /> : b.none}</div>{!!q.top.letters.length && <Letters rows=".songs > li" at={q.top.letters} more={async () => { const n = await q.fetchNextPage(); return !n.error && n.hasNextPage; }} />}<More q={q} /></>;
 }
-export function GenrePage() { const name = useParams().name!, play = usePlay(); useTitleTag(name); return <><div className="tools"><h1>{name}</h1><span className="grow" /><button className="btn main slim" onClick={() => play(`genre:${name}`, { shuffle: true })}><I n="shuffle" />Shuffle</button></div><Albums genre={name} /></>; }
+export function GenrePage() { const name = useParams().name!, lib = useInside(), play = usePlay(); useTitleTag(name); return <><div className="tools"><h1>{name}</h1><span className="grow" /><button className="btn main slim" onClick={() => play(`genre${lib.at}:${name}`, { shuffle: true })}><I n="shuffle" />Shuffle</button></div><Albums genre={name} /></>; }
 
 function Lists() {
   const q = useMusicLists(), [make, setMake] = useState(false), act = useMusicAct(), go = useNavigate();

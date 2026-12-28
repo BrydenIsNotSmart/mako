@@ -7,6 +7,6 @@ import { usePlay } from '../../../music.tsx';
 import { Tiles } from '../../(tabs)/music.tsx';
 
 export default function Page() {
-  const name = useLocalSearchParams<{ name: string }>().name, play = usePlay(), safe = useSafeAreaInsets();
-  return <Tint hue={hueOf(name)}><View style={{ flex: 1, paddingTop: safe.top + (TV ? 28 : 6) }}><Title name={name}><Btn main first icon="shuffle" label="Shuffle" onPress={() => play(`genre:${name}`, { shuffle: true, title: name })} /></Title><Tiles what="albums" want={{ genre: name }} none={() => router.back()} /></View></Tint>;
+  const { name, in: at } = useLocalSearchParams<{ name: string; in?: string }>(), lib = Number(at) || 0, play = usePlay(), safe = useSafeAreaInsets();
+  return <Tint hue={hueOf(name)}><View style={{ flex: 1, paddingTop: safe.top + (TV ? 28 : 6) }}><Title name={name}><Btn main first icon="shuffle" label="Shuffle" onPress={() => play(`genre${lib ? `@${lib}` : ''}:${name}`, { shuffle: true, title: name })} /></Title><Tiles what="albums" want={{ genre: name, library: lib || undefined }} none={() => router.back()} /></View></Tint>;
 }

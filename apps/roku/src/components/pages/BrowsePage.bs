@@ -1,0 +1,108 @@
+import "pkg:/components/lib/net.bs"
+
+' Every library in one place.
+sub init()
+    m.on = "grid"
+    m.shelves = []
+    m.grid = new Grid(m.top, m.top, 62, "shelf")
+    m.links = new Strip(m.grid.inner, 0, 0, 880)
+    m.links.root.visible = false
+end sub
+sub enter()
+    ' A server from before this page has one tile for each kind.
+    if m.global.me.apart = invalid
+        items = []
+        for each k in [["movie", "Movies"], ["show", "TV shows"], ["music", "Music"]]
+            if k[0] <> "music" or m.global.me.hasMusic = true then items.push({ kind: k[0], name: k[1], library: 0, art: [] })
+        end for
+        show({ items: items, several: false })
+        return
+    end if
+    if m.shelves.count() = 0 then spin()
+    api("GET", "/browse", invalid, onShelves)
+end sub
+sub reload()
+    enter()
+end sub
+sub onShelves(res as object, ctx as dynamic)
+    clearMiddle()
+    if not res.ok
+        if m.shelves.count() = 0
+            middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        end if
+        return
+    end if
+    show(res.data)
+end sub
+sub show(d as object)
+    keep = m.shelves.count() = d.items.count()
+    m.shelves = d.items
+    m.linksY = ((m.shelves.count() + 2) \ 3) * m.grid.h + 6
+    ' When everything fits, nothing moves.
+    m.grid.most = larger(0, m.linksY + 70 - 478)
+    m.grid.set(m.shelves, keep)
+    if m.shelves.count() = 0
+        m.links.root.visible = false
+        middle({ title: "No libraries yet", text: pick(m.global.me.admin = true, "Add a folder of movies, shows or music in the web app, and it will appear here.", "The owner of this server has not added any that you can open.") })
+        return
+    end if
+    items = [{ id: "List", icon: "heart", label: "My list" }]
+    if able() then items.push({ id: "Playlists", icon: "queue", label: "Playlists" })
+    if d.several = true then items.push({ id: "apart", label: pick(d.apart = true, "Combine libraries", "Keep libraries separate"), quiet: true })
+    m.links.set(items)
+    place(m.links.root, 0, m.linksY)
+    m.links.root.visible = true
+    paint()
+end sub
+sub paint()
+    lit = m.top.isInFocusChain()
+    m.grid.focus(lit and m.on = "grid")
+    m.links.focus(lit and m.on = "links")
+    if m.shelves.count() = 0 then return
+    ' The buttons come up into view, and go again with the tiles.
+    if m.on = "links" then m.grid.slide.go(40, 10 - m.grid.most) else m.grid.settle()
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    if m.grid <> invalid then paint()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.shelves.count() = 0
+        if k = "OK" and m.midRow <> invalid
+            clearMiddle()
+            enter()
+            return true
+        end if
+        if k = "up" then toTabs()
+        return k = "up"
+    end if
+    if m.on = "links"
+        if k = "up"
+            m.on = "grid"
+            paint()
+        else if k = "left" or k = "right"
+            m.links.move(pick(k = "left", -1, 1))
+        else if k = "OK"
+            if m.links.id() = "apart" then keepApart(m.global.me.apart <> true, onApart) else go(m.links.id(), {})
+        end if
+        return k = "up" or k = "down" or k = "left" or k = "right" or k = "OK"
+    end if
+    if k = "down" and m.grid.ix \ 3 = (m.shelves.count() - 1) \ 3
+        m.on = "links"
+        paint()
+        return true
+    end if
+    if k = "left" or k = "right" or k = "up" or k = "down"
+        if not m.grid.go(k) and times = 0 then toTabs()
+        return true
+    end if
+    if k = "OK"
+        s = m.grid.item()
+        go(pick(s.kind = "movie", "Movies", pick(s.kind = "show", "Shows", "Music")), { library: s.library, title: s.name })
+        return true
+    end if
+    return false
+end function
+sub onApart(res as object, ctx as dynamic)
+    if res.ok then enter() else toast(res.error)
+end sub

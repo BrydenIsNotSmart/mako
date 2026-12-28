@@ -34,9 +34,9 @@ export function Rail<X>({ title, data, width, render, id, more, high = width * (
       ListFooterComponent={TV && more ? <Tap onPress={more} ring lit={{ backgroundColor: C.glassUp }} accessibilityLabel={`See all, ${title}`} style={{ width: 96, height: high, borderRadius: C.r(10), backgroundColor: C.glass, alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon n="right" size={22} /><T w={600} s={13}>See all</T></Tap> : undefined} />
   </TVFocusGuideView>;
 }
-export function Header({ title }: { title?: string }) {
+export function Header({ title, back }: { title?: string; /** Leads back to where somebody came from */ back?: () => void }) {
   const safe = useSafeAreaInsets(), me = useMe().data!, tvs = useMyTvs(); if (TV) return null;
-  return <View style={[st.row, { paddingTop: safe.top + 8, paddingBottom: 8, paddingHorizontal: PAD, gap: 14 }]}>{title ? <T w={800} s={28}>{title}</T> : <Brand />}<View style={{ flex: 1 }} />{tvs.length > 0 && <Tap hitSlop={10} onPress={() => router.push('/remote')} accessibilityLabel="TV remote"><Icon n="remote" size={24} /></Tap>}<Tap hitSlop={10} onPress={() => router.push('/search')} accessibilityLabel="Search"><Icon n="search" size={24} /></Tap><Tap hitSlop={5} onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`}><Avatar name={me.name} hue={me.hue} face={me.face} /></Tap></View>;
+  return <View style={[st.row, { paddingTop: safe.top + 8, paddingBottom: 8, paddingHorizontal: PAD, gap: 14 }]}>{back && <Tap hitSlop={10} onPress={back} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}{title ? <T w={800} s={28} numberOfLines={1} style={{ flex: 1 }}>{title}</T> : <><Brand /><View style={{ flex: 1 }} /></>}{tvs.length > 0 && <Tap hitSlop={10} onPress={() => router.push('/remote')} accessibilityLabel="TV remote"><Icon n="remote" size={24} /></Tap>}<Tap hitSlop={10} onPress={() => router.push('/search')} accessibilityLabel="Search"><Icon n="search" size={24} /></Tap><Tap hitSlop={5} onPress={() => router.push('/you')} accessibilityLabel={`${me.name}, account`}><Avatar name={me.name} hue={me.hue} face={me.face} /></Tap></View>;
 }
 /** The top of Home and Discover on a TV: what the remote is on. The title stays put, whatever arrives below it, and the rows start right under this. */
 export const CROWN = 144;

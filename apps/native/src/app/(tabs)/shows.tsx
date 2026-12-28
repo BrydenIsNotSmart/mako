@@ -1,2 +1,2 @@
-import { Library } from '../../library.tsx';
-export default () => <Library kind="show" />;
+import { LibraryTab } from '../../library.tsx';
+export default () => <LibraryTab kind="show" />;

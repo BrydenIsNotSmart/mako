@@ -96,9 +96,14 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
     let next = crate::collections::up_next(&app, &u).await?;
     if !next.is_empty() { rows.push(row("collections", "Next in your collections", next)); }
     let movies = fetch(&app, &u, "AND t.kind = 'movie' ORDER BY t.added DESC, t.id DESC LIMIT 24").await?;
-    if !movies.is_empty() { rows.push(row("movies", "New movies", js(&movies))); }
+    let split = split(&app, &u).await?;
+    if !split.iter().any(|l| l.1 == "movie") && !movies.is_empty() { rows.push(row("movies", "New movies", js(&movies))); }
     let shows = fetch(&app, &u, "AND t.kind = 'show' ORDER BY t.added DESC, t.id DESC LIMIT 24").await?;
-    if !shows.is_empty() { rows.push(row("shows", "New episodes", newest(&app, &shows).await?)); }
+    if !split.iter().any(|l| l.1 == "show") && !shows.is_empty() { rows.push(row("shows", "New episodes", newest(&app, &shows).await?)); }
+    for (id, kind, name) in &split {
+        let v = fetch(&app, &u.clone().within(*id), &format!("AND t.kind = '{kind}' ORDER BY t.added DESC, t.id DESC LIMIT 24")).await?; if v.is_empty() { continue; }
+        if kind == "movie" { rows.push(row(&format!("movies:{id}"), &format!("New in {name}"), js(&v))); } else { rows.push(row(&format!("shows:{id}"), &format!("New in {name}"), newest(&app, &v).await?)); }
+    }
     // Rows by genre appear once there is enough to fill one.
     let count: Vec<(String, i64)> = sqlx::query_as(&format!("SELECT g.value, COUNT(*) AS n FROM titles t, json_each(t.genres) g WHERE {} GROUP BY g.value HAVING n >= 6 ORDER BY n DESC LIMIT 6", u.sees())).fetch_all(&app.db).await?;
     let mut led: HashSet<i64> = HashSet::new();
@@ -116,6 +121,36 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
     Ok(Json(json!({ "continue": going, "hero": hero, "rows": rows, "empty": empty, "music": crate::listen::for_home(&app, &u).await? })))
 }
 
+/// The libraries this person may open: movies first, then shows and music.
+async fn libraries(app: &App, u: &User) -> R<Vec<(i64, String, String)>> {
+    let all: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, kind, name FROM libraries ORDER BY CASE kind WHEN 'movie' THEN 0 WHEN 'show' THEN 1 ELSE 2 END, id").fetch_all(&app.db).await?;
+    Ok(all.into_iter().filter(|l| u.may_open(l.0)).collect())
+}
+/// The libraries of movies and shows that get rows of their own, for whoever keeps them separate. One that is alone in its kind does not need that.
+async fn split(app: &App, u: &User) -> R<Vec<(i64, String, String)>> {
+    if !u.apart { return Ok(vec![]); }
+    let all = libraries(app, u).await?;
+    Ok(all.iter().filter(|l| l.1 != "music" && all.iter().filter(|x| x.1 == l.1).count() > 1).cloned().collect())
+}
+/// What the Browse page shows: one tile for every kind, or for every library when this person keeps them separate.
+pub async fn shelves(State(app): S, u: User) -> R<Json<Value>> {
+    let all = libraries(&app, &u).await?; let mut out = vec![];
+    for (id, kind, name) in &all {
+        let (only, name) = if u.apart { (*id, name.as_str()) } else { (0, match kind.as_str() { "movie" => "Movies", "show" => "TV shows", _ => "Music" }) };
+        if only == 0 && out.iter().any(|o: &Value| o["kind"] == json!(kind)) { continue; }
+        let me = u.clone().within(only);
+        let (count, art) = if kind == "music" { crate::listen::shelf(&app, &me).await? } else {
+            let of = format!("FROM titles t WHERE {} AND t.kind = '{kind}'", me.sees());
+            (sqlx::query_scalar(&format!("SELECT COUNT(*) {of}")).fetch_one(&app.db).await?, sqlx::query_as(&format!("SELECT t.poster, t.hue {of} AND t.poster IS NOT NULL ORDER BY t.added DESC, t.id DESC LIMIT 4")).fetch_all(&app.db).await?)
+        };
+        let count: i64 = count; let art: Vec<(String, Option<i64>)> = art;
+        out.push(json!({ "library": only, "kind": kind, "name": name, "count": count, "art": art.iter().map(|a| &a.0).collect::<Vec<_>>(), "hue": art.iter().find_map(|a| a.1) }));
+    }
+    // Only then does it make a difference whether they are kept separate.
+    let several = all.iter().any(|l| all.iter().filter(|x| x.1 == l.1).count() > 1);
+    Ok(Json(json!({ "items": out, "apart": u.apart, "several": several })))
+}
+
 /// Says under each show what is new about it: the last episode, or how many came in the last two weeks.
 async fn newest(app: &App, shows: &[Card]) -> R<Vec<Value>> {
     let ids = shows.iter().map(|c| c.id.to_string()).collect::<Vec<_>>().join(",");
@@ -127,8 +162,9 @@ async fn newest(app: &App, shows: &[Card]) -> R<Vec<Value>> {
 #[serde(default)]
 pub struct Browse { kind: String, genre: String, sort: String, unwatched: bool, list: bool, offset: i64, limit: i64, /// The first year of ten, like 1990
     decade: i64, /// "4k", "hd" or "sd"
-    quality: String }
-impl Default for Browse { fn default() -> Self { Browse { kind: String::new(), genre: String::new(), sort: "title".into(), unwatched: false, list: false, offset: 0, limit: 120, decade: 0, quality: String::new() } } }
+    quality: String, /// 0 is all of them
+    library: i64 }
+impl Default for Browse { fn default() -> Self { Browse { kind: String::new(), genre: String::new(), sort: "title".into(), unwatched: false, list: false, offset: 0, limit: 120, decade: 0, quality: String::new(), library: 0 } } }
 /// The place of the first title for each letter. Numbers and signs count as "#", and only those in front of the letters do.
 pub fn letters<'a>(first: impl Iterator<Item = &'a String>) -> Vec<(char, usize)> {
     let mut l: Vec<(char, usize)> = vec![];
@@ -139,6 +175,7 @@ pub fn letters<'a>(first: impl Iterator<Item = &'a String>) -> Vec<(char, usize)
     l
 }
 pub async fn titles(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<Value>> {
+    let u = u.within(q.library);
     let order = match q.sort.as_str() { "added" => "t.added DESC, t.id DESC", "year" => "t.year DESC, t.sort", "rating" => "t.rating DESC, t.sort", "runtime" => "t.runtime IS NULL, t.runtime, t.sort", "random" => "RANDOM()", _ => "t.sort, t.year" };
     let mut w = u.sees();
     if q.kind == "movie" || q.kind == "show" { w += &format!(" AND t.kind = '{}'", q.kind); }

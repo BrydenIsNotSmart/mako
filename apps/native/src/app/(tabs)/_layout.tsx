@@ -4,31 +4,35 @@ import { router, useFocusEffect } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 import { BackHandler, TVFocusGuideView } from 'react-native';
 import { useMe, useMusicState, type IconName } from '@mako/core';
-import { up } from '../../back.ts';
-import { Mini, useGround, useMini, useHasMusic, toNow } from '../../music.tsx';
+import { INSIDE, up } from '../../back.ts';
+import { Mini, useGround, useMini, toNow } from '../../music.tsx';
 import { TvBar } from '../../remote.tsx';
 import { Art, Avatar, Brand, Count, Icon, PAD, st, T, Tap, TV, useC } from '../../kit.tsx';
 
-const NAMES: Record<string, [IconName, string]> = { index: ['home', 'Home'], movies: ['film', 'Movies'], shows: ['shows', 'TV shows'], music: ['music', 'Music'], live: ['guide', 'Live TV'], discover: ['compass', 'Discover'] };
+const NAMES: Record<string, [IconName, string]> = { index: ['home', 'Home'], browse: ['browse', 'Browse'], live: ['guide', 'Live TV'], discover: ['compass', 'Discover'] };
 export default function Layout() {
-  const me = useMe().data!, tunes = useHasMusic(), mini = useMini();
+  const me = useMe().data!, mini = useMini();
   return <Tabs backBehavior="initialRoute" screenOptions={{ headerShown: false, lazy: true, tabBarPosition: TV ? 'top' : 'bottom', animation: 'none', sceneStyle: { backgroundColor: 'transparent', paddingTop: TV ? 62 : 0 } }} tabBar={(p) => {
     const active = p.state.routes[p.state.index], style = p.descriptors[active.key].options.tabBarStyle as { display?: string } | undefined; if (style?.display === 'none') return null;
-    const items = p.state.routes.filter((r) => NAMES[r.name] && (r.name !== 'live' || me.hasLive && (me.live || me.admin)) && (r.name !== 'discover' || me.discover) && (r.name !== 'music' || tunes)), count = (n: string) => (n === 'discover' ? me.waiting : 0), go = (r: (typeof items)[number]) => { if (!p.emitter.emit({ type: 'tabPress', target: r.key, canPreventDefault: true }).defaultPrevented) p.navigateToTab(r.key); };
-    return TV ? <TopBar items={items.map((r) => ({ key: r.key, id: r.name, name: NAMES[r.name][1], count: count(r.name), on: r.key === active.key, own: r.name === 'live', go: () => go(r) }))} /> : <><TvBar />{mini && <Mini />}<BottomBar items={items.map((r) => ({ key: r.key, icon: NAMES[r.name][0], name: NAMES[r.name][1], count: count(r.name), on: r.key === active.key, go: () => go(r) }))} /></>;
-  }}>{Object.keys(NAMES).map((n) => <Tabs.Screen key={n} name={n} />)}</Tabs>;
+    const items = p.state.routes.filter((r) => NAMES[r.name] && (r.name !== 'live' || me.hasLive && (me.live || me.admin)) && (r.name !== 'discover' || me.discover)), count = (n: string) => (n === 'discover' ? me.waiting : 0), go = (r: (typeof items)[number]) => { if (!p.emitter.emit({ type: 'tabPress', target: r.key, canPreventDefault: true }).defaultPrevented) p.navigateToTab(r.key); };
+    // The tab somebody came from, also when it is a library.
+    const lit = (n: string) => n === active.name || (n === 'browse' && INSIDE.includes(active.name)); up.back = () => { const last = p.state.routes.find((r) => r.name === up.trail.at(-2)); if (last) { up.trail.pop(); go(last); } return !!last; };
+    return TV ? <TopBar items={items.map((r) => ({ key: r.key, id: r.name, name: NAMES[r.name][1], count: count(r.name), on: lit(r.name), own: r.name === 'live', go: () => go(r) }))} at={active.name} /> : <><TvBar />{mini && <Mini />}<BottomBar items={items.map((r) => ({ key: r.key, icon: NAMES[r.name][0], name: NAMES[r.name][1], count: count(r.name), on: lit(r.name), go: () => go(r) }))} at={active.name} /></>;
+  }}>{[...Object.keys(NAMES), ...INSIDE].map((n) => <Tabs.Screen key={n} name={n} />)}</Tabs>;
 }
 interface Item { key: string; name: string; /** Shown next to the name when it is not 0 */ count: number; on: boolean; /** The screen takes the remote itself. */ own?: boolean; id?: string; go: () => void }
 type Node = View & { requestTVFocus?: () => void };
-function TopBar({ items }: { items: Item[] }) {
+/** Where somebody went. Whoever is at Browse again has left the library. */
+const useTrail = (at: string) => useEffect(() => { const gone = at === 'browse' ? [at, ...INSIDE] : [at]; up.trail = at === 'index' ? gone : [...up.trail.filter((x) => !gone.includes(x)), at]; }, [at]);
+function TopBar({ items, at }: { items: Item[]; /** The open page, which can be a library */ at: string }) {
   const C = useC(), me = useMe().data!, [here, setHere] = useState<Node | null>(null), nodes = useRef<Record<string, Node | null>>({}), was = useRef('');
   const lit = { onFocus: () => { up.lit = true; }, onBlur: () => { up.lit = false; } }, back = useRef((): boolean => false);
   // Changing tabs, or pressing Back to Home, leaves the remote on the tab that is now open. When the app starts, Home's first row has it.
   const on = items.find((t) => t.on);
-  useEffect(() => { const id = on?.id; if (id) up.trail = id === 'index' ? [id] : [...up.trail.filter((x) => x !== id), id]; }, [on?.id]);
+  useTrail(at);
   back.current = () => {
-    if (!up.lit) { if (up.step?.()) return true; const node = on && nodes.current[on.key]; node?.requestTVFocus?.(); return !!node; }
-    const last = items.find((t) => t.id === up.trail.at(-2)); if (last) { up.trail.pop(); last.go(); } return !!last;
+    if (!up.lit) { if (up.step?.()) return true; if (INSIDE.includes(at) && up.trail.at(-2) === 'browse') { up.enter = true; return up.back(); } const node = on && nodes.current[on.key]; node?.requestTVFocus?.(); return !!node; }
+    return up.back();
   };
   useFocusEffect(useCallback(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => back.current()); return () => { b.remove(); up.lit = false; }; }, []));
   useEffect(() => { if (!on) return; const start = !was.current, go = () => nodes.current[on.key]?.requestTVFocus?.(); was.current = on.key; setHere(nodes.current[on.key]); if (start || on.own) return; go(); const t = setTimeout(go, 60); return () => clearTimeout(t); }, [on?.key]);
@@ -47,7 +51,8 @@ function OnNow({ lit }: { lit: { onFocus: () => void; onBlur: () => void } }) {
   const C = useC(), s = useMusicState(), t = s.queue[s.index]?.track; if (!t) return null;
   return <Tap {...lit} onPress={toNow} accessibilityLabel={`${t.title}, open the player`} lit={{ backgroundColor: C.main }} style={[st.row, { height: 36, paddingLeft: 5, paddingRight: 13, gap: 8, borderRadius: C.pill, backgroundColor: C.glass, marginRight: 4 }]}>{(f) => <><Art title="" src={t.cover} square width={26} radius={13} /><Icon n={s.status === 'paused' ? 'pause' : 'volume'} size={16} color={f ? C.onMain : C.soft} /></>}</Tap>;
 }
-function BottomBar({ items }: { items: (Item & { icon: IconName })[] }) {
-  const C = useC(), ground = useGround();
+function BottomBar({ items, at }: { items: (Item & { icon: IconName })[]; at: string }) {
+  const C = useC(), ground = useGround(), inside = INSIDE.includes(at); useTrail(at);
+  useFocusEffect(useCallback(() => { if (!inside) return; const b = BackHandler.addEventListener('hardwareBackPress', () => up.back()); return () => b.remove(); }, [inside]));
   return <View style={{ flexDirection: 'row', backgroundColor: C.deep, paddingTop: 7, paddingBottom: ground + 5 }}>{items.map((t) => <Tap key={t.key} onPress={t.go} accessibilityRole="tab" accessibilityState={{ selected: t.on }} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 4 }}><View><Icon n={t.icon} size={23} color={t.on ? C.text : C.soft} />{t.count > 0 && <View style={{ position: 'absolute', left: 14, top: -5 }}><Count n={t.count} /></View>}</View><T w={600} s={11.5} c={t.on ? C.text : C.soft} maxFontSizeMultiplier={1.1}>{t.name}</T></Tap>)}</View>;
 }

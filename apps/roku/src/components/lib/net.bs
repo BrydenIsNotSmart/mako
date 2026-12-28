@@ -71,3 +71,10 @@ sub setPref(k as string, v as dynamic)
     s.write("prefs", FormatJson(p))
     s.flush()
 end sub
+' Whether libraries of one kind stay separate, for this person on every device.
+sub keepApart(on as boolean, done as dynamic)
+    me = m.global.me
+    me.apart = on
+    m.global.me = me
+    api("PATCH", "/me", { "apart": on }, done)
+end sub

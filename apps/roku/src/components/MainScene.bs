@@ -236,7 +236,11 @@ end sub
 ' ---- Which screen ----
 
 function isTab(name as string) as boolean
-    return name = "Home" or name = "Movies" or name = "Shows" or name = "Live" or name = "Discover" or name = "Music"
+    return name = "Home" or name = "Movies" or name = "Shows" or name = "Live" or name = "Discover" or name = "Music" or name = "Browse"
+end function
+' A library: a tab without a place in the bar. Browse leads to it.
+function isLibrary(name as string) as boolean
+    return name = "Movies" or name = "Shows" or name = "Music"
 end function
 ' Starts over with one screen.
 sub reset(name as string)
@@ -288,6 +292,17 @@ sub showPage(name as string, args = {} as object)
         end if
     end if
     p = m.kept[name]
+    ' One page for all movies, or for one library of them. Another library starts over.
+    if p <> invalid and isLibrary(name)
+        if args.library = invalid
+            args.library = p.args.library
+            args.title = p.args.title
+        else if p.args.library = invalid or p.args.library <> args.library
+            m.pages.removeChild(p)
+            m.kept.delete(name)
+            p = invalid
+        end if
+    end if
     if p = invalid
         p = make(name, args)
         if isTab(name) then m.kept[name] = p
@@ -312,7 +327,8 @@ sub onTrail(name as string)
     m.trail = []
     if name <> "Home"
         for each x in old
-            if x <> name then m.trail.push(x)
+            ' Whoever is at Browse again has left the library.
+            if x <> name and not (name = "Browse" and isLibrary(x)) then m.trail.push(x)
         end for
     end if
     m.trail.push(name)
@@ -356,6 +372,12 @@ sub onFreshMe(res as object, ctx as dynamic)
 end sub
 ' Back goes up one step at a time: first inside the page, then to the tabs, then to the tab before.
 sub stepUp()
+    ' Out of a library it goes back to its tile.
+    n = m.trail.count()
+    if m.stack.count() = 1 and isLibrary(m.stack[0].name) and not m.tabs.isInFocusChain() and n > 1 and m.trail[n - 2] = "Browse"
+        showPage("Browse", {})
+        return
+    end if
     if m.stack.count() = 1 and m.tabs.visible and not m.tabs.isInFocusChain() then m.tabs.setFocus(true) else goBack()
 end sub
 sub goBack()

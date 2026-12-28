@@ -9,7 +9,7 @@ import type { Sound } from './sound.ts';
 export const SQUARES = 'clamp(128px, 12.6vw, 196px)';
 export const useSound = () => ({ engine: useMusic().deck as Sound });
 /** The page something was started from. */
-export function whereFrom(from: string): string | null { const [what, id] = from.split(/:(.*)/s); return { album: `/music/album/${id}`, artist: `/music/artist/${id}`, popular: `/music/artist/${id}`, playlist: `/music/list/${id}`, genre: `/music/genre/${encodeURIComponent(id)}`, liked: '/music/songs/liked', top: '/music/songs/top', recent: '/music/songs/recent' }[what] ?? null; }
+export function whereFrom(from: string): string | null { const [whole, id] = from.split(/:(.*)/s), [what, lib] = whole.split('@'), at = lib ? `?in=${lib}` : ''; return { album: `/music/album/${id}`, artist: `/music/artist/${id}`, popular: `/music/artist/${id}`, playlist: `/music/list/${id}`, genre: `/music/genre/${encodeURIComponent(id)}${at}`, liked: '/music/songs/liked', top: '/music/songs/top', recent: '/music/songs/recent' }[what] ?? null; }
 /** Starts something, and says so when that does not work. */
 export function usePlay() { const m = useMusic(); return (from: string, o?: { shuffle?: boolean; at?: number; title?: string }) => attempt(m.start(from, o)); }
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router';
-import { accentOf, ago, avatar, BACK_NAMES, BACKS, bytes, CORNER_NAMES, CORNERS, faces, GENRES, genreHex, HUE, HUE_NAMES, HUES, LOGO_NAMES, LOGOS, palette, STYLE, plural, SKIP_LINES, span, useAct, useApi, useApps, useDevices, useInvites, useLibraries, useMe, useRecordings, useSend, useServer, useSettings, useSources, useStatus, useStyle, useUsers, type Access, type Alert, type AlertEvent, type AlertKind, type Asking, type GetApp, type IconName, type Library, type RemoteStatus, type Settings as Conf, type Step, type Style, type User } from '@mako/core';
+import { accentOf, ago, avatar, BACK_NAMES, BACKS, bytes, CORNER_NAMES, CORNERS, faces, GENRES, genreHex, HUE, HUE_NAMES, HUES, LOGO_NAMES, LOGOS, palette, STYLE, plural, SKIP_LINES, span, useAct, useApart, useApi, useApps, useDevices, useInvites, useLibraries, useMe, useRecordings, useSend, useServer, useSettings, useSources, useStatus, useStyle, useUsers, type Access, type Alert, type AlertEvent, type AlertKind, type Asking, type GetApp, type IconName, type Library, type RemoteStatus, type Settings as Conf, type Step, type Style, type User } from '@mako/core';
 import { attempt, Avatar, Bar, Confirm, Dialog, Field, I, Pop, prefs, Select, toast, useTitleTag, copy } from '../ui.tsx';
 import { Activity, Devices, Log, Overview, Pane, Wait } from './admin.tsx';
 import { AppPage } from '../platform.tsx';
@@ -210,7 +210,7 @@ async function square(f: File) {
 /** One tile of a choice, drawn the way it would look. */
 const lch = ([l, c]: readonly [number, number, ...unknown[]], h: number) => `oklch(${l} ${h < 0 ? 0 : c} ${h})`;
 function Appearance() {
-  const { style: s, able, change, reset } = useStyle(), set = (b: Partial<Style>) => attempt(change(b)), h = s.hue ?? HUE, own = JSON.stringify(s) === JSON.stringify(STYLE);
+  const { style: s, able, change, reset } = useStyle(), split = useApart(), set = (b: Partial<Style>) => attempt(change(b)), h = s.hue ?? HUE, own = JSON.stringify(s) === JSON.stringify(STYLE);
   if (!able) return <Pane title="Appearance" ><p className="soft">This server is too old to remember how you like Mako to look. Ask its owner to update it.</p></Pane>;
   const swatches = (label: string, list: { v: unknown; color: string; name: string }[], now: unknown, pick: (v: any) => void, more?: React.ReactNode) => <section className="group"><h2>{label}</h2><div className="hues" role="group" aria-label={label}>{list.map((x) => <button key={String(x.v)} style={{ background: x.color }} aria-pressed={now === x.v} aria-label={x.name} title={x.name} onClick={() => pick(x.v)} />)}{more}</div></section>;
   return <Pane title="Appearance" lead="Only for you, and the same on every device you are signed in on.">
@@ -220,6 +220,7 @@ function Appearance() {
     {swatches('Buttons and selection', [{ v: null, color: 'var(--text)', name: 'White' }, ...HUES.map((v) => { const [l, c] = accentOf(v).main; return { v, color: `oklch(${l} ${c} ${v})`, name: HUE_NAMES[v] }; })], s.accent, (accent) => set({ accent }))}
     {swatches('Logo', LOGOS.map((c, i) => ({ v: i ? c : null, color: c, name: LOGO_NAMES[i] })), s.logo, (logo) => set({ logo }), <Own value={s.logo ?? LOGOS[0]} on={!!s.logo && !LOGOS.includes(s.logo)} set={(logo) => set({ logo })} />)}
     <section className="group"><Switch title="Pages take on the color of their artwork" hint="A movie's page leans towards the colors of its picture." on={s.art} set={(art) => set({ art })} /><Switch title="Color the guide by kind of program" hint="Off, what is on now is a little lighter than what comes later." on={s.guide} set={(guide) => set({ guide })} />{s.guide && <p className="kinds">{GENRES.map(([g, name]) => <span key={g}><i style={{ background: genreHex(g)! }} />{name}</span>)}</p>}</section>
+    {split.able && <section className="group"><h2>Browsing</h2><Switch title="Keep libraries separate" hint="Every library gets its own place in Browse and its own row on Home. Off, all your movies are together, and so are all your shows and all your music." on={split.apart} set={(v) => attempt(split.set(v))} /></section>}
     {!own && <div><button className="btn" onClick={() => attempt(reset())}><I n="replay" />Back to Mako's own look</button></div>}
   </Pane>;
 }

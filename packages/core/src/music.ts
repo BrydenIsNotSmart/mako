@@ -23,7 +23,7 @@ export interface MusicListPage extends MusicList { tracks: Track[] }
 export interface Lyrics { lines: { at: number | null; text: string }[]; synced: boolean; from: string }
 export interface MusicHits { artists: Artist[]; albums: Album[]; tracks: Track[] }
 export interface MusicPage<T> { total: number; items: T[]; letters: [string, number][]; genres?: string[]; decades?: number[]; duration?: number }
-export interface MusicBrowse { sort?: string; genre?: string; liked?: boolean; decade?: number }
+export interface MusicBrowse { sort?: string; genre?: string; liked?: boolean; decade?: number; /** Only this library */ library?: number }
 
 /* ---------- Words ---------- */
 
@@ -255,7 +255,7 @@ export function useQuiet(video: boolean, pause: () => void) {
   useEffect(() => { if (video) m.pause(); }, [video, m]); useEffect(() => { if (on && !was.current) stop.current(); was.current = on; }, [on]);
 }
 
-export const useMusicFront = () => useGet<MusicFront>(['music', 'front'], '/music', { stale: 5_000 });
+export const useMusicFront = (library = 0) => useGet<MusicFront>(['music', 'front', library], `/music${query({ library: library || undefined })}`, { stale: 5_000 });
 export const useAlbum = (id: number) => useGet<AlbumPage>(['music', 'album', id], `/music/albums/${id}`, { stale: 10_000 });
 export const useArtist = (id: number) => useGet<ArtistPage>(['music', 'artist', id], `/music/artists/${id}`, { stale: 10_000 });
 export const useMusicLists = (on = true) => useGet<{ lists: MusicList[]; liked: number; heard: number }>(['music', 'lists'], on ? '/music/playlists' : null, { stale: 2_000 });

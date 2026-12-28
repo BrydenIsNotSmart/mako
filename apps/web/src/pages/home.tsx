@@ -42,7 +42,7 @@ export function HomePage() {
     </section>}
     {h.continue.length > 1 && <Rail title="Continue watching" width="clamp(210px, 21vw, 330px)" mid="38%">{h.continue.slice(1).map((c) => <li key={c.id}><GoingCard c={c} sub={c.episode ? episodeLine(c.episode) : c.runtime && c.progress ? `${span(c.runtime * 60 * (1 - c.progress))} left` : c.year} /></li>)}</Rail>}
     {now.data && now.data.length > 0 && <Rail title="On now" more="/live" width="clamp(230px, 19vw, 290px)" mid="50%">{now.data.map((c) => <li key={c.id}><NowCard c={c} onClick={() => go(`/live?ch=${c.id}`)} /></li>)}</Rail>}
-    {h.rows.filter((r) => r.id !== 'together').map((r) => <Rail key={r.id} title={r.title} more={r.id === 'list' ? '/list' : r.id === 'movies' ? '/movies?sort=added' : r.id === 'shows' ? '/shows?sort=added' : r.id === 'collections' ? '/collections' : undefined} width={POSTERS}>{r.items.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</Rail>)}
+    {h.rows.filter((r) => r.id !== 'together').map((r) => <Rail key={r.id} title={r.title} more={r.id === 'list' ? '/list' : /^(movies|shows)/.test(r.id) ? r.id.replace(/^(\w+)(:(\d+))?$/, (_, k, __, n) => `/${k}?sort=added${n ? `&in=${n}` : ''}`) : r.id === 'collections' ? '/collections' : undefined} width={POSTERS}>{r.items.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</Rail>)}
     {!!h.music?.again.length && <MusicRail more="/music" r={{ id: 'again', title: 'Listen again', kind: 'album', items: h.music.again }} />}{!!h.music?.new.length && <MusicRail more="/music/albums?sort=added" r={{ id: 'new', title: 'New music', kind: 'album', items: h.music.new }} />}
   </>;
 }

@@ -41,8 +41,8 @@ function Pocket({ h, now, refresh }: Props & { refresh: () => Promise<unknown> }
       </View>}
       {h.continue.length > 1 && <Rail title="Continue watching" data={h.continue.slice(1)} width={WIDE} id={(c) => c.id} render={(c) => <Going c={c} />} />}
       {now.length > 0 && <Rail title="On now" data={now} width={WIDE} id={(c) => c.id} render={(c) => <Now c={c} />} more={() => router.navigate('/live')} />}
-      {h.rows.filter((r) => r.id !== 'together').map((r) => <Rail key={r.id} title={r.title} data={r.items} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} more={r.id === 'list' ? () => router.push('/list') : r.id === 'movies' ? () => router.navigate('/movies') : r.id === 'shows' ? () => router.navigate('/shows') : undefined} />)}
-      {tunesOf(h).map((r) => <MusicRail key={r.id} r={r} more={() => router.navigate('/music')} />)}
+      {h.rows.filter((r) => r.id !== 'together').map((r) => <Rail key={r.id} title={r.title} data={r.items} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} more={r.id === 'list' ? () => router.push('/list') : /^(movies|shows)/.test(r.id) ? () => { const [k, id] = r.id.split(':'); router.navigate({ pathname: k === 'movies' ? '/movies' : '/shows', params: { in: id ?? '0' } }); } : undefined} />)}
+      {tunesOf(h).map((r) => <MusicRail key={r.id} r={r} more={() => router.navigate({ pathname: '/music', params: { in: '0' } })} />)}
     </Animated.ScrollView>
   </View>;
 }

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { FlatList, ScrollView, TVFocusGuideView, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { plural, query, useApi, useMe, useMusic, useMusicAct, useMusicFront, useMusicLists, useMusicPages, type Album, type Artist, type MusicBrowse, type MusicFront, type MusicPage, type Track } from '@mako/core';
-import { useFilterRow } from '../../back.ts';
+import { plural, query, useApi, useMe, useMusic, useMusicAct, useMusicFront, useMusicLists, useMusicPages, useShelf, type Album, type Artist, type MusicBrowse, type MusicFront, type MusicPage, type Track } from '@mako/core';
+import { toBrowse, useFilterRow } from '../../back.ts';
 import { BoneGrid, Header, Rail, Ring, useGrid } from '../../cards.tsx';
 import { attempt, Bone, BoneRail, BoneRows, Bones, Btn, Chip, Failed, Group, Icon, Line, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC } from '../../kit.tsx';
 import { Naming } from '../../menu.tsx';
@@ -14,22 +14,24 @@ const TABS = [['', 'For you'], ['albums', 'Albums'], ['artists', 'Artists'], ['t
 type Tab = (typeof TABS)[number][0]; type What = 'albums' | 'artists' | 'tracks';
 const SORTS: Record<What, [string, string][]> = { albums: [['title', 'By name'], ['artist', 'By artist'], ['added', 'Newest first'], ['year', 'By year'], ['played', 'Most played']], artists: [['title', 'By name'], ['added', 'Newest first'], ['played', 'Most played']], tracks: [['title', 'By name'], ['artist', 'By artist'], ['album', 'By album'], ['added', 'Newest first'], ['played', 'Most played'], ['duration', 'Shortest first']] };
 
-export default function Music() {
-  const me = useMe().data!, front = useMusicFront(), act = useMusicAct(), play = usePlay(), asked = useLocalSearchParams<{ tab?: Tab }>().tab, [tab, setTab] = useState<Tab>(asked ?? ''), chip = useFilterRow(), [menu, setMenu] = useState(false), [sorts, setSorts] = useState<Record<What, string>>(() => ({ albums: prefs.get('music.sort.albums', 'title'), artists: prefs.get('music.sort.artists', 'title'), tracks: prefs.get('music.sort.tracks', 'title') })), [liked, setLiked] = useState(false), [decade, setDecade] = useState<number>(), [genre, setGenre] = useState(''), [top, setTop] = useState<MusicPage<unknown>>();
+/** `in` is the library it shows, for those who keep theirs separate, and another one starts over. */
+export default function Page() { const id = Number(useLocalSearchParams<{ in?: string }>().in) || 0; return <Music key={id} id={id} />; }
+function Music({ id }: { id: number }) {
+  const me = useMe().data!, { library, name } = useShelf('music', id), front = useMusicFront(library), act = useMusicAct(), play = usePlay(), asked = useLocalSearchParams<{ tab?: Tab }>().tab, [tab, setTab] = useState<Tab>(asked ?? ''), chip = useFilterRow(), [menu, setMenu] = useState(false), [sorts, setSorts] = useState<Record<What, string>>(() => ({ albums: prefs.get('music.sort.albums', 'title'), artists: prefs.get('music.sort.artists', 'title'), tracks: prefs.get('music.sort.tracks', 'title') })), [liked, setLiked] = useState(false), [decade, setDecade] = useState<number>(), [genre, setGenre] = useState(''), [top, setTop] = useState<MusicPage<unknown>>();
   const row = useRef<ComponentRef<typeof ScrollView>>(null), spots = useRef<Partial<Record<Tab, number>>>({});
   // On a phone not all of them fit, so the chosen one comes to where its neighbors show too.
   useEffect(() => { if (!TV) row.current?.scrollTo({ x: Math.max(0, (spots.current[tab] ?? 0) - 90), animated: true }); }, [tab]);
   useFocusEffect(useCallback(() => { void act.fresh('front', 'lists'); }, []));
   if (front.error && !front.data) return <Failed error={front.error} retry={() => void front.refetch()} />;
-  const f = front.data, what: What | null = tab === 'albums' || tab === 'artists' || tab === 'tracks' ? tab : null, narrow = liked || !!decade || !!genre, clear = () => { setLiked(false); setDecade(undefined); setGenre(''); }, want: MusicBrowse = { sort: what ? sorts[what] : undefined, genre: genre || undefined, liked: liked || undefined, decade };
-  if (f && !f.counts.tracks) return <View style={{ flex: 1 }}><Header title="Music" /><Middle title="No music yet" text={me.admin ? 'Add the folder where your music is kept in the web app, and it will appear here.' : 'The owner of this server has not added any.'} /></View>;
-  return <View style={{ flex: 1 }}><Header title="Music" />
+  const f = front.data, what: What | null = tab === 'albums' || tab === 'artists' || tab === 'tracks' ? tab : null, narrow = liked || !!decade || !!genre, clear = () => { setLiked(false); setDecade(undefined); setGenre(''); }, want: MusicBrowse = { sort: what ? sorts[what] : undefined, genre: genre || undefined, liked: liked || undefined, decade, library: library || undefined };
+  if (f && !f.counts.tracks) return <View style={{ flex: 1 }}><Header title={name} back={toBrowse} /><Middle title="No music yet" text={me.admin ? 'Add the folder where your music is kept in the web app, and it will appear here.' : 'The owner of this server has not added any.'} /></View>;
+  return <View style={{ flex: 1 }}><Header title={name} back={toBrowse} />
     <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight style={[st.row, { paddingLeft: TV ? PAD : PAD - 3, paddingRight: PAD, paddingBottom: 6, gap: 8, minHeight: TV ? undefined : 50 }]}>
-      {TV && <T w={800} s={24} style={{ marginRight: 10 }}>Music</T>}
+      {TV && <T w={800} s={24} style={{ marginRight: 10 }}>{name}</T>}
       <ScrollView ref={row} {...STEPS} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 3, padding: 3 }}>{TABS.map(([k, n]) => <View key={k} onLayout={(e) => { spots.current[k] = e.nativeEvent.layout.x; }}><Chip {...chip(k === tab)} label={n} on={k === tab} onPress={() => { setTab(k); clear(); }} /></View>)}</ScrollView>
-      {what ? <Btn {...chip()} icon="filter" accessibilityLabel="Sort and filter" on={narrow} onPress={() => setMenu(true)} /> : tab === '' && <Btn {...chip()} icon="shuffle" label={TV ? 'Shuffle all' : undefined} accessibilityLabel="Shuffle all" onPress={() => play('all', { shuffle: true })} />}
+      {what ? <Btn {...chip()} icon="filter" accessibilityLabel="Sort and filter" on={narrow} onPress={() => setMenu(true)} /> : tab === '' && <Btn {...chip()} icon="shuffle" label={TV ? 'Shuffle all' : undefined} accessibilityLabel="Shuffle all" onPress={() => play(library ? `all@${library}` : 'all', { shuffle: true })} />}
     </TVFocusGuideView>
-    {!f ? <Bones><BoneRail w={SQUARE} h={SQUARE} /><BoneRail w={SQUARE} h={SQUARE} /><Bone w={0} h={0} /></Bones> : tab === '' ? <ForYou f={f} open={setTab} /> : what === 'tracks' ? <Songs key="tracks" want={want} learn={setTop} none={() => clear()} /> : what ? <Tiles key={what} what={what} want={want} learn={setTop} none={() => clear()} /> : tab === 'lists' ? <Lists /> : <Genres f={f} />}
+    {!f ? <Bones><BoneRail w={SQUARE} h={SQUARE} /><BoneRail w={SQUARE} h={SQUARE} /><Bone w={0} h={0} /></Bones> : tab === '' ? <ForYou f={f} open={setTab} lib={library} /> : what === 'tracks' ? <Songs key="tracks" want={want} learn={setTop} none={() => clear()} /> : what ? <Tiles key={what} what={what} want={want} learn={setTop} none={() => clear()} /> : tab === 'lists' ? <Lists /> : <Genres f={f} lib={library} />}
     {what && <Sheet open={menu} title="Sort and filter" onClose={() => setMenu(false)}>{SORTS[what].map(([v, n]) => <Line key={v} first={sorts[what] === v} on={sorts[what] === v} label={n} onPress={() => { prefs.set(`music.sort.${what}`, v); setSorts({ ...sorts, [what]: v }); setMenu(false); }} />)}
       <Group title="Show" /><Line on={liked} label="Only what I like" onPress={() => setLiked(!liked)} />
       {!!top?.decades?.length && <><Group title="From the" /><Wraps>{top.decades.map((d) => <Chip key={d} label={`${d}s`} on={d === decade} onPress={() => setDecade(d === decade ? undefined : d)} />)}</Wraps></>}
@@ -39,11 +41,11 @@ export default function Music() {
 }
 const Wraps = ({ children }: { children: React.ReactNode }) => <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, rowGap: TV ? 4 : 10, paddingHorizontal: 8, paddingVertical: 4 }}>{children}</TVFocusGuideView>;
 
-function ForYou({ f, open }: { f: MusicFront; open: (t: Tab) => void }) {
+function ForYou({ f, open, lib }: { f: MusicFront; lib: number; open: (t: Tab) => void }) {
   const w = TV ? 190 : 170;
   return <ScrollView {...STEPS} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: TV ? 60 : 30 }}>
     {f.rows.map((r) => <MusicRail key={r.id} r={r} more={r.id === 'new' ? () => open('albums') : r.id === 'artists' ? () => open('artists') : r.id === 'top' ? () => router.push('/music/songs/top') : undefined} />)}
-    {f.genres.length > 1 && <Rail title="Genres" more={() => open('genres')} data={f.genres.slice(0, 20)} width={w} high={w / 2} id={(g) => g.name} render={(g) => <GenreTile g={g} width={w} />} />}
+    {f.genres.length > 1 && <Rail title="Genres" more={() => open('genres')} data={f.genres.slice(0, 20)} width={w} high={w / 2} id={(g) => g.name} render={(g) => <GenreTile g={g} width={w} lib={lib} />} />}
     <T soft s={13} style={{ paddingHorizontal: PAD, marginTop: 22 }}>{[plural(f.counts.artists, 'artist'), plural(f.counts.albums, 'album'), plural(f.counts.tracks, 'song')].join(' · ')}</T>
   </ScrollView>;
 }
@@ -81,4 +83,4 @@ function Lists() {
 }
 function Auto({ icon, name, note, hue, width, go }: { icon: IconName; name: string; note: string; hue?: number; width: number; go: () => void }) { const C = useC(); return <Tap scrollSnapAlign="center" onPress={go} grow={1.05} accessibilityLabel={name} style={{ width }}>{(f) => <><Ring on={f}><View style={{ width, height: width, borderRadius: C.r(10), backgroundColor: hue === undefined ? C.glass : AUTO_INK[hue], alignItems: 'center', justifyContent: 'center' }}><Icon n={icon} size={width * 0.32} color="#fff" /></View></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{name}</T><T soft s={12.5} numberOfLines={1}>{note}</T></>}</Tap>; }
 const AUTO_INK: Record<number, string> = { 12: '#a8425a', 150: '#2f7f5b', 264: '#4663b8' };
-function Genres({ f }: { f: MusicFront }) { const { cols } = useGrid(), n = TV ? 5 : Math.max(2, Math.floor(cols / 1.6)), [w, setW] = useState(0), gap = 12; return <ScrollView {...STEPS} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40, paddingHorizontal: PAD, paddingTop: 10 }}><View onLayout={(e) => setW(Math.floor((e.nativeEvent.layout.width - gap * (n - 1)) / n))} style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>{w > 0 && f.genres.map((g) => <GenreTile key={g.name} g={g} width={w} />)}</View></ScrollView>; }
+function Genres({ f, lib }: { f: MusicFront; lib: number }) { const { cols } = useGrid(), n = TV ? 5 : Math.max(2, Math.floor(cols / 1.6)), [w, setW] = useState(0), gap = 12; return <ScrollView {...STEPS} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40, paddingHorizontal: PAD, paddingTop: 10 }}><View onLayout={(e) => setW(Math.floor((e.nativeEvent.layout.width - gap * (n - 1)) / n))} style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>{w > 0 && f.genres.map((g) => <GenreTile key={g.name} g={g} width={w} lib={lib} />)}</View></ScrollView>; }

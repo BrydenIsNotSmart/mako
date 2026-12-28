@@ -135,6 +135,10 @@ The server keeps the clock and forgets the group when the last one leaves. It al
 
 The menu on any poster, episode or season has "Add to a playlist". A playlist holds movies and episodes in any order, up to whole shows, and plays one after the other or shuffled. It is yours alone until you share it with the family; they can then play it, and everyone still only sees what they may open. Shows can be shuffled without a playlist.
 
+## Libraries
+
+All libraries are in the Browse tab. Several of one kind are shown together: two movie libraries are one tile called Movies. Whoever would rather have them apart switches on Keep libraries separate, under Appearance or on the Browse page. It counts for that person, on all their devices.
+
 ## Music
 
 Add a library of the kind Music and choose its folder. The usual layout is `Music/Artist/Album/01 Song.flac`, but Mako goes by what the files say about themselves first, and by folders and names where they say nothing. It reads MP3, FLAC, AAC, Apple Lossless, Ogg, Opus, WAV, AIFF, WMA and more, and never changes a file. An album that is there twice shows each song once, from the better file.

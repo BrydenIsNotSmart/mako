@@ -1,11 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { keepPreviousData, QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, query, type Api } from './api.ts';
+import { plural } from './format.ts';
 import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, type Facts } from './details.ts';
 import { STYLE, styleOf, type Style } from './theme.ts';
 import type { Playback } from './playback.ts';
-import type { ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Settings, Sources, Status, Title, User } from './types.ts';
+import type { ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 const Ctx = createContext<Api | null>(null);
@@ -24,6 +25,26 @@ export function useHome() {
 }
 export const useOnNow = (on: boolean) => useGet<OnNow[]>(['now'], on ? '/live/now' : null, { poll: 60_000 });
 export const useRecap = (year?: number) => useGet<Recap>(['recap', year], `/me/recap${query({ year, tz: -new Date().getTimezoneOffset() })}`, { keep: true });
+const KINDS = { movie: ['/movies', 'Movies', 'movie'], show: ['/shows', 'TV shows', 'show'], music: ['/music', 'Music', 'album'] } as const;
+/** Where a tile of the Browse page leads. */
+export const shelfPath = (s: Pick<Shelf, 'kind' | 'library'>) => KINDS[s.kind][0] + (s.library ? `?in=${s.library}` : '');
+export const shelfLine = (s: Shelf) => (s.count === null ? '' : plural(s.count, KINDS[s.kind][2]));
+/** What the Browse page shows. A server from before that page has one tile for each kind. */
+export function useShelves() {
+  const me = useMe().data, q = useGet<Shelves>(['browse', me?.apart], me?.apart === undefined ? null : '/browse', { stale: 5_000, keep: true }), music = me?.hasMusic;
+  const old = useMemo((): Shelves => ({ apart: false, several: false, items: (['movie', 'show', ...(music ? ['music' as const] : [])] as const).map((kind) => ({ kind, library: 0, name: KINDS[kind][1], count: null, art: [], hue: null })) }), [music]);
+  return { ...q, data: me && me.apart === undefined ? old : q.data };
+}
+/** The library a page is about, by the number in its address. One that is gone, or not kept separate any more, is everything of its kind. */
+export function useShelf(kind: Kind | 'music', id: number) {
+  const q = useShelves(), it = id ? q.data?.items.find((s) => s.library === id && s.kind === kind) : undefined;
+  return { library: it || !q.data ? id : 0, name: it?.name ?? KINDS[kind][1] };
+}
+/** Whether libraries stay separate, for this person on every device. */
+export function useApart() {
+  const api = useApi(), qc = useQueryClient(), me = useMe().data;
+  return { able: me?.apart !== undefined, apart: !!me?.apart, set: async (apart: boolean) => { qc.setQueryData<Me>([api.key, 'me'], (m) => m && { ...m, apart }); try { await api.patch('/me', { apart }); } finally { await Promise.all(['me', 'browse', 'home'].map((k) => qc.invalidateQueries({ queryKey: [api.key, k] }))); } } };
+}
 export const useCollections = () => useGet<Collection[]>(['collections'], '/collections');
 export const useCollection = (id: number) => useGet<CollectionPage>(['collection', id], `/collections/${id}`, { stale: 2_000 });
 export const useTitle = (id: number) => useGet<Title>(['title', id], `/titles/${id}`, { stale: 2_000 });
@@ -74,7 +95,7 @@ export function useRequests(on = true) { const q = useGet<Requests>(['requests']
 function useAgain(on: boolean, refetch: () => unknown) { useEffect(() => { if (!on) return; const t = setInterval(() => void refetch(), 6_000); return () => clearInterval(t); }, [on, refetch]); }
 export const useApps = () => useGet<{ radarr: GetApp; sonarr: GetApp }>(['apps'], '/apps', { stale: 0 });
 
-export interface Browse { kind: Kind | ''; genre: string; sort: string; unwatched: boolean; list?: boolean; /** The first year of ten */ decade?: number; quality?: '4k' | 'hd' | 'sd' | '' }
+export interface Browse { kind: Kind | ''; genre: string; sort: string; unwatched: boolean; list?: boolean; /** Only this library */ library?: number; /** The first year of ten */ decade?: number; quality?: '4k' | 'hd' | 'sd' | '' }
 const PAGE = 120;
 export function useTitles(b: Browse) {
   const api = useApi();

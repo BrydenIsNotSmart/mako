@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { bytes, plural, QUALITIES, SKIP_LINES, SOUND_QUALITIES, STEREO, useApi, useMe, useMusic, useSend, type Me } from '@mako/core';
-import { Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, STEPS, T, Tap, toast, TV } from '../kit.tsx';
+import { bytes, plural, QUALITIES, SKIP_LINES, SOUND_QUALITIES, STEREO, useApart, useApi, useMe, useMusic, useSend, type Me } from '@mako/core';
+import { attempt, Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, STEPS, T, Tap, toast, TV } from '../kit.tsx';
 import { useMayKeep } from '../downloads.tsx';
 import { useKept } from '../kept.ts';
 import { useHasMusic } from '../music.tsx';
@@ -13,7 +13,7 @@ import { UpdateLine } from '../update.tsx';
 import { deviceCaps } from '../../modules/caps';
 
 export default function You() {
-  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), kept = useKept(), keeps = useMayKeep(), [sheet, setSheet] = useState<'quality' | 'sound' | 'link' | 'leave' | null>(null), tunes = useHasMusic(), m = useMusic();
+  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), kept = useKept(), keeps = useMayKeep(), [sheet, setSheet] = useState<'quality' | 'sound' | 'link' | 'leave' | null>(null), tunes = useHasMusic(), m = useMusic(), split = useApart();
   return <ScrollView {...STEPS} contentContainerStyle={{ paddingTop: safe.top + (TV ? 36 : 12), paddingBottom: safe.bottom + 30, paddingHorizontal: PAD - 12, alignSelf: 'center', width: '100%', maxWidth: 620 }}>
     <View style={[st.row, { gap: 14, paddingHorizontal: 12, marginBottom: 10 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<Avatar name={me.name} hue={me.hue} face={me.face} size={52} /><View style={{ flex: 1 }}><T w={800} s={24}>{me.name}</T><T soft s={14}>{s.name} · {api.base.startsWith('https') ? 'Away from home' : 'At home'}</T></View></View>
     <Line first icon="heart" label="My list" onPress={() => router.push('/list')} />
@@ -22,6 +22,7 @@ export default function You() {
     {!TV && (keeps || kept.length > 0) && <Line icon="save" label="Downloads" hint={kept.length ? `${plural(kept.length, 'video')}, ${bytes(kept.reduce((n, k) => n + k.got, 0))}` : 'To watch without a connection'} onPress={() => router.push('/downloads')} />}
     {me.discover && <Line icon="list" label="Requests" hint={me.waiting ? `${me.waiting} waiting for your answer` : undefined} onPress={() => router.push('/requests')} />}
     <Line icon="user" label="Profile picture" onPress={() => router.push('/face')} /><Line icon="brush" label="Appearance" hint="Colors, corners and the guide" onPress={() => router.push('/look')} />
+    {split.able && <Line icon="browse" label="Keep libraries separate" hint={split.apart ? 'On' : 'Off, libraries of one kind are shown together'} onPress={() => attempt(split.set(!split.apart))} />}
     {!TV && <Line icon="remote" label="TV remote" hint="Use this phone to control a TV that has Mako open" onPress={() => router.push('/remote')} />}
     {!TV && <Line icon="tv" label="Sign in a TV" hint="Enter the code the TV shows" onPress={() => setSheet('link')} />}
     <Group title="On this device" />

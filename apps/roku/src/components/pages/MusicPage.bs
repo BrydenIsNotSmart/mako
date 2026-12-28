@@ -11,14 +11,25 @@ sub init()
     m.rails = []
     m.items = []
     m.rowH = 50
-    text(m.top, { t: "Music", s: 24, w: "800", x: 40, y: 62, h: 38 })
-    m.chips = new Strip(m.top, 132, 64, 600, "chip")
     m.tools = new Strip(m.top, 0, 62, 300)
+    m.only = 0
     m.clip = group(m.top, 0, 108)
     m.clip.clippingRect = [0, 0, 1920, 864]
 end sub
 sub enter()
     hear()
+    if m.chips = invalid
+        ' One library, for those who keep theirs separate, or all music.
+        called = "Music"
+        a = m.top.args
+        if some(a.library)
+            m.only = a.library
+            called = a.title
+        end if
+        l = text(m.top, { t: called, s: 24, w: "800", x: 40, y: 62, h: 38 })
+        x = 40 + widthOf(l) + 16
+        m.chips = new Strip(m.top, x, 64, larger(300, 732 - x), "chip")
+    end if
     if m.body = invalid then openTab("") else load(true)
 end sub
 sub leave()
@@ -75,12 +86,13 @@ function browseUrl(offset as integer, limit as integer) as string
     if m.liked then q += "&liked=true"
     if m.decade > 0 then q += "&decade=" + m.decade.toStr()
     if m.genre <> "" then q += "&genre=" + enc(m.genre)
+    if m.only > 0 then q += "&library=" + m.only.toStr()
     return q
 end function
 ' keep: only fresh contents, the remote stays where it is
 sub load(keep as boolean)
     m.asked += 1
-    path = "/music"
+    path = "/music" + pick(m.only > 0, "?library=" + m.only.toStr(), "")
     if browses() then path = browseUrl(0, clamp(m.items.count(), 120, 500))
     if m.tab = "lists" then path = "/music/playlists"
     api("GET", path, invalid, onLoaded, { n: m.asked, keep: keep })
@@ -258,7 +270,7 @@ sub scroll(now = false as boolean)
     end if
 end sub
 sub onLit(on as boolean)
-    if m.tools <> invalid then paint()
+    if m.chips <> invalid then paint()
 end sub
 sub onMusic()
     airRows(m.list)
@@ -307,7 +319,7 @@ function onKey(k as string, times as integer) as boolean
         end if
     else if m.on = "tools"
         id = m.tools.id()
-        if id = "all" then playSongs({ from: "all", shuffle: true, title: "All your music" })
+        if id = "all" then playSongs({ from: "all" + pick(m.only > 0, "@" + m.only.toStr(), ""), shuffle: true, title: "All your music" })
         if id = "filter" then filterSheet()
         if id = "new" then askFor({ title: "New playlist" }, onNamed)
     else if m.midRow <> invalid
@@ -376,7 +388,7 @@ function onBody(k as string, times as integer) as boolean
     if what = "mix"
         playSongs({ from: x.from, title: x.title })
     else if what = "genre"
-        go("Genre", { name: x.name })
+        go("Genre", { name: x.name, library: m.only })
     else if what = "track"
         onTrack(k, x)
     else if what = "list"

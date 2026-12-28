@@ -471,6 +471,67 @@ class GenreCard
     end sub
 end class
 
+' A library, or everything of one kind: its name, and the newest things in it fanned out on the right.
+class ShelfCard
+    root as object
+    back as object
+    sign as object
+    name as object
+    more as object
+    pics as object
+    ring as object
+    item as object
+    w as float
+    function new(parent as object, w = 284 as dynamic)
+        m.w = w
+        m.root = group(parent)
+        m.root.scaleRotateCenter = [w, 132]
+        m.back = slab(m.root, 0, 0, w, 132, 12, colors().raise)
+        m.sign = icon(m.root, "film", 15, 15, 22, "0xffffffff")
+        m.name = text(m.root, { s: 18, w: "800", x: 15, width: 110, lines: 2, c: "0xffffffff" })
+        m.more = text(m.root, { s: 13, c: "0xffffffc8", x: 15, y: 101, width: 110 })
+        m.pics = []
+        m.ring = halo(m.root, w, 132, 12)
+    end function
+    sub set(s as object)
+        m.item = s
+        hue = s.hue
+        if hue = invalid then hue = look().hue
+        if hue = invalid then hue = tokens().hue
+        paper = oklch(0.34, 0.06 * calmOf(hue), hue)
+        m.back.blendColor = paper
+        square = s.kind = "music"
+        m.sign.uri = "pkg:/images/icons/" + pick(square, "music", pick(s.kind = "show", "shows", "film")) + ".png"
+        for each p in m.pics
+            m.root.removeChild(p)
+        end for
+        m.pics = []
+        n = smaller(3, s.art.count())
+        ' The last one first, so the newest lies on top. Each is a little smaller, so its corners show only the tile.
+        for i = n - 1 to 0 step -1
+            h = pick(square, 92, 108) - i * 14
+            w = pick(square, h, h / 1.5)
+            x = m.w - 15 - pick(square, 92, 72) - (n - 1) * 26 + i * 26 + pick(square, 92, 72) - w
+            g = group(m.root, x, (132 - h) / 2)
+            pic(g, s.art[i], 0, 0, w, h, 320)
+            cut(g, w, h, 6, paper)
+            m.pics.push(g)
+        end for
+        m.root.appendChild(m.ring)
+        room = m.w - 27 - pick(n > 0, 15 + pick(square, 92, 72) + (n - 1) * 26, 0)
+        m.name.width = room * 2
+        m.more.width = room * 2
+        m.name.text = s.name
+        m.more.text = ""
+        if some(s.count) then m.more.text = timesOf(s.count, pick(square, "album", pick(s.kind = "show", "show", "movie")))
+        place(m.name, 15, pick(m.more.text = "", 118, 98) - heightOf(m.name))
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.03, 1.03], [1, 1])
+    end sub
+end class
+
 ' A music playlist, or a list that makes itself: { auto: icon, name, note, color }.
 class ListCard
     root as object
@@ -544,6 +605,7 @@ function newCard(kind as string, parent as object, w as dynamic) as object
     if kind = "artist" then return new PersonCard(parent, w)
     if kind = "genre" then return new GenreCard(parent, w)
     if kind = "list" then return new ListCard(parent, w)
+    if kind = "shelf" then return new ShelfCard(parent, w)
     return new PosterCard(parent, w)
 end function
 
@@ -687,19 +749,23 @@ class Grid
     kind as string
     cols as integer
     pool as integer
+    ' No further down than this, for a grid that shows its last rows together
+    most as float
     function new(host as object, parent as object, y as dynamic, kind = "poster" as string)
+        m.most = 9999999
         m.kind = kind
-        m.cols = pick(kind = "genre", 5, 7)
+        m.cols = pick(kind = "genre", 5, pick(kind = "shelf", 3, 7))
         m.pool = pick(kind = "poster", 28, 35)
         m.root = group(parent, 0, y)
         m.root.clippingRect = [0, 0, 1920, 1080 - y * 2]
         m.inner = group(m.root, 40, 10)
         m.slide = new Slide(host, m.inner)
-        m.w = pick(kind = "genre", 165, 113)
+        m.w = pick(kind = "genre", 165, pick(kind = "shelf", 284, 113))
         m.h = 113 * 1.5 + 42.5 + 18
         if kind = "album" or kind = "list" then m.h = 113 + 42.5 + 18
         if kind = "artist" then m.h = 92 + 42.5 + 18
         if kind = "genre" then m.h = 82.5 + 14
+        if kind = "shelf" then m.h = 132 + 14
         m.items = []
         m.slots = []
         m.shown = []
@@ -726,7 +792,7 @@ class Grid
             m.slots[i].focus(false)
         end for
         m.fill()
-        m.slide.go(40, 10 - m.top * m.h, true)
+        m.settle(true)
         if m.items.count() > 0 then m.slots[m.ix mod m.slots.count()].focus(m.lit)
     end sub
     ' More of the same list arrived.
@@ -773,9 +839,12 @@ class Grid
         m.top = n \ m.cols
         if moved then m.fill()
         m.slots[n mod m.slots.count()].focus(m.lit)
-        if moved then m.slide.go(40, 10 - m.top * m.h)
+        if moved then m.settle()
         return true
     end function
+    sub settle(now = false as boolean)
+        m.slide.go(40, 10 - smaller(m.top * m.h, m.most), now)
+    end sub
 end class
 
 ' Wide rows under each other: episodes, search results, recordings. Only those near the remote are drawn.

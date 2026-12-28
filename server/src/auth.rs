@@ -14,8 +14,12 @@ pub struct User { pub id: i64, pub name: String, pub admin: bool, pub hue: i64, 
     pub remote: bool, pub record: bool, /// Taking videos along on a phone
     pub download: bool, pub streams: i64, /// Asking for what is not here: 0 no, 1 when the owner agrees, 2 straight away
     pub request: i64, /// Cannot use the server for now
-    pub paused: bool, #[sqlx(default)] pub session: i64, #[sqlx(default)] pub device: String, #[sqlx(default)] pub platform: String }
+    pub paused: bool, #[sqlx(default)] pub session: i64, #[sqlx(default)] pub device: String, #[sqlx(default)] pub platform: String, /// Libraries of one kind stay separate instead of being shown as one
+    pub apart: bool, /// Only this library counts for now, 0 is all of them
+    #[sqlx(default)] pub only: i64 }
 impl User {
+    /// The same person looking into one library, so everything they are shown comes from there. 0 is all of them.
+    pub fn within(mut self, library: i64) -> User { self.only = library.max(0); self }
     pub fn json(&self) -> Value {
         json!({ "id": self.id, "name": self.name, "admin": self.admin, "hue": self.hue, "face": self.face, "maxAge": self.max_age, "live": self.live, "libraries": self.libs(), "remote": self.remote, "record": self.record, "download": self.download, "streams": self.streams, "request": self.request, "paused": self.paused })
     }
@@ -24,8 +28,8 @@ impl User {
     pub fn may_open(&self, library: i64) -> bool { library == 0 || self.admin || self.libs().is_none_or(|l| l.contains(&library)) }
     /// SQL that keeps a query on table alias `t` to titles this person may see. Built from integers only.
     pub fn sees(&self) -> String {
-        if self.admin { return "1".into(); }
-        let mut w = String::from("1");
+        let mut w = if self.only > 0 { format!("t.library_id = {}", self.only) } else { String::from("1") };
+        if self.admin { return w; }
         if self.libraries.is_some() {
             let ids = self.libs().unwrap_or_default().iter().map(i64::to_string).collect::<Vec<_>>().join(",");
             w += &format!(" AND t.library_id IN ({ids})");
@@ -44,7 +48,7 @@ impl User {
         Ok(())
     }
 }
-const COLS: &str = "u.id, u.name, u.admin, u.hue, u.face, u.look, u.max_age, u.live, u.libraries, u.remote, u.record, u.download, u.streams, u.request, u.paused";
+const COLS: &str = "u.id, u.name, u.admin, u.hue, u.face, u.look, u.max_age, u.live, u.libraries, u.remote, u.record, u.download, u.streams, u.request, u.paused, u.apart";
 
 /// Whoever is signed in; extracting `Admin` also requires the admin role.
 pub struct Admin(#[allow(dead_code)] pub User);
@@ -197,6 +201,7 @@ pub async fn me(State(app): S, u: User, from: Origin) -> R<Json<Value>> {
     v["addresses"] = json!(app.remote.addresses(&app));
     v["local"] = json!(from.local); v["look"] = json!(crate::look::Look::read(u.look.as_deref()));
     v["hasLive"] = json!(sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM channels)").fetch_one(&app.db).await? == 1);
+    v["apart"] = json!(u.apart);
     v["hasMusic"] = json!(crate::listen::has(&app, &u).await?);
     v["asks"] = crate::requests::asks(&app, &u); v["findsSubs"] = json!(crate::subtitles::on(&app)); v["discover"] = json!(crate::discover::may(&app, &u));
     v["waiting"] = json!(if u.admin { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM requests WHERE state = 'waiting'").fetch_one(&app.db).await? } else { 0 });
@@ -204,14 +209,15 @@ pub async fn me(State(app): S, u: User, from: Origin) -> R<Json<Value>> {
 }
 #[derive(Deserialize)]
 pub struct EditMe { name: Option<String>, hue: Option<i64>, face: Option<String>, /// Absent leaves it alone, null goes back to Mako's own
-    #[serde(default, deserialize_with = "given")] look: Option<Value>, password: Option<String>, current: Option<String> }
+    #[serde(default, deserialize_with = "given")] look: Option<Value>, apart: Option<bool>, password: Option<String>, current: Option<String> }
 fn given<'a, D: serde::Deserializer<'a>>(d: D) -> Result<Option<Value>, D::Error> { Value::deserialize(d).map(Some) }
 pub async fn edit_me(State(app): S, u: User, from: Origin, Json(b): Json<EditMe>) -> R<Json<Value>> {
     if let Some(h) = b.hue { sqlx::query("UPDATE users SET hue = ? WHERE id = ?").bind(h.rem_euclid(360)).bind(u.id).execute(&app.db).await?; }
     if let Some(l) = &b.look { crate::look::edit(&app, &u, l).await?; }
+    if let Some(a) = b.apart { sqlx::query("UPDATE users SET apart = ? WHERE id = ?").bind(a).bind(u.id).execute(&app.db).await?; }
     if let Some(f) = &b.face { crate::look::face(&app, &u, f).await?; }
     if let Some(n) = &b.name { rename(&app, u.id, n).await?; }
-    if b.look.is_some() || b.hue.is_some() || b.face.is_some() || b.name.is_some() { crate::look::tell(&app, &u).await?; }
+    if b.look.is_some() || b.apart.is_some() || b.hue.is_some() || b.face.is_some() || b.name.is_some() { crate::look::tell(&app, &u).await?; }
     if let Some(p) = b.password {
         let key = format!("pw:{}:{}", u.id, from.ip);
         app.auth.attempt(&key)?;

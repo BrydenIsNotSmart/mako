@@ -1,23 +1,25 @@
 import { useMemo, useState } from 'react';
 import { FlatList, ScrollView, TVFocusGuideView, View } from 'react-native';
-import { router } from 'expo-router';
-import { query, useApi, useMe, useTitles, type Browse, type Kind, type Page } from '@mako/core';
-import { useFilterRow } from './back.ts';
+import { router, useLocalSearchParams } from 'expo-router';
+import { query, useApi, useMe, useShelf, useTitles, type Browse, type Kind, type Page } from '@mako/core';
+import { toBrowse, useFilterRow } from './back.ts';
 import { BoneGrid, Header, Poster, useGrid } from './cards.tsx';
 import { attempt, Btn, Chip, Failed, Group, Line, Middle, PAD, Sheet, st, STEPS, T, toast, TV } from './kit.tsx';
 import { prefs } from './store.ts';
 
 const SORTS = [['title', 'By name'], ['added', 'Newest first'], ['year', 'By year'], ['rating', 'Best rated'], ['runtime', 'Shortest first'], ['random', 'Any order']] as const;
 const SIZES = [['4k', '4K'], ['hd', 'HD'], ['sd', 'SD']] as const;
-export function Library({ kind }: { kind: Kind | '' }) {
-  const name = kind === 'movie' ? 'Movies' : kind === 'show' ? 'TV shows' : 'My list', me = useMe().data!, api = useApi(), able = me.findsSubs !== undefined;
+/** The page of a tab. `in` is the library it shows, for those who keep theirs separate, and another one starts over. */
+export function LibraryTab({ kind }: { kind: Kind }) { const id = Number(useLocalSearchParams<{ in?: string }>().in) || 0; return <Library key={id} kind={kind} id={id} />; }
+export function Library({ kind, id = 0 }: { kind: Kind | ''; id?: number }) {
+  const shelf = useShelf(kind || 'movie', id), name = kind ? shelf.name : 'My list', me = useMe().data!, api = useApi(), able = me.findsSubs !== undefined;
   const [genre, setGenre] = useState(''), [sort, setSort] = useState(() => prefs.get(`sort.${kind}`, 'title')), [unwatched, setUnwatched] = useState(false), [decade, setDecade] = useState<number>(), [quality, setQuality] = useState<Browse['quality']>(''), [menu, setMenu] = useState(false), [busy, setBusy] = useState(false), chip = useFilterRow();
-  const want = { kind, genre, sort, unwatched, decade, quality, list: !kind }, r = useTitles(want), items = useMemo(() => { const seen = new Set<number>(); return r.data?.pages.flatMap((p) => p.items).filter((c) => !seen.has(c.id) && seen.add(c.id)) ?? []; }, [r.data]), top = r.data?.pages[0], { gap, cols, w } = useGrid(), narrow = unwatched || !!decade || !!quality, clear = () => { setUnwatched(false); setDecade(undefined); setQuality(''); };
+  const want = { kind, genre, sort, unwatched, decade, quality, list: !kind, library: shelf.library || undefined }, r = useTitles(want), items = useMemo(() => { const seen = new Set<number>(); return r.data?.pages.flatMap((p) => p.items).filter((c) => !seen.has(c.id) && seen.add(c.id)) ?? []; }, [r.data]), top = r.data?.pages[0], { gap, cols, w } = useGrid(), narrow = unwatched || !!decade || !!quality, clear = () => { setUnwatched(false); setDecade(undefined); setQuality(''); };
   /** One title out of everything that is shown now, for evenings when nobody can decide. */
   const surprise = () => { setBusy(true); attempt(api.get<Page>(`/titles${query({ ...want, sort: 'random', limit: 1 })}`).then((p) => { if (p.items[0]) router.push(`/title/${p.items[0].id}`); else toast('Nothing matches'); }).finally(() => setBusy(false))); };
   if (r.error && !top) return <Failed error={r.error} retry={() => void r.refetch()} />;
   const none = top && !items.length;
-  return <View style={{ flex: 1 }}><Header title={name} />
+  return <View style={{ flex: 1 }}><Header title={name} back={kind ? toBrowse : undefined} />
     <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight style={[st.row, { paddingLeft: TV ? PAD : PAD - 3, paddingRight: PAD, paddingBottom: 6, gap: 8 }]}>
       {TV && <T w={800} s={24} style={{ marginRight: 10 }}>{name}</T>}
       <ScrollView {...STEPS} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 3, padding: 3 }}><Chip {...chip(!genre)} label="All" on={!genre} onPress={() => setGenre('')} />{(items.length > 0 || genre || narrow) && top?.genres.map((g) => <Chip {...chip(g === genre)} key={g} label={g} on={g === genre} onPress={() => setGenre(g === genre ? '' : g)} />)}</ScrollView>
