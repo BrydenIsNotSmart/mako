@@ -38,6 +38,11 @@ tokio = { version = "1", features = ["time", "sync", "macros"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 webkit2gtk = { version = "3.0", features = ["v2_38"] }
+# The surface for the video, next to what GTK does on the same connection
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-egl = "0.32"
+wayland-protocols = { version = "0.32", features = ["client"] }
 
 [profile.release]
 lto = "thin"

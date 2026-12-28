@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Mako for the desktop: the web app in a window of its own, with a real video player behind it.
-mod keys; mod link; mod mpv; mod sound; mod stage; mod update;
+mod keys; #[cfg(target_os = "linux")] mod layer; mod link; mod mpv; mod sound; mod stage; mod update;
 
 use std::sync::{Arc, Mutex};
 

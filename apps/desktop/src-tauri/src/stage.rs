@@ -16,16 +16,16 @@ pub fn mount(w: &WebviewWindow, news: impl Fn(News) + Send + 'static) -> Option<
 pub fn mount(_: &WebviewWindow, _: impl Fn(News) + Send + 'static) -> Option<&'static Player> { None }
 
 #[cfg(target_os = "linux")]
-mod linux {
-    use std::{cell::Cell, ffi::{CStr, c_char, c_int, c_void}, ptr, rc::Rc, sync::{OnceLock, atomic::{AtomicBool, Ordering::SeqCst}}};
+pub mod linux {
+    use std::{cell::{Cell, RefCell}, ffi::{CStr, c_char, c_int, c_void}, ptr, rc::Rc, sync::{OnceLock, atomic::{AtomicBool, Ordering::SeqCst}}};
 
     use gtk::{glib, prelude::*};
     use webkit2gtk::WebView;
 
-    use crate::mpv::{Param, Player};
+    use crate::{layer::{Layer, Room}, mpv::{Param, Player}};
 
-    #[repr(C)] struct Init { get: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void, ctx: *mut c_void }
-    #[repr(C)] struct Fbo { fbo: c_int, w: c_int, h: c_int, format: c_int }
+    #[repr(C)] pub struct Init { pub get: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void, pub ctx: *mut c_void }
+    #[repr(C)] pub struct Fbo { pub fbo: c_int, pub w: c_int, pub h: c_int, pub format: c_int }
     type Find = unsafe extern "C" fn(*const c_char) -> *mut c_void;
     /// Finds OpenGL functions the way the window's own drawing was set up.
     unsafe extern "C" fn find(_: *mut c_void, name: *const c_char) -> *mut c_void {
@@ -44,7 +44,29 @@ mod linux {
     thread_local! { static AREA: Cell<Option<gtk::GLArea>> = const { Cell::new(None) }; }
     fn a_put(a: gtk::GLArea) { AREA.with(|x| x.set(Some(a))); }
 
+    /// On Wayland the video gets a surface of its own. Everywhere else, and when that does not work, it is a part of the window.
     pub fn mount(page: &WebView, p: &'static Player) {
+        if std::env::var_os("MAKO_VIDEO_INSIDE").is_some() || !page.display().type_().name().contains("Wayland") { inside(page, p); return; }
+        let layer: Rc<RefCell<Option<Layer>>> = Rc::default(); let l = layer.clone();
+        let begin = move |page: &WebView| {
+            let (Some(top), Some(room)) = (page.toplevel(), room(page)) else { inside(page, p); return }; let window = top.window().map(|w| ask(c"gdk_wayland_window_get_wl_surface", w.as_ptr().cast())).unwrap_or(ptr::null_mut());
+            // SAFETY: the window is there, and `unmap` ends this before the display goes.
+            match unsafe { Layer::new(ask(c"gdk_wayland_display_get_wl_display", page.display().as_ptr().cast()), window, room, p) } {
+                // It appears together with the next picture of the window.
+                Ok(x) => { l.replace(Some(x)); top.queue_draw(); }
+                Err(e) => { eprintln!("the video is drawn inside the window: {e:#}"); inside(page, p); }
+            }
+        };
+        // Its window has no surface before it is shown.
+        if page.is_mapped() { begin(page); } else { let once = Cell::new(Some(begin)); page.connect_map(move |page| if let Some(f) = once.take() { f(page); }); }
+        let l = layer.clone(); page.connect_size_allocate(move |page, _| if let (Some(l), Some(r)) = (&mut *l.borrow_mut(), room(page)) && l.fit(r) && let Some(t) = page.toplevel() { t.queue_draw(); });
+        page.connect_unmap(move |_| { layer.take(); });
+    }
+    fn room(page: &WebView) -> Option<Room> { let (x, y) = page.translate_coordinates(&page.toplevel()?, 0, 0)?; Some(Room { x, y, w: page.allocated_width(), h: page.allocated_height(), scale: page.scale_factor() }) }
+    /// Asks GDK for what lies under one of its things.
+    fn ask(f: &CStr, of: *mut c_void) -> *mut c_void { unsafe { libloading::Library::new("libgdk-3.so.0").ok().and_then(|l| Some((*l.get::<unsafe extern "C" fn(*mut c_void) -> *mut c_void>(f.to_bytes_with_nul()).ok()?)(of))).unwrap_or(ptr::null_mut()) } }
+
+    fn inside(page: &WebView, p: &'static Player) {
         let Some(home) = page.parent().and_then(|x| x.downcast::<gtk::Box>().ok()) else { return };
         let area = gtk::GLArea::new(); area.set_auto_render(false); area.set_has_alpha(false); area.set_hexpand(true); area.set_vexpand(true);
         let ctx: Rc<Cell<*mut c_void>> = Rc::new(Cell::new(ptr::null_mut()));
@@ -77,7 +99,6 @@ mod linux {
     }
     fn display(a: &gtk::GLArea) -> (c_int, *mut c_void) {
         let d = a.display(); let name = d.type_().name(); let raw = d.as_ptr() as *mut c_void;
-        let ask = |f: &CStr| unsafe { libloading::Library::new("libgdk-3.so.0").ok().and_then(|l| Some((*l.get::<unsafe extern "C" fn(*mut c_void) -> *mut c_void>(f.to_bytes_with_nul()).ok()?)(raw))).unwrap_or(ptr::null_mut()) };
-        if name.contains("Wayland") { (9, ask(c"gdk_wayland_display_get_wl_display")) } else if name.contains("X11") { (8, ask(c"gdk_x11_display_get_xdisplay")) } else { (0, ptr::null_mut()) }
+        if name.contains("Wayland") { (9, ask(c"gdk_wayland_display_get_wl_display", raw)) } else if name.contains("X11") { (8, ask(c"gdk_x11_display_get_xdisplay", raw)) } else { (0, ptr::null_mut()) }
     }
 }

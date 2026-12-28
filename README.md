@@ -248,7 +248,7 @@ cd apps/desktop
 pnpm run build    # src-tauri/target/release/bundle
 ```
 
-- **Linux**: a deb and an rpm. On Arch, `cd arch && makepkg -si` packs the same build. mpv (libmpv2) is required, and so are desktop effects, because the page lies over the video.
+- **Linux**: a deb and an rpm. On Arch, `cd arch && makepkg -si` packs the same build. mpv (libmpv2) is required, and so are desktop effects, because the page lies over the video. On Wayland the video has a surface of its own under the window; if that ever looks wrong, start it with `MAKO_VIDEO_INSIDE=1`.
 - **Windows**: an installer. Put `libmpv-2.dll` in `src-tauri` first, from the `mpv-dev` download of [these builds](https://github.com/shinchiro/mpv-winbuild-cmake/releases).
 - **macOS**: a dmg. It plays with Safari's engine and not with mpv, so the server converts more.
 
