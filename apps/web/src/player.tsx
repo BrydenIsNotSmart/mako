@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as KE, type PointerEvent as PE } from 'react';
-import { audioLabel, bifPictures, clock, language, nowS, previewIndex, time, type Air, QUALITIES, RATES, SLEEPS, SUB_LOOKS, SUB_SIZES, subLabel, useAct, useApi, useFoundSubs, useMe, useSend, useDetails, usePlayback, type useTogether, type Facts, type FoundSub, type PlaySession, type Previews } from '@mako/core';
+import { audioLabel, bifPictures, clock, language, moment, nowS, previewIndex, time, type Air, QUALITIES, RATES, SLEEPS, SUB_LOOKS, SUB_SIZES, subLabel, useAct, useApi, useFoundSubs, useMe, useSend, useDetails, usePlayback, type useTogether, type Facts, type FoundSub, type PlaySession, type Previews } from '@mako/core';
 import type { Player } from './engine.ts';
 import { who } from './platform.tsx';
 import { attempt, copy, Dialog, I, Pop, prefs, Select, Spinner, toast, useMuted } from './ui.tsx';
@@ -98,7 +98,7 @@ function usePictures(p: Previews | null | undefined) {
     const n = previewIndex(p, t);
     if (!asked.current) {
       asked.current = true; const want = p.bif;
-      void fetch(api.url(want), { headers: api.headers }).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => { const pics = b && bifPictures(b); if (pics && now.current === want) setGot({ pics, urls: [] }); }).catch(() => {});
+      if (want) void fetch(api.url(want), { headers: api.headers }).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => { const pics = b && bifPictures(b); if (pics && now.current === want) setGot({ pics, urls: [] }); }).catch(() => {});
     }
     if (got?.pics[n]) return got.urls[n] ??= URL.createObjectURL(new Blob([got.pics[n] as BlobPart], { type: 'image/jpeg' }));
     return api.url(`${p.url}${n}.jpg`);
@@ -121,9 +121,9 @@ export function Scrubber({ player }: { player: Player }) {
 /** A live channel's timeline: what aired, how much of it is still here, where live is and where you are. */
 export function AirBar({ player, air }: { player: Player; air: Air }) {
   const p = player.playback, box = useRef<HTMLDivElement>(null), [hover, setHover] = useState<number | null>(null), [drag, setDrag] = useState<number | null>(null);
-  const len = air.end - air.start, pct = (t: number) => `${Math.min(100, Math.max(0, ((t - air.start) / len) * 100))}%`, at = drag ?? air.position, show = drag ?? hover;
+  const len = air.end - air.start, pct = (t: number) => `${Math.min(100, Math.max(0, ((t - air.start) / len) * 100))}%`, at = drag ?? air.position, show = drag ?? hover, s = usePlayback(p), shots = s.session?.previews, picture = usePictures(shots), [none, setNone] = useState('');
   const where = (e: PE) => { const r = box.current!.getBoundingClientRect(); return air.start + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * len; }, inside = (t: number) => Math.min(air.edge, Math.max(air.from, t));
-  const name = show !== null ? air.shows.find((x) => show >= x[1] && show < x[2])?.[3] : undefined, note = show === null ? '' : show < air.from - 5 ? 'Not kept' : show > air.edge + 5 ? 'Not aired yet' : '';
+  const name = show !== null ? air.shows.find((x) => show >= x[1] && show < x[2])?.[3] : undefined, note = show === null ? '' : show < air.from - 5 ? 'Not kept' : show > air.edge + 5 ? 'Not aired yet' : show > air.edge - 5 ? 'Live' : '', pic = show !== null && !note ? picture(p.moment(show)) : null, seen = !!pic && pic !== none;
   const key = (e: KE) => { const d = { ArrowLeft: -10, ArrowRight: 30, PageDown: -300, PageUp: 300 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); p.skip(d); } else if (e.key === 'End') { e.preventDefault(); p.goLive(); } else if (e.key === 'Home') { e.preventDefault(); p.seek(p.state.from); } };
   return <div className="airline"><time>{time(air.start)}</time>
     <div ref={box} className="scrub air" role="slider" tabIndex={0} aria-label="Position on the channel" aria-valuemin={Math.round(air.from)} aria-valuemax={Math.round(air.edge)} aria-valuenow={Math.round(at)} aria-valuetext={air.behind ? `${time(at)}, ${clock(air.behind)} behind live` : 'Live'} onKeyDown={key}
@@ -131,11 +131,9 @@ export function AirBar({ player, air }: { player: Player; air: Air }) {
       onPointerUp={() => { if (drag !== null) p.seek(p.moment(drag)); setDrag(null); }} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)}>
       <div className="track"><i className="buf" style={{ left: pct(air.from), width: `calc(${pct(air.edge)} - ${pct(air.from)})` }} /><i className="pos" style={{ left: pct(air.from), width: `calc(${pct(at)} - ${pct(air.from)})` }} />{air.shows.filter((x) => x[1] > air.start && x[1] < air.end).map((x) => <span key={x[0]} className="gap" style={{ left: pct(x[1]) }} />)}</div>
       <span className="edge" style={{ left: pct(air.edge) }}>{(air.behind > 0 || drag !== null) && <b>Live</b>}</span>
-      <span className="knob" style={{ left: pct(at) }} />{show !== null && <span className="tip" style={{ left: pct(show), translate: `-${pct(show)}` }}>{name ? `${name} · ` : ''}{note || clockTime(show)}</span>}
+      <span className="knob" style={{ left: pct(at) }} />{show !== null && <span className={seen ? 'tip shot' : 'tip'} style={{ left: pct(show), translate: `-${pct(show)}` }}>{seen && <img src={pic!} alt="" onError={() => setNone(pic!)} style={{ aspectRatio: `${shots!.width} / ${shots!.height}` }} />}<span>{name ? `${name} · ` : ''}{note || moment(show)}</span></span>}
     </div><time>{time(air.end)}</time></div>;
 }
-/** With seconds, for finding a moment. */
-const clockTime = (t: number) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 /** Shows the controls while someone is moving, and hides them again. */
 export function useAwake(hold: boolean, ms = 3000) {
   const [awake, set] = useState(true), t = useRef<ReturnType<typeof setTimeout>>(undefined);

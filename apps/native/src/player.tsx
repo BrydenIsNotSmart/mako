@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Image, PanResponder, ScrollView, StyleSheet, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as Orientation from 'expo-screen-orientation';
 import { VideoView } from 'expo-video';
-import { audioLabel, clock, nextLine, nowS, previewIndex, QUALITIES, RATES, SLEEPS, time, useApi, useDetails, usePlayback, type Air, type PlaySession, type Together, type useTogether } from '@mako/core';
+import { audioLabel, clock, moment, nextLine, nowS, previewIndex, QUALITIES, RATES, SLEEPS, stepAir, stepTo, time, useApi, useDetails, usePlayback, type Air, type Playback, type PlaySession, type Together, type useTogether } from '@mako/core';
 import type { Player } from './engine.ts';
 import { Art, attempt, Btn, Group, Icon, Late, Line, Sheet, Spin, T, Tap, TV, toast, useC } from './kit.tsx';
 import { prefs } from './store.ts';
@@ -59,6 +59,36 @@ export function useRemote(run: (key: string, times: number) => void) {
 }
 /** How far an arrow moves through a video. Holding it goes faster and faster. */
 export const stride = (key: string, times: number) => (key === 'left' || key === 'rewind' ? -10 : 30) * (times > 18 ? 12 : times > 10 ? 6 : times > 4 ? 3 : 1);
+/** Looking around on the bar with a remote, while the video waits: OK goes there and Back returns. Steps go from picture to picture, so it lands on
+ * what was shown. In a group the video goes on, and only this person looks around. On a channel these are its moments, and Infinity is live. */
+export function useLooking(p: Playback, party = false) {
+  const s = usePlayback(p), [look, set] = useState<number | null>(null), at = useRef<number | null>(null), was = useRef({ on: false, live: false, from: 0, since: 0, hopped: 0 }), put = (t: number | null) => { at.current = t; set(t); };
+  // Something else moved it, like a phone, or something else plays.
+  useEffect(() => { if (at.current !== null && s.status === 'playing' && !party && Date.now() - was.current.since > 1500) put(null); }, [s.status]);
+  useEffect(() => { if (at.current !== null) put(null); }, [s.item]);
+  return {
+    look, stop: () => put(null),
+    /** Says when there is nothing more in that direction. */
+    by(k: string, n: number): 'oldest' | 'live' | undefined {
+      const { session: x, status, seeking, position, behind, from, edge, duration } = p.state; if (!x || status === 'error') return;
+      const back = k === 'left' || k === 'rewind', far = (k === 'rewind' || k === 'fastForward' ? 3 : 1) * (n > 18 ? 12 : n > 10 ? 6 : n > 4 ? 3 : 1), here = at.current ?? seeking ?? position, late = behind >= 6;
+      if (x.live) { if (back && here <= from + 3) return 'oldest'; if (!back && at.current === null && !late) return 'live'; if (!back && at.current !== null && at.current >= edge - 3) return; }
+      if (at.current === null) { was.current = { ...was.current, on: status === 'playing' || status === 'loading', live: !!x.live && !late, from: here, since: Date.now() }; if (was.current.on && !party) p.pause(); }
+      put(x.live ? stepAir(at.current ?? (late ? here : null), back ? -far : far, from, edge, x.previews?.every) : stepTo(x.previews, here, back ? -far : far, duration));
+    },
+    go() { const t = at.current; if (t === null) return; put(null); p.goTo(t); },
+    /** The play button. The system resumes the video for it by itself, so this only moves it. */
+    slip() { const t = at.current; if (t === null) return; put(null); if (p.state.session?.live) setTimeout(() => p.seek(t), 200); else p.seek(t); },
+    away() {
+      if (at.current === null) return; put(null); if (party) return;
+      // Android also gives the rewind keys to the player itself, which moves the waiting video a few seconds.
+      const { on, live, from } = was.current, moved = Math.abs(p.state.position - from) > 1.5;
+      if (on && live && p.state.behind >= 6) p.goLive(); else if (on && moved) p.goTo(from); else if (on) p.play(); else if (moved) p.seek(from);
+    },
+    /** Out of the video, one press is one jump, and so are the presses right after it. */
+    hop(n: number, hidden: boolean) { if (at.current !== null || n > 0 || (!hidden && Date.now() - was.current.hopped > 1500)) return false; was.current.hopped = Date.now(); return true; },
+  };
+}
 export function useAwake(hold: boolean, ms: number) {
   const [awake, set] = useState(true), t = useRef<ReturnType<typeof setTimeout>>(undefined), poke = () => { set(true); clearTimeout(t.current); if (!hold) t.current = setTimeout(() => set(false), ms); };
   useEffect(() => { if (hold) { clearTimeout(t.current); set(true); } else poke(); return () => clearTimeout(t.current); }, [hold]);
@@ -69,6 +99,20 @@ export function UpNext({ next, left, go, stay, ended }: { next: NonNullable<Play
   const C = useC(); return <View style={{ width: 290, borderRadius: C.r(16), padding: 12, gap: 9, backgroundColor: C.raise }}><T w={600} s={13.5} soft>{left > 0 ? `Next${next.kind ? '' : ' episode'} in ${clock(left)}` : next.kind ? 'Next' : 'Next episode'}</T><Art title={next.name} src={next.still} wide width={266} /><T w={600} s={14.5} numberOfLines={1}>{nextLine(next)}</T><View style={{ flexDirection: 'row', gap: 8 }}><Btn main first icon="play" label="Play now" onPress={go} /><Btn label={ended ? 'Close' : 'Not yet'} onPress={stay} /></View></View>;
 }
 /** The timeline of a video. */
+/** The little picture above the bar. A finger is faster than pictures load, so the last one stays until the next is there. */
+function Shot({ uri, width, height, bottom, left }: { uri: string; width: number; height: number; bottom: number; left: number }) {
+  const C = useC(), [two, setTwo] = useState([uri, '']), [top, setTop] = useState(-1), [bad, setBad] = useState(''), busy = useRef(true), now = useRef(uri); now.current = uri;
+  const next = (l: string[], shown: number) => {
+    const want = now.current, i = shown === 0 ? 1 : 0; busy.current = false; if (l[shown] === want || !want) return;
+    if (l[i] === want) { setTop(i); return; }
+    busy.current = true; setTwo(l.map((x, k) => (k === i ? want : x)));
+  };
+  const lost = (i: number) => { const l = two.map((x, k) => (k === i ? '' : x)); setBad(two[i]); setTwo(l); if (two[i] === now.current) busy.current = false; else next(l, top); };
+  useEffect(() => { if (!busy.current) next(two, top); }, [uri]);
+  return <View pointerEvents="none" style={{ position: 'absolute', bottom, left, padding: 3, borderRadius: C.r(10), backgroundColor: '#000000e6', opacity: top < 0 || bad === uri ? 0 : 1 }}><View style={{ width, height }}>
+    {two.map((u, i) => !!u && <Image key={i} source={{ uri: u }} fadeDuration={0} onLoad={() => { setTop(i); next(two, i); }} onError={() => lost(i)} style={{ position: 'absolute', width, height, borderRadius: C.r(7), opacity: i === top ? 1 : 0 }} />)}
+  </View></View>;
+}
 export function Track({ player, focus, hold, first, spot = null, go }: { player: Player; focus: (f: boolean) => void; hold: (h: boolean) => void; first: boolean; /** Where somebody with a remote is looking */ spot?: number | null; go?: () => void }) {
   const p = player.playback, s = usePlayback(p), C = useC(), [f, setF] = useState(false), [drag, setDrag] = useState<number | null>(null), w = useRef(1), start = useRef(0), len = s.duration || 1, at = drag ?? spot ?? s.position, pct = (t: number) => `${Math.min(100, Math.max(0, (t / len) * 100))}%` as const;
   const live = useRef({ p, len: 1 }); live.current = { p, len };
@@ -78,23 +122,25 @@ export function Track({ player, focus, hold, first, spot = null, go }: { player:
   return <View {...pan.panHandlers} style={{ flex: 1 }} onLayout={(e) => { w.current = e.nativeEvent.layout.width; }}><TVFocusGuideView trapFocusLeft trapFocusRight><Tap first={first} focusable={TV} accessibilityRole="adjustable" accessibilityLabel="Position" accessibilityValue={{ text: `${clock(at)} of ${clock(len)}` }} pointerEvents={TV ? 'auto' : 'none'} onFocus={() => { setF(true); focus(true); }} onBlur={() => { setF(false); focus(false); }} onPress={() => (go ? go() : p.toggle())} style={{ height: TV ? 28 : 40, justifyContent: 'center' }}>
     <View style={{ height: h, borderRadius: 9, backgroundColor: '#ffffff40', overflow: 'hidden' }}><View style={{ position: 'absolute', height: h, width: pct(s.buffered), backgroundColor: '#ffffff40' }} /><View style={{ position: 'absolute', height: h, width: pct(at), backgroundColor: C.main }} /></View>
     <View style={{ position: 'absolute', left: pct(at), marginLeft: f ? -10 : -7, width: f ? 20 : 14, height: f ? 20 : 14, borderRadius: 99, backgroundColor: '#fff' }} />
-    {shot && <View pointerEvents="none" style={{ position: 'absolute', bottom: drag !== null ? 72 : 34, left: Math.max(0, Math.min(w.current - sw - 6, (look! / len) * w.current - sw / 2 - 3)), padding: 3, borderRadius: C.r(10), backgroundColor: '#000000e6' }}><Image source={{ uri: shot }} fadeDuration={0} style={{ width: sw, height: (sw * shots!.height) / shots!.width, borderRadius: C.r(7) }} /></View>}
+    {shot && <Shot uri={shot} width={sw} height={(sw * shots!.height) / shots!.width} bottom={drag !== null ? 72 : 34} left={Math.max(0, Math.min(w.current - sw - 6, (look! / len) * w.current - sw / 2 - 3))} />}
     {spot !== null && drag === null && <View style={{ position: 'absolute', bottom: 42, left: Math.max(0, Math.min(w.current - sw - 6, (spot / len) * w.current - sw / 2 - 3)), width: sw + 6, alignItems: 'center' }}><View style={{ backgroundColor: '#0a0f1ce6', borderRadius: 99, paddingHorizontal: 12, paddingVertical: 3 }}><T w={700} s={14}>{clock(spot)}</T></View></View>}
     {drag !== null && <View style={{ position: 'absolute', bottom: 36, left: pct(at), marginLeft: -40, width: 80, alignItems: 'center' }}><View style={{ backgroundColor: C.main, borderRadius: C.r(7), paddingHorizontal: 9, paddingVertical: 3 }}><T w={700} s={14} c={C.onMain}>{clock(drag)}</T></View></View>}
   </Tap></TVFocusGuideView></View>;
 }
 /** A live channel's timeline: what aired, how much of it is still here, where live is and where you are. Phones can drag it; on a TV the arrow keys move along it. */
-export function AirTrack({ player, air, hold, lit }: { player: Player; air: Air; hold: (h: boolean) => void; lit?: boolean }) {
+export function AirTrack({ player, air, hold, lit, looking }: { player: Player; air: Air; hold: (h: boolean) => void; lit?: boolean; /** `air` is where somebody with a remote looks, not where they are */ looking?: boolean }) {
   const p = player.playback, C = useC(), [drag, setDrag] = useState<number | null>(null), w = useRef(1), x0 = useRef(0), now = useRef({ p, air }); now.current = { p, air };
   const len = air.end - air.start, pct = (t: number) => Math.min(100, Math.max(0, ((t - air.start) / len) * 100)), at = drag ?? air.position, wide = (a: number, b: number) => `${Math.max(0, pct(b) - pct(a))}%` as const, left = (t: number) => `${pct(t)}%` as const;
   const [pan] = useState(() => { const spot = (x: number) => { const a = now.current.air; return Math.min(a.edge, Math.max(a.from, a.start + Math.min(1, Math.max(0, x / w.current)) * (a.end - a.start))); }; return PanResponder.create({ onStartShouldSetPanResponder: () => !TV, onMoveShouldSetPanResponder: () => !TV, onPanResponderTerminationRequest: () => false, onPanResponderGrant: (e) => { x0.current = e.nativeEvent.locationX; hold(true); setDrag(spot(x0.current)); }, onPanResponderMove: (_, g) => setDrag(spot(x0.current + g.dx)), onPanResponderRelease: (_, g) => { const { p } = now.current; p.seek(p.moment(spot(x0.current + g.dx))); setDrag(null); hold(false); }, onPanResponderTerminate: () => { setDrag(null); hold(false); } }); });
-  const h = lit ? 9 : TV ? 7 : 6, dot = lit ? 22 : 16, show = drag !== null ? air.shows.find((s) => drag >= s[1] && drag < s[2])?.[3] : undefined;
+  const h = lit ? 9 : TV ? 7 : 6, dot = lit ? 22 : 16, seek = drag !== null || !!looking, show = seek ? air.shows.find((s) => at >= s[1] && at < s[2])?.[3] : undefined, late = air.edge - at >= 6;
+  const api = useApi(), shots = p.state.session?.previews, shot = seek && late && shots ? api.url(`${shots.url}${previewIndex(shots, p.moment(at))}.jpg`) : null, sw = TV ? 240 : 190, mid = (pct(at) / 100) * w.current, wall = (n: number) => Math.max(0, Math.min(w.current - n, mid - n / 2)), label = !seek ? time(at) : late ? moment(at) : 'Live';
   return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13 }}><T w={600} s={13} soft>{time(air.start)}</T>
-    <View {...pan.panHandlers} onLayout={(e) => { w.current = e.nativeEvent.layout.width; }} accessibilityRole="adjustable" accessibilityLabel="Position on the channel" accessibilityValue={{ text: air.behind ? `${time(at)}, ${clock(air.behind)} behind live` : 'Live' }} style={{ flex: 1, height: TV ? 26 : 40, justifyContent: 'center' }}>
+    <View {...pan.panHandlers} onLayout={(e) => { w.current = e.nativeEvent.layout.width; }} accessibilityRole="adjustable" accessibilityLabel="Position on the channel" accessibilityValue={{ text: late ? `${time(at)}, ${clock(air.edge - at)} behind live` : 'Live' }} style={{ flex: 1, height: TV ? 26 : 40, justifyContent: 'center' }}>
       <View pointerEvents="none" style={{ height: h, borderRadius: 9, backgroundColor: '#ffffff2b', overflow: 'hidden' }}><View style={{ position: 'absolute', height: h, left: left(air.from), width: wide(air.from, air.edge), backgroundColor: '#ffffff55' }} /><View style={{ position: 'absolute', height: h, left: left(air.from), width: wide(air.from, at), backgroundColor: C.main }} />{air.shows.filter((s) => s[1] > air.start && s[1] < air.end).map((s) => <View key={s[0]} style={{ position: 'absolute', left: left(s[1]), width: 3, height: h, backgroundColor: C.bg }} />)}</View>
       <View pointerEvents="none" style={{ position: 'absolute', left: left(air.edge), marginLeft: -1.5, width: 3, height: 17, borderRadius: 3, backgroundColor: C.live }} />
       <View pointerEvents="none" style={{ position: 'absolute', left: left(at), marginLeft: -dot / 2, width: dot, height: dot, borderRadius: 99, backgroundColor: '#fff' }} />
-      {(air.behind > 0 || drag !== null) && <View pointerEvents="none" style={{ position: 'absolute', left: left(at), marginLeft: -90, width: 180, alignItems: 'center', bottom: TV ? 26 : 36 }}><View style={{ backgroundColor: C.main, borderRadius: C.r(7), paddingHorizontal: 9, paddingVertical: 2 }}><T w={700} s={13} c={C.onMain} numberOfLines={1}>{show ? `${show} · ` : ''}{time(at)}</T></View></View>}
+      {shot && <Shot uri={shot} width={sw} height={(sw * shots!.height) / shots!.width} bottom={TV ? 56 : 68} left={wall(sw + 6)} />}
+      {(air.behind > 0 || seek) && <View pointerEvents="none" style={{ position: 'absolute', ...(seek ? { left: wall(300), width: 300, alignItems: mid < 150 ? 'flex-start' : mid > w.current - 150 ? 'flex-end' : 'center' } : { left: left(at), marginLeft: -90, width: 180, alignItems: 'center' }), bottom: TV ? 26 : 36 }}><View style={{ backgroundColor: C.main, borderRadius: C.r(7), paddingHorizontal: 9, paddingVertical: 2 }}><T w={700} s={13} c={C.onMain} numberOfLines={1}>{show ? `${show} · ` : ''}{label}</T></View></View>}
     </View><T w={600} s={13} soft>{time(air.end)}</T></View>;
 }
 /** Turns a phone sideways while `on`, and back to how it was held afterwards: simply unlocking can leave it sideways. */

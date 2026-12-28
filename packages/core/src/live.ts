@@ -64,6 +64,11 @@ export class Epg {
 /** The bar under a live picture, in clock times: what aired, how much of it can still be watched, where live is and where this person is. */
 export interface Air { start: number; end: number; from: number; edge: number; position: number; shows: ShowRow[]; /** On at this person's position */ here?: ShowRow; live?: ShowRow; /** Seconds behind live, 0 when watching live */ behind: number; /** Where "start over" goes, if the beginning is still there or the start of the buffer is all there is */ restart: number | null }
 const HALF = 1800;
+/** One step along a channel with a remote, from picture to picture, in moments of the channel. `null` starts from live, and Infinity means live. */
+export function stepAir(at: number | null, by: number, from: number, edge: number, every = 10): number {
+  const t = (Math.floor(Math.min(at ?? edge, edge) / every) + by * Math.max(1, Math.round(10 / every)) + 0.5) * every;
+  return t >= edge - 3 ? Infinity : Math.max(from + 1, t);
+}
 export function airline(p: { position: number; from: number; edge: number; behind: number }, clock: (t: number) => number, shows: (from: number, to: number) => ShowRow[]): Air {
   const [from, edge, position] = [clock(p.from), clock(p.edge), clock(p.position)];
   const list = shows(from, edge + 1), live = list.find((x) => edge >= x[1] && edge < x[2]), first = list.find((x) => from >= x[1] && from < x[2]);

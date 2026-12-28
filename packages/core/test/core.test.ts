@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError, type Api } from '../src/api.ts';
-import { airline } from '../src/live.ts';
+import { airline, stepAir } from '../src/live.ts';
 import { airedOn, clock, date, facts, midnight, span } from '../src/format.ts';
 import { episodeOf, finished, moved, playOf, recordForm, ruleLine, schedule, startWith, tagOf, turn } from '../src/recording.ts';
 import { details, dropped } from '../src/details.ts';
@@ -120,6 +120,8 @@ test('live: rewinds inside the stream, further back through the server, and retu
   await p.open({ kind: 'channel', id: 'a' }); assert.equal(plays[0].start, undefined);
   p.playing(); p.time(t0 - 9, t0 - 2, t0 - 2, t0 - 300);
   assert.ok(p.state.behind < 1, 'the usual delay is not "behind"'); assert.ok(Math.abs(p.clock(p.state.edge) - (now - 9)) < 0.5);
+  const held = p.clock(t0), heard = (edge: number, at: number) => (p as any).heard({ from: t0 - 3000, edge, now: at });
+  heard(t0, now + 4); assert.equal(p.clock(t0), held, 'a lump does not move the clock'); heard(t0, t0 + 6); assert.equal(p.clock(t0), t0, 'no drift, so the clock is the timeline'); heard(t0, now); assert.equal(p.clock(t0), held);
   p.skip(-60); assert.equal(engine.seeks.length, 1); assert.ok(Math.abs(p.state.behind - 60) < 1); assert.equal(plays.length, 1);
   p.time(t0 - 68, t0 - 2, t0 - 2, t0 - 300);
   p.goLive(); assert.equal(engine.seeks.length, 2); assert.ok(p.state.behind < 1);
@@ -173,6 +175,17 @@ test('requests are described in words everybody knows', () => {
   assert.equal(seasonsLine([1, 2]), 'Seasons 1 and 2');
   assert.equal(seasonsLine([1, 2, 3, 4]), 'Seasons 1 to 4');
   assert.equal(seasonsLine([1, 3, 5]), 'Seasons 1, 3 and 5');
+});
+test('looking around on a channel goes from picture to picture, and live is the end of it', async () => {
+  assert.equal(stepAir(null, -1, 1000, 4004), 3995); assert.equal(stepAir(3995, -3, 1000, 4004), 3965); assert.equal(stepAir(3965, 1, 1000, 4004), 3975);
+  assert.equal(stepAir(3995, 1, 1000, 4004), Infinity); assert.equal(stepAir(Infinity, -1, 1000, 4004), 3995); assert.equal(stepAir(1020, -6, 1000, 4004), 1001, 'the oldest moment there is');
+  const now = Date.now() / 1000, t0 = 5000, { p, plays, engine } = rig({ mode: 'remux', hls: true, live: true, start: t0 - 10, window: { from: t0 - 3000, edge: t0, now } });
+  await p.open({ kind: 'channel', id: 'a' }); p.playing(); p.time(t0 - 10, t0, t0, t0 - 200);
+  // Paused to look around, then a place this stream has: it goes there and plays.
+  p.pause(); p.goTo(t0 - 105); assert.deepEqual(engine.seeks, [t0 - 105]); assert.equal(p.wants, true); p.playing();
+  // One it does not have is a new stream, which plays by itself.
+  p.pause(); p.goTo(t0 - 2005); await wait(420); assert.equal(plays.length, 2); assert.equal(plays[1].start, t0 - 2005); assert.equal(p.wants, true); p.playing(); p.time(t0 - 2005, t0 - 1995, t0 - 1990, t0 - 2010);
+  p.pause(); p.goTo(Infinity); await wait(20); assert.equal(plays.length, 3); assert.equal(plays[2].start, undefined, 'live again'); assert.equal(p.wants, true); void p.close();
 });
 test('requests for music: what is asked for, what is left, and how it is called', () => {
   const album = (id: string, title: string, more: object = {}) => ({ kind: 'album', id, title, state: '', year: 1994, artist: 'Portishead', ...more }) as unknown as Find;

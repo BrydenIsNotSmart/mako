@@ -78,7 +78,7 @@ export interface PlaySession {
   /** Pictures for scrubbing, once the server has made them */ previews?: Previews | null;
 }
 /** `url` plus a number and `.jpg` is one picture; `bif` is all of them in one file. */
-export interface Previews { every: number; count: number; width: number; height: number; url: string; bif: string }
+export interface Previews { every: number; count: number; width: number; height: number; url: string; /** All of them in one file. A channel has none: its pictures are counted from 1970 and never end */ bif?: string }
 
 /** What a player can say about how it is going. Apps differ in what they know; the rest is left out. `buffer` is seconds, `bandwidth` kbit/s. */
 export interface Engaged { buffer?: number; bandwidth?: number; dropped?: number; frames?: number; width?: number; height?: number; fps?: number; decoder?: string; /** Trouble it got over by itself */ recovered?: number }

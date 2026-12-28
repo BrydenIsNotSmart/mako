@@ -61,6 +61,7 @@ sub leave()
     for each n in ["clock", "rest", "note"]
         never(n)
     end for
+    m.browse = invalid
     m.p.callFunc("shut")
     if m.full then small()
     detailsHide()
@@ -230,6 +231,7 @@ sub tune(c as object, big as boolean, quiet = false as boolean)
     if big then large()
     if same then return
     m.air = invalid
+    m.browse = invalid
     m.p.callFunc("open", "channel", c[0], invalid)
     if not quiet
         l = [c[0]]
@@ -337,6 +339,7 @@ end sub
 
 sub small()
     m.full = false
+    lookAway(true)
     failure(false)
     takeBack()
     detailsHide()
@@ -399,6 +402,20 @@ sub hudInit()
     m.tipBack = slab(m.tip, 0, 0, 60, 22, 7, m.C.main)
     m.tipText = text(m.tip, { s: 13, w: "700", c: m.C.onMain, x: 9, h: 22 })
     m.row = new Strip(m.hud, 48, 472, 864)
+    ' While somebody looks around on the bar: the picture of where they are, and what the buttons do now.
+    m.shot = group(m.hud, 48, 259)
+    m.shot.visible = false
+    slab(m.shot, -3, -3, 246, 141, 8, "0x000000e6")
+    m.shotPic = add(m.shot, "Poster", { width: 480, height: 270, loadDisplayMode: "scaleToFit" })
+    m.hint = text(m.hud, { s: 14, w: "600", c: m.C.soft, x: 48, y: 476, width: 864, h: 28, align: "center" })
+    m.hint.visible = false
+    ' Where that is, as a place for the player, or invalid. Past the newest moment is live.
+    m.browse = invalid
+    m.wasOn = false
+    m.wasLive = false
+    m.hopped = -9999
+    m.lookedAt = 0
+    m.watch = CreateObject("roTimespan")
 end sub
 ' Where this person is on the channel's timeline, with the guide laid over it. All in seconds after the player's `base`.
 function airline() as dynamic
@@ -415,8 +432,12 @@ function airline() as dynamic
     ahead = showsBetween(guide, edge, edge + 14400).missing
     if ahead.count() > 0 then wantShows(guide, ahead)
     at = base + int(p.position + skew)
-    if at > edge then at = edge
     behind = p.behind
+    if m.browse <> invalid
+        at = base + int(m.browse + skew)
+        behind = larger(0, p.edge - m.browse)
+    end if
+    if at > edge then at = edge
     if behind < 6 then behind = 0
     spot = pick(behind = 0, edge, at)
     a = { first: first, edge: edge, at: at, behind: behind, here: invalid, shows: got.list, start: first, stop: first + 1800, off: int(skew) }
@@ -473,6 +494,8 @@ sub onTick()
         return
     end if
     detailsCheck()
+    ' Something else moved it, like a phone.
+    if m.browse <> invalid and st = "playing" and m.watch.totalMilliseconds() - m.lookedAt > 1500 then lookAway()
     failure(bad)
     busy(not bad and (st = "loading" or p.seeking >= 0), 480, 270)
     m.air = airline()
@@ -575,14 +598,41 @@ sub drawHud()
         m.lBig.visible = lit
         place(m.lDot, x - 8, 5)
         place(m.lBig, x - 11, 2)
-        m.tip.visible = late > 0
-        if late > 0
-            m.tipText.text = timeOf(a.at)
+        looks = m.browse <> invalid
+        m.tip.visible = late > 0 or looks
+        if m.tip.visible
+            m.tipText.text = pick(looks, whereLine(a), timeOf(a.at))
             tw = widthOf(m.tipText) + 18
             m.tipBack.width = tw * 2
-            place(m.tip, x - tw / 2, -26)
+            tx = x - tw / 2
+            if looks then tx = clamp(tx, 48 - x0, 912 - x0 - tw)
+            place(m.tip, tx, -26)
+        end if
+        shots = invalid
+        if looks and late > 0 then shots = p.session.previews
+        m.shot.visible = shots <> invalid
+        if shots <> invalid
+            ' Numbered from 1970, in whole numbers, because a Roku's others are too short for that.
+            m.shotPic.uri = m.global.base + shots.url + ((p.base + int(m.browse)) \ int(shots.every)).toStr() + ".jpg"
+            place(m.shot, clamp(x0 + x - 120, 51, 669), 262)
+        end if
+        if looks
+            t = "OK goes to live."
+            if late > 0 then t = clockOf(late) + " behind live. OK plays from here."
+            if some(m.noteText) then t = m.noteText + ". " + t
+            m.hint.text = t + " Back returns to where you were."
         end if
     end if
+
+    looks = m.browse <> invalid
+    if not looks then m.shot.visible = false
+    m.hint.visible = looks
+    m.row.root.visible = not looks
+    m.hTag.visible = not looks
+    if looks then m.hDot.visible = false
+    m.hLogo.root.visible = not looks
+    m.hLine.visible = not looks
+    m.hTitle.visible = not looks
 
     playing = st = "playing" or st = "loading"
     show = m.show
@@ -617,7 +667,7 @@ sub poke()
     end if
 end sub
 sub onRest()
-    if m.p.status = "paused" or not m.top.isInFocusChain() then return
+    if m.browse <> invalid or m.p.status = "paused" or not m.top.isInFocusChain() then return
     hide()
 end sub
 sub hide()
@@ -637,6 +687,68 @@ sub onNote()
     m.noteText = ""
     if m.awake then drawHud()
 end sub
+' ---- Looking around on the bar ----
+
+' What is there and when, next to the spot.
+function whereLine(a as object) as string
+    if a.behind = 0 then return "Live"
+    s = timeOf(a.at)
+    sec = a.at mod 60
+    colon = instr(1, s, ":") + 2
+    t = left(s, colon) + ":" + right("0" + sec.toStr(), 2) + mid(s, colon + 1)
+    if a.here <> invalid
+        name = a.here[3]
+        if len(name) > 40 then name = left(name, 38) + "..."
+        t = name + "  ·  " + t
+    end if
+    return t
+end function
+' Moves the spot and leaves the picture where it is, which waits meanwhile. Steps go from one little picture to the next, so OK lands on what is shown.
+sub lookBy(k as string, times as integer)
+    p = m.p
+    s = p.session
+    if s = invalid or p.status = "error" then return
+    n = lookSteps(k, times)
+    late = p.behind >= 6
+    at = p.position
+    if p.seeking >= 0 then at = p.seeking
+    if not late then at = p.edge
+    if m.browse <> invalid then at = m.browse
+    m.noteText = ""
+    if n < 0 and at <= p.from + 3
+        say("This is as far back as it goes")
+    else if n > 0 and at >= p.edge - 3
+        if m.browse = invalid then say("You are watching live")
+    else
+        if m.browse = invalid
+            m.wasOn = p.status = "playing" or p.status = "loading"
+            m.wasLive = not late
+            if m.wasOn then p.callFunc("stand")
+        end if
+        m.lookedAt = m.watch.totalMilliseconds()
+        if at > p.edge then at = p.edge
+        slot = (p.base + int(at)) \ 10 + n
+        spot = (slot * 10 + 5 - p.base) * 1.0
+        ' Live moves on while somebody looks at it, so it is a place that is never reached.
+        if spot >= p.edge - 3 then spot = p.edge + 100000
+        m.browse = larger(spot, p.from + 1)
+    end if
+    m.using = true
+    m.part = "bar"
+    poke()
+end sub
+sub lookGo()
+    at = m.browse
+    m.browse = invalid
+    m.p.callFunc("seekTo", at)
+end sub
+sub lookAway(back = false as boolean)
+    if m.browse = invalid then return
+    m.browse = invalid
+    if not back or not m.wasOn then return
+    if m.wasLive and m.p.behind >= 6 then m.p.callFunc("goLive") else m.p.callFunc("play")
+end sub
+
 sub skip(k as string, times as integer)
     p = m.p
     if p.session = invalid then return
@@ -775,6 +887,19 @@ function keyFull(k as string, times as integer) as boolean
         end if
         return true
     end if
+    if m.browse <> invalid
+        if k = "OK" or k = "play"
+            lookGo()
+            poke()
+            return true
+        end if
+        if k = "back" or k = "up" or k = "down"
+            lookAway(true)
+            poke()
+            return true
+        end if
+        if k = "hold" then return true
+    end if
     if k = "back"
         if m.using and m.awake and p.status <> "paused" then hide() else exitLarge()
         return true
@@ -784,7 +909,11 @@ function keyFull(k as string, times as integer) as boolean
         poke()
         return true
     end if
-    if k = "rewind" or k = "fastforward" or k = "replay"
+    if k = "rewind" or k = "fastforward" or (k = "replay" and m.browse <> invalid)
+        lookBy(k, times)
+        return true
+    end if
+    if k = "replay"
         skip(k, times)
         return true
     end if
@@ -793,10 +922,14 @@ function keyFull(k as string, times as integer) as boolean
         if m.using and m.part = "row"
             m.row.move(pick(k = "left", -1, 1))
             poke()
-        else
+        else if m.browse = invalid and times < 2 and (not m.using or m.watch.totalMilliseconds() - m.hopped < 1500)
+            ' Out of the picture, one press is one jump, and so are the presses right after it.
+            m.hopped = m.watch.totalMilliseconds()
             m.using = true
             m.part = "bar"
             skip(k, times)
+        else
+            lookBy(k, times)
         end if
         return true
     end if

@@ -166,11 +166,12 @@ export function useSend<A extends unknown[], T>(fn: (...a: A) => Promise<T>, don
   return { send: (...a: A) => m.mutate(a), busy: m.isPending, error: m.error?.message ?? '', ok: m.isSuccess, clear: m.reset };
 }
 /** Where someone is on a live channel's timeline, with the guide laid over it. Null until the channel is on. */
-export function useAir(p: Playback, epg: Epg, guide: number): Air | null {
+/** `look`: where somebody looks around, instead of where they are. */
+export function useAir(p: Playback, epg: Epg, guide: number, look: number | null = null): Air | null {
   const s = usePlayback(p); useSyncExternalStore(epg.subscribe, epg.snapshot, epg.snapshot);
   const on = !!s.session?.live, from = on ? p.clock(s.from) : 0, to = on ? p.clock(s.edge) : 0;
   useEffect(() => { if (on) void epg.load(guide, from, to + 4 * 3600); }, [on, guide, Math.floor(from / 1800), Math.floor(to / 1800)]);
-  return on ? airline(s, (t) => p.clock(t), (a, b) => (guide ? epg.range(guide, a, b).list : [])) : null;
+  return on ? airline(look === null ? s : { from: s.from, edge: s.edge, position: Math.min(look, s.edge), behind: Math.max(0, s.edge - look) }, (t) => p.clock(t), (a, b) => (guide ? epg.range(guide, a, b).list : [])) : null;
 }
 /** One stream close up, for as long as someone looks. */
 export const useLook = (id: string | null | undefined, poll = 2_000) => useGet<Look>(['look', id], id ? `/play/${id}` : null, { poll, stale: 0 });

@@ -120,6 +120,8 @@ Files are not changed. It pauses while the server is converting video for someon
 
 Moving along the timeline shows a picture of where you would land, in the web and desktop apps, on Android and Android TV, and on Roku. Mako makes them once per file in the background: one small picture every 5 to 20 seconds, depending on length, taken from keyframes only, so even 4K files go quickly. It waits while the server converts video for someone. A two-hour movie takes about 5 MB, kept under `previews` in Mako's data folder as one BIF file. Nothing is made while that disk has less than 10 GB free. Browsers fetch that file in one go the first time you point at the bar, so scrubbing never waits for a picture. The switch and the progress are under Settings, Playback.
 
+Live channels have them too, for everything that can be rewound to. Those are made as the channel goes by, one every 10 seconds while somebody watches, and are kept in memory only.
+
 ## Watching together
 
 Press Watch together in the player (on Android, Android TV and Roku it is under Options). Everyone else with an account who may see the title then finds "Join" on their Home page, or opens the link. From there all of you see the same moment, on any mix of browsers, computers, phones and TVs.

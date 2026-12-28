@@ -3,7 +3,7 @@
 //! A tuner copies the channel into a rolling buffer on disk. Everything else reads that buffer from
 //! wherever it likes: viewers at the live edge, viewers who rewound, converters and recordings.
 //! Moments are on the channel's own timeline: seconds since 1970 when the tuner started, plus the time in the stream.
-use std::{collections::{HashMap, VecDeque}, io::SeekFrom, path::PathBuf, process::Stdio, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
+use std::{collections::{BTreeMap, HashMap, VecDeque}, io::SeekFrom, path::PathBuf, process::Stdio, sync::{Arc, Mutex, Weak, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -24,6 +24,10 @@ const RECENT: f64 = 300.0;
 /// The most a provider sends again after a break, on the 90 kHz clock. A picture that looks the same as an older one is a coincidence:
 /// a black frame, or a film that starts over. Taking it for a repeat would throw away everything new for just as long.
 const REPEAT: i64 = 60 * 90_000;
+/// Seconds between the little pictures for looking around in a channel. Picture n is from the middle of its stretch, counted from 1970.
+pub const PICTURES: f64 = 10.0;
+/// They must never slow down what somebody watches.
+static PAINTERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /* ---------- Reading the transport stream ---------- */
 
@@ -120,6 +124,8 @@ pub struct Tuner {
     about: Mutex<String>, got: AtomicU64, before: AtomicU64, kbps: AtomicU64, drops: AtomicU64,
     /// Two people opening the channel together must not start the same conversion twice.
     pub gate: tokio::sync::Mutex<()>,
+    /// Little pictures of what can be rewound to, by number
+    pictures: Mutex<BTreeMap<i64, Arc<Vec<u8>>>>,
 }
 struct Using { viewing: usize, recording: usize, idle: Instant }
 #[derive(Clone, Copy, PartialEq)]
@@ -158,6 +164,40 @@ impl Tuner {
     }
     fn idle(&self) -> Option<Instant> { let u = self.using.lock().unwrap(); (u.viewing + u.recording == 0).then_some(u.idle) }
     pub fn reader(self: &Arc<Self>, from: Mark) -> Reader { Reader { tuner: self.clone(), news: self.news.subscribe(), n: from.n, at: from.at, file: None, head: true } }
+
+    /// The little picture `n`, and whether it stays like that: the newest one may still change.
+    pub async fn picture(&self, app: &App, n: i64) -> Option<(Arc<Vec<u8>>, bool)> {
+        let have = || self.pictures.lock().unwrap().get(&n).cloned();
+        if let Some(p) = have() { return Some((p, true)); }
+        let _turn = PAINTERS.acquire().await.ok()?;
+        if let Some(p) = have() { return Some((p, true)); }
+        let t = (n as f64 + 0.5) * PICTURES;
+        let (from, to, sure) = { let k = self.tape.lock().unwrap();
+            if t > k.edge + PICTURES || t < k.from() - PICTURES { return None; }
+            let m = k.find(t)?; let i = k.marks.partition_point(|x| (x.n, x.at) <= (m.n, m.at));
+            (m, k.marks.get(i).copied(), k.edge >= t) };
+        let bytes = self.stretch(from, to).await;
+        let p = Arc::new(paint(app, bytes).await?);
+        if sure { let oldest = (self.tape.lock().unwrap().from() / PICTURES) as i64; let mut all = self.pictures.lock().unwrap(); *all = all.split_off(&oldest); all.insert(n, p.clone()); }
+        Some((p, sure))
+    }
+    /// What the buffer holds from one place to another, without waiting for more.
+    async fn stretch(&self, from: Mark, to: Option<Mark>) -> Vec<u8> {
+        let mut out = self.tape.lock().unwrap().head.clone(); let (mut n, mut at) = (from.n, from.at);
+        while out.len() < 12 << 20 {
+            let Some(len) = self.tape.lock().unwrap().chunks.iter().find(|c| c.n == n).map(|c| c.len) else { break };
+            let end = to.filter(|t| t.n == n).map_or(len, |t| t.at.min(len));
+            if at < end {
+                let Ok(mut f) = tokio::fs::File::open(self.dir.join(format!("{n}.ts"))).await else { break };
+                let mut b = vec![0u8; (end - at).min(12 << 20) as usize];
+                if f.seek(SeekFrom::Start(at)).await.is_err() || f.read_exact(&mut b).await.is_err() { break; }
+                out.extend(b);
+            }
+            if to.is_none_or(|t| t.n <= n) { break; }
+            n += 1; at = 0;
+        }
+        out
+    }
 
     /// Waits for `secs` of picture.
     pub async fn ready(&self, secs: f64) -> R<()> {
@@ -232,6 +272,31 @@ impl Tuner {
         }
         let _ = child.kill().await;
         Ok(got)
+    }
+}
+/// One small picture from the first keyframe in a piece of a transport stream, always 16:9.
+async fn paint(app: &App, bytes: Vec<u8>) -> Option<Vec<u8>> {
+    let mut c = if cfg!(unix) { let mut c = Command::new("nice"); c.args(["-n", "19"]).arg(&app.cfg.ffmpeg); c } else { Command::new(&app.cfg.ffmpeg) };
+    let (w, h) = (crate::previews::WIDTH, crate::previews::WIDTH * 9 / 16);
+    let mut child = c.args(["-v", "error", "-threads", "1", "-analyzeduration", "500000", "-probesize", "5000000", "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1", "-vf"])
+        .arg(format!("scale=iw*sar:ih:flags=fast_bilinear,setsar=1,scale={w}:{h}:force_original_aspect_ratio=decrease:flags=area,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuvj420p"))
+        .args(["-q:v", "6", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().ok()?;
+    let (mut to, mut from, mut out) = (child.stdin.take()?, child.stdout.take()?, vec![]);
+    // It stops listening once it has its picture, which is no trouble.
+    let feed = async move { let _ = to.write_all(&bytes).await; };
+    tokio::time::timeout(Duration::from_secs(8), async { tokio::join!(feed, from.read_to_end(&mut out)) }).await.ok()?.1.ok()?;
+    (out.len() > 100).then_some(out)
+}
+/// Makes the pictures as the channel goes by, while somebody watches: they have to be there the moment somebody looks for them.
+async fn album(app: Arc<App>, tuner: Weak<Tuner>) {
+    let mut last = 0;
+    loop {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let Some(t) = tuner.upgrade() else { return };
+        if t.dead().is_some() { return; }
+        if !app.settings().previews || t.using.lock().unwrap().viewing == 0 { continue; }
+        let n = ((t.window().edge / PICTURES) - 0.5).floor() as i64;
+        if n > last { last = n; t.picture(&app, n).await; }
     }
 }
 impl Drop for Tuner { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
@@ -456,8 +521,9 @@ pub async fn tune(app: &Arc<App>, channel: &str, why: Why) -> R<Hold> {
     for (_, t) in idle.iter().take(idle.len().saturating_sub(spare)) { map.remove(&t.channel); t.stop().await; }
     let dir = app.cfg.data.join("cache").join(format!("tv-{}", crate::app::random_id(12)));
     tokio::fs::create_dir_all(&dir).await?;
-    let t = Arc::new(Tuner { channel: channel.into(), name: c.name.clone(), source: c.source_id, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default() });
+    let t = Arc::new(Tuner { channel: channel.into(), name: c.name.clone(), source: c.source_id, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default(), pictures: Default::default() });
     *t.task.lock().unwrap() = Some(tokio::spawn(t.clone().run(app.clone())));
+    tokio::spawn(album(app.clone(), Arc::downgrade(&t)));
     let hold = Hold::new(&t, why);
     map.insert(channel.into(), t);
     Ok(hold)
@@ -514,7 +580,7 @@ mod tests {
     }
     fn tuner() -> Arc<Tuner> {
         let dir = std::env::temp_dir().join(format!("mako-test-{}", crate::app::random_id(8))); std::fs::create_dir_all(&dir).unwrap();
-        Arc::new(Tuner { channel: "a".into(), name: "A".into(), source: 1, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default() })
+        Arc::new(Tuner { channel: "a".into(), name: "A".into(), source: 1, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default(), pictures: Default::default() })
     }
     /// A picture whose content depends on `n`, with sound next to it.
     fn frame(n: i64, clock: i64) -> Vec<u8> {

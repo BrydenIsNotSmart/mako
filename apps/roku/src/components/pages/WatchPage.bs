@@ -335,16 +335,7 @@ sub lookBy(k as string, times as integer)
     m.lookedAt = ms()
     every = 10
     if s.previews <> invalid and s.previews.every > 0 then every = s.previews.every
-    n = larger(1, cint(10 / every))
-    if k = "rewind" or k = "fastforward" then n = n * 3
-    if times > 18
-        n = n * 12
-    else if times > 10
-        n = n * 6
-    else if times > 4
-        n = n * 3
-    end if
-    if k = "left" or k = "rewind" or k = "replay" then n = -n
+    n = larger(1, cint(10 / every)) * lookSteps(k, times)
     m.browse = clamp((Int(m.browse / every) + n + 0.5) * every, 0, larger(0, p.duration - 1))
 end sub
 sub lookGo()

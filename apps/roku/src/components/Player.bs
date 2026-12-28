@@ -110,6 +110,8 @@ sub begin(where as dynamic)
     if m.top.itemId = "" then return
     renew()
     m.started = false
+    m.moves = 0
+    m.ticked = invalid
     m.black.visible = true
     halt()
     m.top.status = "loading"
@@ -365,7 +367,13 @@ end sub
 
 sub heard(w as object)
     m.win = { from: rel(w, "from"), edge: rel(w, "edge"), at: ms() }
-    m.top.skew = rel(w, "now") - m.win.edge
+    ' A few seconds are only the lumps a channel arrives in. Following those would make the times on the bar wobble.
+    d = rel(w, "now") - m.win.edge
+    if abs(d) < 10
+        m.top.skew = 0
+    else if abs(d - m.top.skew) > 10
+        m.top.skew = d
+    end if
     onTick()
 end sub
 ' The newest moment the server has, right now.
@@ -460,6 +468,19 @@ sub onPosition()
     if t.session = invalid or m.content <> invalid or t.seeking >= 0 then return
     p = m.video.position
     if p = invalid then return
+    ' A quick jump can end without a word about it. A picture that moves is playing.
+    moves = m.ticked <> invalid and p > m.ticked and p < m.ticked + 3
+    m.ticked = p
+    if not moves or t.status <> "loading" or not m.want or m.started <> true
+        m.moves = 0
+    else
+        m.moves++
+        if m.moves = 2
+            t.status = "playing"
+            m.black.visible = false
+            changed()
+        end if
+    end if
     if m.live
         if p > 1000000000
             ' This Roku counts in moments itself.

@@ -739,7 +739,9 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
         let s = Stream::start(app, Job { input: ["-f", "mpegts"].map(String::from).into(), src: "pipe:0".into(), seek: None, lead: 0.0, video, audio, copy_audio: false, adts: false, surround, live: true, ts: a.caps.ts, whole: None }, Some((key, hold, mark))).await?;
         app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(make(s, 0)));
     }
-    Ok(Json(json!({ "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/index.m3u8?at={at:.3}"), "hls": true, "live": true, "window": t.steady(), "offset": 0, "start": at, "duration": 0, "title": c.name, "subtitle": "", "art": format!("logo:{id}"), "audio": describe_audio(&probe), "audioIndex": audio, "subs": [], "markers": [], "chapters": [], "height": v.height })))
+    // Numbered from 1970, so there is no last one.
+    let pictures = app.settings().previews.then(|| json!({ "every": tuner::PICTURES, "count": i32::MAX, "width": crate::previews::WIDTH, "height": crate::previews::WIDTH * 9 / 16, "url": format!("/api/stream/{pid}/preview/") }));
+    Ok(Json(json!({ "id": pid, "previews": pictures, "mode": mode, "url": format!("/api/stream/{pid}/index.m3u8?at={at:.3}"), "hls": true, "live": true, "window": t.steady(), "offset": 0, "start": at, "duration": 0, "title": c.name, "subtitle": "", "art": format!("logo:{id}"), "audio": describe_audio(&probe), "audioIndex": audio, "subs": [], "markers": [], "chapters": [], "height": v.height })))
 }
 
 #[derive(Deserialize)]
@@ -839,6 +841,10 @@ pub async fn file(State(app): S, P((id, name)): P<(String, String)>, req: Reques
 }
 async fn piece(app: &App, p: &Play, name: &str, req: Request) -> R<Response> {
     if let Some(n) = name.strip_prefix("sub/") { return subtitle(app, p, n).await; }
+    if let (Some(n), Some(t)) = (name.strip_prefix("preview/").and_then(|n| n.strip_suffix(".jpg")), p.tuner()) {
+        let (b, sure) = t.picture(app, n.parse().map_err(|_| E::not_found())?).await.ok_or_else(E::not_found)?;
+        return Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, if sure { "private, max-age=86400" } else { "no-store" })], b.to_vec()).into_response());
+    }
     if name == "previews.bif" || name.starts_with("preview/") {
         let s = p.source.as_ref().ok_or_else(E::not_found)?; let bif = crate::previews::path(app, s.previews);
         if name == "previews.bif" { return Ok(ServeFile::new_with_mime(bif, &"application/octet-stream".parse()?).oneshot(req).await?.map(Body::new)); }

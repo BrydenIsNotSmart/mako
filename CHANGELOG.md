@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Live TV has pictures on the bar.** Going back in a channel shows a little picture of every spot, with the show and the time, like movies have. The server makes them while somebody watches, and only for what can still be rewound to. They follow the setting for preview pictures.
+- **On a TV, the arrows on the live bar only look around.** The channel waits while you look, OK plays from there, and Back returns to where you were, or to live. Rewind and fast forward do the same in bigger steps, holding a button goes faster, and at the right end is live. With nothing on the screen, one press still jumps right away. Android TV and Roku.
+- **Smoother dragging on phones.** The last picture stays until the next one is there.
+- **Fixed:** on Android TV, Back after the rewind button returned to a few seconds before where you were. On Roku, the loading ring could stay after a jump.
+
 ## 0.8.0
 
 - **Ask for music.** Connect Lidarr under Settings, Requests, next to Radarr and Sonarr. Discover then has music too: popular and new albums, artists, genres, and new albums from artists you already have. An album is one press on Request. For an artist you choose which albums, with singles, EPs, live albums and compilations in their own groups. In the web and desktop apps, on Android, Android TV and Roku.

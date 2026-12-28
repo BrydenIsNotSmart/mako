@@ -11,6 +11,9 @@ export function time(s: number): string {
   if (!t) { if (cache.size > 5000) cache.clear(); t = fTime.format(s * 1000); cache.set(s, t); }
   return t;
 }
+const fMoment = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+/** With seconds, for finding a moment. */
+export const moment = (s: number) => fMoment.format(s * 1000);
 export const midnight = (s: number, add = 0) => { const d = new Date(s * 1000); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + add); return d.getTime() / 1000; };
 export function day(s: number): string {
   const d = Math.round((midnight(s) - midnight(nowS())) / 86400);
