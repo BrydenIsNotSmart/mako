@@ -5,11 +5,11 @@ import { airline } from '../src/live.ts';
 import { airedOn, clock, date, facts, midnight, span } from '../src/format.ts';
 import { episodeOf, finished, moved, playOf, recordForm, ruleLine, schedule, startWith, tagOf, turn } from '../src/recording.ts';
 import { details, dropped } from '../src/details.ts';
-import type { Look, Recording, Recordings, Rule } from '../src/types.ts';
+import type { Find, FindFull, Look, Recording, Recordings, Rule } from '../src/types.ts';
 import { Playback, type Engine } from '../src/playback.ts';
 import { TvLink } from '../src/tvs.ts';
 import { Together } from '../src/together.ts';
-import { requestLine, seasonsLine } from '../src/requests.ts';
+import { albumGroups, askAlbums, awayOf, canAsk, discoverKinds, finderOf, findFacts, findKind, findLine, findWord, openAlbums, requestLine, requestTitle, seasonsLine } from '../src/requests.ts';
 import { newer, readRelease, serverBehind, updateNote, Updates, whatsNew } from '../src/updates.ts';
 import { cuesAt, parseVtt } from '../src/subtitles.ts';
 import { calm, colors, cssVars, hex, styleOf } from '../src/theme.ts';
@@ -173,6 +173,21 @@ test('requests are described in words everybody knows', () => {
   assert.equal(seasonsLine([1, 2]), 'Seasons 1 and 2');
   assert.equal(seasonsLine([1, 2, 3, 4]), 'Seasons 1 to 4');
   assert.equal(seasonsLine([1, 3, 5]), 'Seasons 1, 3 and 5');
+});
+test('requests for music: what is asked for, what is left, and how it is called', () => {
+  const album = (id: string, title: string, more: object = {}) => ({ kind: 'album', id, title, state: '', year: 1994, artist: 'Portishead', ...more }) as unknown as Find;
+  const all = [album('1', 'Third'), album('2', 'Dummy', { state: 'here' }), album('3', 'Glory Box', { what: 'single' }), album('4', 'Roseland', { what: 'live', state: 'partly' }), album('5', 'Numb', { what: 'ep', state: 'coming', progress: 0.4 })];
+  const artist = { kind: 'artist', id: 'a', title: 'Portishead', state: '', may: true, genres: ['Trip Hop'], seasons: [], albums: all } as unknown as FindFull;
+  assert.deepEqual(openAlbums(artist).map((a) => a.id), ['1', '3', '4']); assert.equal(canAsk(artist), true); assert.equal(canAsk({ ...artist, may: false }), false); assert.equal(canAsk({ ...artist, albums: [all[1]] }), false);
+  assert.deepEqual(albumGroups(all).map((g) => [g.name, g.items.length]), [['Albums', 2], ['Singles and EPs', 2], ['Live albums', 1]]); assert.deepEqual(findFacts(artist), ['Trip Hop', '2 albums']);
+  assert.deepEqual([all[0], all[2], all[3]].map(findKind), ['Album', 'Single', 'Live album']); assert.equal(findLine(all[0]), 'Portishead'); assert.deepEqual(all.map(findWord), ['', 'On this server', '', 'Partly here', '40%']);
+  assert.deepEqual([[], [all[0]], all.slice(0, 2)].map(askAlbums), ['Choose albums', 'Request Third', 'Request 2 albums']);
+  const r = { title: 'Portishead', artist: 'Portishead', seasons: [], albums: [{ id: '1', title: 'Third' }, { id: '2', title: 'Dummy' }] };
+  assert.equal(requestTitle({ ...r, kind: 'artist' }), 'Portishead, Third and Dummy'); assert.equal(requestTitle({ ...r, kind: 'album', title: 'Third' }), 'Third by Portishead'); assert.equal(requestTitle({ title: 'Show', seasons: [1, 2] }), 'Show, seasons 1 and 2');
+  assert.equal(requestLine({ kind: 'album', state: 'done', stage: '', detail: '', progress: null, note: '' }), 'Ready to play');
+  assert.deepEqual([finderOf('movie'), finderOf('show'), finderOf('artist')], ['Radarr', 'Sonarr', 'Lidarr']);
+  assert.deepEqual(discoverKinds(['music']), []); assert.deepEqual(discoverKinds(['show', 'music']).map((k) => k[1]), ['All', 'TV shows', 'Music']); assert.deepEqual(discoverKinds().map((k) => k[1]), ['All', 'Movies', 'TV shows']);
+  assert.deepEqual(awayOf([...all, { kind: 'movie', id: 'm', state: '' } as unknown as Find], 2).map((f) => f.id), ['1', '3', 'm'], 'music does not push the films out');
 });
 test('recordings: the form, the schedule and the order', () => {
   const rec = (id: number, start: number, more: object = {}) => ({ id, start, stop: start + 3600, state: 'scheduled', title: `T${id}`, sub: '', channel: 'WPIX', season: null, episode: null, date: '', play: null, ...more }) as unknown as Recording;

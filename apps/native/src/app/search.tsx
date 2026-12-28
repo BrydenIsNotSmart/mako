@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { day, episodeCode, nowS, time, useFind, useMe, useSearch } from '@mako/core';
+import { awayOf, day, episodeCode, isMusic, nowS, time, useFind, useMe, useSearch } from '@mako/core';
 import { Poster, POSTER, Rail } from '../cards.tsx';
-import { FindPoster } from '../discover.tsx';
+import { FindRail } from '../discover.tsx';
 import { AlbumCard, ArtistCard, ROUND, SongRow, SQUARE, useHasMusic, usePlay, useSongs } from '../music.tsx';
 import { Art, Icon, Input, Logo, PAD, Spin, st, STEPS, T, Tap, TV, useC } from '../kit.tsx';
 
 export default function Search() {
-  const { q: asked } = useLocalSearchParams<{ q?: string }>(), [q, setQ] = useState(asked ?? ''), r = useSearch(q), d = q.trim() ? r.data : undefined, me = useMe().data!, f = useFind(q, me.discover), away = q.trim().length > 1 ? f.data?.filter((x) => x.state !== 'here') ?? [] : [], tunes = useHasMusic(), tune = tunes ? d?.music : null, play = usePlay(), songs = useSongs((t) => play(`radio-track:${t.id}`, { at: t.id, title: t.title })), safe = useSafeAreaInsets(), C = useC(), live = (id: string) => router.dismissTo({ pathname: '/live', params: { ch: id } });
+  const { q: asked } = useLocalSearchParams<{ q?: string }>(), [q, setQ] = useState(asked ?? ''), r = useSearch(q), d = q.trim() ? r.data : undefined, me = useMe().data!, f = useFind(q, me.discover), away = q.trim().length > 1 ? awayOf(f.data, 20) : [], groups = [['Not on this server', away.filter((x) => !isMusic(x.kind))], ['Artists not on this server', away.filter((x) => x.kind === 'artist')], ['Albums not on this server', away.filter((x) => x.kind === 'album')]] as const, tunes = useHasMusic(), tune = tunes ? d?.music : null, play = usePlay(), songs = useSongs((t) => play(`radio-track:${t.id}`, { at: t.id, title: t.title })), safe = useSafeAreaInsets(), C = useC(), live = (id: string) => router.dismissTo({ pathname: '/live', params: { ch: id } });
   useEffect(() => { if (asked !== undefined) setQ(asked); }, [asked]); // typed on a phone
   const row = (key: string, art: React.ReactNode, name: string, more: string, go: () => void) => <Tap key={key} scrollSnapAlign="center" onPress={go} lit={{ backgroundColor: C.glassUp }} style={[st.row, { gap: 14, padding: 8, marginHorizontal: PAD - 8, borderRadius: C.r(12) }]}>{art}<View style={{ flex: 1 }}><T w={600} numberOfLines={1}>{name}</T><T soft s={13} numberOfLines={1}>{more}</T></View></Tap>;
   const head = (t: string) => <T w={700} s={17} style={{ paddingHorizontal: PAD, marginTop: 18, marginBottom: 4 }}>{t}</T>;
@@ -17,7 +17,7 @@ export default function Search() {
     <View style={[st.row, { paddingHorizontal: PAD, gap: 12 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<View style={{ flex: 1 }}><Input autoFocus={asked === undefined} value={q} onChangeText={setQ} placeholder={me.hasLive ? (tunes ? 'Movies, shows, music, channels' : 'Movies, shows, channels, what is on') : tunes ? 'Movies, shows, artists, songs' : 'Movies, shows, people'} accessibilityLabel="Search" returnKeyType="search" autoCorrect={false} style={TV ? { height: 52, fontSize: 19 } : undefined} /></View>{(r.isFetching || f.isFetching) && <Spin size="small" />}</View>
     <ScrollView {...STEPS} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: safe.bottom + 40 }}>
       {d && <>{d.titles.length > 0 && <Rail title="Movies and shows" data={d.titles} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} />}
-        {away.length > 0 && <Rail title="Not on this server" data={away} width={POSTER} id={(x) => x.kind + x.id} render={(x) => <FindPoster f={x} />} />}
+        {groups.map(([name, items]) => items.length > 0 && <FindRail key={name} title={name} items={items} />)}
         {tune && tune.artists.length > 0 && <Rail title="Artists" data={tune.artists} width={ROUND} high={ROUND} id={(a) => a.id} render={(a) => <ArtistCard a={a} />} />}
         {tune && tune.albums.length > 0 && <Rail title="Albums" data={tune.albums} width={SQUARE} high={SQUARE} id={(a) => a.id} render={(a) => <AlbumCard a={a} />} />}
         {tune && tune.tracks.length > 0 && <>{head('Songs')}<View style={{ paddingHorizontal: PAD - 8 }}>{tune.tracks.slice(0, 8).map((t) => <SongRow key={t.id} t={t} cover album on={songs.on(t)} play={songs.play} />)}</View></>}

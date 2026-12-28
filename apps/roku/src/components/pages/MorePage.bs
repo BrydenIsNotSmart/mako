@@ -8,9 +8,9 @@ sub init()
     m.pages = 1
 end sub
 sub enter()
-    if m.grid <> invalid then return
+    if m.begun = true then return
+    m.begun = true
     text(m.top, { t: m.top.args.title, s: 24, w: "800", x: 40, y: 24, h: 38, width: 880 })
-    m.grid = new Grid(m.top, m.top, 70)
     spin()
     load()
 end sub
@@ -27,6 +27,7 @@ sub onPage(res as object, ctx as dynamic)
     end if
     m.page = res.data.page
     m.pages = res.data.pages
+    dress(res.data.items)
     for each f in res.data.items
         k = f.kind + f.id
         if m.seen[k] = invalid
@@ -48,6 +49,7 @@ sub onPage(res as object, ctx as dynamic)
         middle({ title: "Nothing here", text: "Everything in this list is on the server already, or not for this account." })
         return
     end if
+    m.grid = new Grid(m.top, m.top, 70, findCard(m.items[0].kind))
     m.grid.set(m.items)
     m.grid.focus(m.top.isInFocusChain())
     m.shown = true
@@ -71,7 +73,7 @@ function onKey(k as string, times as integer) as boolean
     end if
     if k = "OK" or k = "hold"
         f = m.grid.item()
-        go("Found", { kind: f.kind, id: f.id })
+        go(foundPage(f.kind), { kind: f.kind, id: f.id })
         return true
     end if
     return false

@@ -1,7 +1,7 @@
 import "pkg:/components/lib/stage.bs"
 import "pkg:/components/lib/ask.bs"
 
-' Movies and shows that are not on this server. Laid out like Home, with two rows of filters above the posters.
+' Movies, shows and music that are not on this server. Laid out like Home, with two rows of filters above the posters.
 sub init()
     backing()
     crown()
@@ -28,7 +28,7 @@ sub reload()
 end sub
 sub load()
     m.asked += 1
-    api("GET", "/discover?kind=" + m.kind, invalid, onRows, m.asked)
+    api("GET", "/discover?music=1&kind=" + m.kind, invalid, onRows, m.asked)
     askRequests()
 end sub
 sub askRequests()
@@ -73,8 +73,12 @@ sub show()
         r = m.found.rows[i]
         items = []
         items.append(r.items)
+        dress(items)
+        kind = "poster"
+        if items.count() > 0 then kind = findCard(items[0].kind)
+        if i = 0 and kind = "poster" then kind = "wide"
         if r.more = true and items.count() > 0 then items.push({ id: "all", all: true, title: "" })
-        if items.count() > 0 then want.push({ id: m.kind + ":" + r.id, row: r.id, title: r.title, kind: pick(i = 0, "wide", "poster"), items: items })
+        if items.count() > 0 then want.push({ id: m.kind + ":" + r.id, row: r.id, title: r.title, kind: kind, items: items })
         if i = 0 and m.going.count() > 0
             items = []
             items.append(m.going)
@@ -148,8 +152,11 @@ sub show()
 end sub
 sub drawTools()
     items = []
-    for each k in [["", "All"], ["movie", "Movies"], ["show", "TV shows"]]
-        items.push({ id: "k:" + k[0], label: k[1], on: m.kind = k[0] })
+    ' Older servers do not say what they have, and then it is movies and shows.
+    has = ["movie", "show"]
+    if some(m.found.kinds) then has = m.found.kinds
+    for each k in [["", "All"], ["movie", "Movies"], ["show", "TV shows"], ["music", "Music"]]
+        if has.count() > 1 and (k[0] = "" or instr(1, joined(has, "|"), k[0]) > 0) then items.push({ id: "k:" + k[0], label: k[1], on: m.kind = k[0] })
     end for
     items.push({ spring: true })
     items.push({ id: "requests", icon: "list", label: "Requests", solid: true, count: pick(m.global.me.admin = true, m.waiting, 0) })
@@ -180,7 +187,8 @@ sub spot(now = false as boolean)
         return
     end if
     crownTitle(c.title)
-    f = [pick(c.kind = "movie", "Movie", "Show")]
+    f = [findKind(c)]
+    if c.kind = "album" then f.push(strOf(c.artist))
     if some(c.year) then f.push(c.year.toStr())
     if some(c.genres)
         g = c.genres[0]
@@ -194,7 +202,8 @@ sub spot(now = false as boolean)
     later("spot", pick(now, 1, 170), "onSettled")
 end sub
 sub onSettled()
-    if m.card <> invalid then showArt(m.card.backdrop)
+    if m.card = invalid then return
+    if isTunes(m.card.kind) then showArt(m.card.poster) else showArt(m.card.backdrop)
 end sub
 
 sub onLit(on as boolean)

@@ -1,6 +1,6 @@
 # Mako
 
-A media server for your home: movies, TV shows, music, and live TV with a guide, recordings and rewind, skipping of intros and credits, playlists, downloads for the road, subtitles from the internet, watching together, and requests through Radarr and Sonarr. It runs on your own computer. There is no Mako account and no central service; people sign in to your server.
+A media server for your home: movies, TV shows, music, and live TV with a guide, recordings and rewind, skipping of intros and credits, playlists, downloads for the road, subtitles from the internet, watching together, and requests through Radarr, Sonarr and Lidarr. It runs on your own computer. There is no Mako account and no central service; people sign in to your server.
 
 ![The web app on live TV: a rewound channel with the kept part, live and your place marked](docs/live.png)
 
@@ -182,15 +182,16 @@ Every app can show the technical side of what is playing, over the picture: Opti
 
 ## Discover and requests
 
-Discover shows movies and TV shows that are not on the server yet, in the web app and on Android, Android TV and Roku. Search finds them too, under what you already have. Pressing Request passes a movie to [Radarr](https://radarr.video) or a show, by season, to [Sonarr](https://sonarr.tv). Mako follows it from there: waiting for approval, looking, downloading with a percentage, ready to watch.
+Discover shows movies, TV shows and music that are not on the server yet, in the web app and on Android, Android TV and Roku. Search finds them too, under what you already have. Pressing Request passes a movie to [Radarr](https://radarr.video), a show, by season, to [Sonarr](https://sonarr.tv), and an album, or the ones you choose from an artist, to [Lidarr](https://lidarr.audio). Mako follows it from there: waiting for approval, looking, downloading with a percentage, ready to watch or play.
 
-Connect them under Settings, Requests, with their address and API key (in Radarr and Sonarr: Settings, General). Mako looks for both on the server's own computer first. Then choose the quality and the folder.
+Connect them under Settings, Requests, with their address and API key (in each of them: Settings, General). One is enough: Discover shows what can be asked for. Mako looks for them on the server's own computer first. Then choose the quality and the folder.
 
 - **Who may ask** is set per person under Family: not at all, after the owner approves, or straight away. A number of requests per week can be set for everybody except owners. Age limits apply to Discover as well.
-- **Folders:** Radarr and Sonarr have to save where a Mako library looks. New files are then picked up by themselves.
+- **Folders:** Radarr, Sonarr and Lidarr have to save where a Mako library looks. New files are then picked up by themselves.
 - **More to browse:** without a TMDB key, Discover shows what Radarr, Sonarr and TVmaze offer. With one it adds trending titles, genres, new releases and what is coming soon.
+- **Music** needs no key: popular and new albums, genres and artists come from Deezer, MusicBrainz and ListenBrainz. Discover also shows new albums from artists you already have. Singles, EPs, live albums and compilations can be asked for as well.
 
-Mako only passes requests on. Where Radarr and Sonarr look, and what they may download, is up to how you set them up.
+Mako only passes requests on. Where Radarr, Sonarr and Lidarr look, and what they may download, is up to how you set them up.
 
 ## The phone as the remote
 

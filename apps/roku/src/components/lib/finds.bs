@@ -6,12 +6,15 @@ import "pkg:/components/lib/ui.bs"
 function awaited(c as object) as boolean
     return c.state <> invalid and (c.state = "waiting" or c.state = "coming")
 end function
+' Music shows what is here already as well, because an artist has some of each.
 function signOf(c as object) as string
+    if isTunes(c.kind) and not awaited(c) then return "play"
     if not awaited(c) then return "check"
     return pick(c.state = "waiting", "clock", "save")
 end function
 function findWord(f as object) as string
     if f.state = "here" then return "On this server"
+    if f.state = "partly" then return "Partly here"
     if f.state = "waiting" then return "Requested"
     if f.state = "coming"
         if some(f.progress) then return cint(f.progress * 100).toStr() + "%"
@@ -19,8 +22,92 @@ function findWord(f as object) as string
     end if
     return ""
 end function
+function isTunes(kind as dynamic) as boolean
+    return kind <> invalid and (kind = "album" or kind = "artist")
+end function
+' "Movie", "Album", "Single" and so on.
+function findKind(f as object) as string
+    called = { movie: "Movie", show: "Show", artist: "Artist", album: "Album" }
+    sorts = { single: "Single", ep: "EP", live: "Live album", compilation: "Compilation", remix: "Remixes" }
+    if f.kind = "album" and some(f.what) and sorts[f.what] <> invalid then return sorts[f.what]
+    return strOf(called[f.kind])
+end function
+' Which page tells more about it.
+function foundPage(kind as string) as string
+    return pick(isTunes(kind), "FoundMusic", "Found")
+end function
+' The card that goes with it.
+function findCard(kind as dynamic) as string
+    return pick(isTunes(kind), strOf(kind), "poster")
+end function
+' Makes something from Discover fit the cards of the music library. plain leaves out who an album is by.
+sub dress(items as object, plain = false as boolean)
+    for each f in items
+        if isTunes(f.kind)
+            f.cover = f.poster
+            f.image = f.poster
+            f.name = f.title
+            f.role = findWord(f)
+            f.plain = plain
+        end if
+    end for
+end sub
+' Everything somebody made, by what it is.
+function albumGroups(all as object) as object
+    out = []
+    for each g in [["Albums", "|album|"], ["Singles and EPs", "|single|ep|"], ["Live albums", "|live|"], ["Compilations", "|compilation|"], ["Remixes", "|remix|"]]
+        items = []
+        for each a in all
+            if instr(1, g[1], "|" + pick(some(a.what), strOf(a.what), "album") + "|") > 0 then items.push(a)
+        end for
+        if items.count() > 0 then out.push({ name: g[0], items: items })
+    end for
+    return out
+end function
+function isOpen(a as object) as boolean
+    return a.state = "" or a.state = "partly"
+end function
+' "Dummy", "Dummy and Third", "5 albums"
+function albumsLine(list as dynamic) as string
+    if not some(list) then return ""
+    if list.count() > 2 then return list.count().toStr() + " albums"
+    t = list[0].title
+    if list.count() = 2 then t += " and " + list[1].title
+    return t
+end function
+' What of it was asked for: seasons, albums, or who an album is by.
+function requestPart(r as object) as string
+    if r.kind = "album" then return strOf(r.artist)
+    if r.kind = "artist" then return albumsLine(r.albums)
+    return seasonsLine(r.seasons)
+end function
 function findFacts(f as object) as object
     out = []
+    if f.kind = "artist"
+        t = ""
+        if some(f.genres) then t = f.genres[0]
+        if some(f.genres) and f.genres.count() > 1 then t += ", " + f.genres[1]
+        out.push(t)
+        n = 0
+        if some(f.albums)
+            for each a in f.albums
+                if not some(a.what) or a.what = "album" then n++
+            end for
+        end if
+        if n > 0 then out.push(timesOf(n, "album"))
+        return out
+    end if
+    if f.kind = "album"
+        out.push(findKind(f))
+        when = dateOf(f.date)
+        if when = "" and some(f.year) then when = strOf(f.year)
+        out.push(when)
+        if some(f.songs) then out.push(timesOf(f.songs, "song"))
+        if some(f.duration) then out.push(span(f.duration))
+        if some(f.genres) then out.push(f.genres[0])
+        out.push(strOf(f.network))
+        return out
+    end if
     if some(f.year) then out.push(f.year.toStr())
     if f.kind = "movie" and some(f.runtime) then out.push(span(f.runtime * 60))
     if f.kind = "show" and some(f.seasons) then out.push(f.seasons.count().toStr() + pick(f.seasons.count() = 1, " season", " seasons"))
@@ -37,7 +124,7 @@ end function
 function requestLine(r as object) as string
     if r.state = "waiting" then return "Waiting for approval"
     if r.state = "declined" then return "Declined" + pick(some(r.note), ": " + r.note, "")
-    if r.state = "done" then return "Ready to watch"
+    if r.state = "done" then return pick(isTunes(r.kind), "Ready to play", "Ready to watch")
     more = ""
     if some(r.detail) then more = r.detail
     s = r.stage
@@ -83,10 +170,12 @@ function seasonsLine(n as dynamic) as string
 end function
 function requestTitle(r as object) as string
     if some(r.seasons) then return r.title + ", " + lcase(seasonsLine(r.seasons))
+    if r.kind = "album" and some(r.artist) then return r.title + " by " + r.artist
+    if r.kind = "artist" and some(r.albums) then return r.title + ", " + albumsLine(r.albums)
     return r.title
 end function
 function askedBy(r as object) as string
-    return joined([seasonsLine(r.seasons), pick(r.mine = true, "Requested by you", "Requested by " + r.user)])
+    return joined([pick(r.kind = "album", "", requestPart(r)), pick(r.mine = true, "Requested by you", "Requested by " + r.user)])
 end function
 function seasonLine(s as object) as string
     if s.state = "here" then return "On this server"
@@ -114,6 +203,15 @@ end function
 function canAsk(f as object) as boolean
     if f.may <> true then return false
     if f.kind = "movie" then return f.state = ""
+    if f.kind = "album" then return isOpen(f)
+    if f.kind = "artist"
+        if some(f.albums)
+            for each a in f.albums
+                if isOpen(a) then return true
+            end for
+        end if
+        return false
+    end if
     return openSeasons(f).count() > 0
 end function
 

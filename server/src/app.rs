@@ -73,6 +73,7 @@ pub struct Settings {
     pub guide_hours: i64,
     pub radarr: crate::arr::Arr,
     pub sonarr: crate::arr::Arr,
+    pub lidarr: crate::arr::Arr,
     /// How much one person may ask for in a week. 0 is any number.
     pub request_limit: i64,
     /// Subtitles from OpenSubtitles.com: a key, and an account for more than a few a day.
@@ -87,7 +88,7 @@ impl Default for Settings {
         Settings {
             id: random_id(12), name: "Mako".into(), language: "en-US".into(), tmdb_key: String::new(), remote: false, upnp: true, host: String::new(),
             duckdns_token: String::new(), external_port: 443, public_url: String::new(), remote_kbps: 8000, hardware: "auto".into(),
-            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, record_shows: 0, record_movies: 0, find_ads: false, find_marks: true, previews: true, guide_hours: 12, radarr: Default::default(), sonarr: Default::default(), request_limit: 0, subs_key: String::new(), subs_user: String::new(), subs_password: String::new(), alerts: vec![],
+            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, record_shows: 0, record_movies: 0, find_ads: false, find_marks: true, previews: true, guide_hours: 12, radarr: Default::default(), sonarr: Default::default(), lidarr: Default::default(), request_limit: 0, subs_key: String::new(), subs_user: String::new(), subs_password: String::new(), alerts: vec![],
         }
     }
 }
@@ -151,6 +152,8 @@ impl App {
             ("watches", "stalls", "INTEGER"), ("watches", "stalled", "REAL"), ("watches", "errors", "INTEGER"), ("watches", "startup", "REAL"), ("watches", "dropped", "INTEGER"), ("watches", "frames", "INTEGER"), ("watches", "facts", "TEXT"), ("watches", "events", "TEXT"),
             ("programmes", "season", "INTEGER"), ("programmes", "episode", "INTEGER"), ("programmes", "fresh", "INTEGER"), ("programmes", "movie", "INTEGER NOT NULL DEFAULT 0"), ("programmes", "date", "TEXT NOT NULL DEFAULT ''"), ("programmes", "pid", "TEXT NOT NULL DEFAULT ''"), ("programmes", "tag", "INTEGER NOT NULL DEFAULT 0"),
             ("recordings", "season", "INTEGER"), ("recordings", "episode", "INTEGER"), ("recordings", "fresh", "INTEGER"), ("recordings", "movie", "INTEGER NOT NULL DEFAULT 0"), ("recordings", "date", "TEXT NOT NULL DEFAULT ''"), ("recordings", "pid", "TEXT NOT NULL DEFAULT ''"),
+            // Music is known by what MusicBrainz calls it. `placed` is when Lidarr was told.
+            ("requests", "mbid", "TEXT"), ("requests", "artist", "TEXT NOT NULL DEFAULT ''"), ("requests", "albums", "TEXT"), ("requests", "placed", "INTEGER NOT NULL DEFAULT 0"),
             ("titles", "set_key", "TEXT"), ("titles", "pick", "TEXT"), ("titles", "edits", "TEXT"), ("users", "download", "INTEGER NOT NULL DEFAULT 1"), ("invites", "download", "INTEGER NOT NULL DEFAULT 1"), ("recordings", "library_id", "INTEGER"), ("recordings", "early", "INTEGER"), ("recordings", "late", "INTEGER"), ("recordings", "ads", "INTEGER"), ("recordings", "size", "INTEGER"), ("recordings", "clash", "TEXT"),
         ] {
             let there: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?").bind(table).bind(column).fetch_one(&db).await?;

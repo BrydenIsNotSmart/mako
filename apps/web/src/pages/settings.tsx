@@ -104,22 +104,23 @@ function Person({ u, onClose }: { u: User; onClose: () => void }) {
     <div className="acts foot"><button className="btn quiet danger" onClick={() => (sure ? drop.send() : setSure(true))}>{sure ? `Yes, remove ${u.name}` : 'Remove'}</button><span className="grow" /><button className="btn main" disabled={save.busy} onClick={() => save.send()}>Save</button></div></Dialog>;
 }
 function Asks() {
-  const q = useApps(), conf = useSettings().data, save = useSave(), d = q.data, on = d && (d.radarr.on || d.sonarr.on);
+  const q = useApps(), conf = useSettings().data, save = useSave(), d = q.data, on = d && (d.radarr.on || d.sonarr.on || d.lidarr?.on);
   if (!d) return <Wait q={q} />;
-  return <Pane title="Requests" lead="Let people discover movies and shows that are not on this server and ask for them. Radarr finds the movies and Sonarr the shows, and Mako follows each request until it can be watched.">
-    <Arr name="radarr" title="Radarr" what="movies" c={d.radarr} /><Arr name="sonarr" title="Sonarr" what="shows" c={d.sonarr} />
+  return <Pane title="Requests" lead="Let people discover movies, shows and music that are not on this server and ask for them. Radarr finds the movies, Sonarr the shows and Lidarr the music, and Mako follows each request until it is here.">
+    <Arr name="radarr" title="Radarr" what="movies" c={d.radarr} /><Arr name="sonarr" title="Sonarr" what="shows" c={d.sonarr} />{d.lidarr && <Arr name="lidarr" title="Lidarr" what="music" c={d.lidarr} />}
     {on && conf && <section className="group"><h2>Limits</h2><label className="line"><span className="grow"><b>Requests per person</b><p>Owners have no limit. Who may request, and whether you approve it first, is set for each person in <Link to="/settings/family" style={{ textDecoration: 'underline' }}>Family</Link>.</p></span><Select label="Requests per person" value={conf.requestLimit} onChange={(e) => save({ requestLimit: Number(e.target.value) })}>{[...new Set([0, 1, 2, 3, 5, 10, 20, conf.requestLimit])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n ? `${n} a week` : 'Any number'}</option>)}</Select></label></section>}
-    {on && conf && !conf.tmdb && <p className="soft">With a TMDB key, Discover has far more to browse: genres, new releases, best rated and what is coming soon. You can add one under <Link to="/settings/libraries" style={{ textDecoration: 'underline' }}>Libraries</Link>.</p>}
-    {on && <p className="soft small">Downloads must end up in a folder that is also a library in Mako. Radarr and Sonarr move them there by themselves when they save in the same folders.</p>}
+    {(d.radarr.on || d.sonarr.on) && conf && !conf.tmdb && <p className="soft">With a TMDB key, Discover has far more to browse: genres, new releases, best rated and what is coming soon. You can add one under <Link to="/settings/libraries" style={{ textDecoration: 'underline' }}>Libraries</Link>.</p>}
+    {on && <p className="soft small">Downloads must end up in a folder that is also a library in Mako. Radarr, Sonarr and Lidarr move them there by themselves when they save in the same folders.</p>}
   </Pane>;
 }
-function Arr({ name, title, what, c }: { name: 'radarr' | 'sonarr'; title: string; what: string; c: GetApp }) {
+function Arr({ name, title, what, c }: { name: 'radarr' | 'sonarr' | 'lidarr'; title: string; what: string; c: GetApp }) {
   const api = useApi(), { fresh } = useAct(), [edit, setEdit] = useState(false), [drop, setDrop] = useState(false);
-  const set = (b: object) => attempt(api.post(`/apps/${name}`, b).finally(() => fresh('apps')), 'Saved'), done = () => { setEdit(false); void fresh('apps', 'me', 'discover', 'found', 'settings'); };
+  const set = (b: object) => attempt(api.post(`/apps/${name}`, b).finally(() => fresh('apps')), 'Saved'), done = () => { setEdit(false); void fresh('apps', 'me', 'discover', 'found', 'settings'); }, kinds = c.on && c.releaseKinds && c.releaseKinds.length > 0 ? c.releaseKinds : null;
   return <section className="group"><h2>{title}</h2>
     {c.on && !edit ? <><div className="line"><span className={`dot ${c.error ? 'problem' : 'ok'}`} /><div className="grow"><b>{c.error ? 'Not working' : 'Connected'}</b><p style={{ overflowWrap: 'anywhere' }}>{c.error ? <span className="err">{c.error}</span> : c.url}</p></div><button className="btn" onClick={() => setEdit(true)}>Change</button><button className="btn quiet" onClick={() => setDrop(true)}>Disconnect</button></div>
       {!c.error && <><label className="line"><b className="grow">Quality</b><Select label="Quality" value={c.profile} onChange={(e) => set({ profile: Number(e.target.value) })}>{c.profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
-        <label className="line"><b className="grow">Save {what} in</b><Select label={`Save ${what} in`} value={c.folder} onChange={(e) => set({ folder: e.target.value })}>{c.folders.map((f) => <option key={f.path} value={f.path}>{f.path}{f.free ? ` (${bytes(f.free)} free)` : ''}</option>)}</Select></label></>}</>
+        <label className="line"><b className="grow">Save {what} in</b><Select label={`Save ${what} in`} value={c.folder} onChange={(e) => set({ folder: e.target.value })}>{c.folders.map((f) => <option key={f.path} value={f.path}>{f.path}{f.free ? ` (${bytes(f.free)} free)` : ''}</option>)}</Select></label>
+        {kinds && <label className="line"><span className="grow"><b>Kinds of releases</b><p>What Lidarr looks for by itself, for new artists. Whatever somebody asks for is always added.</p></span><Select label="Kinds of releases" value={c.releases ?? 0} onChange={(e) => set({ releases: Number(e.target.value) })}>{kinds.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>}</>}</>
       : <ArrForm name={name} title={title} what={what} url={c.on ? c.url : ''} done={done} cancel={c.on ? () => setEdit(false) : undefined} />}
     {drop && <Confirm title={`Disconnect ${title}?`} text={`People can no longer request ${what}. Nothing changes in ${title} itself.`} yes="Disconnect" run={() => api.delete(`/apps/${name}`).then(done)} onClose={() => setDrop(false)} />}
   </section>;

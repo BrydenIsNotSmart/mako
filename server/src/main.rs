@@ -1,4 +1,4 @@
-mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod images; mod insight; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod stream; mod subtitles; mod together; mod tuner;
+mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod images; mod insight; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod stream; mod subtitles; mod tunes; mod together; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 

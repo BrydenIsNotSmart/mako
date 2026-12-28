@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { albumLine, day, episodeLine, findWord, nowS, time, useFind, useMe, useMusic, useSearch } from '@mako/core';
+import { albumLine, awayOf, day, episodeLine, findKind, findWord, nowS, time, useFind, useMe, useMusic, useSearch } from '@mako/core';
 import { findPath } from './discover.tsx';
 import { Art, Dialog, I, Logo, Spinner } from '../ui.tsx';
 
@@ -9,7 +9,7 @@ export function Search({ onClose }: { onClose: () => void }) {
   const rows = useMemo(() => {
     const out: { group: string; key: string; to: string; run?: () => void; art: ReactNode; name: string; more: string }[] = [];
     if (d) for (const t of d.titles) out.push({ group: 'Movies and shows', key: `t${t.id}`, to: `/title/${t.id}`, art: <Art title={t.title} src={t.poster} w={120} />, name: t.title, more: [t.kind === 'movie' ? 'Movie' : 'Show', t.year, t.genres[0]].filter(Boolean).join(' · ') });
-    for (const f of away?.filter((f) => f.state !== 'here').slice(0, 6) ?? []) out.push({ group: 'Not on this server', key: `f${f.kind}${f.id}`, to: findPath(f), art: <Art title={f.title} src={f.poster} w={120} />, name: f.title, more: [f.kind === 'movie' ? 'Movie' : 'Show', f.year, findWord(f)].filter(Boolean).join(' · ') });
+    for (const f of awayOf(away)) out.push({ group: 'Not on this server', key: `f${f.kind}${f.id}`, to: findPath(f), art: f.kind === 'artist' ? <span className="round-pic"><Art title={f.title} src={f.poster} square w={120} /></span> : <Art title={f.title} src={f.poster} square={f.kind === 'album'} w={120} />, name: f.title, more: [findKind(f), f.kind === 'album' ? f.artist : f.year, findWord(f)].filter(Boolean).join(' · ') });
     const tune = d?.music;
     if (tune) { for (const a of tune.artists.slice(0, 4)) out.push({ group: 'Music', key: `ma${a.id}`, to: `/music/artist/${a.id}`, art: <span className="round-pic"><Art title={a.name} src={a.image} square w={120} /></span>, name: a.name, more: 'Artist' }); for (const a of tune.albums.slice(0, 6)) out.push({ group: 'Music', key: `mb${a.id}`, to: `/music/album/${a.id}`, art: <Art title={a.title} src={a.cover} square w={120} />, name: a.title, more: ['Album', albumLine(a)].join(' · ') }); for (const t of tune.tracks.slice(0, 10)) out.push({ group: 'Songs', key: `mt${t.id}`, run: () => m.playList([t], { title: 'Search' }), to: '', art: <Art title={t.title} src={t.cover} square w={120} />, name: t.title, more: `${t.artist} · ${t.album}` }); }
     if (d) for (const c of d.channels) out.push({ group: 'Channels', key: `c${c.id}`, to: `/live?ch=${c.id}`, art: <Logo id={c.id} name={c.name} has={c.logo} />, name: c.name, more: `Channel ${c.num}` });

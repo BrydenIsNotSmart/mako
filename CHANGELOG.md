@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- **Ask for music.** Connect Lidarr under Settings, Requests, next to Radarr and Sonarr. Discover then has music too: popular and new albums, artists, genres, and new albums from artists you already have. An album is one press on Request. For an artist you choose which albums, with singles, EPs, live albums and compilations in their own groups. In the web and desktop apps, on Android, Android TV and Roku.
+- **Music works like movies and shows** from there: who may ask and how many per week, approval by the owner, the download as a percentage, and a notice when it is ready to play. Nothing but Lidarr is needed, no other key.
+- **The search finds albums and artists that are not here,** and an artist in your library has "More albums" for the rest of what they made.
+- **Discover shows only what can be asked for.** With more than one of movies, TV shows and music connected, you choose between them at the top.
+
 ## 0.7.0
 
 - **Fewer tabs.** Movies, TV shows and Music moved into one Browse tab, in every app. Each has a tile with its newest posters or covers, and My list and Playlists are there too. On a phone, four tabs have room again.

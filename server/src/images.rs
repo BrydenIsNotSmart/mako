@@ -10,7 +10,7 @@ use crate::{app::{App, E, R, S, sha}, auth::User};
 
 static WORK: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(6));
 static FRAMES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
-const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/", "https://i.ytimg.com/vi/", "https://cdn-images.dzcdn.net/", "https://e-cdns-images.dzcdn.net/"];
+const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/", "https://i.ytimg.com/vi/", "https://cdn-images.dzcdn.net/", "https://e-cdns-images.dzcdn.net/", "https://coverartarchive.org/", "https://images.lidarr.audio/", "https://imagecache.lidarr.audio/", "https://assets.fanart.tv/"];
 const WIDTHS: &[u32] = &[96, 200, 400, 780, 1280, 1920];
 /// Waits for its turn, so many pictures at once do not take all the memory.
 pub async fn busy() -> R<tokio::sync::SemaphorePermit<'static>> { Ok(WORK.acquire().await?) }

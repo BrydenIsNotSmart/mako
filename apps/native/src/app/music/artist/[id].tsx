@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { plural, span, useArtist, type Album } from '@mako/core';
 import { BonePage, Rail } from '../../../cards.tsx';
@@ -13,7 +13,7 @@ export default function Page() {
   const C = useC(), q = useArtist(Number(useLocalSearchParams<{ id: string }>().id)), a = q.data, play = usePlay(), safe = useSafeAreaInsets(), [all, setAll] = useState(false), [long, setLong] = useState(false), s = useSongs((t) => play(`popular:${a!.id}`, { at: t.id, title: a!.name }));
   if (!a) return q.error ? <Failed error={q.error} retry={() => void q.refetch()} /> : <BonePage />;
   const size = TV ? 168 : 116, shelf = (name: string, l: Album[], by: boolean) => l.length > 0 && <Rail key={name} title={name} data={l} width={SQUARE} high={SQUARE} id={(x) => x.id} render={(x) => <AlbumCard a={x} by={by} />} />;
-  const start = <Start from={`artist:${a.id}`} title={a.name}><Btn icon="radio" label={TV ? 'Mix' : undefined} accessibilityLabel="Start a mix" onPress={() => play(`radio-artist:${a.id}`)} /><Heart kind="artist" x={a} /><Btn icon="more" accessibilityLabel="More" onPress={() => openMusic({ kind: 'artist', a })} /></Start>;
+  const start = <Start from={`artist:${a.id}`} title={a.name}><Btn icon="radio" label={TV ? 'Mix' : undefined} accessibilityLabel="Start a mix" onPress={() => play(`radio-artist:${a.id}`)} /><Heart kind="artist" x={a} />{!!a.find && <Btn icon="plus" label={TV ? 'More albums' : undefined} accessibilityLabel="More albums" onPress={() => router.push(`/found/artist/${a.find}`)} />}<Btn icon="more" accessibilityLabel="More" onPress={() => openMusic({ kind: 'artist', a })} /></Start>;
   return <Tint hue={a.hue}><Ground><Glow src={a.image} /><View style={{ flex: 1, paddingTop: safe.top + (TV ? 34 : 6) }}>{!TV && <Title name="" />}<ScrollView {...STEPS} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: safe.bottom + 40 }}>
     <View collapsable={false} scrollSnapAlign="start" style={{ paddingHorizontal: PAD }}><View style={[st.row, { gap: TV ? 26 : 16 }]}><Face a={a} size={size} /><View style={{ flex: 1 }}><T w={800} s={TV ? 36 : 28} numberOfLines={3}>{a.name}</T><T soft s={14} style={{ marginTop: 5 }}>{[plural(a.albums, 'album'), plural(a.songs, 'song'), span(a.duration)].join(' · ')}</T>{TV && !!a.bio && <T soft s={14} numberOfLines={2} style={{ marginTop: 7, maxWidth: 620 }}>{a.bio}</T>}{TV && start}</View></View>
       {!TV && start}{!TV && !!a.bio && <Tap onPress={() => setLong(!long)} accessibilityLabel={long ? 'Show less' : 'Read more'} style={{ marginTop: 16 }}><T soft s={14.5} numberOfLines={long ? undefined : 3}>{a.bio}</T>{a.bio.length > 150 && <T w={600} s={14} style={{ marginTop: 4 }}>{long ? 'Show less' : 'Read more'}</T>}</Tap>}</View>

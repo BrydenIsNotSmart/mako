@@ -92,7 +92,11 @@ function shelfOf(kind as string, title as string, items as object, y as float) a
 end function
 sub drawRow()
     on = isOn("artist:" + strOf(m.p.id)) and musicPlays()
-    m.row.set([{ id: "play", icon: pick(on, "pause", "play"), label: pick(on, "Pause", "Play"), up: true }, { id: "shuffle", icon: "shuffle", label: "Shuffle" }, { id: "mix", icon: "radio", label: "Mix" }, { id: "like", icon: "heart", label: "", on: likes("artist", m.p) }, { id: "more", icon: "more", label: "" }])
+    items = [{ id: "play", icon: pick(on, "pause", "play"), label: pick(on, "Pause", "Play"), up: true }, { id: "shuffle", icon: "shuffle", label: "Shuffle" }, { id: "mix", icon: "radio", label: "Mix" }]
+    if some(m.p.find) then items.push({ id: "find", icon: "plus", label: "More albums" })
+    items.push({ id: "like", icon: "heart", label: "", on: likes("artist", m.p) })
+    items.push({ id: "more", icon: "more", label: "" })
+    m.row.set(items)
 end sub
 sub onMusic()
     if m.p = invalid then return
@@ -158,6 +162,7 @@ function onKey(k as string, times as integer) as boolean
         if id = "shuffle" then playSongs({ from: from, title: m.p.name, shuffle: true })
         if id = "mix" then playSongs({ from: "radio-" + from })
         if id = "like" then p.callFunc("like", "artist", m.p.id, not likes("artist", m.p))
+        if id = "find" then go("FoundMusic", { kind: "artist", id: m.p.find })
         if id = "more" then songMenu("artist", m.p)
     else if b.list <> invalid
         t = b.list.item()

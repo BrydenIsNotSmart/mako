@@ -21,10 +21,10 @@ fn hears(u: &User, t: &str) -> String {
     if u.only > 0 { format!("{all} AND {t}.library_id = {}", u.only) } else { all }
 }
 /// Songs with strong words stay away from those who may not see films for grown-ups.
-fn clean(u: &User) -> bool { !u.admin && u.max_age.is_some_and(|a| a < 17) }
+pub fn clean(u: &User) -> bool { !u.admin && u.max_age.is_some_and(|a| a < 17) }
 fn sees_track(u: &User) -> String { format!("{}{}", hears(u, "k"), if clean(u) { " AND NOT k.explicit" } else { "" }) }
-fn sees_album(u: &User) -> String { format!("{}{}", hears(u, "a"), if clean(u) { " AND EXISTS (SELECT 1 FROM tracks x WHERE x.album_id = a.id AND NOT x.explicit)" } else { "" }) }
-fn sees_artist(u: &User) -> String { format!("{}{}", hears(u, "m"), if clean(u) { " AND EXISTS (SELECT 1 FROM tracks x JOIN albums y ON y.id = x.album_id WHERE y.artist_id = m.id AND NOT x.explicit)" } else { "" }) }
+pub fn sees_album(u: &User) -> String { format!("{}{}", hears(u, "a"), if clean(u) { " AND EXISTS (SELECT 1 FROM tracks x WHERE x.album_id = a.id AND NOT x.explicit)" } else { "" }) }
+pub fn sees_artist(u: &User) -> String { format!("{}{}", hears(u, "m"), if clean(u) { " AND EXISTS (SELECT 1 FROM tracks x JOIN albums y ON y.id = x.album_id WHERE y.artist_id = m.id AND NOT x.explicit)" } else { "" }) }
 
 #[derive(FromRow, Clone)]
 struct Artist { id: i64, name: String, image: Option<String>, hue: Option<i64>, albums: i64, liked: bool }
@@ -55,6 +55,8 @@ fn ids(v: impl IntoIterator<Item = i64>) -> String { v.into_iter().map(|i| i.to_
 fn list(s: &str) -> Vec<String> { serde_json::from_str(s).unwrap_or_default() }
 const ORDER: &str = "ORDER BY a.year, a.sort, a.id, k.disc, k.number, k.sort, k.id";
 
+/// What an artist here is called, and their number at MusicBrainz when that is known.
+pub async fn name_of(app: &App, u: &User, id: i64) -> anyhow::Result<Option<(String, Option<String>)>> { Ok(sqlx::query_as(&format!("SELECT m.name, m.mbid FROM music_artists m WHERE m.id = ? AND {}", sees_artist(u))).bind(id).fetch_optional(&app.db).await?) }
 pub async fn has(app: &App, u: &User) -> R<bool> { Ok(sqlx::query_scalar::<_, i64>(&format!("SELECT EXISTS (SELECT 1 FROM libraries l WHERE l.kind = 'music' AND {})", hears(u, "l").replace("l.library_id", "l.id"))).fetch_one(&app.db).await? == 1) }
 
 #[derive(Deserialize)]
@@ -146,6 +148,8 @@ pub async fn artist(State(app): S, u: User, P(id): P<i64>) -> R<Json<Value>> {
     let (songs, secs): (i64, f64) = sqlx::query_as(&format!("SELECT COUNT(*), COALESCE(SUM(k.duration), 0.0) FROM tracks k JOIN albums a ON a.id = k.album_id WHERE a.artist_id = {id} AND {}", sees_track(&u))).fetch_one(&app.db).await?;
     v["bio"] = json!(bio); v["discography"] = json!(own.iter().map(Album::json).collect::<Vec<_>>()); v["appears"] = json!(appears.iter().map(Album::json).collect::<Vec<_>>()); v["similar"] = json!(similar.iter().take(20).map(Artist::json).collect::<Vec<_>>());
     v["popular"] = json!(js(&top)); v["songs"] = json!(songs); v["duration"] = json!(secs);
+    // Where Discover has them, to ask for more.
+    if crate::requests::asks(&app, &u)["music"] == true && a.name != music::VARIOUS && a.name != "Unknown artist" { v["find"] = json!(format!("mako-{id}")); }
     Ok(Json(v))
 }
 /// An artist's best-known songs that are here, else those that are played most.

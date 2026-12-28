@@ -180,7 +180,7 @@ class WideCard
         m.art.mark(awaited(c), 0, signOf(c))
         m.art.progress(c.progress)
         m.name.text = c.title
-        f = [pick(c.kind = "movie", "Movie", "Show")]
+        f = [findKind(c)]
         if some(c.year) then f.push(c.year.toStr())
         if some(c.genres) then f.push(c.genres[0])
         m.more.text = joined(f)
@@ -201,6 +201,7 @@ class AskedCard
     item as object
     doing as object
     last as object
+    square as object
     w as float
     function new(parent as object, w = 260 as dynamic)
         m.w = w
@@ -219,9 +220,16 @@ class AskedCard
         if m.doing <> invalid then m.root.removeChild(m.doing)
         m.doing = invalid
         if lastCard(m, c, m.w, 87) then return
-        m.art.set(c.title, c.poster)
+        tunes = isTunes(c.kind)
+        m.art.root.visible = not tunes
+        if tunes and m.square = invalid
+            m.square = new RoundArt(m.root, 46, lighter(colors().bg, 26))
+            place(m.square.root, 9, 20.5)
+        end if
+        if m.square <> invalid then m.square.root.visible = tunes
+        if tunes then m.square.set(c) else m.art.set(c.title, c.poster)
         m.name.text = c.title
-        m.more.text = seasonsLine(c.seasons)
+        m.more.text = requestPart(c)
         m.doing = group(m.root, 67, 0)
         h = doing(m.doing, c, m.w - 79, 13, 2)
         t = 20 + pick(m.more.text <> "", 19, 0) + 2 + h
@@ -233,6 +241,27 @@ class AskedCard
     sub focus(on as boolean)
         m.ring.visible = on
         m.root.scale = pick(on, [1.03, 1.03], [1, 1])
+    end sub
+end class
+
+' What was asked for, when it is music: the cover of an album, or a round picture of somebody.
+class RoundArt
+    root as object
+    art as object
+    round as object
+    function new(parent as object, w as dynamic, paper as string)
+        m.root = group(parent)
+        m.art = new Art(m.root, w, false, 5, true)
+        m.art.paper(paper)
+        m.round = add(m.root, "Poster", { uri: "pkg:/images/circle-cut.png", translation: [-2, -2], width: w * 2 + 4, height: w * 2 + 4, blendColor: paper })
+    end function
+    sub paper(color as string)
+        m.art.paper(color)
+        m.round.blendColor = color
+    end sub
+    sub set(r as object)
+        m.art.set(r.title, r.poster)
+        m.round.visible = r.kind = "artist"
     end sub
 end class
 
@@ -274,6 +303,7 @@ class PersonCard
     role as object
     item as object
     art as object
+    all as object
     function new(parent as object, w = 104 as dynamic)
         s = 92
         ox = (w - s) / 2
@@ -290,6 +320,19 @@ class PersonCard
     end function
     sub set(p as object)
         m.item = p
+        ' The last one of a row that goes on opens the whole list.
+        more = p.all = true
+        if more and m.all = invalid then m.all = icon(m.root, "right", 41, 35, 22, colors().text)
+        if m.all <> invalid then m.all.visible = more
+        if more
+            m.letters.text = ""
+            m.letters.visible = true
+            m.img.visible = false
+            m.img.uri = ""
+            m.name.text = "See all"
+            m.role.text = ""
+            return
+        end if
         m.letters.text = initialsOf(p.name)
         hasImg = some(p.image)
         m.img.visible = hasImg
@@ -383,6 +426,7 @@ class SquareCard
     shade as object
     over as object
     sign as object
+    last as object
     w as float
     function new(parent as object, w = 126 as dynamic)
         m.w = w
@@ -395,6 +439,7 @@ class SquareCard
     end function
     sub set(x as object)
         m.item = x
+        if lastCard(m, x, m.w, m.w) then return
         mix = x.note <> invalid
         if mix and m.shade = invalid
             ' Under the corners, so those stay round.
@@ -419,6 +464,11 @@ class SquareCard
             return
         end if
         m.art.set(pick(x.album <> invalid, strOf(x.album), x.title), x.cover)
+        ' From Discover, so it can be here, on its way or neither.
+        if x.state <> invalid
+            m.art.mark(x.state <> "", 0, signOf(x))
+            m.art.progress(x.progress)
+        end if
         m.name.text = x.title
         place(m.more, 0, m.w + 25.5)
         t = [x.artist]

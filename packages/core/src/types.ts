@@ -7,7 +7,7 @@ export type PlayKind = 'movie' | 'episode' | 'channel' | 'recording' | 'extra';
 export interface User { id: number; name: string; admin: boolean; hue: number; /** A drawing's name, `photo:…`, or nothing for the first letters. Servers before the looks do not have it. */ face?: string; maxAge: number | null; live: boolean; libraries: number[] | null; /** Works away from home */ remote: boolean; record: boolean; request: Asking; /** May keep copies on their own devices. Older servers leave it out */ download?: boolean; /** Devices at once, 0 is any number */ streams: number; paused: boolean; seen?: number | null }
 /** Discover and requests: 0 is off, 1 needs the owner's yes, 2 starts straight away. */
 export type Asking = 0 | 1 | 2;
-export interface Me extends User { /** How this person wants Mako to look, on every device. Older servers do not have it. */ look?: Partial<Style>; addresses: Addresses; local: boolean; hasLive: boolean; /** There is a music library this person may open. Older servers have none. */ hasMusic?: boolean; /** Keeps libraries of one kind separate. Older servers cannot do that and leave it out. */ apart?: boolean; /** Whether there is a Discover page */ discover: boolean; /** The server can look for subtitles on the internet. Missing on servers from before playlists, extras and downloads */ findsSubs?: boolean; asks: { movie: boolean; show: boolean }; /** Requests the owner has not answered yet */ waiting: number }
+export interface Me extends User { /** How this person wants Mako to look, on every device. Older servers do not have it. */ look?: Partial<Style>; addresses: Addresses; local: boolean; hasLive: boolean; /** There is a music library this person may open. Older servers have none. */ hasMusic?: boolean; /** Keeps libraries of one kind separate. Older servers cannot do that and leave it out. */ apart?: boolean; /** Whether there is a Discover page */ discover: boolean; /** The server can look for subtitles on the internet. Missing on servers from before playlists, extras and downloads */ findsSubs?: boolean; asks: { movie: boolean; show: boolean; /** Older servers leave it out */ music?: boolean }; /** Requests the owner has not answered yet */ waiting: number }
 export interface Addresses { lan: string | null; remote: string | null }
 export interface ServerInfo { app: 'mako'; id: string; name: string; version: string; /** Nobody has made the owner account yet. */ setup: boolean; local: boolean; users: Who[] }
 
@@ -126,19 +126,25 @@ export interface Seen { id: number; kind: PlayKind; item: string; title: string;
 
 /** Where something from outside is on its way to this server. */
 export type FindState = '' | 'waiting' | 'coming' | 'here';
-/** A movie or show that does not have to be on the server. `id` is its number at TMDB, or like tvdb-123. */
-export interface Find { kind: Kind; id: string; title: string; year: number | null; date: string | null; overview: string; poster: string | null; backdrop: string | null; rating: number | null; genres: string[]; titleId: number | null; state: FindState; progress: number | null }
+/** What can be found and asked for. Only servers that work with Lidarr have the last two. */
+export type FindKind = Kind | 'album' | 'artist';
+export type DiscoverKind = Kind | 'music';
+/** Something that does not have to be on the server. `id` is its number at TMDB, or like tvdb-123. For music it is the one from MusicBrainz, or like dz-123. */
+export interface Find { kind: FindKind; id: string; title: string; year: number | null; date: string | null; overview: string; poster: string | null; backdrop: string | null; rating: number | null; genres: string[]; titleId: number | null; state: FindState | 'partly'; progress: number | null;
+  /** Only for music: whoever an album is by, and where to find them */ artist?: string; artistId?: string | null; what?: 'album' | 'single' | 'ep' | 'live' | 'compilation' | 'remix' | ''; explicit?: boolean; /** The album or artist on this server */ musicId?: number | null }
+export interface FindSong { title: string; artist: string; duration: number; explicit: boolean }
 export interface FindSeason { number: number; episodes: number | null; aired: string | null; have: number; state: FindState | 'partly' }
-export interface FindFull extends Find { tagline: string; runtime: number | null; certificate: string | null; people: Person[]; logo: string | null; /** A YouTube video */ trailer: string | null; network: string | null; hue: number | null; seasons: FindSeason[]; requests: Request[]; similar: Find[]; /** Whether this person can ask for it */ may: boolean }
-export interface Discover { rows: { id: string; title: string; items: Find[]; more: boolean }[]; genres: { row: string; name: string }[] }
+export interface FindFull extends Find { tagline: string; runtime: number | null; certificate: string | null; people: Person[]; logo: string | null; /** A YouTube video */ trailer: string | null; network: string | null; hue: number | null; seasons: FindSeason[]; requests: Request[]; similar: Find[]; /** Whether this person can ask for it */ may: boolean;
+  /** Everything an artist made */ albums?: Find[]; /** What is on an album */ tracks?: FindSong[]; songs?: number; duration?: number; /** How many of its songs are here */ have?: number }
+export interface Discover { rows: { id: string; title: string; items: Find[]; more: boolean }[]; genres: { row: string; name: string }[]; /** What there is to look through. Older servers only have movies and shows */ kinds?: DiscoverKind[] }
 export interface FindPage { title: string; items: Find[]; page: number; pages: number }
 export interface Request {
-  id: number; kind: Kind; ref: string; title: string; year: number | null; poster: string | null; backdrop: string | null; seasons: number[]; state: 'waiting' | 'approved' | 'declined' | 'done'; stage: '' | 'looking' | 'soon' | 'downloading' | 'importing' | 'arriving' | 'problem' | 'lost';
+  id: number; kind: FindKind; ref: string; title: string; year: number | null; poster: string | null; backdrop: string | null; seasons: number[]; /** Whoever an album is by */ artist?: string; /** Which ones of an artist */ albums?: { id: string; title: string }[]; musicId?: number | null; state: 'waiting' | 'approved' | 'declined' | 'done'; stage: '' | 'looking' | 'soon' | 'downloading' | 'importing' | 'arriving' | 'problem' | 'lost';
   detail: string; progress: number | null; /** What the owner said when declining */ note: string; created: number; updated: number; user: string; hue: number; face?: string; mine: boolean; titleId: number | null;
 }
 export interface Requests { items: Request[]; /** How many more this week, null is any number */ left: number | null; trouble: string[] }
-/** Radarr or Sonarr, as the owner set it up */
-export type GetApp = { on: false } | { on: true; url: string; version?: string; profile: number; folder: string; error: string | null; profiles: { id: number; name: string }[]; folders: { path: string; free: number | null }[] }
+/** Radarr, Sonarr or Lidarr, as the owner set it up */
+export type GetApp = { on: false } | { on: true; url: string; version?: string; profile: number; folder: string; error: string | null; /** Only for Lidarr: which kinds of releases it follows */ releases?: number; releaseKinds?: { id: number; name: string }[]; profiles: { id: number; name: string }[]; folders: { path: string; free: number | null }[] }
 
 export type AlertKind = 'discord' | 'ntfy' | 'webhook';
 export type AlertEvent = 'added' | 'requests' | 'recordings' | 'problems';

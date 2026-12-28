@@ -1,0 +1,272 @@
+import "pkg:/components/lib/songs.bs"
+import "pkg:/components/lib/ask.bs"
+
+' An album or an artist from Discover: { kind, id }. Looks like the ones on this server, with asking in place of playing.
+sub init()
+    m.rowH = 44
+    m.b = 0
+    m.blocks = []
+    m.rails = {}
+end sub
+sub enter()
+    if m.f = invalid then spin() else wear()
+    reload()
+end sub
+sub leave()
+    never("again")
+end sub
+sub reload()
+    a = m.top.args
+    api("GET", "/discover/" + a.kind + "/" + enc(strOf(a.id)), invalid, onFound)
+end sub
+sub wear()
+    m.top.getScene().callFunc("setPaper", m.K.bg)
+end sub
+sub onFound(res as object, ctx as dynamic)
+    if not res.ok
+        if m.f = invalid then middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        return
+    end if
+    if not m.top.visible then return
+    clearMiddle()
+    first = m.f = invalid
+    m.f = res.data
+    if first
+        m.K = colors(hueFor(m.f, m.f.title))
+        m.page = group(m.top)
+        m.slide = new Slide(m.top, m.page)
+        glowOf(m.page, m.f.poster, m.K)
+        m.head = group(m.page)
+    end if
+    wear()
+    fill()
+    paint()
+    for each r in m.f.requests
+        if r.state = "waiting" or r.state = "approved" then later("again", 10000, "reload")
+    end for
+end sub
+sub fill()
+    f = m.f
+    K = m.K
+    admin = m.global.me.admin = true
+    album = f.kind = "album"
+    s = 150
+    m.head.removeChildrenIndex(m.head.getChildCount(), 0)
+    facts1 = findFacts(f)
+    if album
+        cover = new Art(m.head, s, false, 12, true)
+        cover.paper(K.bg)
+        cover.set(f.title, f.poster)
+        place(cover.root, 40, 34)
+        kicker = facts1.shift()
+        if f.explicit = true then kicker += ", explicit"
+        facts1.unshift(f.artist)
+    else
+        rect(m.head, 40, 34, s, s, K.raise)
+        if some(f.poster) then pic(m.head, f.poster, 40, 34, s, s, 400) else text(m.head, { t: initialsOf(f.title), s: 40, w: "700", c: K.soft, x: 40, y: 34, width: s, h: s, align: "center" })
+        add(m.head, "Poster", { uri: "pkg:/images/circle-cut.png", translation: [78, 66], width: s * 2 + 4, height: s * 2 + 4, blendColor: K.bg })
+        kicker = "Artist"
+    end if
+    x = 40 + s + 26
+    y = 34
+    text(m.head, { t: kicker, s: 13.5, w: "600", c: K.soft, x: x, y: y, width: 690 })
+    y += 20
+    l = text(m.head, { t: f.title, s: 34, w: "800", x: x, y: y, width: 690, lines: 2 })
+    y = under(l, y, 34) + 4
+    l = text(m.head, { t: joined(facts1), s: 14.5, w: "500", c: K.soft, x: x, y: y, width: 690, lines: 2 })
+    y = under(l, y, 14.5)
+    if not album and some(f.overview)
+        l = text(m.head, { t: f.overview, s: 14, c: K.soft, x: x, y: y + 6, width: 680, lines: 2 })
+        y = under(l, y + 6, 14)
+    end if
+    rs = f.requests
+    old = larger(0, rs.count() - 2)
+    for i = old to rs.count() - 1
+        r = rs[i]
+        y += 12
+        g = group(m.head, x, y)
+        y += doing(g, r, 660, 15) + 4
+        text(m.head, { t: askedBy(r), s: 13, c: K.soft, x: x, y: y, width: 680 })
+        y += 18
+    end for
+    if old > 0
+        text(m.head, { t: "And " + old.toStr() + pick(old = 1, " earlier request", " earlier requests"), s: 13, c: K.soft, x: x, y: y + 6, width: 680 })
+        y += 24
+    end if
+    if f.requests.count() = 0
+        if f.state = "coming"
+            text(m.head, { t: "Lidarr is already looking for this", s: 14.5, w: "600", x: x, y: y + 12 })
+            y += 32
+        else if f.state = "partly" and some(f.have) and some(f.songs)
+            text(m.head, { t: strOf(f.have) + " of " + strOf(f.songs) + " songs are here", s: 14.5, w: "600", x: x, y: y + 12 })
+            y += 32
+        end if
+    end if
+    y = larger(34 + s - 38, y + 14)
+
+    items = []
+    if some(f.musicId) and album then items.push({ id: "play", icon: "play", label: "Play it here", up: true })
+    if canAsk(f) then items.push({ id: "ask", icon: "plus", label: pick(album, pick(f.state = "partly", "Request the missing songs", "Request"), "Request albums"), up: true })
+    if some(f.musicId) and not album then items.push({ id: "play", icon: "music", label: "Play what is here", up: items.count() = 0 })
+    if album and some(f.artistId) then items.push({ id: "who", icon: "people", label: "Go to the artist" })
+    mine = 0
+    for each r in f.requests
+        waits = r.state = "waiting"
+        if admin or (r.mine = true and waits)
+            label = "Options"
+            if waits then label = pick(admin, "Answer " + pick(r.mine = true, "your request", r.user), "Take back")
+            items.push({ id: "r" + r.id.toStr(), icon: pick(admin and waits, "check", "sliders"), label: label })
+            mine++
+        end if
+    end for
+    ' Several are easier to tell apart in the list of requests.
+    if mine > 1
+        for i = 1 to mine
+            items.pop()
+        end for
+        items.push({ id: "list", icon: "sliders", label: "See the requests" })
+    end if
+    here = ""
+    if m.blocks.count() > 0 then here = m.blocks[m.b].id
+    m.blocks = []
+    if m.row = invalid then m.row = new Strip(m.page, x, y, 690)
+    m.row.set(items)
+    place(m.row.root, x, y)
+    if items.count() > 0
+        m.blocks.push({ id: "row", row: m.row, y: 0, h: y + 38 })
+        y += 38
+    end if
+    y += 20
+    if some(f.tracks)
+        if m.list = invalid
+            m.list = new Lines(m.page, 32, y, 896, m.rowH, drawFoundSong, K.bg)
+            for i = 0 to f.tracks.count() - 1
+                f.tracks[i]._n = i + 1
+                if f.tracks[i].artist = f.artist then f.tracks[i].artist = ""
+            end for
+            m.list.set(f.tracks)
+        end if
+        place(m.list.root, 32, y)
+        h = f.tracks.count() * m.rowH
+        m.blocks.push({ id: "songs", list: m.list, y: y, h: h })
+        y += h + 14
+    end if
+    if some(f.albums)
+        for each g in albumGroups(f.albums)
+            y = shelfOf("album", g.name, g.items, y, true)
+        end for
+    else if not album
+        l = text(m.head, { t: "Nothing by them is listed right now. Try again in a while.", s: 14.5, c: K.soft, x: 40, y: y + 10, width: 700 })
+        y += 44
+    end if
+    if some(f.similar) then y = shelfOf(pick(album, "album", "artist"), pick(album, "More by " + strOf(f.artist), "Others like this"), f.similar, y, album)
+    m.b = 0
+    for i = 0 to m.blocks.count() - 1
+        if m.blocks[i].id = here then m.b = i
+    end for
+end sub
+' A row of albums or artists. It stays where it was when something on it changed.
+function shelfOf(kind as string, title as string, items as object, y as float, plain as boolean) as float
+    dress(items, plain)
+    r = m.rails[title]
+    if r = invalid
+        r = new Rail(m.top, m.page, kind, title, items, y)
+        r.paper = m.K.bg
+        ' Rows further down wait until the remote comes closer.
+        if y < 540 then r.build()
+        m.rails[title] = r
+    else
+        r.update(items)
+        place(r.root, 0, y)
+    end if
+    m.blocks.push({ id: title, rail: r, y: y, h: r.h })
+    return y + r.h
+end function
+sub drawFoundSong(r as object, t as object)
+    K = GetGlobalAA().K
+    text(r.root, { t: strOf(t._n), s: 14, w: "500", c: K.soft, x: 6, h: r.h, width: 32, align: "center" })
+    ends = r.w - 12
+    if some(t.duration) then text(r.root, { t: clockOf(t.duration), s: 13, c: K.soft, x: ends - 50, h: r.h, width: 50, align: "right" })
+    who = joined([pick(t.explicit = true, "Explicit", ""), t.artist])
+    y = (r.h - pick(who = "", 20, 38)) / 2
+    text(r.root, { t: t.title, s: 15, w: "600", x: 48, y: y, width: ends - 120 })
+    if who <> "" then text(r.root, { t: who, s: 13, c: K.soft, x: 48, y: y + 20, width: ends - 120 })
+end sub
+
+' ---- The remote ----
+
+sub paint()
+    on = m.top.isInFocusChain()
+    for i = 0 to m.blocks.count() - 1
+        b = m.blocks[i]
+        here = on and i = m.b
+        if b.row <> invalid then b.row.focus(here)
+        if b.list <> invalid then b.list.focus(here)
+        if b.rail <> invalid
+            if i > 0 and i <= m.b + 1 then b.rail.build()
+            if here or b.rail.lit then b.rail.focus(here)
+        end if
+    end for
+end sub
+sub onLit(on as boolean)
+    if m.midRow <> invalid then m.midRow.focus(on)
+    paint()
+end sub
+sub scroll()
+    b = m.blocks[m.b]
+    y = b.y + b.h - 540 + 20
+    if b.list <> invalid then y = b.y + (b.list.ix + 1) * m.rowH - 540 + 60
+    m.slide.go(0, -larger(0, y))
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.f = invalid
+        if k = "OK" and m.midRow <> invalid
+            clearMiddle()
+            enter()
+            return true
+        end if
+        return false
+    end if
+    if m.blocks.count() = 0 then return false
+    b = m.blocks[m.b]
+    if k = "up" or k = "down"
+        d = pick(k = "up", -1, 1)
+        if b.list = invalid or not b.list.move(d) then m.b = clamp(m.b + d, 0, m.blocks.count() - 1)
+        paint()
+        scroll()
+        return true
+    end if
+    if k = "left" or k = "right"
+        d = pick(k = "left", -1, 1)
+        if b.row <> invalid then b.row.move(d)
+        if b.rail <> invalid then b.rail.step(d)
+        return true
+    end if
+    if k <> "OK" and k <> "hold" then return false
+    if b.rail <> invalid then openFound(b.rail.item())
+    if b.row <> invalid then press(b.row.id())
+    return true
+end function
+sub press(id as string)
+    f = m.f
+    if id = "play"
+        go(pick(f.kind = "album", "Album", "Artist"), { id: f.musicId })
+    else if id = "who"
+        openFound({ kind: "artist", id: f.artistId })
+    else if id = "list"
+        go("Requests", {})
+    else if id = "ask"
+        if f.kind = "album" then askIt(f, invalid) else albumSheet(f)
+    else
+        for each r in f.requests
+            if id = "r" + r.id.toStr() then requestSheet(r, false)
+        end for
+    end if
+end sub
+sub onSheet(id as string)
+    answered(id)
+end sub
+sub onOwn(what as string, u as object)
+end sub
+sub onMusic()
+end sub

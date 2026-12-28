@@ -53,13 +53,13 @@ export function TmdbForm({ done, label = 'Save key' }: { done?: () => void; labe
   </form>;
 }
 /** Connects Radarr or Sonarr. When one runs next to Mako, its address is filled in already. */
-export function ArrForm({ name, title, what, url, done, cancel }: { name: 'radarr' | 'sonarr'; title: string; what: string; url: string; done: () => void; cancel?: () => void }) {
+export function ArrForm({ name, title, what, url, done, cancel }: { name: 'radarr' | 'sonarr' | 'lidarr'; title: string; what: string; url: string; done: () => void; cancel?: () => void }) {
   const api = useApi(), [f, setF] = useState({ url, key: '' }), near = useGet<Record<string, string | null>>(['nearby'], url ? null : '/apps/find', { stale: 60_000 }).data?.[name];
   useEffect(() => { if (near) setF((x) => (x.url ? x : { ...x, url: near })); }, [near]);
   const save = useSend(() => api.post(`/apps/${name}`, { url: f.url, key: f.key || undefined }), () => { toast(`${title} is connected`); done(); });
   return <form style={{ display: 'grid', gap: 14 }} onSubmit={(e) => { e.preventDefault(); save.send(); }}>
     <p className="soft">{near && f.url === near ? `${title} is running next to Mako. Only its API key is missing.` : `Finds and downloads ${what} that people request.`}</p>
-    <div className="split"><Field label="Address" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder={`http://192.168.1.20:${name === 'radarr' ? 7878 : 8989}`} spellCheck={false} autoComplete="off" required /><Field label="API key" type="password" value={f.key} onChange={(e) => setF({ ...f, key: e.target.value })} autoComplete="new-password" required={!url || f.url !== url} hint={`In ${title} under Settings, General.`} /></div>
+    <div className="split"><Field label="Address" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder={`http://192.168.1.20:${{ radarr: 7878, sonarr: 8989, lidarr: 8686 }[name]}`} spellCheck={false} autoComplete="off" required /><Field label="API key" type="password" value={f.key} onChange={(e) => setF({ ...f, key: e.target.value })} autoComplete="new-password" required={!url || f.url !== url} hint={`In ${title} under Settings, General.`} /></div>
     {save.error && <p className="err" role="alert">{save.error}</p>}<div className="acts"><button className="btn main" disabled={save.busy}>{save.busy ? 'Connecting' : `Connect ${title}`}</button>{cancel && <button type="button" className="btn quiet" onClick={cancel}>Cancel</button>}</div>
   </form>;
 }

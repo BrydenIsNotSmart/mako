@@ -301,7 +301,7 @@ async fn inside(app: &App, file: &str) -> Option<String> {
     let out = tokio::time::timeout(Duration::from_secs(30), out).await.ok()?.ok()?; images::keep_bytes(app, out.stdout).await
 }
 fn deezer_base() -> String { std::env::var("MAKO_DEEZER_URL").unwrap_or_else(|_| "https://api.deezer.com".into()) }
-async fn deezer(app: &App, path: &str, q: &[(&str, &str)]) -> anyhow::Result<Value> {
+pub async fn deezer(app: &App, path: &str, q: &[(&str, &str)]) -> anyhow::Result<Value> {
     for wait in [2u64, 5, 0] {
         let v = meta::get(app, &format!("{}{path}", deezer_base()), None, q).await?;
         match v["error"]["code"].as_i64() { None => return Ok(v), Some(4) if wait > 0 => tokio::time::sleep(Duration::from_secs(wait)).await, Some(800) => return Ok(Value::Null), Some(_) => anyhow::bail!("the music service is busy") }
@@ -309,6 +309,7 @@ async fn deezer(app: &App, path: &str, q: &[(&str, &str)]) -> anyhow::Result<Val
     anyhow::bail!("the music service is busy")
 }
 /// A name without "(Deluxe Edition)" and the like.
+pub fn bare(s: &str) -> String { let b = EDITION.replace_all(s, "").trim().to_string(); if b.is_empty() { s.to_string() } else { b } }
 pub fn plain(s: &str) -> String { let p = key(&EDITION.replace_all(s, "")); if p.is_empty() { key(s) } else { p } }
 
 pub async fn describe_album(app: &App, id: i64) -> anyhow::Result<()> {
@@ -333,8 +334,8 @@ pub async fn describe_album(app: &App, id: i64) -> anyhow::Result<()> {
     put_edits(&mut tx, "albums", id).await?; tx.commit().await?;
     match problem { Some(p) => anyhow::bail!(p), None => Ok(()) }
 }
-async fn look_up_album(app: &App, title: &str, artist: &str, songs: i64) -> anyhow::Result<Value> {
-    let clean = |s: &str| s.replace('"', " "); let bare = EDITION.replace_all(title, "").trim().to_string(); let bare = if bare.is_empty() { title.to_string() } else { bare };
+pub async fn look_up_album(app: &App, title: &str, artist: &str, songs: i64) -> anyhow::Result<Value> {
+    let clean = |s: &str| s.replace('"', " "); let bare = bare(title);
     let q = if artist == VARIOUS { format!("album:\"{}\"", clean(&bare)) } else { format!("artist:\"{}\" album:\"{}\"", clean(artist), clean(&bare)) };
     let mut v = deezer(app, "/search/album", &[("q", &q), ("limit", "15")]).await?;
     // Now and then the exact search finds nothing where the plain one does.
@@ -346,6 +347,12 @@ async fn look_up_album(app: &App, title: &str, artist: &str, songs: i64) -> anyh
     deezer(app, &format!("/album/{id}"), &[]).await
 }
 
+/// Somebody by name. Several people can have one name; the one most listen to is the likeliest.
+pub async fn on_deezer(app: &App, name: &str) -> anyhow::Result<Option<Value>> {
+    let v = deezer(app, "/search/artist", &[("q", name), ("limit", "10")]).await?;
+    Ok(v["data"].as_array().into_iter().flatten().filter(|a| key(a["name"].as_str().unwrap_or("")) == key(name)).max_by_key(|a| a["nb_fan"].as_i64().unwrap_or(0)).cloned())
+}
+pub fn musicbrainz() -> String { std::env::var("MAKO_MUSICBRAINZ_URL").unwrap_or_else(|_| "https://musicbrainz.org/ws/2".into()) }
 pub async fn describe_artist(app: &App, id: i64) -> anyhow::Result<()> {
     let Some((name, lib)): Option<(String, i64)> = sqlx::query_as("SELECT name, library_id FROM music_artists WHERE id = ?").bind(id).fetch_optional(&app.db).await? else { return Ok(()) };
     let real = name != VARIOUS && name != "Unknown artist"; let mut image = None;
@@ -358,9 +365,7 @@ pub async fn describe_artist(app: &App, id: i64) -> anyhow::Result<()> {
     let (mut related, mut popular) = (vec![], vec![]);
     let online: anyhow::Result<()> = async {
         if !real { return Ok(()); }
-        let v = deezer(app, "/search/artist", &[("q", &name), ("limit", "10")]).await?;
-        // Several people can have one name. The one most listen to is the likeliest.
-        let Some(a) = v["data"].as_array().into_iter().flatten().filter(|a| key(a["name"].as_str().unwrap_or("")) == key(&name)).max_by_key(|a| a["nb_fan"].as_i64().unwrap_or(0)) else { return Ok(()) };
+        let Some(a) = on_deezer(app, &name).await? else { return Ok(()) };
         let n = a["id"].as_i64().unwrap_or(0);
         if image.is_none() { image = meta::s(&a["picture_xl"]).filter(|p| !p.contains("/artist//")); }
         related = deezer(app, &format!("/artist/{n}/related"), &[("limit", "40")]).await?["data"].as_array().into_iter().flatten().filter_map(|r| meta::s(&r["name"])).collect();
@@ -376,7 +381,7 @@ pub async fn describe_artist(app: &App, id: i64) -> anyhow::Result<()> {
 }
 /// Who an artist is, from Wikipedia. MusicBrainz knows which page is the right one, and wants to be asked no more than once a second.
 async fn biography(app: &App, name: &str, mbid: Option<String>) -> anyhow::Result<(Option<String>, String)> {
-    let base = std::env::var("MAKO_MUSICBRAINZ_URL").unwrap_or_else(|_| "https://musicbrainz.org/ws/2".into());
+    let base = musicbrainz();
     let rest = || tokio::time::sleep(Duration::from_millis(1100));
     let id = match mbid { Some(i) => i, None => {
         rest().await; let v = meta::get(app, &format!("{base}/artist"), None, &[("query", &format!("artist:\"{}\"", name.replace(['"', '\\'], " "))), ("limit", "5"), ("fmt", "json")]).await?;

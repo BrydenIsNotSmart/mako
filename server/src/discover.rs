@@ -1,4 +1,4 @@
-//! Movies and shows that are not on this server: what is popular, search, and a page for each.
+//! Movies and shows that are not on this server: what is popular, search, and a page for each. Music is in `tunes`.
 //! From TMDB when there is a key. Without one, from Radarr, Sonarr and TVmaze.
 use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}};
 
@@ -8,13 +8,13 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{app::{App, E, R, S, now}, arr::{self, Known, Which}, auth::User, images, meta::{self, s, year}, parse::{age_of, fold}, requests::{self, Req}};
+use crate::{app::{App, E, R, S, now}, arr::{self, Known, Which}, auth::User, images, meta::{self, s, year}, parse::{age_of, fold}, requests::{self, Req}, tunes};
 
 #[derive(Default)]
-pub struct Finds { cache: Mutex<HashMap<String, (i64, Arc<Value>)>> }
-const HOUR: i64 = 3600;
+pub struct Finds { cache: Mutex<HashMap<String, (i64, Arc<Value>)>>, pub fresh: tunes::Fresh }
+pub const HOUR: i64 = 3600;
 impl Finds {
-    async fn keep(&self, key: String, ttl: i64, get: impl Future<Output = anyhow::Result<Value>>) -> anyhow::Result<Arc<Value>> {
+    pub async fn keep(&self, key: String, ttl: i64, get: impl Future<Output = anyhow::Result<Value>>) -> anyhow::Result<Arc<Value>> {
         if let Some((_, v)) = self.cache.lock().unwrap().get(&key).filter(|(t, _)| *t > now()) { return Ok(v.clone()); }
         let v = Arc::new(get.await?);
         let mut m = self.cache.lock().unwrap();
@@ -25,14 +25,14 @@ impl Finds {
     }
 }
 pub async fn tmdb(app: &App, path: &str, q: &[(&str, &str)], ttl: i64) -> anyhow::Result<Arc<Value>> { app.finds.keep(format!("{path}{q:?}{}", app.settings().language), ttl, meta::tmdb(app, path, q)).await }
-async fn ask_arr(app: &App, w: Which, path: &str, q: &[(&str, &str)], ttl: i64) -> anyhow::Result<Arc<Value>> { let c = w.conf(app); app.finds.keep(format!("{}{path}{q:?}", c.url), ttl, arr::call(app, w, &c, Method::GET, path, q, None)).await }
+pub async fn ask_arr(app: &App, w: Which, path: &str, q: &[(&str, &str)], ttl: i64) -> anyhow::Result<Arc<Value>> { let c = w.conf(app); app.finds.keep(format!("{}{path}{q:?}", c.url), ttl, arr::call(app, w, &c, Method::GET, path, q, None)).await }
 
 /// Whether there is anything to show this person: for family only when things can be asked for.
 pub fn may(app: &App, u: &User) -> bool {
-    let c = app.settings(); let apps = c.radarr.on() || c.sonarr.on();
+    let c = app.settings(); let apps = c.radarr.on() || c.sonarr.on() || c.lidarr.on();
     if u.admin { apps || !app.tmdb_key().is_empty() } else { u.request > 0 && apps }
 }
-fn allowed(app: &App, u: &User) -> R<()> { if may(app, u) { Ok(()) } else if u.admin { Err(E::bad("Connect Radarr or Sonarr, or add a TMDB key, to discover movies and shows.")) } else { Err(E::denied("Discover is turned off for your account.")) } }
+fn allowed(app: &App, u: &User) -> R<()> { if may(app, u) { Ok(()) } else if u.admin { Err(E::bad("Connect Radarr, Sonarr or Lidarr, or add a TMDB key, to discover movies, shows and music.")) } else { Err(E::denied("Discover is turned off for your account.")) } }
 
 /// One movie or show out there. Known by its TMDB number, or a show by its TheTVDB number when that is all there is.
 #[derive(Clone, Default, Debug)]
@@ -184,63 +184,86 @@ impl Marks {
 }
 
 #[derive(Deserialize)]
-pub struct Front { #[serde(default)] kind: String }
+pub struct Front { #[serde(default)] kind: String, /// Apps from before there was music do not say this, and get none
+    #[serde(default)] music: i64 }
 pub async fn front(State(app): S, u: User, Query(q): Query<Front>) -> R<Json<Value>> {
     allowed(&app, &u)?;
-    let (keyed, c) = (!app.tmdb_key().is_empty(), app.settings()); let (movies, shows) = (q.kind != "show", q.kind != "movie");
+    let (keyed, c) = (!app.tmdb_key().is_empty(), app.settings()); let tunes = c.lidarr.on() && (q.music == 1 || q.kind == "music"); let seen = keyed || c.radarr.on() || c.sonarr.on();
+    let (movies, shows) = (seen && !matches!(&*q.kind, "show" | "music"), seen && !matches!(&*q.kind, "movie" | "music"));
     let mut ids: Vec<String> = vec![]; let mut add = |on: bool, id: &str| if on { ids.push(id.into()) };
-    if keyed {
+    if !movies && !shows { if tunes { ids = tunes::rows(&app, &u).await?; } }
+    else if keyed {
         add(true, match &*q.kind { "movie" => "trending:movie", "show" => "trending:show", _ => "trending" });
         let recent: Vec<(String, String)> = sqlx::query_as(&format!("SELECT t.kind, t.provider_id FROM progress p LEFT JOIN episodes e ON p.kind = 'episode' AND e.id = p.item_id JOIN titles t ON t.id = CASE p.kind WHEN 'movie' THEN p.item_id ELSE e.title_id END
             WHERE p.user_id = ? AND t.provider = 'tmdb' AND (t.kind = 'movie' AND ? OR t.kind = 'show' AND ?) AND {} GROUP BY t.id ORDER BY MAX(p.updated) DESC LIMIT 2", u.sees())).bind(u.id).bind(movies).bind(shows).fetch_all(&app.db).await?;
+        add(tunes && q.kind.is_empty(), "music:top");
         let mut like = recent.iter().map(|(k, id)| format!("like:{k}:{id}"));
         add(movies, "new:movie"); if let Some(l) = like.next() { add(true, &l); }
         add(shows, "popular:show"); add(movies, "popular:movie"); add(shows, "new:show"); if let Some(l) = like.next() { add(true, &l); }
         add(movies, "soon:movie"); add(movies, "best:movie"); add(shows, "best:show");
     } else {
         for x in ["app:trending", "app:suggested", "app:popular"] { add(movies && c.radarr.on(), x); }
-        add(shows, "app:airing");
+        add(shows, "app:airing"); add(tunes && q.kind.is_empty(), "music:top");
     }
-    let (marks, rows) = tokio::join!(Marks::load(&app, &u), join_all(ids.iter().map(async |id| (id.clone(), match row(&app, &u, id, 1).await { Ok(Some(l)) => Ok((l.title, suitable(&app, &u, l.items).await, l.pages)), Ok(None) => Ok((String::new(), vec![], 0)), Err(e) => Err(e) }))));
-    let marks = marks?; let mut trouble = None;
+    let air = if tunes { Some(tunes::Air::load(&app, &u).await?) } else { None }; let marks = Marks::load(&app, &u).await?;
+    let rows = join_all(ids.iter().map(async |id| (id.clone(), match &air {
+        Some(a) if id.starts_with("music:") => tunes::row(&app, &u, id, 1, a).await.map(Option::unwrap_or_default),
+        _ => match row(&app, &u, id, 1).await { Ok(Some(l)) => Ok((l.title, marks.away(&suitable(&app, &u, l.items).await), l.pages)), Ok(None) => Ok(Default::default()), Err(e) => Err(e) }
+    }))).await;
+    let mut trouble = None;
     // Something at the top is not repeated in every row below.
     let mut lead = HashSet::new(); let mut out = vec![];
     for (n, (id, r)) in rows.into_iter().enumerate() {
         let (title, items, pages) = match r { Ok(x) => x, Err(e) => { tracing::warn!("discover: {e:#}"); trouble = Some(format!("{e:#}")); continue } };
-        let list: Vec<Value> = marks.away(&items).into_iter().filter(|v| { let k = format!("{}{}", v["kind"], v["id"]); if n == 0 { lead.insert(k); true } else { !lead.contains(&k) } }).collect();
+        let list: Vec<Value> = items.into_iter().filter(|v| { let k = format!("{}{}", v["kind"], v["id"]); if n == 0 { lead.insert(k); true } else { !lead.contains(&k) } }).collect();
         if list.len() > 2 || (n == 0 && !list.is_empty()) { out.push(json!({ "id": id, "title": title, "items": list, "more": pages > 1 })); }
     }
     if out.is_empty() && let Some(t) = trouble { return Err(E::bad(format!("Nothing could be loaded: {}.", t.trim_end_matches('.')))); }
     let genres = |k: &str| genres_of(k).iter().map(|(id, n)| json!({ "row": format!("genre:{k}:{id}"), "name": n })).collect::<Vec<_>>();
-    Ok(Json(json!({ "rows": out, "genres": if keyed && q.kind == "movie" { genres("movie") } else if keyed && q.kind == "show" { genres("show") } else { vec![] } })))
+    if !movies && !shows && tunes { return Ok(Json(json!({ "rows": out, "genres": tunes::GENRES.iter().map(|(id, n)| json!({ "row": format!("music:genre:{id}"), "name": n })).collect::<Vec<_>>(), "kinds": kinds(&app) }))); }
+    Ok(Json(json!({ "rows": out, "kinds": kinds(&app), "genres": if keyed && q.kind == "movie" { genres("movie") } else if keyed && q.kind == "show" { genres("show") } else { vec![] } })))
 }
+/// What there is to look through.
+fn kinds(app: &App) -> Vec<&'static str> { let c = app.settings(); let seen = !app.tmdb_key().is_empty() || c.radarr.on() || c.sonarr.on(); [("movie", seen), ("show", seen), ("music", c.lidarr.on())].into_iter().filter(|k| k.1).map(|k| k.0).collect() }
 #[derive(Deserialize)]
 pub struct Page { row: String, #[serde(default)] page: i64 }
 pub async fn list(State(app): S, u: User, Query(q): Query<Page>) -> R<Json<Value>> {
     allowed(&app, &u)?;
-    let page = q.page.max(1);
-    let l = row(&app, &u, &q.row, page).await.map_err(|e| E::bad(format!("That could not be loaded: {e:#}.")))?.ok_or_else(E::not_found)?;
+    let page = q.page.max(1); let sorry = |e: anyhow::Error| E::bad(format!("That could not be loaded: {e:#}."));
+    if q.row.starts_with("music:") && tunes::on(&app) {
+        let (title, items, pages) = tunes::row(&app, &u, &q.row, page, &tunes::Air::load(&app, &u).await?).await.map_err(sorry)?.ok_or_else(E::not_found)?;
+        return Ok(Json(json!({ "title": title, "items": items, "page": page, "pages": pages })));
+    }
+    let l = row(&app, &u, &q.row, page).await.map_err(sorry)?.ok_or_else(E::not_found)?;
     let items = suitable(&app, &u, l.items).await;
     Ok(Json(json!({ "title": l.title, "items": Marks::load(&app, &u).await?.away(&items), "page": page, "pages": l.pages })))
 }
 #[derive(Deserialize)]
-pub struct Words { q: String }
+pub struct Words { q: String, #[serde(default)] music: i64 }
 pub async fn search(State(app): S, u: User, Query(q): Query<Words>) -> R<Json<Value>> {
     allowed(&app, &u)?;
-    let q = q.q.trim().chars().take(100).collect::<String>(); if q.chars().count() < 2 { return Ok(Json(json!([]))); }
+    let q = (q.q.trim().chars().take(100).collect::<String>(), q.music == 1); if q.0.chars().count() < 2 { return Ok(Json(json!([]))); }
+    let tunes = async { if q.1 && tunes::on(&app) { anyhow::Ok(tunes::search(&app, &u, &q.0, &tunes::Air::load(&app, &u).await?).await) } else { Ok(vec![]) } };
+    let films = films(&app, &u, &q.0);
+    let (films, tunes) = tokio::join!(films, tunes); let (mut films, mut tunes) = (films?, tunes?);
+    // Somebody's name in full is about them, unless a film is called that as well.
+    let first = tunes.first().is_some_and(|t| tunes::exactly(t, &q.0)) && !films.iter().any(|f| tunes::exactly(f, &q.0));
+    if first { tunes.append(&mut films); films = tunes; } else { films.append(&mut tunes); } Ok(Json(json!(films)))
+}
+async fn films(app: &App, u: &User, q: &str) -> R<Vec<Value>> {
     let mut items: Vec<Item>;
     if !app.tmdb_key().is_empty() {
-        let v = tmdb(&app, "/search/multi", &[("query", &q)], HOUR).await.map_err(|e| E::bad(format!("The search did not work: {e:#}.")))?;
+        let v = tmdb(app, "/search/multi", &[("query", q)], HOUR).await.map_err(|e| E::bad(format!("The search did not work: {e:#}.")))?;
         items = v["results"].as_array().into_iter().flatten().filter_map(|x| from_tmdb(x, None)).collect();
     } else {
-        let one = async |w: Which, path: &str, kind: &'static str| { if !w.conf(&app).on() { return vec![]; } match ask_arr(&app, w, path, &[("term", &q)], HOUR).await { Ok(v) => v.as_array().into_iter().flatten().filter_map(|x| from_arr(x, kind)).take(12).collect::<Vec<_>>(), Err(e) => { tracing::warn!("discover: {e}"); vec![] } } };
+        let one = async |w: Which, path: &str, kind: &'static str| { if !w.conf(app).on() { return vec![]; } match ask_arr(app, w, path, &[("term", q)], HOUR).await { Ok(v) => v.as_array().into_iter().flatten().filter_map(|x| from_arr(x, kind)).take(12).collect::<Vec<_>>(), Err(e) => { tracing::warn!("discover: {e}"); vec![] } } };
         let (m, t) = tokio::join!(one(Which::Radarr, "/movie/lookup", "movie"), one(Which::Sonarr, "/series/lookup", "show"));
         items = vec![]; let (mut m, mut t) = (m.into_iter(), t.into_iter());
         loop { match (m.next(), t.next()) { (None, None) => break, (a, b) => items.extend(a.into_iter().chain(b)) } }
     }
     items.truncate(24);
-    let items = suitable(&app, &u, items).await; let marks = Marks::load(&app, &u).await?;
-    Ok(Json(json!(items.iter().map(|i| marks.json(i)).collect::<Vec<_>>())))
+    let items = suitable(app, u, items).await; let marks = Marks::load(app, u).await?;
+    Ok(items.iter().map(|i| marks.json(i)).collect())
 }
 
 /// Everything about one of them, before anything is added about this server.
@@ -282,6 +305,7 @@ pub async fn seasons(app: &App, i: &Item, all: &[Value], title: Option<i64>) -> 
 }
 pub async fn about(State(app): S, u: User, Path((kind, id)): Path<(String, String)>) -> R<Json<Value>> {
     allowed(&app, &u)?;
+    if matches!(&*kind, "album" | "artist") && tunes::on(&app) { return Ok(Json(tunes::about(&app, &u, &kind, &id).await?)); }
     let kind = kind_of(&kind)?;
     let (a, b) = match id.strip_prefix("maze-").and_then(|m| m.parse::<i64>().ok()) {
         // A show in the library that was recognised with TVmaze.

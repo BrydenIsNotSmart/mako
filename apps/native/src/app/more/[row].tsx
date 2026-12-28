@@ -3,12 +3,11 @@ import { FlatList, useWindowDimensions, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFindList } from '@mako/core';
-import { POSTER } from '../../cards.tsx';
-import { FindPoster } from '../../discover.tsx';
+import { FindPoster, findSize } from '../../discover.tsx';
 import { Failed, Icon, Middle, PAD, st, STEPS, T, Tap, TV } from '../../kit.tsx';
 
 export default function More() {
-  const { row } = useLocalSearchParams<{ row: string }>(), r = useFindList(row), safe = useSafeAreaInsets(), { width } = useWindowDimensions(), gap = 14, cols = TV ? 7 : Math.max(3, Math.floor((width - PAD * 2 + gap) / (POSTER + gap))), w = Math.floor((width - PAD * 2 - gap * (cols - 1)) / cols);
+  const { row } = useLocalSearchParams<{ row: string }>(), r = useFindList(row), safe = useSafeAreaInsets(), { width } = useWindowDimensions(), gap = 14, kind = r.data?.pages[0].items[0]?.kind, cols = TV ? (kind === 'album' ? 6 : 7) : Math.max(kind === 'album' ? 2 : 3, Math.floor((width - PAD * 2 + gap) / (findSize(kind) + gap))), w = Math.floor((width - PAD * 2 - gap * (cols - 1)) / cols);
   const items = useMemo(() => { const seen = new Set<string>(); return r.data?.pages.flatMap((p) => p.items).filter((f) => { const k = f.kind + f.id; return !seen.has(k) && seen.add(k); }) ?? []; }, [r.data]);
   if (r.error && !r.data) return <Failed error={r.error} retry={() => void r.refetch()} />;
   if (!r.data) return <Middle busy />;

@@ -6,7 +6,7 @@ import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, type Facts } from './details.ts';
 import { STYLE, styleOf, type Style } from './theme.ts';
 import type { Playback } from './playback.ts';
-import type { ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, Find, FindFull, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Sources, Status, Title, User } from './types.ts';
+import type { ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 const Ctx = createContext<Api | null>(null);
@@ -80,20 +80,20 @@ export const useMatches = (id: number, q: string | null) => useGet<Match[]>(['ma
 export function useSearch(q: string) { const s = useDebounced(q.trim(), 180); return useGet<SearchResult>(['search', s], s ? `/search${query({ q: s })}` : null, { keep: true }); }
 
 /** Titles that do not have to be on the server. */
-export const useDiscover = (kind: Kind | '') => useGet<Discover>(['discover', kind], `/discover${query({ kind })}`, { keep: true, stale: 60_000 });
-export function useFind(q: string, on = true) { const s = useDebounced(q.trim(), 350); return useGet<Find[]>(['finds', s], on && s.length > 1 ? `/discover/search${query({ q: s })}` : null, { keep: true, stale: 60_000 }); }
+export const useDiscover = (kind: DiscoverKind | '') => useGet<Discover>(['discover', kind], `/discover${query({ kind, music: 1 })}`, { keep: true, stale: 60_000 });
+export function useFind(q: string, on = true) { const s = useDebounced(q.trim(), 350); return useGet<Find[]>(['finds', s], on && s.length > 1 ? `/discover/search${query({ q: s, music: 1 })}` : null, { keep: true, stale: 60_000 }); }
 export function useFindList(row: string) {
   const api = useApi();
   return useInfiniteQuery({ queryKey: [api.key, 'findlist', row], initialPageParam: 1, queryFn: ({ pageParam }) => api.get<FindPage>(`/discover/list${query({ row, page: pageParam })}`), getNextPageParam: (l) => (l.page < l.pages ? l.page + 1 : undefined) });
 }
-export function useFound(kind: Kind, id: string) {
+export function useFound(kind: FindKind, id: string) {
   const q = useGet<FindFull>(['found', kind, id], `/discover/${kind}/${id}`, { stale: 5_000 }), moving = q.data?.requests.some((r) => r.state === 'approved');
   useAgain(!!moving, q.refetch); return q;
 }
 /** Everybody's for the owner, your own for the rest. */
 export function useRequests(on = true) { const q = useGet<Requests>(['requests'], on ? '/requests' : null, { stale: 2_000, poll: 60_000 }), moving = q.data?.items.some((r) => r.state === 'approved' && r.stage !== 'soon' && r.stage !== 'problem' && r.stage !== 'lost'); useAgain(!!moving, q.refetch); return q; }
 function useAgain(on: boolean, refetch: () => unknown) { useEffect(() => { if (!on) return; const t = setInterval(() => void refetch(), 6_000); return () => clearInterval(t); }, [on, refetch]); }
-export const useApps = () => useGet<{ radarr: GetApp; sonarr: GetApp }>(['apps'], '/apps', { stale: 0 });
+export const useApps = () => useGet<{ radarr: GetApp; sonarr: GetApp; /** Older servers do not know it */ lidarr?: GetApp }>(['apps'], '/apps', { stale: 0 });
 
 export interface Browse { kind: Kind | ''; genre: string; sort: string; unwatched: boolean; list?: boolean; /** Only this library */ library?: number; /** The first year of ten */ decade?: number; quality?: '4k' | 'hd' | 'sd' | '' }
 const PAGE = 120;
@@ -153,7 +153,8 @@ export function useAct() {
     async orderRules(ids: number[]) { try { await api.post('/rules/order', { ids }); } finally { await fresh('recordings'); } },
     async remark(id: number) { await api.post(`/titles/${id}/marks`); },
     async dropRecording(id: number) { await api.delete(`/recordings/${id}`); await fresh('recordings'); },
-    async ask(f: { kind: Kind; id: string }, seasons?: number[]) { try { return await api.post<Request>('/requests', { kind: f.kind, id: f.id, seasons }); } finally { await fresh(...ASKED); } },
+    /** `parts` are the seasons of a show, or which albums of an artist. */
+    async ask(f: { kind: FindKind; id: string }, parts?: (number | string)[]) { try { return await api.post<Request>('/requests', { kind: f.kind, id: f.id, [f.kind === 'artist' ? 'albums' : 'seasons']: parts }); } finally { await fresh(...ASKED); } },
     async answer(id: number, approve: boolean, note = '') { try { await api.post(`/requests/${id}`, { approve, note }); } finally { await fresh(...ASKED); } },
     async dropRequest(id: number) { await api.delete(`/requests/${id}`); await fresh(...ASKED); },
     async dropRule(id: number) { await api.delete(`/rules/${id}`); await fresh('recordings'); },

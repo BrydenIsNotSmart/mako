@@ -197,7 +197,7 @@ function onKey(k as string, times as integer) as boolean
             end if
         else if m.on = "away"
             f = m.away.item()
-            go("Found", { kind: f.kind, id: f.id })
+            go(foundPage(f.kind), { kind: f.kind, id: f.id })
         end if
         return true
     end if

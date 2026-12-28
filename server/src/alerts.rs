@@ -144,14 +144,14 @@ pub async fn run(app: Arc<App>) {
             for (id, (state, stage)) in &now_asked {
                 let was = asked.get(id);
                 if was == Some(&(state.clone(), stage.clone())) { continue; }
-                let r: Option<(String, Option<i64>, Option<String>, String, String)> = sqlx::query_as("SELECT r.title, r.year, r.poster, u.name, r.detail FROM requests r JOIN users u ON u.id = r.user_id WHERE r.id = ?").bind(id).fetch_optional(&app.db).await.ok().flatten();
-                let Some((title, year, poster, who, detail)) = r else { continue };
-                let name = format!("{title}{}", year.map(|y| format!(" ({y})")).unwrap_or_default());
+                let r: Option<(String, Option<i64>, Option<String>, String, String, String, String)> = sqlx::query_as("SELECT r.title, r.year, r.poster, u.name, r.detail, r.kind, r.artist FROM requests r JOIN users u ON u.id = r.user_id WHERE r.id = ?").bind(id).fetch_optional(&app.db).await.ok().flatten();
+                let Some((title, year, poster, who, detail, kind, artist)) = r else { continue };
+                let name = match &*kind { "album" => format!("{title} by {artist}"), "artist" => format!("albums by {title}"), _ => format!("{title}{}", year.map(|y| format!(" ({y})")).unwrap_or_default()) };
                 let n = match (was, state.as_str(), stage.as_str()) {
                     (None, "waiting", _) => Some(("requests", format!("{who} asked for {name}"), "It waits for your answer under Requests.".to_string())),
                     (None, "approved", _) => Some(("requests", format!("{who} asked for {name}"), "It is on its way.".to_string())),
                     (_, "done", _) => Some(("requests", format!("Ready: {name}"), format!("Asked for by {who}, and now on the server."))),
-                    (_, _, "problem") => Some(("problems", format!("A request is stuck: {name}"), if detail.is_empty() { "Radarr or Sonarr could not take it.".into() } else { detail })),
+                    (_, _, "problem") => Some(("problems", format!("A request is stuck: {name}"), if detail.is_empty() { format!("{} could not take it.", crate::arr::Which::of(&kind).name()) } else { detail })),
                     _ => None,
                 };
                 if let Some((event, title, body)) = n { tell(&app, Note { event, title, body, image: poster }).await; }

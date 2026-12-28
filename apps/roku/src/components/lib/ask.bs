@@ -7,7 +7,7 @@ import "pkg:/components/lib/finds.bs"
 ' The page has a sub reload(), which gets everything again, and gives onSheet to answered(id) first.
 
 sub openFound(f as object)
-    go("Found", { kind: f.kind, id: f.id })
+    go(foundPage(f.kind), { kind: f.kind, id: f.id })
 end sub
 sub requestSheet(r as object, details = true as boolean)
     m.about1 = r
@@ -19,6 +19,7 @@ sub requestSheet(r as object, details = true as boolean)
     end if
     if admin and r.state = "approved" and (r.stage = "problem" or r.stage = "lost") then items.push({ id: "r:yes", icon: "refresh", label: "Try again" })
     if some(r.titleId) then items.push({ id: "r:watch", icon: "play", label: "Watch it here" })
+    if some(r.musicId) then items.push({ id: "r:play", icon: "play", label: pick(r.kind = "album", "Play it here", "Play what is here") })
     if details then items.push({ id: "r:see", icon: "compass", label: "See details" })
     if admin or r.state <> "approved" then items.push({ id: "r:drop", icon: "trash", label: pick(r.state = "waiting" and not admin, "Take back", "Remove from the list") })
     items.push({ id: "", label: "Close" })
@@ -29,6 +30,10 @@ function answered(id as string) as boolean
         chooseSeason(mid(id, 3))
         return true
     end if
+    if left(id, 2) = "a:"
+        chooseAlbum(mid(id, 3))
+        return true
+    end if
     if left(id, 2) <> "r:" then return false
     r = m.about1
     what = mid(id, 3)
@@ -37,6 +42,7 @@ function answered(id as string) as boolean
     if what = "no" then askFor({ title: "Decline " + r.title + "?", text: "You can say why. " + pick(r.mine = true, "It is shown", r.user + " sees it") + " next to the request." }, declineIt)
     if what = "drop" then api("DELETE", path, invalid, onAsked, "Removed")
     if what = "watch" then go("Title", { id: r.titleId })
+    if what = "play" then go(pick(r.kind = "album", "Album", "Artist"), { id: r.musicId })
     if what = "see" then openFound({ kind: r.kind, id: r.ref })
     return true
 end function
@@ -92,8 +98,85 @@ sub chooseSeason(id as string)
     end if
     drawSeasonSheet("s:" + id)
 end sub
-sub askIt(f as object, seasons as dynamic)
+
+' Which albums of somebody to ask for. One kind at a time, because there can be a hundred singles.
+sub albumSheet(f as object)
+    m.ask1 = f
+    m.want = {}
+    m.sorts1 = albumGroups(f.albums)
+    m.sort1 = 0
+    drawAlbumSheet("a:all")
+end sub
+function wantedAlbums() as object
+    out = []
+    for each a in m.ask1.albums
+        if m.want[a.id] = true then out.push(a)
+    end for
+    return out
+end function
+' What can still be asked for of the kind that is shown.
+function freeAlbums() as object
+    out = []
+    for each a in m.sorts1[m.sort1].items
+        if isOpen(a) then out.push(a)
+    end for
+    return out
+end function
+sub drawAlbumSheet(first as string)
+    list = wantedAlbums()
+    free = freeAlbums()
+    g = m.sorts1[m.sort1]
+    items = [{ id: "a:send", icon: "send", label: pick(list.count() > 0, "Request " + pick(list.count() = 1, albumsLine(list), list.count().toStr() + " albums"), "Choose albums below") }]
+    n = 0
+    for each a in free
+        if m.want[a.id] = true then n++
+    end for
+    items.push({ group: g.name })
+    if free.count() > 1 then items.push({ id: "a:all", label: "All of these", on: n = free.count() })
+    for each a in free
+        items.push({ id: "a:#" + a.id, label: a.title, hint: joined([strOf(a.year), findWord(a)]), on: m.want[a.id] = true })
+    end for
+    if free.count() = 0 then items.push({ id: "a:none", label: "All of them are here or on their way" })
+    if m.sorts1.count() > 1 then items.push({ group: "More" })
+    for i = 0 to m.sorts1.count() - 1
+        if i <> m.sort1 then items.push({ id: "a:@" + i.toStr(), icon: "right", label: m.sorts1[i].name, hint: m.sorts1[i].items.count().toStr() + pick(m.sorts1[i].items.count() = 1, " release", " releases") })
+    end for
+    sheet({ title: "Request " + m.ask1.title, items: items, first: first })
+end sub
+sub chooseAlbum(id as string)
+    first = "a:" + id
+    if id = "send"
+        list = wantedAlbums()
+        if list.count() > 0
+            ids = []
+            for each a in list
+                ids.push(a.id)
+            end for
+            askIt(m.ask1, invalid, ids)
+            return
+        end if
+        first = "a:all"
+    else if id = "all"
+        free = freeAlbums()
+        every = true
+        for each a in free
+            if m.want[a.id] <> true then every = false
+        end for
+        for each a in free
+            m.want[a.id] = not every
+        end for
+    else if left(id, 1) = "@"
+        m.sort1 = val(mid(id, 2), 10)
+        first = "a:all"
+    else if left(id, 1) = "#"
+        one = mid(id, 2)
+        m.want[one] = not (m.want[one] = true)
+    end if
+    drawAlbumSheet(first)
+end sub
+sub askIt(f as object, seasons as dynamic, albums = invalid as dynamic)
     b = { "kind": f.kind, "id": f.id }
+    if albums <> invalid then b["albums"] = albums
     if seasons <> invalid then b["seasons"] = seasons
     api("POST", "/requests", b, onSent)
 end sub

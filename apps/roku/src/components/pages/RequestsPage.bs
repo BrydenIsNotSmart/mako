@@ -37,7 +37,7 @@ sub build()
     text(m.page, { t: "Requests", s: 24, w: "800", x: 40, y: 24, h: 38 })
     y = 68
     if m.d.items.count() = 0
-        middle({ title: "No requests yet", text: pick(admin, "When someone asks for a movie or show, it appears here for you to approve.", "Find something in Discover and request it. You can follow it here until it is ready to watch.") })
+        middle({ title: "No requests yet", text: pick(admin, "When someone asks for something in Discover, it appears here for you to approve.", "Find something in Discover and request it. You can follow it here until it is ready.") })
         return
     end if
     if m.d.left <> invalid
@@ -78,9 +78,15 @@ sub build()
 end sub
 sub drawRequest(r as object, x as object)
     page = GetGlobalAA()
-    r.art = new Art(r.root, 54, false, 5)
-    place(r.art.root, 8, 8)
-    r.art.set(x.title, x.poster)
+    if isTunes(x.kind)
+        r.art = new RoundArt(r.root, 60, page.C.bg)
+        place(r.art.root, 5, 18.5)
+        r.art.set(x)
+    else
+        r.art = new Art(r.root, 54, false, 5)
+        place(r.art.root, 8, 8)
+        r.art.set(x.title, x.poster)
+    end if
     g = group(r.root, 76, 0)
     text(g, { t: requestTitle(x), s: 15.5, w: "600", width: 800 })
     d = group(g, 0, 24)
@@ -126,6 +132,8 @@ function onKey(k as string, times as integer) as boolean
         ' For most there is nothing to do but look, so then the page opens right away.
         if m.global.me.admin = true or r.state = "waiting" or r.state = "declined"
             requestSheet(r)
+        else if some(r.musicId)
+            go(pick(r.kind = "album", "Album", "Artist"), { id: r.musicId })
         else if some(r.titleId)
             go("Title", { id: r.titleId })
         else

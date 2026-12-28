@@ -12,7 +12,7 @@ export interface Track {
   id: number; title: string; /** Everybody on it, as the file says it */ artist: string; /** Null when that artist has no page of their own */ artistId: number | null; album: string; albumId: number; /** Whoever the album is by */ by: string; cover: string | null; hue: number | null; disc: number; number: number; duration: number;
   format: string; kbps: number; rate: number; bits: number; /** Decibels to add, so that all songs are about as loud */ gain: number; explicit: boolean; liked: boolean; plays: number; /** Its place in a playlist */ entry: number | null;
 }
-export interface ArtistPage extends Artist { bio: string; discography: Album[]; appears: Album[]; similar: Artist[]; popular: Track[]; songs: number; duration: number }
+export interface ArtistPage extends Artist { bio: string; discography: Album[]; appears: Album[]; similar: Artist[]; popular: Track[]; songs: number; duration: number; /** Where Discover has them, to ask for more */ find?: string }
 export interface AlbumPage extends Album { genres: string[]; label: string; added: number; duration: number; tracks: Track[]; more: Album[]; path?: string }
 export interface Mix { from: string; title: string; note: string; image: string | null; hue: number | null }
 export type MusicRow = { id: string; title: string } & ({ kind: 'album'; items: Album[] } | { kind: 'artist'; items: Artist[] } | { kind: 'track'; items: Track[] } | { kind: 'mix'; items: Mix[] });
