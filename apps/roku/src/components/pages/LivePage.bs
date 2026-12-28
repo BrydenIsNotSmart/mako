@@ -337,6 +337,7 @@ end sub
 
 sub small()
     m.full = false
+    failure(false)
     takeBack()
     detailsHide()
     m.hud.visible = false

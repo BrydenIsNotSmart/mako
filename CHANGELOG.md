@@ -4,6 +4,7 @@
 
 - **Fewer tabs.** Movies, TV shows and Music moved into one Browse tab, in every app. Each has a tile with its newest posters or covers, and My list and Playlists are there too. On a phone, four tabs have room again.
 - **Keep libraries separate,** if you want to. Libraries of one kind are shown together unless you switch this on. Then every library has its own tile in Browse, and movie and TV libraries get their own rows on Home. It is under Appearance in the web and desktop apps, in your account on phones and TVs, and at the bottom of Browse when you have more than one library of a kind. Everybody chooses for themselves, and it is the same on all their devices.
+- **Roku:** when a channel failed in full screen, the message no longer stays on top of the guide after you press Back.
 
 ## 0.6.1
 
