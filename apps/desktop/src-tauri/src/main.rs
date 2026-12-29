@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Mako for the desktop: the web app in a window of its own, with a real video player behind it.
-mod keys; #[cfg(target_os = "linux")] mod layer; mod link; mod mpv; mod sound; mod stage; mod update;
+#[cfg(target_os = "linux")] mod frame; mod keys; #[cfg(target_os = "linux")] mod layer; mod link; mod mpv; mod sound; mod stage; mod update;
 
 use std::sync::{Arc, Mutex};
 
@@ -68,6 +68,19 @@ async fn on(app: tauri::AppHandle, d: D<'_>, now: Option<keys::On>) -> Result<()
 #[tauri::command]
 fn gone(w: tauri::WebviewWindow) { let _ = w.destroy(); }
 
+/// Which buttons windows have on this desktop, and where. Only Linux has a say in it.
+#[tauri::command]
+fn buttons() -> Option<String> { #[cfg(target_os = "linux")] return frame::buttons(); #[cfg(not(target_os = "linux"))] None }
+/// The mouse has the window by its bar.
+#[tauri::command]
+fn drag(w: tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")] { let of = w.clone(); let _ = w.with_webview(move |v| if let Ok(g) = of.gtk_window() { frame::drag(&g, &v.inner()); }); }
+    #[cfg(not(target_os = "linux"))] { let _ = w.start_dragging(); }
+}
+/// The system's own menu for the window, where a page can open it.
+#[tauri::command]
+fn menu(w: tauri::WebviewWindow) { #[cfg(target_os = "linux")] { let of = w.clone(); let _ = w.run_on_main_thread(move || if let Ok(g) = of.gtk_window() { frame::menu(&g); }); } #[cfg(not(target_os = "linux"))] let _ = w; }
+
 fn device() -> String {
     let os = if cfg!(windows) { "Windows" } else if cfg!(target_os = "macos") { "Mac" } else { "Linux" };
     let name = std::env::var("COMPUTERNAME").ok().or_else(|| std::fs::read_to_string("/etc/hostname").ok()).or_else(|| std::process::Command::new("hostname").output().ok().and_then(|o| String::from_utf8(o.stdout).ok())).map(|n| n.trim().trim_end_matches(".local").to_string()).filter(|n| !n.is_empty() && n != "localhost");
@@ -95,25 +108,30 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(move |app, _, _| front(app)))
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_window_state::Builder::new().with_state_flags(tauri_plugin_window_state::StateFlags::SIZE | tauri_plugin_window_state::StateFlags::POSITION | tauri_plugin_window_state::StateFlags::MAXIMIZED).build())
+        .plugin(tauri_plugin_window_state::Builder::new().with_state_flags(if cfg!(target_os = "linux") { tauri_plugin_window_state::StateFlags::empty() } else { tauri_plugin_window_state::StateFlags::SIZE } | tauri_plugin_window_state::StateFlags::POSITION | tauri_plugin_window_state::StateFlags::MAXIMIZED).build())
         .register_asynchronous_uri_scheme_protocol("mako", |c, r, answer| {
             let app = c.app_handle().clone(); let path = r.uri().path().to_string();
             if !path.starts_with("/api/") { answer.respond(page(&app, &path)); return; }
             let l = app.state::<Desk>().link.clone(); tauri::async_runtime::spawn(async move { answer.respond(l.pass(r).await) });
         })
-        .invoke_handler(tauri::generate_handler![start, scan, reach, connect, forget, play, tune, on, save, gone, update::latest, update::fetch_update, update::install_update, #[cfg(feature = "drive")] said])
+        .invoke_handler(tauri::generate_handler![start, scan, reach, connect, forget, play, tune, on, save, gone, buttons, drag, menu, update::latest, update::fetch_update, update::install_update, #[cfg(feature = "drive")] said])
         .setup(move |app| {
             let link = Arc::new(Link::new(app.path().app_config_dir()?.join("server.json")));
             app.manage(update::Update::default());
             app.manage(Desk { link, player: Mutex::new(None), sound: Mutex::new(None), layers: true.into(), keys: keys::Keys::new(app.handle().clone()) });
             let own = |u: &tauri::Url| u.scheme() == "mako" || u.host_str() == Some("mako.localhost");
-            let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol("mako://localhost/".parse()?))
+            let b = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol("mako://localhost/".parse()?))
                 .title("Mako").inner_size(1280.0, 800.0).min_inner_size(420.0, 420.0).transparent(true).background_color(tauri::window::Color(15, 22, 38, 0)).focused(true).theme(Some(tauri::Theme::Dark))
                 // Links to other sites belong in the browser.
                 .on_navigation(move |u| own(u) || u.scheme() == "about")
                 .on_new_window({ let app = app.handle().clone(); move |u, _| { use tauri_plugin_opener::OpenerExt; if u.scheme() == "https" || u.scheme() == "http" { let _ = app.opener().open_url(u.as_str(), None::<&str>); } tauri::webview::NewWindowResponse::Deny } })
-                .on_document_title_changed(|w, t| { let _ = w.set_title(&t); })
-                .build()?;
+                .on_document_title_changed(|w, t| { let _ = w.set_title(&t); });
+            // The page draws the title bar. macOS keeps its three lights, and Linux gets a frame of GTK's before the window is seen.
+            #[cfg(target_os = "macos")] let b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(tauri::LogicalPosition::new(20., 26.));
+            #[cfg(windows)] let b = b.decorations(false).shadow(true);
+            #[cfg(target_os = "linux")] let b = b.visible(false);
+            let w = b.build()?;
+            #[cfg(target_os = "linux")] { if let Ok(g) = w.gtk_window() { frame::dress(&g); frame::keep(&g, app.path().app_config_dir()?.join("window.json")); } w.with_webview(|v| frame::cut(&v.inner()))?; w.show()?; let _ = w.set_focus(); }
             let news = { let app = app.handle().clone(); move |n: mpv::News| { app.state::<Desk>().keys.awake(n.what); let _ = app.emit_to("main", "player", n); } };
             #[cfg(target_os = "linux")] { use gtk::prelude::*; if let Ok(g) = w.gtk_window() && let Some(s) = GtkWindowExt::screen(&g) { app.state::<Desk>().layers.store(s.is_composited(), std::sync::atomic::Ordering::Relaxed); } }
             if app.state::<Desk>().layers.load(std::sync::atomic::Ordering::Relaxed) { *app.state::<Desk>().player.lock().unwrap() = stage::mount(&w, news); }

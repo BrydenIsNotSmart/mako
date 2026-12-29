@@ -8,11 +8,11 @@ use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, backe
 use wayland_egl::WlEglSurface;
 use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
 
-use crate::{mpv::{Param, Player}, stage::linux::{Fbo, Init}};
+use crate::{frame::Cutter, mpv::{Param, Player}, stage::linux::{Fbo, Init}};
 
-/// Where the page is on the window's surface, in the window's units, and how many real pixels one of those is.
+/// Where the page is on the window's surface, in the window's units, how many real pixels one of those is, and how round its corners are.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Room { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: i32 }
+pub struct Room { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: i32, pub round: i32 }
 impl Room { fn real(&self) -> (i32, i32) { (self.w.max(1) * self.scale, self.h.max(1) * self.scale) } }
 
 struct Wants { due: bool, over: bool, room: Room }
@@ -46,7 +46,7 @@ impl Drop for Layer { fn drop(&mut self) { self.bell.tell(|w| w.over = true); if
 unsafe extern "C" fn due(bell: *mut c_void) { unsafe { &*(bell as *const Bell) }.tell(|w| w.due = true); }
 
 /// Mako's own part of the connection to the compositor. It has a queue of its own, so GTK never sees these events.
-struct Own { link: Connection, queue: EventQueue<Quiet>, display: *mut c_void, surface: WlSurface, sub: WlSubsurface, view: Option<WpViewport> }
+struct Own { link: Connection, queue: EventQueue<Quiet>, display: *mut c_void, surface: WlSurface, sub: WlSubsurface, view: Option<WpViewport>, maker: WlCompositor }
 // SAFETY: libwayland may be used from any thread, and this moves to one thread once.
 unsafe impl Send for Own {}
 struct Quiet;
@@ -65,9 +65,13 @@ impl Own {
         // The mouse is for the page.
         let none = maker.create_region(&q, ()); surface.set_input_region(Some(&none)); none.destroy();
         let view = ports.map(|p| p.get_viewport(&surface, &q, ())); queue.roundtrip(&mut Quiet)?;
-        let own = Own { link, queue, display, surface, sub, view }; own.size(room); Ok(own)
+        let own = Own { link, queue, display, surface, sub, view, maker }; own.size(room); Ok(own)
     }
-    fn size(&self, r: Room) { match &self.view { Some(v) => v.set_destination(r.w.max(1), r.h.max(1)), None => self.surface.set_buffer_scale(r.scale) } }
+    fn size(&self, r: Room) {
+        match &self.view { Some(v) => v.set_destination(r.w.max(1), r.h.max(1)), None => self.surface.set_buffer_scale(r.scale) }
+        // All but the corners is solid, so the compositor need not look at what lies below.
+        let solid = self.maker.create_region(&self.queue.handle(), ()); solid.add(0, r.round, r.w, r.h - 2 * r.round); solid.add(r.round, 0, r.w - 2 * r.round, r.h); self.surface.set_opaque_region(Some(&solid)); solid.destroy();
+    }
     fn show(mut self, p: &'static Player, bell: &'static Bell, mut room: Room, say: &mpsc::Sender<Result<()>>) -> Result<()> {
         let (w, h) = room.real(); let native = WlEglSurface::new(self.surface.id(), w, h)?; let gl = Gl::new(self.display, native.ptr() as *mut c_void)?;
         let mut init = Init { get: find, ctx: ptr::null_mut() };
@@ -77,14 +81,14 @@ impl Own {
         // SAFETY: `gl` made its context current on this thread, and only this thread draws.
         if unsafe { (p.lib.render_context_create)(&mut r, p.h, ps.as_mut_ptr()) } < 0 { bail!("mpv cannot draw with this OpenGL"); }
         unsafe { (p.lib.render_context_set_update_callback)(r, Some(due), bell as *const Bell as *mut c_void); }
-        let mut said = false;
+        let cutter = if gl.alpha { Cutter::new(func) } else { None }; let mut said = false;
         loop {
             let (over, now) = { let mut b = bell.wants.lock().unwrap(); while !b.due && !b.over { b = bell.ring.wait(b).unwrap(); } b.due = false; (b.over, b.room) };
             if over { break; }
             if now != room { room = now; let (w, h) = room.real(); native.resize(w, h, 0, 0); self.size(room); }
             let (w, h) = room.real(); let mut to = Fbo { fbo: 0, w, h, format: 0 }; let (mut flip, mut wait) = (1 as c_int, 0 as c_int);
             let mut ps = [Param { kind: 3, data: (&raw mut to).cast() }, Param { kind: 4, data: (&raw mut flip).cast() }, Param { kind: 12, data: (&raw mut wait).cast() }, Param { kind: 0, data: ptr::null_mut() }];
-            unsafe { (p.lib.render_context_render)(r, ps.as_mut_ptr()); } gl.swap(); unsafe { (p.lib.render_context_report_swap)(r); }
+            unsafe { (p.lib.render_context_render)(r, ps.as_mut_ptr()); } if let Some(c) = &cutter { c.solid(); if room.round > 0 { c.cut([0, 0, w, h], room.round * room.scale, &[[0, 0, w, h]]); } } gl.swap(); unsafe { (p.lib.render_context_report_swap)(r); }
             // The first one is black. Without it, the desktop would show through until a film begins.
             if !said { said = true; let _ = say.send(Ok(())); }
             // Someone else reads the connection. Only what came for this queue is taken out here.
@@ -117,7 +121,9 @@ egl! {
 fn egl() -> Option<&'static Egl> { static E: OnceLock<Option<Egl>> = OnceLock::new(); E.get_or_init(|| Egl::open().ok()).as_ref() }
 unsafe extern "C" fn find(_: *mut c_void, name: *const c_char) -> *mut c_void { egl().map(|e| unsafe { (e.eglGetProcAddress)(name) }).unwrap_or(ptr::null_mut()) }
 
-struct Gl { e: &'static Egl, d: *mut c_void, s: *mut c_void, c: *mut c_void }
+unsafe extern "C" fn func(name: *const c_char) -> *mut c_void { unsafe { find(ptr::null_mut(), name) } }
+
+struct Gl { e: &'static Egl, d: *mut c_void, s: *mut c_void, c: *mut c_void, alpha: bool }
 impl Gl {
     fn new(display: *mut c_void, native: *mut c_void) -> Result<Gl> {
         const WAYLAND: u32 = 0x31D8; const OPENGL: u32 = 0x30A2; const RED: c_int = 0x3024; const ALPHA: c_int = 0x3021;
@@ -126,14 +132,14 @@ impl Gl {
         unsafe {
             let d = (e.eglGetPlatformDisplay)(WAYLAND, display, ptr::null()); if d.is_null() || (e.eglInitialize)(d, ptr::null_mut(), ptr::null_mut()) == 0 { bail!("EGL does not start"); }
             if (e.eglBindAPI)(OPENGL) == 0 { bail!("there is no OpenGL"); }
-            // A window that OpenGL draws on, eight bits for each colour and nothing to see through. EGL lists deeper ones first.
+            // A window that OpenGL draws on, eight bits for each colour, and as many to leave the corners out. EGL lists deeper ones first.
             let mut all = [ptr::null_mut(); 64]; let mut n = 0; let want = [0x3033, 4, 0x3040, 8, RED, 8, 0x3023, 8, 0x3022, 8, 0x3038];
             if (e.eglChooseConfig)(d, want.as_ptr(), all.as_mut_ptr(), 64, &mut n) == 0 || n < 1 { bail!("no fitting EGL setup"); }
-            let is = |c, k| { let mut v = -1; (e.eglGetConfigAttrib)(d, c, k, &mut v); v }; let all = &all[..n as usize]; let c = all.iter().copied().find(|c| is(*c, RED) == 8 && is(*c, ALPHA) == 0).unwrap_or(all[0]);
+            let is = |c, k| { let mut v = -1; (e.eglGetConfigAttrib)(d, c, k, &mut v); v }; let all = &all[..n as usize]; let c = all.iter().copied().find(|c| is(*c, RED) == 8 && is(*c, ALPHA) == 8).unwrap_or(all[0]);
             let ctx = (e.eglCreateContext)(d, c, ptr::null_mut(), [0x3098, 3, 0x30FB, 2, 0x30FD, 1, 0x3038].as_ptr()); if ctx.is_null() { bail!("OpenGL is too old"); }
             let s = (e.eglCreateWindowSurface)(d, c, native, ptr::null()); if s.is_null() || (e.eglMakeCurrent)(d, s, s, ctx) == 0 { bail!("the video's surface cannot be drawn on"); }
             // mpv decides when a picture is due. Waiting for the screen as well would stop it while the window is hidden.
-            (e.eglSwapInterval)(d, 0); Ok(Gl { e, d, s, c: ctx })
+            (e.eglSwapInterval)(d, 0); Ok(Gl { e, d, s, c: ctx, alpha: is(c, ALPHA) > 0 })
         }
     }
     fn swap(&self) { unsafe { (self.e.eglSwapBuffers)(self.d, self.s); } }

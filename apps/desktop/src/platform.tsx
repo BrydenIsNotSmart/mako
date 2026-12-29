@@ -1,4 +1,5 @@
 import './desktop.css';
+import './title.tsx';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';

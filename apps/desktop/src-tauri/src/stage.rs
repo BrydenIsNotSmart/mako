@@ -22,13 +22,13 @@ pub mod linux {
     use gtk::{glib, prelude::*};
     use webkit2gtk::WebView;
 
-    use crate::{layer::{Layer, Room}, mpv::{Param, Player}};
+    use crate::{frame, layer::{Layer, Room}, mpv::{Param, Player}};
 
     #[repr(C)] pub struct Init { pub get: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void, pub ctx: *mut c_void }
     #[repr(C)] pub struct Fbo { pub fbo: c_int, pub w: c_int, pub h: c_int, pub format: c_int }
     type Find = unsafe extern "C" fn(*const c_char) -> *mut c_void;
     /// Finds OpenGL functions the way the window's own drawing was set up.
-    unsafe extern "C" fn find(_: *mut c_void, name: *const c_char) -> *mut c_void {
+    pub unsafe extern "C" fn find(_: *mut c_void, name: *const c_char) -> *mut c_void {
         static BY: OnceLock<Option<(libloading::Library, Find)>> = OnceLock::new();
         let by = BY.get_or_init(|| unsafe {
             let egl = libloading::Library::new("libEGL.so.1").ok();
@@ -59,10 +59,13 @@ pub mod linux {
         };
         // Its window has no surface before it is shown.
         if page.is_mapped() { begin(page); } else { let once = Cell::new(Some(begin)); page.connect_map(move |page| if let Some(f) = once.take() { f(page); }); }
-        let l = layer.clone(); page.connect_size_allocate(move |page, _| if let (Some(l), Some(r)) = (&mut *l.borrow_mut(), room(page)) && l.fit(r) && let Some(t) = page.toplevel() { t.queue_draw(); });
+        let l = layer.clone(); let fit = Rc::new(move |page: &WebView| if let (Some(l), Some(r)) = (&mut *l.borrow_mut(), room(page)) && l.fit(r) && let Some(t) = page.toplevel() { t.queue_draw(); });
+        // At the side of the screen the corners are square, also when the size stays the same.
+        if let Some(t) = page.toplevel() { let (page, fit) = (page.clone(), fit.clone()); t.connect_window_state_event(move |_, _| { fit(&page); glib::Propagation::Proceed }); }
+        page.connect_size_allocate(move |page, _| fit(page));
         page.connect_unmap(move |_| { layer.take(); });
     }
-    fn room(page: &WebView) -> Option<Room> { let (x, y) = page.translate_coordinates(&page.toplevel()?, 0, 0)?; Some(Room { x, y, w: page.allocated_width(), h: page.allocated_height(), scale: page.scale_factor() }) }
+    fn room(page: &WebView) -> Option<Room> { let (x, y) = page.translate_coordinates(&page.toplevel()?, 0, 0)?; Some(Room { x, y, w: page.allocated_width(), h: page.allocated_height(), scale: page.scale_factor(), round: page.toplevel().and_then(|t| t.downcast().ok()).map_or(0, |t| frame::round(&t)) }) }
     /// Asks GDK for what lies under one of its things.
     fn ask(f: &CStr, of: *mut c_void) -> *mut c_void { unsafe { libloading::Library::new("libgdk-3.so.0").ok().and_then(|l| Some((*l.get::<unsafe extern "C" fn(*mut c_void) -> *mut c_void>(f.to_bytes_with_nul()).ok()?)(of))).unwrap_or(ptr::null_mut()) } }
 
