@@ -10,7 +10,7 @@ import { clock, SKIP_NAMES, useAct, useApi, useMe, usePlayback, useQuiet, useTog
 import { createPlayer } from '../../../engine.ts';
 import { Big, Btn, Icon, st, T, Tap, toast, TV } from '../../../kit.tsx';
 import { onStage } from '../../../link.tsx';
-import { Captions, Options, Screen, State, StreamDetails, stride, Subtitles, Track, UpNext, useAwake, useBackground, useLooking, useRemote, useSideways, useStreamDetails } from '../../../player.tsx';
+import { Captions, Now, Options, Screen, State, StreamDetails, stride, Subtitles, Track, UpNext, useAwake, useBackground, useLooking, useRemote, useSideways, useStreamDetails } from '../../../player.tsx';
 import { prefs } from '../../../store.ts';
 
 export default function Watch() {
@@ -27,7 +27,7 @@ export default function Watch() {
   useEffect(() => { setStay(false); looking.stop(); if (!code) open(); void act.fresh('home', 'title', 'titles'); }, [kind, id]);
   useEffect(() => () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings', 'playlist', 'seen')); }, []);
   useSideways(true);
-  const next = x?.next, left = p.upNext, offer = !!next && left !== null && !stay, finds = !!useMe().data?.findsSubs && (kind === 'movie' || kind === 'episode'), playNext = () => { if (!next) return; if (group.party) group.party.open(next.kind ?? 'episode', next.id); else router.replace(`/watch/${next.kind ?? 'episode'}/${next.id}${queue ? `?queue=${queue}${seed ? `&seed=${seed}` : ''}` : ''}`); }, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null;
+  const next = x?.next, offer = !!next && p.upNext !== null && !stay, finds = !!useMe().data?.findsSubs && (kind === 'movie' || kind === 'episode'), playNext = () => { if (!next) return; if (group.party) group.party.open(next.kind ?? 'episode', next.id); else router.replace(`/watch/${next.kind ?? 'episode'}/${next.id}${queue ? `?queue=${queue}${seed ? `&seed=${seed}` : ''}` : ''}`); }, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null;
   p.next = next ? playNext : null;
   useEffect(() => { if (s.status === 'ended' && offer && auto) playNext(); else if (s.status === 'ended' && !offer) router.back(); }, [s.status]);
   useEffect(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => { if (look !== null) { looking.away(); return true; } if (TV && wake.awake && s.status === 'playing' && !offer) { wake.rest(); return true; } return false; }); return () => b.remove(); });
@@ -54,7 +54,7 @@ export default function Watch() {
       <View style={[st.row, { position: 'absolute', top: TV ? 28 : safe.top + 12, left: TV ? 48 : safe.left + 16, right: TV ? 48 : safe.right + 16, gap: 12 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<View style={{ flex: 1 }}><T w={700} s={TV ? 22 : 17} numberOfLines={1}>{x?.title}</T>{!!x?.subtitle && <T s={14} c="#dfe5f2" numberOfLines={1}>{x.subtitle}</T>}</View>{group.people.length > 1 && <View style={[st.row, { gap: 7, maxWidth: '40%' }]}><Icon n="people" size={18} /><T w={600} s={14} numberOfLines={1} style={{ flexShrink: 1 }}>{group.people.join(', ')}</T></View>}</View>
       {!TV && s.status !== 'loading' && s.seeking === null && <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 44 }]}><Big n="back10" label="Back 10 seconds" go={() => { p.skip(-10); wake.poke(); }} /><Big n={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} size={44} go={() => { p.toggle(); wake.poke(); }} /><Big n="forward30" label="Forward 30 seconds" go={() => { p.skip(30); wake.poke(); }} /></View>}
       <View style={{ position: 'absolute', bottom: TV ? 26 : safe.bottom + 10, left: TV ? 48 : safe.left + 18, right: TV ? 48 : safe.right + 18, gap: TV ? 12 : 4 }}>
-        <View style={[st.row, { gap: 14 }]}><T w={600} s={14}>{clock(look ?? s.position)}</T><Track first={!offer && !skip} spot={look} go={look === null ? undefined : () => { looking.go(); wake.poke(); }} player={player} focus={setOnBar} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>
+        <View style={[st.row, { gap: 14 }]}><Now player={player} look={look} /><Track first={!offer && !skip} spot={look} go={look === null ? undefined : () => { looking.go(); wake.poke(); }} player={player} focus={setOnBar} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>
         <TVFocusGuideView autoFocus style={[st.row, { gap: 8 }]}>
           {TV && <><Btn icon={playing ? 'pause' : 'play'} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => p.toggle()} onFocus={wake.poke} style={{ width: 44 }} /></>}<View style={{ flex: 1 }} />
           {next && <Btn quiet={!TV} icon="next" label="Next" onPress={playNext} onFocus={wake.poke} />}{!!x && (x.subs.length > 0 || finds) && <Btn quiet={!TV} icon="captions" label="Subtitles" on={!!s.subtitle} onPress={() => setMenu('subs')} onFocus={wake.poke} />}<Btn quiet={!TV} icon="sliders" label="Options" onPress={() => setMenu('options')} onFocus={wake.poke} />
@@ -65,7 +65,7 @@ export default function Watch() {
     {/* A phone has no room for both. */}
     {details[0] && (TV || !wake.awake) && <StreamDetails player={player} onClose={details[1]} top={TV ? 84 : safe.top + 64} left={TV ? 48 : safe.left + 16} right={TV ? 48 : safe.right + 16} />}
     {skip && !offer && <Btn key={`${skip.kind}${skip.start}`} first main big label={SKIP_NAMES[skip.kind]} onPress={() => p.seek(skip.end)} style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 130 : 40 }} />}
-    {offer && next && <View style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 124 : 32 }}><UpNext next={next} left={auto ? left! : 0} go={playNext} stay={() => setStay(true)} ended={s.status === 'ended'} /></View>}
+    {offer && next && <View style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 124 : 32 }}><UpNext player={player} next={next} auto={auto} go={playNext} stay={() => setStay(true)} ended={s.status === 'ended'} /></View>}
     <Subtitles player={player} finds={finds} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} group={kind === 'movie' || kind === 'episode' ? group : undefined} leave={() => router.setParams({ with: undefined })} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
   </View>;
 }

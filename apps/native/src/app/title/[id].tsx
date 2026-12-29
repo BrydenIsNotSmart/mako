@@ -2,12 +2,12 @@ import { useCallback, useState } from 'react';
 import { Linking, ScrollView, TVFocusGuideView, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { airedOn, bytes, episodeCode, episodeDay, facts, hueOf, plural, quality, seasonName, span, useAct, useExtras, useTitle, type Episode, type Title } from '@mako/core';
-import { BonePage, Cast, Poster, POSTER, Rail, Ring, Stage, WIDE } from '../../cards.tsx';
+import { BonePage, Cast, Poster, POSTER, Rail, Stage, WIDE } from '../../cards.tsx';
 import { DownloadSheet, KeptButton, KeptSheet, useMayKeep } from '../../downloads.tsx';
 import { keptOf, useKept, type Wish } from '../../kept.ts';
 import { putIn, useAble, useShuffle } from '../../menu.tsx';
 import { TvPicker, useOnTv } from '../../remote.tsx';
-import { Art, attempt, Bar, Btn, Chip, Failed, Icon, Line, PAD, Sheet, st, STEPS, T, Tap, Tint, toast, TV, useC } from '../../kit.tsx';
+import { Art, attempt, Bar, Btn, Chip, Failed, Icon, Line, PAD, Sheet, st, STEPS, T, Tap, Tint, toast, TV, useC, Ring } from '../../kit.tsx';
 import { hand } from '../../../modules/caps';
 
 export default function Page() {
@@ -53,7 +53,7 @@ function About({ t }: { t: Title }) {
         {eps.map((e) => <Row key={e.id} e={e} t={t} next={e.id === next?.id} able={able} keeps={keeps} />)}
       </View>}
       <Cast people={t.people} open={able} />
-      {clips.length > 0 && <Rail title="Trailers and extras" data={clips} width={WIDE} id={(x) => x.id} render={(x) => <Tap grow={1.05} onPress={() => (x.web ? watchWeb(x.id) : router.push(`/watch/extra/${x.id}` as '/'))} accessibilityLabel={`${x.name}, ${x.what}`} style={{ width: WIDE }}>{(f) => <><Ring on={f}><Art title={x.name} src={x.image ?? t.backdrop} wide width={WIDE}><View style={{ position: 'absolute', left: 9, bottom: 9, width: 32, height: 32, borderRadius: C.pill, backgroundColor: '#0a0f1cb8', alignItems: 'center', justifyContent: 'center' }}><Icon n="play" size={16} /></View></Art></Ring><T w={600} s={14} numberOfLines={1} style={{ marginTop: 8 }}>{x.name}</T><T soft s={12.5} numberOfLines={1}>{x.web ? `${x.what} · YouTube` : x.what}</T></>}</Tap>} />}
+      {clips.length > 0 && <Rail title="Trailers and extras" data={clips} width={WIDE} id={(x) => x.id} render={(x) => <Tap grow={1.05} onPress={() => (x.web ? watchWeb(x.id) : router.push(`/watch/extra/${x.id}` as '/'))} accessibilityLabel={`${x.name}, ${x.what}`} style={{ width: WIDE }}><Ring><Art title={x.name} src={x.image ?? t.backdrop} wide width={WIDE}><View style={{ position: 'absolute', left: 9, bottom: 9, width: 32, height: 32, borderRadius: C.pill, backgroundColor: '#0a0f1cb8', alignItems: 'center', justifyContent: 'center' }}><Icon n="play" size={16} /></View></Art></Ring><T w={600} s={14} numberOfLines={1} style={{ marginTop: 8 }}>{x.name}</T><T soft s={12.5} numberOfLines={1}>{x.web ? `${x.what} · YouTube` : x.what}</T></Tap>} />}
       {t.similar.length > 0 && <Rail title={movie ? 'More like this' : 'Similar shows'} data={t.similar} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} />}
       {eps.length > 0 && <Sheet open={part} title={seasonName(season)} onClose={() => setPart(false)}><Line first icon="check" label={done ? 'Mark season as not watched' : 'Mark season as watched'} hint={done ? undefined : `${eps.filter((e) => !e.watched).length} of ${eps.length} to watch`} onPress={() => { setPart(false); attempt(act.watched('show', t.id, !done, season)); }} />
         {able && <Line icon="queue" label="Add season to a playlist" onPress={() => { setPart(false); putIn({ kind: 'show', id: t.id, season, name: seasonName(season) }); }} />}{keeps && missing.length > 0 && <Line icon="save" label="Download season" hint={missing.length < eps.length ? `${plural(missing.length, 'episode')} not on this phone yet` : plural(eps.length, 'episode')} onPress={() => { setPart(false); setTake(true); }} />}</Sheet>}

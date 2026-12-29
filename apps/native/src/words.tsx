@@ -1,7 +1,7 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { TVFocusGuideView, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { language, SUB_LOOKS, SUB_SIZES, subLabel, useAct, useApi, useFoundSubs, usePlayback, useSend, type Cue, type FoundSub, type SubTrack } from '@mako/core';
+import { language, SUB_LOOKS, SUB_SIZES, subLabel, useAct, useApi, useFoundSubs, usePlayback, usePlaybackOf, useSend, type Cue, type FoundSub, type SubTrack } from '@mako/core';
 import type { Player } from './engine.ts';
 import { Btn, Group, Late, Line, Sheet, Spin, st, T, toast, TV, useC } from './kit.tsx';
 import { prefs } from './store.ts';
@@ -17,8 +17,8 @@ function Words({ lines, size }: { lines: Cue['lines']; size: number }) {
   return <>{lines.map((x, i) => <View key={i} style={box ? { backgroundColor: '#0a0f1cc8', borderRadius: 5, paddingHorizontal: 9, paddingVertical: 1 } : undefined}>{text(x)}{!box && text(x, true)}</View>)}</>;
 }
 export function Captions({ player, raised, size = 20 }: { player: Player; raised: boolean; size?: number }) {
-  usePlayback(player.playback);
-  return <>{[false, true].map((top) => { const l = player.playback.captions.filter((c) => c.top === top); return l.length > 0 && <View key={String(top)} pointerEvents="none" style={[{ position: 'absolute', left: '7%', right: '7%', alignItems: 'center', gap: 3 }, top ? { top: raised ? 80 : 24 } : { bottom: raised ? 130 : 26 }]}>{l.map((c, i) => <Words key={`${c.start}${i}`} lines={c.lines} size={size} />)}</View>; })}</>;
+  const now = usePlaybackOf(player.playback, () => player.playback.captions);
+  return <>{[false, true].map((top) => { const l = now.filter((c) => c.top === top); return l.length > 0 && <View key={String(top)} pointerEvents="none" style={[{ position: 'absolute', left: '7%', right: '7%', alignItems: 'center', gap: 3 }, top ? { top: raised ? 80 : 24 } : { bottom: raised ? 130 : 26 }]}>{l.map((c, i) => <Words key={`${c.start}${i}`} lines={c.lines} size={size} />)}</View>; })}</>;
 }
 
 /** Everything about subtitles: which ones, when they come, how they look, and more of them from the internet when `finds` is set. */

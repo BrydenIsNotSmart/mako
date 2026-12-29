@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -7,11 +7,11 @@ import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useAirHue, useWeakSignal, useApi, useDebounced, useLineup, useMe, usePlayback, useQuiet, useRecordings, useTick, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow, type Signal } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useAirHue, useGuide, useWeakSignal, useApi, useDebounced, useLineup, useMe, usePlayback, useQuiet, useRecordings, useTick, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow, type Signal } from '@mako/core';
 import { createPlayer, type Player } from '../../engine.ts';
 import { Guide } from '../../guide.tsx';
 import { RecordSheet } from '../../dvr.tsx';
-import { attempt, Bar, Big, Btn, Chip, Failed, Icon, lean, Leaning, Line, Logo, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC } from '../../kit.tsx';
+import { attempt, Bar, Big, Btn, Chip, Failed, Icon, lean, Leaning, Line, Logo, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC, useCalm } from '../../kit.tsx';
 import { up, useFilterRow } from '../../back.ts';
 import { onStage } from '../../link.tsx';
 import { LIVE_TABS, LiveTabs } from '../../livetabs.tsx';
@@ -35,7 +35,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   /** Picking a channel on a TV goes straight to full screen. On a phone the first tap plays it above the guide. */
   const tune = (c: Channel, big = TV) => { if (big) setFull(true); if (c.id === p.state.item?.id && p.state.status !== 'error') { setFull(true); return; } setId(c.id); void p.open({ kind: 'channel', id: c.id }); setRecents((r) => { const n = [c.id, ...r.filter((x) => x !== c.id)].slice(0, 30); prefs.set('recents', n); return n; }); wake.poke(); };
   const latest = useRef(tune); latest.current = tune;
-  const onPlay = useCallback((c: Channel) => latest.current(c), []), onInfo = useCallback((c: Channel, x?: ShowRow) => setInfo({ c, p: x }), []), onCell = useCallback((c: Channel, x?: ShowRow) => { setAim(false); spot.current({ c, p: x }); }, []);
+  const onPlay = useCallback((c: Channel) => latest.current(c), []), onInfo = useCallback((c: Channel, x?: ShowRow) => setInfo({ c, p: x }), []), calm = useCalm(), onCell = useCallback((c: Channel, x?: ShowRow) => { setAim(false); calm(() => spot.current({ c, p: x })); }, []);
   // On a TV, Back in the guide first goes to what is playing, then to the filters.
   const away = useRef(() => false), chip = useFilterRow(() => { if (!list.length || !away.current()) return false; setAim(true); return true; });
   // The stream runs only while this tab is on screen: providers often allow one at a time.
@@ -91,17 +91,17 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
     {info && <Showing {...info} replay={air && info.p && info.c.id === id && info.p[1] < air.edge && info.p[2] > air.from + 30 ? () => { const at = Math.max(info.p![1], air.from); setInfo(null); p.seek(p.moment(at)); setFull(true); } : undefined} whole={!!air && !!info.p && info.p[1] >= air.from} favorite={favs.has(info.c.id)} recorded={!!info.p && recorded.has(`${info.c.id}:${info.p[1]}`)} onClose={() => setInfo(null)} watch={() => { setInfo(null); tune(info.c); }} />}
   </View>;
 }
-/** These two stay out of the screen's own drawing, which happens several times a second while something plays. */
+/** These two stay out of the screen's own drawing, which happens every second while something plays. */
 const Filters = memo(function Filters({ lineup, favorites, recents, filter, pick, chip }: { lineup: NonNullable<ReturnType<typeof useLineup>['lineup']>; favorites: boolean; recents: boolean; filter: Filter; pick: (f: Filter) => void; chip: ReturnType<typeof useFilterRow> }) {
   const chips: [Filter, string][] = [[{ type: 'all' }, 'All'], ...(favorites ? [[{ type: 'favorites' }, 'Favorites'] as [Filter, string]] : []), ...(recents ? [[{ type: 'recent' }, 'Recent'] as [Filter, string]] : []), ...(lineup.groups.length > 1 ? lineup.groups.map((g) => [{ type: 'group', group: g.name }, g.name] as [Filter, string]) : [])], isF = (f: Filter) => f.type === filter.type && (f.type !== 'group' || (filter.type === 'group' && filter.group === f.group));
   return <ScrollView {...STEPS} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: 3, paddingHorizontal: 3 }}>{chips.map(([f, n]) => <Chip {...chip(isF(f))} key={n} label={n} on={isF(f)} onPress={() => { pick(f); prefs.set('filter', f); }} />)}</ScrollView>;
 });
 interface Shown { c: Channel; p?: ShowRow }
 /** Next to the picture: the channel, or on a TV whatever the remote is on in the guide. */
-function Beside({ c, epg, show }: { c: Channel; epg: Epg; show: RefObject<(x: Shown) => void> }) { const [x, set] = useState<Shown | null>(null); show.current = set; return <Air c={TV && x ? x.c : c} show={TV ? x?.p : undefined} epg={epg} />; }
+const Beside = memo(function Beside({ c, epg, show }: { c: Channel; epg: Epg; show: RefObject<(x: Shown) => void> }) { const [x, set] = useState<Shown | null>(null); show.current = set; return <Air c={TV && x ? x.c : c} show={TV ? x?.p : undefined} epg={epg} />; });
 /** Channel, programme and progress next to the picture. */
 function Air({ c, show, epg, small, favorite, more }: { c: Channel; show?: ShowRow; epg: Epg; small?: boolean; favorite?: boolean; more?: () => void }) {
-  useSyncExternalStore(epg.subscribe, epg.snapshot); useTick(20_000); const act = useAct(), n = nowS(), p = show ?? epg.at(c.guide, n), full = useProgramme(useDebounced(small ? undefined : p?.[0], 250)), on = p && p[1] <= n && p[2] > n;
+  useGuide(epg, c.guide); useTick(20_000); const act = useAct(), n = nowS(), p = show ?? epg.at(c.guide, n), full = useProgramme(useDebounced(small ? undefined : p?.[0], 250)), on = p && p[1] <= n && p[2] > n;
   useEffect(() => { void epg.load(c.guide, n, n + 6 * 3600); }, [c.id]);
   const line = p ? <View style={[st.row, { gap: 11 }]}><T w={500} s={13.5} soft>{on ? '' : `${day(p[1])}, `}{time(p[1])} to {time(p[2])}</T>{on && <><Bar at={(n - p[1]) / (p[2] - p[1])} style={small ? { flex: 1, maxWidth: 70 } : { width: 100 }} /><T w={500} s={13.5} soft>{span(p[2] - n)} left</T></>}</View> : <T s={13.5} soft>{c.guide ? 'Nothing is listed right now.' : 'This channel has no schedule.'}</T>;
   if (small) return <View style={[st.row, { paddingHorizontal: PAD, paddingTop: 12, gap: 10 }]}><View style={{ flex: 1, gap: 4 }}><T w={700} s={18} numberOfLines={1}>{p?.[3] ?? c.name}</T>{line}</View><Btn icon="heart" on={favorite} accessibilityLabel={favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={() => attempt(act.favorite(c.id, !favorite))} /><Btn icon="more" accessibilityLabel="More" onPress={more} /></View>;

@@ -2,23 +2,23 @@ import { memo, useState } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
 import { albumGroups, askAlbums, findKind, findLine, findWord, isMusic, openAlbums, openSeasons, requestLine, requestPart, requestTone, seasonLine, seasonsLine, useAct, useMe, type Find, type FindFull, type FindKind, type Request } from '@mako/core';
-import { POSTER, Rail, Ring } from './cards.tsx';
-import { Art, attempt, Bar, Btn, Icon, Input, Line, Sheet, st, T, Tap, toast, TV, useC } from './kit.tsx';
+import { POSTER, Rail } from './cards.tsx';
+import { Art, attempt, Bar, Btn, Icon, Input, Line, Sheet, st, T, Tap, toast, TV, useC, Ring } from './kit.tsx';
 import { Face, ROUND, SQUARE } from './music.tsx';
 
 export const openFind = (f: { kind: FindKind; id: string }) => router.push(`/found/${f.kind}/${f.id}`);
 const Marks = ({ f }: { f: Find }) => <>{f.state === 'coming' || f.state === 'waiting' ? <View style={[st.badge, { backgroundColor: '#0d1424d8' }]}><Icon n={f.state === 'waiting' ? 'clock' : 'save'} size={14} /></View> : isMusic(f.kind) && (f.state === 'here' || f.state === 'partly') ? <View style={[st.badge, { backgroundColor: '#0d1424d8' }]}><Icon n="play" size={14} /></View> : null}{f.progress ? <Bar at={f.progress} style={st.under} /> : null}</>;
 /** How wide the card of one is: a poster, the cover of an album, or a face. */
 export const findSize = (kind?: string) => (kind === 'album' ? SQUARE : kind === 'artist' ? ROUND : POSTER);
-export const FindPoster = memo(function FindPoster({ f, width = findSize(f.kind), onFocus, first, line }: { f: Find; width?: number; onFocus?: () => void; first?: boolean; /** Instead of whoever an album is by */ line?: string }) {
-  if (f.kind === 'artist') return <Tap scrollSnapAlign="start" first={first} onFocus={onFocus} onPress={() => openFind(f)} grow={1.06} accessibilityLabel={[f.title, findWord(f)].filter(Boolean).join(', ')} style={{ width, alignItems: 'center' }}>{(on) => <><Ring on={on} r={99}><Face a={{ name: f.title, image: f.poster }} size={width} /></Ring><T w={600} s={13} center numberOfLines={2} style={{ marginTop: 8 }}>{f.title}</T>{f.state !== '' && <T soft s={12.5} center numberOfLines={1}>{findWord(f)}</T>}</>}</Tap>;
-  return <Tap scrollSnapAlign="start" first={first} onFocus={onFocus} onPress={() => openFind(f)} grow={1.06} accessibilityLabel={[f.title, f.artist ?? f.year, findWord(f)].filter(Boolean).join(', ')} style={{ width }}>{(on) => <><Ring on={on}><Art title={f.title} src={f.poster} square={f.kind === 'album'} width={width}><Marks f={f} /></Art></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{f.title}</T><T soft s={12.5} numberOfLines={1}>{line ?? findLine(f)}</T></>}</Tap>;
+export const FindPoster = memo(function FindPoster({ f, width = findSize(f.kind), onFocus, first, line }: { f: Find; width?: number; onFocus?: (f: Find) => void; first?: boolean; /** Instead of whoever an album is by */ line?: string }) {
+  if (f.kind === 'artist') return <Tap scrollSnapAlign="start" first={first} onFocus={onFocus && (() => onFocus(f))} onPress={() => openFind(f)} grow={1.06} accessibilityLabel={[f.title, findWord(f)].filter(Boolean).join(', ')} style={{ width, alignItems: 'center' }}><Ring r={99}><Face a={{ name: f.title, image: f.poster }} size={width} /></Ring><T w={600} s={13} center numberOfLines={2} style={{ marginTop: 8 }}>{f.title}</T>{f.state !== '' && <T soft s={12.5} center numberOfLines={1}>{findWord(f)}</T>}</Tap>;
+  return <Tap scrollSnapAlign="start" first={first} onFocus={onFocus && (() => onFocus(f))} onPress={() => openFind(f)} grow={1.06} accessibilityLabel={[f.title, f.artist ?? f.year, findWord(f)].filter(Boolean).join(', ')} style={{ width }}><Ring><Art title={f.title} src={f.poster} square={f.kind === 'album'} width={width}><Marks f={f} /></Art></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{f.title}</T><T soft s={12.5} numberOfLines={1}>{line ?? findLine(f)}</T></Tap>;
 });
 /** A row of what is not here. All of it is of one kind, or looks the same. */
-export const FindRail = ({ title, items, more, onFocus }: { title: string; items: Find[]; more?: () => void; onFocus?: (f: Find) => void }) => { const w = findSize(items[0]?.kind); return <Rail title={title} data={items} width={w} high={isMusic(items[0]?.kind) ? w : undefined} more={more} id={(f) => f.kind + f.id} render={(f) => <FindPoster f={f} onFocus={onFocus && (() => onFocus(f))} />} />; };
+export const FindRail = ({ title, items, more, onFocus }: { title: string; items: Find[]; more?: () => void; onFocus?: (f: Find) => void }) => { const w = findSize(items[0]?.kind); return <Rail title={title} data={items} width={w} high={isMusic(items[0]?.kind) ? w : undefined} more={more} id={(f) => f.kind + f.id} render={(f) => <FindPoster f={f} onFocus={onFocus} />} />; };
 /** The row at the top, with wide pictures. */
-export const FindWide = memo(function FindWide({ f, width, onFocus }: { f: Find; width: number; onFocus?: () => void }) {
-  return <Tap onFocus={onFocus} onPress={() => openFind(f)} grow={1.05} accessibilityLabel={f.title} style={{ width }}>{(on) => <><Ring on={on}><Art title={f.title} src={f.backdrop} wide width={width}><Marks f={f} /></Art></Ring><T w={600} s={14} numberOfLines={1} style={{ marginTop: 8 }}>{f.title}</T><T soft s={12.5} numberOfLines={1}>{[findKind(f), f.year, f.genres[0]].filter(Boolean).join(' · ')}</T></>}</Tap>;
+export const FindWide = memo(function FindWide({ f, width, onFocus }: { f: Find; width: number; onFocus?: (f: Find) => void }) {
+  return <Tap onFocus={onFocus && (() => onFocus(f))} onPress={() => openFind(f)} grow={1.05} accessibilityLabel={f.title} style={{ width }}><Ring><Art title={f.title} src={f.backdrop} wide width={width}><Marks f={f} /></Art></Ring><T w={600} s={14} numberOfLines={1} style={{ marginTop: 8 }}>{f.title}</T><T soft s={12.5} numberOfLines={1}>{[findKind(f), f.year, f.genres[0]].filter(Boolean).join(' · ')}</T></Tap>;
 });
 /** What a request is doing now, with a bar while it downloads. */
 export function Doing({ r, s = 14, ink }: { r: Request; s?: number; ink?: string }) {

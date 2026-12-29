@@ -99,6 +99,14 @@ fn page(app: &tauri::AppHandle, path: &str) -> Response<Vec<u8>> {
     let mut out = link::reply(StatusCode::OK, &a.mime_type, a.bytes); out.headers_mut().insert(header::CONTENT_SECURITY_POLICY, CSP.parse().unwrap()); out
 }
 
+/// Mako is one page that never goes away, so there are no old ones to keep whole in memory.
+#[cfg(target_os = "linux")]
+fn thrifty(v: &webkit2gtk::WebView) {
+    use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
+    if let Some(s) = WebViewExt::settings(v) { s.set_enable_page_cache(false); }
+    if let Some(c) = v.context() { c.set_cache_model(CacheModel::DocumentBrowser); }
+}
+
 fn main() {
     // Some NVIDIA drivers show an empty window otherwise.
     #[cfg(target_os = "linux")] if std::path::Path::new("/proc/driver/nvidia").exists() && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none() { unsafe { std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1"); } }
@@ -132,7 +140,7 @@ fn main() {
             #[cfg(windows)] let b = b.decorations(false).shadow(true);
             #[cfg(target_os = "linux")] let b = b.visible(false);
             let w = b.build()?;
-            #[cfg(target_os = "linux")] { if let Ok(g) = w.gtk_window() { frame::dress(&g); frame::keep(&g, app.path().app_config_dir()?.join("window.json")); } w.with_webview(|v| frame::cut(&v.inner()))?; w.show()?; let _ = w.set_focus(); }
+            #[cfg(target_os = "linux")] { if let Ok(g) = w.gtk_window() { frame::dress(&g); frame::keep(&g, app.path().app_config_dir()?.join("window.json")); } w.with_webview(|v| { frame::cut(&v.inner()); thrifty(&v.inner()); })?; w.show()?; let _ = w.set_focus(); }
             let news = { let app = app.handle().clone(); move |n: mpv::News| { app.state::<Desk>().keys.awake(n.what); let _ = app.emit_to("main", "player", n); } };
             #[cfg(target_os = "linux")] { use gtk::prelude::*; if let Ok(g) = w.gtk_window() && let Some(s) = GtkWindowExt::screen(&g) { app.state::<Desk>().layers.store(s.is_composited(), std::sync::atomic::Ordering::Relaxed); } }
             if app.state::<Desk>().layers.load(std::sync::atomic::Ordering::Relaxed) { *app.state::<Desk>().player.lock().unwrap() = stage::mount(&w, news); }

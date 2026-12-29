@@ -5,7 +5,7 @@ import { nowS, plural } from './format.ts';
 import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, WEAK, type Facts } from './details.ts';
 import { STYLE, styleOf, type Style } from './theme.ts';
-import type { Playback } from './playback.ts';
+import type { Playback, PlayState } from './playback.ts';
 import type { Leagues, OnPage, Player, Team, ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Signals, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
@@ -99,7 +99,7 @@ export function useRequests(on = true) { const q = useGet<Requests>(['requests']
 function useAgain(on: boolean, refetch: () => unknown) { useEffect(() => { if (!on) return; const t = setInterval(() => void refetch(), 6_000); return () => clearInterval(t); }, [on, refetch]); }
 export const useApps = () => useGet<{ radarr: GetApp; sonarr: GetApp; /** Older servers do not know it */ lidarr?: GetApp }>(['apps'], '/apps', { stale: 0 });
 
-export interface Browse { kind: Kind | ''; genre: string; sort: string; unwatched: boolean; list?: boolean; /** Only this library */ library?: number; /** The first year of ten */ decade?: number; quality?: '4k' | 'hd' | 'sd' | '' }
+export interface Browse { kind: Kind | ''; genre: string; sort: string; /** Any order, but the same one for every part of the list */ seed?: number; unwatched: boolean; list?: boolean; /** Only this library */ library?: number; /** The first year of ten */ decade?: number; quality?: '4k' | 'hd' | 'sd' | '' }
 const PAGE = 120;
 export function useTitles(b: Browse) {
   const api = useApi();
@@ -174,17 +174,20 @@ export function useSend<A extends unknown[], T>(fn: (...a: A) => Promise<T>, don
   const m = useMutation<T, Error, A>({ mutationFn: (a) => fn(...a), onSuccess: done });
   return { send: (...a: A) => m.mutate(a), busy: m.isPending, error: m.error?.message ?? '', ok: m.isSuccess, clear: m.reset };
 }
+/** Draws again when there is something new about this one guide, and not about any other. */
+export const useGuide = (epg: Epg, guide: number) => { const now = () => epg.of(guide); return useSyncExternalStore(epg.subscribe, now, now); };
 /** Where someone is on a live channel's timeline, with the guide laid over it. Null until the channel is on. */
 /** `look`: where somebody looks around, instead of where they are. */
 export function useAir(p: Playback, epg: Epg, guide: number, look: number | null = null): Air | null {
-  const s = usePlayback(p); useSyncExternalStore(epg.subscribe, epg.snapshot, epg.snapshot);
-  const on = !!s.session?.live, from = on ? p.clock(s.from) : 0, to = on ? p.clock(s.edge) : 0;
+  // Once a second is enough for a bar that is hours long. While it waits, live still moves on.
+  usePlaybackOf(p, (s) => [s.session, s.seeking, s.status, s.behind < 6, Math.floor(s.position), s.status !== 'playing' && Math.floor(s.edge)]); useGuide(epg, guide);
+  const s = p.state, on = !!s.session?.live, from = on ? p.clock(s.from) : 0, to = on ? p.clock(s.edge) : 0;
   useEffect(() => { if (on) void epg.load(guide, from, to + 4 * 3600); }, [on, guide, Math.floor(from / 1800), Math.floor(to / 1800)]);
   return on ? airline(look === null ? s : { from: s.from, edge: s.edge, position: Math.min(look, s.edge), behind: Math.max(0, s.edge - look) }, (t) => p.clock(t), (a, b) => (guide ? epg.range(guide, a, b).list : [])) : null;
 }
 /** The hue of what a channel shows at this person's place in it, for the page to lean towards. The last one stays until the next is known. */
 export function useAirHue(epg: Epg, guide: number, air: Air | null): number | null {
-  const { style } = useStyle(), id = useDebounced(air?.here?.[0] ?? epg.at(guide, nowS())?.[0], 350), on = !!id && style.art;
+  useGuide(epg, guide); const { style } = useStyle(), id = useDebounced(air?.here?.[0] ?? epg.at(guide, nowS())?.[0], 350), on = !!id && style.art;
   const q = useGet<{ hue: number | null }>(['air-hue', id], on ? `/live/programmes/${id}/hue` : null, { keep: true, stale: Infinity });
   return on ? q.data?.hue ?? null : null;
 }
@@ -192,17 +195,26 @@ export function useAirHue(epg: Epg, guide: number, air: Air | null): number | nu
 export const useLook = (id: string | null | undefined, poll = 2_000) => useGet<Look>(['look', id], id ? `/play/${id}` : null, { poll, stale: 0 });
 /** The lines of the panel in the player. */
 export function useDetails(p: Playback, on: boolean): Facts[] {
-  const s = usePlayback(p), { data } = useLook(on ? s.session?.id : null); useTick(on ? 1000 : 60_000);
+  usePlaybackOf(p, (s) => s.session); const s = p.state, { data } = useLook(on ? s.session?.id : null); useTick(on ? 1000 : 60_000);
   return on && s.session ? details(s.session.mode, p.measured, data ?? null, s.session.live ? s.behind : null) : [];
 }
 /** Says once per channel that its antenna signal is weak. */
 export function useWeakSignal(p: Playback, say: (t: string) => void) {
-  const s = usePlayback(p), told = useRef(''), weak = s.signal?.bars === 1, id = String(s.item?.id ?? '');
+  const [weak, id] = usePlaybackOf(p, (s) => [s.signal?.bars === 1, String(s.item?.id ?? '')] as const), told = useRef('');
   useEffect(() => { if (told.current && told.current !== id) told.current = ''; if (weak && !told.current) { told.current = id; say(WEAK); } }, [weak, id]);
 }
 /** Every antenna channel with its signal. Asked often while the owner has everything measured. */
 export function useSignals() { const api = useApi(); return useQuery<Signals, Error>({ queryKey: [api.key, 'signals'], queryFn: () => api.get<Signals>('/live/signals'), staleTime: 0, refetchInterval: (q) => (q.state.data?.measuring ? 1000 : 10_000) }); }
-export const usePlayback = (p: Playback) => useSyncExternalStore(p.subscribe, p.snapshot, p.snapshot);
+/** Only what `pick` takes out of it: one thing, or a list of them. What asks for this is drawn again when one of them is another. */
+export function usePlaybackOf<T>(p: Playback, pick: (s: PlayState) => T): T {
+  const last = useRef<T>(undefined), get = () => { const n = pick(p.state), l = last.current; return Array.isArray(n) && Array.isArray(l) && n.length === l.length && n.every((x, i) => Object.is(x, l[i])) ? l : (last.current = n); };
+  return useSyncExternalStore(p.subscribe, get, get);
+}
+/** All about what plays except the clock, which runs several times a second: where it is now has to be asked for with `usePlaybackOf`. Whether something can be skipped or comes next is in here. */
+export function usePlayback(p: Playback): PlayState {
+  usePlaybackOf(p, (s) => [s.status, s.error, s.item, s.session, s.duration, s.seeking, s.signal, s.subtitle, s.loadingSubs, s.quality, s.rate, s.delay, s.sleep, p.marker, p.upNext !== null, p.party]);
+  return p.state;
+}
 export function useDebounced<T>(v: T, ms: number): T { const [s, set] = useState(v); useEffect(() => { const t = setTimeout(() => set(v), ms); return () => clearTimeout(t); }, [v, ms]); return s; }
 /** Re-renders on a timer, for clocks and progress bars. */
 export function useTick(ms: number) { const [n, set] = useState(0); useEffect(() => { const t = setInterval(() => set((x) => x + 1), ms); return () => clearInterval(t); }, [ms]); return n; }

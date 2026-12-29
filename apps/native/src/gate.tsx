@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApi, useSend } from '@mako/core';
 import { reach, scan, type Found } from './find.ts';
-import { Avatar, Brand, Btn, Halo, Icon, Input, Spin, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
+import { Avatar, Brand, Btn, Ring, Icon, Input, Spin, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
 import { useSession } from './session.tsx';
 
 function Frame({ children }: { children: React.ReactNode }) {
@@ -50,7 +50,7 @@ function Password({ other }: { other?: () => void }) {
   const api = useApi(), s = useSession(), users = s.server?.users ?? [], [who, setWho] = useState<string | null>(users.length === 1 ? users[0].name : users.length ? null : ''), [name, setName] = useState(''), [pass, setPass] = useState(''), field = useRef<{ focus(): void }>(null), C = useC();
   const go = useSend(() => api.login(who || name.trim(), pass), s.signedIn), user = users.find((u) => u.name === who);
   if (s.server?.setup) return <Frame><T w={800} s={32} center>Almost there</T><T soft center style={{ maxWidth: 420 }}>This server has no owner yet. Open {api.base.replace(/^https?:\/\//, '')} in a browser to set it up, then come back.</T><Btn main label="Check again" onPress={s.retry} /></Frame>;
-  if (who === null) return <Frame><T w={800} s={TV ? 36 : 34} center>Who is watching?</T><View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 22 }}>{users.map((u, i) => <Tap key={u.name} first={i === 0} grow={1.06} onPress={() => setWho(u.name)} style={{ alignItems: 'center', gap: 10, width: 112 }}>{(f) => <><View><Avatar name={u.name} hue={u.hue} face={u.face} size={96} />{f && <Halo r={C.r(26)} />}</View><T w={600} s={16} numberOfLines={1}>{u.name}</T></>}</Tap>)}</View><Btn quiet label="Someone else" onPress={() => setWho('')} />{other && <Btn quiet label="Use a code instead" onPress={other} />}</Frame>;
+  if (who === null) return <Frame><T w={800} s={TV ? 36 : 34} center>Who is watching?</T><View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 22 }}>{users.map((u, i) => <Tap key={u.name} first={i === 0} grow={1.06} onPress={() => setWho(u.name)} style={{ alignItems: 'center', gap: 10, width: 112 }}><Ring r={C.r(26)}><Avatar name={u.name} hue={u.hue} face={u.face} size={96} /></Ring><T w={600} s={16} numberOfLines={1}>{u.name}</T></Tap>)}</View><Btn quiet label="Someone else" onPress={() => setWho('')} />{other && <Btn quiet label="Use a code instead" onPress={other} />}</Frame>;
   return <Frame>
     {user ? <View style={{ alignItems: 'center', gap: 10 }}><Avatar name={user.name} hue={user.hue} face={user.face} size={96} /><T w={700} s={20}>{user.name}</T></View> : <T w={800} s={32} center>Sign in to {s.name}</T>}
     <Col>

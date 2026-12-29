@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Image, PanResponder, ScrollView, StyleSheet, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as Orientation from 'expo-screen-orientation';
 import { VideoView } from 'expo-video';
-import { audioLabel, clock, moment, nextLine, nowS, previewIndex, QUALITIES, RATES, SLEEPS, stepAir, stepTo, time, useApi, useDetails, usePlayback, type Air, type Playback, type PlaySession, type Together, type useTogether } from '@mako/core';
+import { audioLabel, clock, moment, nextLine, nowS, previewIndex, QUALITIES, RATES, SLEEPS, stepAir, stepTo, time, useApi, useDetails, usePlayback, usePlaybackOf, type Air, type Playback, type PlaySession, type Together, type useTogether } from '@mako/core';
 import type { Player } from './engine.ts';
 import { Art, attempt, Btn, Group, Icon, Late, Line, Sheet, Spin, T, Tap, TV, toast, useC } from './kit.tsx';
 import { prefs } from './store.ts';
@@ -94,9 +94,11 @@ export function useAwake(hold: boolean, ms: number) {
   useEffect(() => { if (hold) { clearTimeout(t.current); set(true); } else poke(); return () => clearTimeout(t.current); }, [hold]);
   return { awake: awake || hold, poke, rest: () => { clearTimeout(t.current); set(false); } };
 }
-/** What comes next, in the corner. */
-export function UpNext({ next, left, go, stay, ended }: { next: NonNullable<PlaySession['next']>; left: number; go: () => void; stay: () => void; ended: boolean }) {
-  const C = useC(); return <View style={{ width: 290, borderRadius: C.r(16), padding: 12, gap: 9, backgroundColor: C.raise }}><T w={600} s={13.5} soft>{left > 0 ? `Next${next.kind ? '' : ' episode'} in ${clock(left)}` : next.kind ? 'Next' : 'Next episode'}</T><Art title={next.name} src={next.still} wide width={266} /><T w={600} s={14.5} numberOfLines={1}>{nextLine(next)}</T><View style={{ flexDirection: 'row', gap: 8 }}><Btn main first icon="play" label="Play now" onPress={go} /><Btn label={ended ? 'Close' : 'Not yet'} onPress={stay} /></View></View>;
+/** Where somebody is, or where they look on the bar. */
+export function Now({ player, look }: { player: Player; look?: number | null }) { const at = usePlaybackOf(player.playback, (s) => Math.floor(s.position)); return <T w={600} s={14}>{clock(look ?? at)}</T>; }
+/** What comes next, in the corner. `auto` counts down to it. */
+export function UpNext({ player, next, auto, go, stay, ended }: { player: Player; next: NonNullable<PlaySession['next']>; auto: boolean; go: () => void; stay: () => void; ended: boolean }) {
+  const C = useC(), p = player.playback, left = usePlaybackOf(p, () => (auto ? Math.floor(p.upNext ?? 0) : 0)); return <View style={{ width: 290, borderRadius: C.r(16), padding: 12, gap: 9, backgroundColor: C.raise }}><T w={600} s={13.5} soft>{left > 0 ? `Next${next.kind ? '' : ' episode'} in ${clock(left)}` : next.kind ? 'Next' : 'Next episode'}</T><Art title={next.name} src={next.still} wide width={266} /><T w={600} s={14.5} numberOfLines={1}>{nextLine(next)}</T><View style={{ flexDirection: 'row', gap: 8 }}><Btn main first icon="play" label="Play now" onPress={go} /><Btn label={ended ? 'Close' : 'Not yet'} onPress={stay} /></View></View>;
 }
 /** The timeline of a video. */
 /** The little picture above the bar. A finger is faster than pictures load, so the last one stays until the next is there. */
@@ -113,9 +115,10 @@ function Shot({ uri, width, height, bottom, left }: { uri: string; width: number
     {two.map((u, i) => !!u && <Image key={i} source={{ uri: u }} fadeDuration={0} onLoad={() => { setTop(i); next(two, i); }} onError={() => lost(i)} style={{ position: 'absolute', width, height, borderRadius: C.r(7), opacity: i === top ? 1 : 0 }} />)}
   </View></View>;
 }
+/** Drawn again once a second, or sooner when the bar is a hair longer by then. */
 export function Track({ player, focus, hold, first, spot = null, go }: { player: Player; focus: (f: boolean) => void; hold: (h: boolean) => void; first: boolean; /** Where somebody with a remote is looking */ spot?: number | null; go?: () => void }) {
   const p = player.playback, s = usePlayback(p), C = useC(), [f, setF] = useState(false), [drag, setDrag] = useState<number | null>(null), w = useRef(1), start = useRef(0), len = s.duration || 1, at = drag ?? spot ?? s.position, pct = (t: number) => `${Math.min(100, Math.max(0, (t / len) * 100))}%` as const;
-  const live = useRef({ p, len: 1 }); live.current = { p, len };
+  usePlaybackOf(p, (x) => [Math.floor(x.position), Math.floor((x.position / len) * 1000), Math.floor((x.buffered / len) * 200)]); const live = useRef({ p, len: 1 }); live.current = { p, len };
   const [pan] = useState(() => PanResponder.create({ onStartShouldSetPanResponder: () => !TV, onMoveShouldSetPanResponder: () => !TV, onPanResponderTerminationRequest: () => false, onPanResponderGrant: (e) => { start.current = e.nativeEvent.locationX; hold(true); setDrag((start.current / w.current) * live.current.len); }, onPanResponderMove: (_, g) => setDrag(Math.max(0, Math.min(1, (start.current + g.dx) / w.current)) * live.current.len), onPanResponderRelease: (_, g) => { live.current.p.seek(Math.max(0, Math.min(1, (start.current + g.dx) / w.current)) * live.current.len); setDrag(null); hold(false); }, onPanResponderTerminate: () => { setDrag(null); hold(false); } }));
   const h = f || drag !== null ? 8 : 5, api = useApi(), shots = s.session?.previews, look = drag ?? spot ?? (TV ? s.seeking : null);
   const shot = shots && look !== null ? api.url(`${shots.url}${previewIndex(shots, look)}.jpg`) : null, sw = TV ? 240 : 200;

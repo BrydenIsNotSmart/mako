@@ -21,12 +21,14 @@ const BLOCK = 6 * 3600;
 /** Guide data, fetched in 6 hour blocks and only for rows that are on screen. */
 export class Epg {
   private blocks = new Map<string, ShowRow[]>(); private pending = new Map<string, Promise<void>>(); private wanted = new Map<number, Set<number>>(); private timer?: ReturnType<typeof setTimeout>; private listeners = new Set<() => void>();
-  version = 0; private api: Api;
+  version = 0; private own = new Map<number, number>(); private api: Api;
   constructor(api: Api) { this.api = api; }
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   snapshot = () => this.version;
+  /** Changes only when there is something new about this guide, for a list where every row looks after itself. */
+  of(guide: number) { return this.own.get(guide) ?? 0; }
   private changed() { this.version++; for (const l of this.listeners) l(); }
-  reset() { this.blocks.clear(); this.pending.clear(); this.changed(); }
+  reset() { this.blocks.clear(); this.pending.clear(); for (const [g, n] of this.own) this.own.set(g, n + 1); this.changed(); }
 
   /** Shows overlapping [from, to), plus the blocks that are not here yet. */
   range(guide: number, from: number, to: number): { list: ShowRow[]; missing: number[] } {
@@ -51,7 +53,7 @@ export class Epg {
       const part = need.slice(i, i + 200);
       const job = this.api.get<Record<string, ShowRow[]>>(`/live/epg?from=${b * BLOCK}&to=${(b + 1) * BLOCK}&ch=${part.join(',')}`).then((r) => {
         if (this.blocks.size > 20_000) this.blocks.clear();
-        for (const g of part) this.blocks.set(`${g}:${b}`, r[g] ?? []);
+        for (const g of part) { this.blocks.set(`${g}:${b}`, r[g] ?? []); this.own.set(g, this.of(g) + 1); }
         this.changed();
       }).catch(() => {}).finally(() => { for (const g of part) this.pending.delete(`${g}:${b}`); });
       for (const g of part) this.pending.set(`${g}:${b}`, job);

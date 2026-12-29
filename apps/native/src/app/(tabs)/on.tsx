@@ -3,9 +3,9 @@ import { ScrollView, TVFocusGuideView, useWindowDimensions, View } from 'react-n
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { airingLine, airingRow, nowS, onSections, onViews, useLineup, useMe, useOnPage, useRecordings, useTick, type Airing, type Game, type OnSection } from '@mako/core';
-import { Rail, Ring, useGrid } from '../../cards.tsx';
+import { Rail, useGrid } from '../../cards.tsx';
 import { GAME, GAME_H, GameSheet, GameTile } from '../../games.tsx';
-import { Bar, Btn, Chip, Failed, Icon, Logo, Middle, PAD, Pic, st, STEPS, T, Tap, TV, useC, Art } from '../../kit.tsx';
+import { Bar, Btn, Chip, Failed, Icon, Logo, Middle, PAD, Pic, st, STEPS, T, Tap, TV, useC, Art, Ring } from '../../kit.tsx';
 import { LiveTabs } from '../../livetabs.tsx';
 import { Showing } from './live.tsx';
 
@@ -44,6 +44,6 @@ function Section({ x, grid, league, open, watch, more, all }: { x: OnSection; gr
 }
 const AiringTile = memo(function AiringTile({ a, poster, width, watch, more }: { a: Airing; poster: boolean; width: number; watch: (id: string) => void; more: (a: Airing) => void }) {
   const C = useC(), at = (nowS() - a.start) / (a.stop - a.start);
-  return <Tap scrollSnapAlign="center" grow={1.05} onPress={() => watch(a.id)} onLongPress={() => more(a)} accessibilityLabel={`${a.title}, ${airingLine(a)}`} style={{ width }}>{(f) => <><Ring on={f}>{poster ? <Art title={a.title} src={a.art} width={width}><Bar at={at} style={st.under} /></Art> : <View style={{ width, height: width * 0.75, borderRadius: C.r(10), overflow: 'hidden', backgroundColor: C.raise, alignItems: 'center', justifyContent: 'center' }}><Logo id={a.id} name={a.name} has={a.logo} w={width * 0.45} />{a.art && <Pic src={a.art} w={400} contentFit="cover" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />}<Bar at={at} style={st.under} /></View>}</Ring>
-    <T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{a.title}</T><T soft s={12.5} numberOfLines={1}>{airingLine(a)}</T></>}</Tap>;
+  return <Tap scrollSnapAlign="center" grow={1.05} onPress={() => watch(a.id)} onLongPress={() => more(a)} accessibilityLabel={`${a.title}, ${airingLine(a)}`} style={{ width }}><Ring>{poster ? <Art title={a.title} src={a.art} width={width}><Bar at={at} style={st.under} /></Art> : <View style={{ width, height: width * 0.75, borderRadius: C.r(10), overflow: 'hidden', backgroundColor: C.raise, alignItems: 'center', justifyContent: 'center' }}><Logo id={a.id} name={a.name} has={a.logo} w={width * 0.45} />{a.art && <Pic src={a.art} w={400} contentFit="cover" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />}<Bar at={at} style={st.under} /></View>}</Ring>
+    <T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{a.title}</T><T soft s={12.5} numberOfLines={1}>{airingLine(a)}</T></Tap>;
 });

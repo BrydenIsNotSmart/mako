@@ -55,7 +55,8 @@ impl Sound {
     fn listen(&self, news: impl Fn(Beat)) {
         let mut beat = std::time::Instant::now();
         loop {
-            let (id, entry, reason, _) = self.core.wait(0.2);
+            // A new song wakes it up.
+            let (id, entry, reason, _) = self.core.wait(if self.deck.lock().unwrap().now.is_none() { 30.0 } else { 0.2 });
             match id {
                 1 => return,
                 6 => { let mut d = self.deck.lock().unwrap(); if let Some(x) = d.next.filter(|x| x.entry == entry) { d.now = d.next.take(); d.at = 0.0; d.said = "playing"; drop(d); self.core.run(&["playlist-remove", "0"]); news(Beat { n: x.n, what: "moved", t: 0.0 }); } continue; }

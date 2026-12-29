@@ -1,7 +1,8 @@
-import { memo, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as KE, type MouseEvent, type PointerEvent as PE, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as KE, type MouseEvent, type PointerEvent as PE, type ReactNode, type Ref } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { albumLine, clock, initials, plural, soundOf, useLiked, useMusic, useMusicAct, useMusicClock, useMusicLists, useMusicState, useOnAir, useSend, type Album, type Artist, type MusicList, type MusicRow, type Mix, type Track } from '@mako/core';
+import { albumLine, clock, initials, plural, soundOf, useLiked, useMusic, useMusicAct, useMusicClock, useMusicLists, useMusicState, useOnAir, useSend, type Album, type Artist, type Long, type MusicList, type MusicRow, type Mix, type Track } from '@mako/core';
 import { Mosaic } from './cards.tsx';
+import { useNear, type Ways } from './long.tsx';
 import { useMusicPanel } from './platform.tsx';
 import { Art, attempt, Dialog, Floating, I, Img, Rail, Spinner, toast, Volume } from './ui.tsx';
 import type { Sound } from './sound.ts';
@@ -91,11 +92,14 @@ const SongRow = memo(function SongRow({ t, n, on, cover, album, artist, held, le
   </li>;
 });
 /** A list of songs. Playing one goes on with those after it. */
-export function Songs({ tracks, from, title, cover, album, artist, className = '', order, out, play, wide }: { tracks: Track[]; from: string; title?: string; cover?: boolean; album?: boolean; /** `false` leaves out who it is by, on an album where that is always the same */ artist?: (t: Track) => boolean; className?: string; order?: { list: Track[]; drag: number | null; box: React.RefObject<HTMLOListElement | null>; grip: (t: Track, i: number, name: string) => ReactNode }; out?: (t: Track) => void; play?: (t: Track) => void; wide?: boolean }) {
+export function Songs({ tracks, from, title, cover, album, artist, className = '', order, out, play, wide, long, ways }: { tracks: Track[]; /** Instead of `tracks`, for a list that is loaded in parts */ long?: Long<Track>; ways?: Ref<Ways>; from: string; title?: string; cover?: boolean; album?: boolean; /** `false` leaves out who it is by, on an album where that is always the same */ artist?: (t: Track) => boolean; className?: string; order?: { list: Track[]; drag: number | null; box: React.RefObject<HTMLOListElement | null>; grip: (t: Track, i: number, name: string) => ReactNode }; out?: (t: Track) => void; play?: (t: Track) => void; wide?: boolean }) {
   const m = useMusic(), air = useOnAir(), latest = useRef<(t: Track) => void>(() => {});
   latest.current = (t) => { if (air?.id === t.id) m.toggle(); else if (play) play(t); else m.playList(tracks, { from, title, at: tracks.indexOf(t) }); };
   const go = useRef((t: Track) => latest.current(t)).current;
-  return <ol className={`songs ${className}`} ref={order?.box} data-wide={wide || undefined}>{(order?.list ?? tracks).map((t, i) => <SongRow key={t.entry ?? t.id} t={t} n={className.includes('album') ? t.number || i + 1 : i + 1} on={air?.id === t.id ? (air.playing ? 'plays' : 'waits') : ''} cover={cover} album={album} artist={artist?.(t)} held={order?.drag === (t.entry ?? t.id)} lead={order?.grip(t, i, t.title)} play={go} out={out && (() => out(t))} />)}</ol>;
+  const list = order?.list ?? tracks, total = long?.total ?? list.length, near = useNear(`songs ${className}`, total, !order, ways); useEffect(() => long?.see(near.from, near.to));
+  const row = (i: number) => { const t = long ? long.at(i) : list[i]; return t ? <SongRow key={t.entry ?? t.id} t={t} n={className.includes('album') ? t.number || i + 1 : i + 1} on={air?.id === t.id ? (air.playing ? 'plays' : 'waits') : ''} cover={cover} album={album} artist={artist?.(t)} held={order?.drag === (t.entry ?? t.id)} lead={order?.grip(t, i, t.title)} play={go} out={out && (() => out(t))} /> : <li key={`at${i}`} className="song" aria-hidden="true" />; };
+  const rows = <ol className={`songs ${className}`} ref={(order?.box ?? near.list) as Ref<HTMLOListElement>} data-wide={wide || undefined} style={near.shift}>{Array.from({ length: near.to - near.from }, (_, k) => row(near.from + k))}</ol>;
+  return order ? rows : <div className="near" ref={near.box} style={near.tall}>{rows}</div>;
 }
 
 /* ---------- What stays on every page ---------- */

@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { day, gameName, gameTint, gameWhen, initials, nowS, time, useAct, useMe, type Game, type GamePlace, type Player, type Team } from '@mako/core';
 import { RecordSheet } from './dvr.tsx';
-import { attempt, Group, Halo, Icon, Line, Logo, Pic, Sheet, st, T, Tap, TV, useC } from './kit.tsx';
+import { attempt, Group, Icon, Line, Logo, Pic, Sheet, st, T, Tap, TV, useC } from './kit.tsx';
 
 export const GAME = TV ? 232 : 262, GAME_H = TV ? 138 : 152;
 /** A logo, or the first letters for a team that has none here. */
@@ -13,9 +13,9 @@ const Row = ({ t, g }: { t: Player; g: Game }) => <View style={[st.row, { gap: 1
   <View style={[st.row, { flex: 1, gap: 6 }]}>{t.rank > 0 && <T w={600} s={12} c="#ffffffc0">{t.rank}</T>}<T w={600} s={TV ? 14.5 : 16} numberOfLines={1} style={{ flexShrink: 1 }}>{t.short}</T>{t.mine && <Icon n="heart" size={13} />}</View>{t.score !== null && <T w={700} s={TV ? 17 : 19} numberOfLines={1}>{t.score}</T>}</View>;
 export function GameTile({ g, league, width = GAME, first, open }: { g: Game; league: string; width?: number; first?: boolean; open: (g: Game, more?: boolean) => void }) {
   const C = useC(), r = C.r(14), label = g.note || league;
-  return <Tap first={first} scrollSnapAlign="center" grow={1.04} onPress={() => open(g)} onLongPress={() => open(g, true)} accessibilityLabel={`${gameName(g)}, ${gameWhen(g)}, ${g.on.map((o) => o.name).join(', ')}`} style={{ width, height: GAME_H }}>{(f) => <><LinearGradient colors={gameTint(g)} start={{ x: 0, y: 0.3 }} end={{ x: 1, y: 0.7 }} style={{ flex: 1, borderRadius: r, paddingHorizontal: 13, paddingVertical: TV ? 10 : 11, justifyContent: 'space-between' }}>
+  return <Tap first={first} scrollSnapAlign="center" ring grow={1.04} onPress={() => open(g)} onLongPress={() => open(g, true)} accessibilityLabel={`${gameName(g)}, ${gameWhen(g)}, ${g.on.map((o) => o.name).join(', ')}`} style={{ width, height: GAME_H, borderRadius: r }}><LinearGradient colors={gameTint(g)} start={{ x: 0, y: 0.3 }} end={{ x: 1, y: 0.7 }} style={{ flex: 1, borderRadius: r, paddingHorizontal: 13, paddingVertical: TV ? 10 : 11, justifyContent: 'space-between' }}>
     <View style={[st.row, { gap: 10, justifyContent: 'space-between' }]}>{!!label && <T s={12.5} numberOfLines={1} c="#ffffffc8" style={{ flexShrink: 1 }}>{label}</T>}<GameWhen g={g} /></View><Row t={g.away} g={g} /><Row t={g.home} g={g} />
-    <View style={[st.row, { gap: 9, borderTopWidth: 1, borderTopColor: '#ffffff1c', paddingTop: TV ? 7 : 8 }]}>{g.on[0] && <><Logo id={g.on[0].id} name={g.on[0].name} has={g.on[0].logo} w={32} /><T s={12.5} numberOfLines={1} c="#ffffffc8" style={{ flex: 1 }}>{g.on[0].name}</T></>}{g.on.length > 1 && <T w={600} s={12} c="#ffffffc8">+{g.on.length - 1}</T>}</View></LinearGradient>{f && <Halo r={r} />}</>}</Tap>;
+    <View style={[st.row, { gap: 9, borderTopWidth: 1, borderTopColor: '#ffffff1c', paddingTop: TV ? 7 : 8 }]}>{g.on[0] && <><Logo id={g.on[0].id} name={g.on[0].name} has={g.on[0].logo} w={32} /><T s={12.5} numberOfLines={1} c="#ffffffc8" style={{ flex: 1 }}>{g.on[0].name}</T></>}{g.on.length > 1 && <T w={600} s={12} c="#ffffffc8">+{g.on.length - 1}</T>}</View></LinearGradient></Tap>;
 }
 /** The channels of a game, and its teams to follow. */
 export function GameSheet({ g, league, scores, recorded, watch, onClose }: { g: Game; league: string; scores: boolean; recorded: Set<string>; watch: (id: string) => void; onClose: () => void }) {

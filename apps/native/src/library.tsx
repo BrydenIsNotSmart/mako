@@ -3,7 +3,7 @@ import { FlatList, ScrollView, TVFocusGuideView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { query, useApi, useMe, useShelf, useTitles, type Browse, type Kind, type Page } from '@mako/core';
 import { toBrowse, useFilterRow } from './back.ts';
-import { BoneGrid, Header, Poster, useGrid } from './cards.tsx';
+import { BoneGrid, GRID, Header, Poster, useGrid } from './cards.tsx';
 import { attempt, Btn, Chip, Failed, Group, Line, Middle, PAD, Sheet, st, STEPS, T, toast, TV } from './kit.tsx';
 import { prefs } from './store.ts';
 
@@ -27,7 +27,7 @@ export function Library({ kind, id = 0 }: { kind: Kind | ''; id?: number }) {
       <Btn {...chip()} icon="filter" onPress={() => setMenu(true)} accessibilityLabel="Sort and filter" on={narrow} />
     </TVFocusGuideView>
     {!top ? <BoneGrid /> : none ? <Middle title={genre || narrow ? 'Nothing matches' : kind ? `No ${kind === 'movie' ? 'movies' : 'shows'} yet` : 'Your list is empty'} text={genre || narrow ? (unwatched && !genre && !decade && !quality ? 'You have watched everything here.' : 'Try fewer filters.') : kind ? (me.admin ? 'Add a folder in the web app and they will appear here.' : 'The owner of this server has not added any.') : 'Add a movie or show from its page, and it will be here on every device.'}>{(genre || narrow) && <Btn label="Clear filters" onPress={() => { setGenre(''); clear(); }} />}</Middle>
-      : <FlatList {...STEPS} snapToItemPadding={10} key={cols} data={items} numColumns={cols} keyExtractor={(c) => String(c.id)} columnWrapperStyle={{ gap }} contentContainerStyle={{ paddingHorizontal: PAD, paddingTop: TV ? 13 : 10, paddingBottom: 40, gap: 18 }} renderItem={({ item, index }) => <Poster c={item} width={w} first={TV && !kind && index === 0} />} onEndReached={() => { if (r.hasNextPage && !r.isFetchingNextPage) void r.fetchNextPage(); }} onEndReachedThreshold={1.5} initialNumToRender={TV ? 21 : 15} windowSize={7} showsVerticalScrollIndicator={false} />}
+      : <FlatList {...STEPS} {...GRID} snapToItemPadding={10} key={cols} data={items} numColumns={cols} keyExtractor={(c) => String(c.id)} columnWrapperStyle={{ gap }} contentContainerStyle={{ paddingHorizontal: PAD, paddingTop: TV ? 13 : 10, paddingBottom: 40, gap: 18 }} renderItem={({ item, index }) => <Poster c={item} width={w} first={TV && !kind && index === 0} />} onEndReached={() => { if (r.hasNextPage && !r.isFetchingNextPage) void r.fetchNextPage(); }} onEndReachedThreshold={1.5} initialNumToRender={TV ? 21 : 15} windowSize={TV ? 5 : 7} showsVerticalScrollIndicator={false} />}
     <Sheet open={menu} title="Sort and filter" onClose={() => setMenu(false)}>{SORTS.filter(([v]) => (able || (v !== 'runtime' && v !== 'random')) && (v !== 'runtime' || kind === 'movie')).map(([v, n]) => <Line key={v} first={sort === v} label={n} on={sort === v} onPress={() => { setSort(v); if (v !== 'random') prefs.set(`sort.${kind}`, v); setMenu(false); }} />)}
       <Group title="Show" /><Line on={unwatched} label="Only not watched" onPress={() => setUnwatched(!unwatched)} />
       {!!top?.decades?.length && <><Group title="From the" /><Wraps>{top.decades.map((d) => <Chip key={d} label={`${d}s`} on={d === decade} onPress={() => setDecade(d === decade ? undefined : d)} />)}</Wraps></>}

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Link, NavLink, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { bytes, discs, hueOf, initials, lineAt, plural, query, SLEEPS, SOUND_QUALITIES, soundOf, span, useAlbum, useApi, useArtist, useLyrics, useMe, useMusic, useMusicAct, useMusicFront, useMusicList, useMusicLists, useMusicPages, useMusicQueue, useMusicState, useOnAir, useSend, useShelf, type Album, type AlbumPage, type Artist, type ArtistPage, type Genre, type MusicBrowse, type MusicListPage, type MusicPage, type Queued, type Track } from '@mako/core';
+import { bytes, discs, hueOf, initials, lineAt, plural, query, SLEEPS, SOUND_QUALITIES, soundOf, span, useAlbum, useApi, useArtist, useLongMusic, useLyrics, useMe, useMusic, useMusicAct, useMusicFront, useMusicList, useMusicLists, useMusicQueue, useMusicState, useOnAir, useSend, useShelf, type Album, type AlbumPage, type Artist, type ArtistPage, type Genre, type MusicBrowse, type MusicListPage, type MusicPage, type Queued, type Track } from '@mako/core';
 import { Mosaic } from '../cards.tsx';
 import { AlbumCard, ArtistCard, asks, Heart, ListCard, MusicKeys, MusicRail, MusicScrub, PutSongs, Songs, usePlay, useSound, whereFrom } from '../music.tsx';
 import { Art, attempt, Bones, Chips, Confirm, Dialog, Empty, Field, I, Img, Pop, prefs, Problem, Rail, Select, toast, useHue, useReorder, useTitleTag, Volume } from '../ui.tsx';
-import { Letters } from './library.tsx';
+import type { Ways } from '../long.tsx';
+import { Grid, Letters } from './library.tsx';
 import { Named } from './playlists.tsx';
 
 const TABS = [['', 'For you'], ['albums', 'Albums'], ['artists', 'Artists'], ['songs', 'Songs'], ['playlists', 'Playlists'], ['genres', 'Genres']] as const;
@@ -27,12 +28,6 @@ export function MusicPageView() {
 const GenreTile = ({ g }: { g: Genre }) => <Link className="genre-tile" to={useInside().to(`/music/genre/${encodeURIComponent(g.name)}`)} style={{ '--c': g.hue ?? hueOf(g.name) } as CSSProperties}><b>{g.name}</b>{g.cover && <Img src={g.cover} w={200} />}</Link>;
 const Genres = ({ all }: { all: Genre[] }) => <ul className="genre-grid">{all.map((g) => <li key={g.name}><GenreTile g={g} /></li>)}</ul>;
 
-/** Loads the next part once the end comes near. */
-function More({ q }: { q: { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage: () => unknown; items: unknown[] } }) {
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (!q.hasNextPage || !end.current) return; const o = new IntersectionObserver((e) => { if (e[0].isIntersecting && !q.isFetchingNextPage) void q.fetchNextPage(); }, { rootMargin: '1200px' }); o.observe(end.current); return () => o.disconnect(); }, [q.hasNextPage, q.isFetchingNextPage, q.items.length]);
-  return <div ref={end} />;
-}
 const SORTS = { albums: [['title', 'By name'], ['artist', 'By artist'], ['added', 'Newest first'], ['year', 'By year'], ['played', 'Most played']], artists: [['title', 'By name'], ['added', 'Newest first'], ['played', 'Most played']], tracks: [['title', 'By name'], ['artist', 'By artist'], ['album', 'By album'], ['added', 'Newest first'], ['played', 'Most played'], ['duration', 'Shortest first']] } as const;
 function useBrowse(what: keyof typeof SORTS, genre?: string) {
   const [q, setQ] = useSearchParams(), sort = q.get('sort') ?? prefs.get(`music.sort.${what}`, 'title'), liked = q.has('liked'), decade = Number(q.get('decade')) || undefined, { library } = useInside(), inside = genre ?? q.get('genre') ?? '';
@@ -49,24 +44,25 @@ function useBrowse(what: keyof typeof SORTS, genre?: string) {
   return { want, bar, none };
 }
 function Albums({ genre }: { genre?: string }) {
-  const b = useBrowse('albums', genre), q = useMusicPages<Album>('albums', b.want);
+  const b = useBrowse('albums', genre), q = useLongMusic<Album>('albums', b.want), ways = useRef<Ways>(null);
   if (q.error) return <Problem error={q.error} retry={() => void q.refetch()} />;
   if (!q.top) return <Bones of="grid" />;
-  return <>{b.bar(q.top.total, 'album', q.top)}{q.items.length ? <ul className="grid square" style={q.isPlaceholderData ? { opacity: 0.5 } : undefined}>{q.items.map((a) => <li key={a.id}><AlbumCard a={a} /></li>)}</ul> : b.none}{!!q.top.letters.length && <Letters at={q.top.letters} more={async () => { const n = await q.fetchNextPage(); return !n.error && n.hasNextPage; }} />}<More q={q} /></>;
+  return <>{b.bar(q.top.total, 'album', q.top)}{q.total ? <Grid name="grid square" square list={q} ways={ways} cell={(a) => <AlbumCard a={a} />} /> : b.none}{!!q.top.letters.length && <Letters at={q.top.letters} ways={ways} />}</>;
 }
 function Artists() {
-  const b = useBrowse('artists'), q = useMusicPages<Artist>('artists', b.want);
+  const b = useBrowse('artists'), q = useLongMusic<Artist>('artists', b.want), ways = useRef<Ways>(null);
   if (q.error) return <Problem error={q.error} retry={() => void q.refetch()} />;
   if (!q.top) return <Bones of="grid" />;
-  return <>{b.bar(q.top.total, 'artist', q.top)}{q.items.length ? <ul className="grid artists" style={q.isPlaceholderData ? { opacity: 0.5 } : undefined}>{q.items.map((a) => <li key={a.id}><ArtistCard a={a} /></li>)}</ul> : b.none}{!!q.top.letters.length && <Letters at={q.top.letters} more={async () => { const n = await q.fetchNextPage(); return !n.error && n.hasNextPage; }} />}<More q={q} /></>;
+  return <>{b.bar(q.top.total, 'artist', q.top)}{q.total ? <Grid name="grid artists" square list={q} ways={ways} cell={(a) => <ArtistCard a={a} />} /> : b.none}{!!q.top.letters.length && <Letters at={q.top.letters} ways={ways} />}</>;
 }
+const NO_SONGS: Track[] = [];
 function AllSongs() {
-  const b = useBrowse('tracks'), q = useMusicPages<Track>('tracks', b.want), api = useApi(), m = useMusic();
+  const b = useBrowse('tracks'), q = useLongMusic<Track>('tracks', b.want), api = useApi(), m = useMusic(), ways = useRef<Ways>(null);
   if (q.error) return <Problem error={q.error} retry={() => void q.refetch()} />;
   if (!q.top) return <Bones of="list" />;
   // What comes after it in the list plays after it, also when that part is not on the page yet.
-  const play = (t: Track) => { const i = q.items.indexOf(t), a = Math.max(0, i - 50); attempt(api.get<MusicPage<Track>>(`/music/tracks${query({ ...b.want, offset: a, limit: 500 })}`).then((p) => { const at = p.items.findIndex((x) => x.id === t.id); m.playList(at < 0 ? [t] : p.items, { at: Math.max(0, at), title: 'Songs', from: 'songs' }); })); };
-  return <>{b.bar(q.top.total, 'song', q.top)}<div className="song-page" style={q.isPlaceholderData ? { opacity: 0.5 } : undefined}>{q.items.length ? <Songs tracks={q.items} from="songs" cover album play={play} /> : b.none}</div>{!!q.top.letters.length && <Letters rows=".songs > li" at={q.top.letters} more={async () => { const n = await q.fetchNextPage(); return !n.error && n.hasNextPage; }} />}<More q={q} /></>;
+  const play = (t: Track) => { const a = Math.max(0, q.where(t) - 50); attempt(api.get<MusicPage<Track>>(`/music/tracks${query({ ...b.want, offset: a, limit: 500 })}`).then((p) => { const at = p.items.findIndex((x) => x.id === t.id); m.playList(at < 0 ? [t] : p.items, { at: Math.max(0, at), title: 'Songs', from: 'songs' }); })); };
+  return <>{b.bar(q.top.total, 'song', q.top)}<div className="song-page" style={q.isPlaceholderData ? { opacity: 0.5 } : undefined}>{q.total ? <Songs tracks={NO_SONGS} long={q} ways={ways} from="songs" cover album play={play} /> : b.none}</div>{!!q.top.letters.length && <Letters at={q.top.letters} ways={ways} />}</>;
 }
 export function GenrePage() { const name = useParams().name!, lib = useInside(), play = usePlay(); useTitleTag(name); return <><div className="tools"><h1>{name}</h1><span className="grow" /><button className="btn main slim" onClick={() => play(`genre${lib.at}:${name}`, { shuffle: true })}><I n="shuffle" />Shuffle</button></div><Albums genre={name} /></>; }
 

@@ -4,6 +4,10 @@
 
 - **The Roku app is ready for Roku's store.** It passes Roku's own check without a remark, gives memory back when the TV runs low, and has a new tile. With "Autoplay" off in the Roku's settings, Live TV waits until you press OK on a channel. There is now a [privacy page](docs/privacy.md) and [help](docs/support.md).
 - **Fixed: on Roku, going back quickly from a movie could leave the next page in that movie's color.**
+- **Faster on Android TV.** The border around what you selected now moves together with the screen, most of all in the guide, where it used to trail behind the rows. The guide does about a third of the work for each press, so holding a button goes through the channels without stalling.
+- **Fixed: going up in a long library on Android TV.** Up did nothing, or jumped to the top of the page.
+- **All apps are lighter.** Long libraries and music lists only draw what is on the screen, and watching something takes less of the processor. The desktop app gives memory back after you stop watching. The Android app is less than half the size.
+- **Fixed: the Android app could close by itself when an answer from the server was cut off.**
 
 ## 0.10.1
 

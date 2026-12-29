@@ -3,7 +3,7 @@ import { FlatList, ScrollView, StyleSheet, TVFocusGuideView, useWindowDimensions
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { episodeCode, hueOf, nowS, span, useMe, type Card, type OnNow, type Person } from '@mako/core';
-import { Art, Avatar, Bar, Bone, BoneRail, Bones, Brand, Halo, Icon, Logo, PAD, Pic, PosterMarks, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
+import { Art, Avatar, Bar, Bone, BoneRail, Bones, Brand, Ring, Icon, Logo, PAD, Pic, PosterMarks, st, STEPS, T, Tap, TV, useC } from './kit.tsx';
 import { openMenu } from './menu.tsx';
 import { useMyTvs } from './remote.tsx';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,14 +11,13 @@ import { genreHex } from '@mako/core';
 
 export const watchPath = (c: Card) => (c.kind === 'movie' ? `/watch/movie/${c.id}` : c.episode ? `/watch/episode/${c.episode.id}` : `/title/${c.id}`) as `/${string}`;
 export const POSTER = TV ? 112 : 118, WIDE = TV ? 216 : 236;
-export const Poster = memo(function Poster({ c, width = POSTER, onFocus, first, note }: { c: Card; width?: number; onFocus?: () => void; first?: boolean; /** Under the title, instead of the year */ note?: string }) {
+export const Poster = memo(function Poster({ c, width = POSTER, onFocus, first, note }: { c: Card; width?: number; onFocus?: (c: Card) => void; first?: boolean; /** Under the title, instead of the year */ note?: string }) {
   const t = c.together;
-  return <Tap scrollSnapAlign="start" first={first} onFocus={onFocus} onPress={() => router.push(t ? { pathname: '/watch/[kind]/[id]', params: { kind: t.kind, id: String(t.id), with: t.code } } : `/title/${c.id}`)} onLongPress={() => openMenu(c)} grow={1.06} accessibilityLabel={t ? `Watch ${c.title} with ${t.who.join(' and ')}` : `${c.title}${c.year ? `, ${c.year}` : ''}`} style={{ width }}>{(f) => <><Ring on={f}><Art title={c.title} src={c.poster} width={width}><PosterMarks c={c} /></Art></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{c.title}</T><T soft s={12.5} numberOfLines={1}>{t ? `With ${t.who.join(', ')}` : note ?? c.note ?? c.year ?? ''}</T></>}</Tap>;
+  return <Tap scrollSnapAlign="start" first={first} onFocus={onFocus && (() => onFocus(c))} onPress={() => router.push(t ? { pathname: '/watch/[kind]/[id]', params: { kind: t.kind, id: String(t.id), with: t.code } } : `/title/${c.id}`)} onLongPress={() => openMenu(c)} grow={1.06} accessibilityLabel={t ? `Watch ${c.title} with ${t.who.join(' and ')}` : `${c.title}${c.year ? `, ${c.year}` : ''}`} style={{ width }}><Ring><Art title={c.title} src={c.poster} width={width}><PosterMarks c={c} /></Art></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{c.title}</T><T soft s={12.5} numberOfLines={1}>{t ? `With ${t.who.join(', ')}` : note ?? c.note ?? c.year ?? ''}</T></Tap>;
 });
-export const Ring = ({ on, r, children }: { on: boolean; r?: number; children: ReactNode }) => <View>{children}{on && <Halo r={r} />}</View>;
-export const Going = memo(function Going({ c, onFocus, first }: { c: Card; onFocus?: () => void; first?: boolean }) {
+export const Going = memo(function Going({ c, onFocus, first }: { c: Card; onFocus?: (c: Card) => void; first?: boolean }) {
   const e = c.episode;
-  return <Tap first={first} onFocus={onFocus} onPress={() => router.push(watchPath(c))} onLongPress={() => openMenu(c, true)} grow={1.05} accessibilityLabel={`Continue ${c.title}`} style={{ width: WIDE }}>{(f) => <><Ring on={f}><Art title={c.title} src={e?.still ?? c.backdrop} wide width={WIDE}>{c.progress ? <Bar at={c.progress} style={st.under} /> : null}</Art></Ring><T w={600} s={14} numberOfLines={1} style={{ marginTop: 8 }}>{c.title}</T><T soft s={12.5} numberOfLines={1}>{e ? `${episodeCode(e)} · ${e.name}` : c.runtime && c.progress ? `${span(c.runtime * 60 * (1 - c.progress))} left` : c.year}</T></>}</Tap>;
+  return <Tap first={first} onFocus={onFocus && (() => onFocus(c))} onPress={() => router.push(watchPath(c))} onLongPress={() => openMenu(c, true)} grow={1.05} accessibilityLabel={`Continue ${c.title}`} style={{ width: WIDE }}><Ring><Art title={c.title} src={e?.still ?? c.backdrop} wide width={WIDE}>{c.progress ? <Bar at={c.progress} style={st.under} /> : null}</Art></Ring><T w={600} s={14} numberOfLines={1} style={{ marginTop: 8 }}>{c.title}</T><T soft s={12.5} numberOfLines={1}>{e ? `${episodeCode(e)} · ${e.name}` : c.runtime && c.progress ? `${span(c.runtime * 60 * (1 - c.progress))} left` : c.year}</T></Tap>;
 });
 export const Now = memo(function Now({ c, onFocus }: { c: OnNow; onFocus?: () => void }) {
   const p = c.programme, n = nowS();
@@ -29,7 +28,7 @@ export function Rail<X>({ title, data, width, render, id, more, high = width * (
   const step = width + 14, C = useC();
   return <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight scrollSnapAlign="center" style={{ marginTop: TV ? 7 : 24 }}>
     <View style={[st.row, { paddingHorizontal: PAD, gap: 12 }]}><T w={700} s={TV ? 16 : 18.5}>{title}</T>{more && !TV && <Tap onPress={more} hitSlop={10}><T w={600} s={14} c={C.soft}>See all</T></Tap>}</View>
-    <FlatList {...STEPS} snapToItemPadding={PAD} horizontal data={data} keyExtractor={(x) => String(id(x))} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, gap: 14, paddingVertical: TV ? 13 : 10, paddingRight: TV ? 700 : PAD }} getItemLayout={(_, i) => ({ length: step, offset: PAD + step * i, index: i })} initialNumToRender={TV ? 9 : 5} windowSize={7}
+    <FlatList {...STEPS} removeClippedSubviews /* The card on the left peeks in here, so the remote gets there anyway. */ snapToItemPadding={PAD} horizontal data={data} keyExtractor={(x) => String(id(x))} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, gap: 14, paddingVertical: TV ? 13 : 10, paddingRight: TV ? 700 : PAD }} getItemLayout={(_, i) => ({ length: step, offset: PAD + step * i, index: i })} initialNumToRender={TV ? 9 : 5} maxToRenderPerBatch={TV ? 4 : 10} windowSize={7}
       renderItem={({ item, index }) => <View collapsable={false} scrollSnapAlign="start">{render(item, index)}</View>}
       ListFooterComponent={TV && more ? <Tap onPress={more} ring lit={{ backgroundColor: C.glassUp }} accessibilityLabel={`See all, ${title}`} style={{ width: 96, height: high, borderRadius: C.r(10), backgroundColor: C.glass, alignItems: 'center', justifyContent: 'center', gap: 6 }}><Icon n="right" size={22} /><T w={600} s={13}>See all</T></Tap> : undefined} />
   </TVFocusGuideView>;
@@ -41,11 +40,11 @@ export function Header({ title, back }: { title?: string; /** Leads back to wher
 /** The top of Home and Discover on a TV: what the remote is on. The title stays put, whatever arrives below it, and the rows start right under this. */
 export const CROWN = 144;
 /** Its picture, darker along the edges and behind the tabs, so everything on it can be read. */
-export function CrownArt({ src }: { src: string | null }) {
+export const CrownArt = memo(function CrownArt({ src }: { src: string | null }) {
   const C = useC();
   return <View style={{ position: 'absolute', right: 0, top: -62, width: 640, height: 360 }}>{src && <Pic src={src} w={1280} style={StyleSheet.absoluteFill} transition={350} contentPosition="top" />}
     <LinearGradient colors={[C.bg, `${C.bg}c4`, `${C.bg}00`]} start={{ x: 0, y: 0 }} end={{ x: 0.86, y: 0 }} style={StyleSheet.absoluteFill} /><LinearGradient colors={[`${C.bg}00`, C.bg]} start={{ x: 0, y: 0.35 }} end={{ x: 0, y: 0.94 }} style={StyleSheet.absoluteFill} /><LinearGradient colors={[`${C.bg}d8`, `${C.bg}90`, `${C.bg}00`]} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 120 }} /></View>;
-}
+});
 export const Crown = ({ title, line, text }: { title: string; line: string; text?: string | null }) => <View style={{ position: 'absolute', left: PAD, top: 0, width: 520, height: CROWN - 8, justifyContent: 'flex-end' }}>
   <T w={800} s={title.length > 26 ? 26 : 36} numberOfLines={2}>{title}</T><T w={500} s={14} soft style={{ marginTop: 6 }} numberOfLines={1}>{line}</T><View style={{ height: 46, paddingTop: 7 }}><T soft s={14} numberOfLines={2}>{text}</T></View></View>;
 /** The page of one movie or show: its picture behind the top, everything else over it. */
@@ -64,8 +63,10 @@ export function Stage({ backdrop, head, children, over }: { backdrop: string | n
 /** Actors and makers. With `open` each leads to what else they are in. Without it a TV leaves them out, because the remote could only stop there for nothing. */
 export const Cast = ({ people, open }: { people: Person[]; open?: boolean }) => {
   const C = useC(); if (!people.length || (TV && !open)) return null;
-  return <Rail title={open ? 'Cast and crew' : 'Cast'} data={people} width={86} id={(p) => p.name + p.role} render={(p) => <Tap disabled={!open} onPress={() => router.push({ pathname: '/person/[name]', params: { name: p.name } })} grow={1.06} accessibilityLabel={p.role ? `${p.name}, ${p.role}` : p.name} style={{ width: 86, alignItems: 'center' }}>{(f) => <><View>{p.image ? <Pic src={p.image} w={200} contentPosition="top" style={{ width: 86, height: 86, borderRadius: 99, backgroundColor: C.raise }} /> : <Avatar name={p.name} hue={hueOf(p.name)} size={86} />}{f && <Halo r={99} />}</View><T w={600} s={13} center numberOfLines={2} style={{ marginTop: 7 }}>{p.name}</T><T soft s={12} center numberOfLines={1}>{p.role}</T></>}</Tap>} />;
+  return <Rail title={open ? 'Cast and crew' : 'Cast'} data={people} width={86} id={(p) => p.name + p.role} render={(p) => <Tap disabled={!open} onPress={() => router.push({ pathname: '/person/[name]', params: { name: p.name } })} grow={1.06} accessibilityLabel={p.role ? `${p.name}, ${p.role}` : p.name} style={{ width: 86, alignItems: 'center' }}><Ring r={99}>{p.image ? <Pic src={p.image} w={200} contentPosition="top" style={{ width: 86, height: 86, borderRadius: 99, backgroundColor: C.raise }} /> : <Avatar name={p.name} hue={hueOf(p.name)} size={86} />}</Ring><T w={600} s={13} center numberOfLines={2} style={{ marginTop: 7 }}>{p.name}</T><T soft s={12} center numberOfLines={1}>{p.role}</T></Tap>} />;
 };
+/** For a long list on a TV: its rows are drawn in small portions, so the remote never waits for a large one, and it stays in the list until the next row is there. */
+export const GRID = TV ? { nativeID: 'list', maxToRenderPerBatch: 2, updateCellsBatchingPeriod: 16 } : {};
 /** How many posters fit next to each other, and how wide each is. */
 export function useGrid() { const { width } = useWindowDimensions(), gap = 14, cols = TV ? 7 : Math.max(3, Math.floor((width - PAD * 2 + gap) / (POSTER + gap))); return { gap, cols, w: Math.floor((width - PAD * 2 - gap * (cols - 1)) / cols) }; }
 export function BoneGrid() { const { gap, cols, w } = useGrid(); return <Bones style={{ flexDirection: 'row', flexWrap: 'wrap', gap, rowGap: 18, paddingHorizontal: PAD, paddingTop: TV ? 13 : 10 }}>{Array.from({ length: cols * (TV ? 2 : 4) }, (_, i) => <View key={i}><Bone w={w} h={w * 1.5} r={10} /><Bone w={w * 0.75} h={12} style={{ marginTop: 10 }} /><Bone w={w * 0.35} h={10} style={{ marginTop: 7 }} /></View>)}</Bones>; }

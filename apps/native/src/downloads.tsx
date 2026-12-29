@@ -11,7 +11,7 @@ import { createPlayer } from './engine.ts';
 import { after, carryOn, drop, free, hold, keep, keptOf, lineOf, picture, ready, send, Shelf, useKept, type Kept, type Wish } from './kept.ts';
 import { Art, Bar, Big, Btn, Icon, Line, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC } from './kit.tsx';
 import { Sure } from './menu.tsx';
-import { Captions, Options, Screen, State, Subtitles, Track, UpNext, useAwake, useBackground, useSideways } from './player.tsx';
+import { Captions, Now, Options, Screen, State, Subtitles, Track, UpNext, useAwake, useBackground, useSideways } from './player.tsx';
 import { prefs } from './store.ts';
 
 /** Whether this person may keep videos here. A TV is never away from its server. */
@@ -75,7 +75,7 @@ export function KeptPlayer({ id, back }: { id: string; back: () => void }) {
 }
 function Watch({ shelf, id, back, go }: { shelf: Shelf; id: string; back: () => void; go: (id: string) => void }) {
   const [player] = useState(() => createPlayer(shelf)), p = player.playback, s = usePlayback(p), x = s.session, k = useKept().find((y) => y.key === id), { height } = useWindowDimensions(), safe = useSafeAreaInsets(), [menu, setMenu] = useState<'subs' | 'options' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), wake = useAwake(!!menu || scrub || s.status === 'paused' || s.status === 'ended' || s.status === 'error', 3500);
-  const next = k && after(k), left = p.upNext, offer = !!next && !!x?.next && left !== null && !stay, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null, on = () => next && go(next.key), gone = useRef(back); gone.current = back;
+  const next = k && after(k), offer = !!next && !!x?.next && p.upNext !== null && !stay, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null, on = () => next && go(next.key), gone = useRef(back); gone.current = back;
   p.next = next ? on : null; useKeepAwake(); useBackground(player); useSideways(true);
   useEffect(() => { void p.open({ kind: k?.kind ?? 'movie', id: k?.id ?? 0 }); return () => { void p.close().then(send); player.engine.release(); }; }, []);
   useEffect(() => { if (s.status !== 'ended') return; if (offer && auto) on(); else if (!offer) back(); }, [s.status]);
@@ -90,11 +90,11 @@ function Watch({ shelf, id, back, go }: { shelf: Shelf; id: string; back: () => 
       <LinearGradient pointerEvents="none" colors={['#0a0f1ccc', '#0a0f1c00']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 120 }} /><LinearGradient pointerEvents="none" colors={['#0a0f1c00', '#0a0f1ce6']} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 190 }} />
       <View style={[st.row, { position: 'absolute', top: safe.top + 12, left: safe.left + 16, right: safe.right + 16, gap: 12 }]}><Tap onPress={back} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap><View style={{ flex: 1 }}><T w={700} s={17} numberOfLines={1}>{x?.title}</T>{!!x?.subtitle && <T s={14} c="#dfe5f2" numberOfLines={1}>{x.subtitle}</T>}</View><View style={[st.row, { gap: 7 }]}><Icon n="phone" size={17} /><T w={600} s={13.5}>From this phone</T></View></View>
       {s.status !== 'loading' && s.seeking === null && <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, st.row, { justifyContent: 'center', gap: 44 }]}><Big n="back10" label="Back 10 seconds" go={() => { p.skip(-10); wake.poke(); }} /><Big n={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} size={44} go={() => { p.toggle(); wake.poke(); }} /><Big n="forward30" label="Forward 30 seconds" go={() => { p.skip(30); wake.poke(); }} /></View>}
-      <View style={{ position: 'absolute', bottom: safe.bottom + 10, left: safe.left + 18, right: safe.right + 18, gap: 4 }}><View style={[st.row, { gap: 14 }]}><T w={600} s={14}>{clock(s.position)}</T><Track first={false} player={player} focus={() => {}} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>
+      <View style={{ position: 'absolute', bottom: safe.bottom + 10, left: safe.left + 18, right: safe.right + 18, gap: 4 }}><View style={[st.row, { gap: 14 }]}><Now player={player} /><Track first={false} player={player} focus={() => {}} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>
         <View style={[st.row, { gap: 8, justifyContent: 'flex-end' }]}>{next && <Btn quiet icon="next" label="Next" onPress={on} />}{!!x?.subs.length && <Btn quiet icon="captions" label="Subtitles" on={!!s.subtitle} onPress={() => setMenu('subs')} />}<Btn quiet icon="sliders" label="Options" onPress={() => setMenu('options')} /></View></View>
     </View>}
     {skip && !offer && <Btn main big label={SKIP_NAMES[skip.kind]} onPress={() => p.seek(skip.end)} style={{ position: 'absolute', right: safe.right + 20, bottom: wake.awake ? 130 : 40 }} />}
-    {offer && x?.next && <View style={{ position: 'absolute', right: safe.right + 20, bottom: wake.awake ? 124 : 32 }}><UpNext next={x.next} left={auto ? left! : 0} go={on} stay={() => setStay(true)} ended={s.status === 'ended'} /></View>}
+    {offer && x?.next && <View style={{ position: 'absolute', right: safe.right + 20, bottom: wake.awake ? 124 : 32 }}><UpNext player={player} next={x.next} auto={auto} go={on} stay={() => setStay(true)} ended={s.status === 'ended'} /></View>}
     <Subtitles player={player} open={menu === 'subs'} onClose={close} /><Options player={player} open={menu === 'options'} onClose={close} />
   </View>;
 }

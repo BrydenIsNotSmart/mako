@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { Animated, FlatList, RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { albumLine, episodeCode, facts, span, useAct, useDebounced, useHome, useMe, useOnNow, useTitle, type Album, type Card, type MusicRow } from '@mako/core';
 import { openMenu } from '../../menu.tsx';
 import { Crown, CROWN, CrownArt, Going, Header, Now, Poster, POSTER, Rail, WIDE, watchPath } from '../../cards.tsx';
-import { Art, Bar, Bone, BoneRail, Bones, Btn, Failed, Icon, Middle, PAD, Pic, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
+import { Art, Bar, Bone, BoneRail, Bones, Btn, Failed, Icon, Middle, PAD, Pic, st, STEPS, T, Tap, TV, useC, useCalm } from '../../kit.tsx';
 import { MusicRail, useHasMusic } from '../../music.tsx';
 import { UpdateCard } from '../../update.tsx';
 
@@ -47,25 +47,30 @@ function Pocket({ h, now, refresh }: Props & { refresh: () => Promise<unknown> }
   </View>;
 }
 const tunesOf = (h: Props['h']): (MusicRow & { kind: 'album' })[] => [{ id: 'again', title: 'Listen again', kind: 'album' as const, items: h.music?.again ?? [] }, { id: 'tunes', title: 'New music', kind: 'album' as const, items: h.music?.new ?? [] }].filter((r) => r.items.length > 0);
+type Row = { id: string; title: string; kind: 'going' | 'now' | 'poster' | 'tunes'; items: never[] };
 /** The TV home: whatever the remote is on fills the top of the screen, rows move underneath. */
 function Couch({ h, now }: Props) {
   // Only the top of the screen changes with the remote. Kept out of here, or every poster would be drawn again on every press.
-  const spot = useRef<(c: Card | Album) => void>(() => {}), opening = h.continue[0] ?? h.hero[0] ?? h.rows[0]?.items[0] ?? h.music?.new[0];
-  type Row = { id: string; title: string; kind: 'going' | 'now' | 'poster' | 'tunes'; items: never[] };
+  const spot = useRef<(c: Card | Album) => void>(() => {}), calm = useCalm(), opening = h.continue[0] ?? h.hero[0] ?? h.rows[0]?.items[0] ?? h.music?.new[0];
   const asRow = (r: (typeof h.rows)[number]): Row => ({ id: r.id, title: r.title, kind: 'poster', items: r.items as never[] }), joins = h.rows.filter((r) => r.id === 'together'), rest = h.rows.filter((r) => r.id !== 'together');
   const rows: Row[] = [...joins.map(asRow), ...(h.continue.length ? [{ id: 'going', title: 'Continue watching', kind: 'going' as const, items: h.continue as never[] }] : []), ...rest.slice(0, 2).map(asRow), ...(now.length ? [{ id: 'now', title: 'On now', kind: 'now' as const, items: now as never[] }] : []), ...rest.slice(2).map(asRow), ...tunesOf(h).map((r): Row => ({ id: r.id, title: r.title, kind: 'tunes', items: r.items as never[] }))];
-  const start = rows.findIndex((r) => r.kind !== 'now'), page = useRef<FlatList<Row>>(null), on = useRef(''), top = rows[0]?.id, step = (id: string, c: Card | Album) => { on.current = id; spot.current(c); };
+  const start = rows.findIndex((r) => r.kind !== 'now'), page = useRef<FlatList<Row>>(null), on = useRef(''), top = rows[0]?.id, step = useCallback((id: string, c: Card | Album) => { on.current = id; calm(() => spot.current(c)); }, []);
   // When the first row goes away, the remote is already on the next one, which was further down a moment ago.
   useEffect(() => { const t = setTimeout(() => { if (on.current === top) page.current?.scrollToOffset({ offset: 0 }); }, 200); return () => clearTimeout(t); }, [top]);
   return <View style={{ flex: 1 }}>
     {opening && <Spot first={opening} show={spot} />}
-    <FlatList ref={page} {...STEPS} data={rows} removeClippedSubviews={false} keyExtractor={(r) => r.id} style={{ marginTop: CROWN }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 260 }} initialNumToRender={3} windowSize={7}
-      renderItem={({ item: r, index }) => <View collapsable={false} scrollSnapAlign="start">{r.kind === 'now' ? <Rail title={r.title} data={r.items as Props['now']} width={WIDE} id={(c) => c.id} render={(c) => <Now c={c} />} />
-        : r.kind === 'tunes' ? <MusicRail r={{ id: r.id, title: r.title, kind: 'album', items: r.items }} onFocus={(a) => step(r.id, a)} />
-        : r.kind === 'going' ? <Rail title={r.title} data={r.items as Card[]} width={WIDE} id={(c) => c.id} render={(c, i) => <Going c={c} first={index === start && i === 0} onFocus={() => step(r.id, c)} />} />
-          : <Rail title={r.title} data={r.items as Card[]} width={POSTER} id={(c) => c.id} render={(c, i) => <Poster c={c} first={index === start && i === 0} onFocus={() => step(r.id, c)} />} />}</View>} />
+    <FlatList ref={page} {...STEPS} data={rows} removeClippedSubviews={false} keyExtractor={(r) => r.id} style={{ marginTop: CROWN }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 260 }} initialNumToRender={3} maxToRenderPerBatch={2} windowSize={7}
+      renderItem={({ item: r, index }) => <Shelf r={r} first={index === start} step={step} />} />
   </View>;
 }
+/** One row. The list looks at all of them again whenever it draws a new one, and only that one has anything to do then. */
+const Shelf = memo(function Shelf({ r, first, step }: { r: Row; first: boolean; step: (id: string, c: Card | Album) => void }) {
+  const go = useCallback((c: Card | Album) => step(r.id, c), [r.id, step]);
+  return <View collapsable={false} scrollSnapAlign="start">{r.kind === 'now' ? <Rail title={r.title} data={r.items as Props['now']} width={WIDE} id={(c) => c.id} render={(c) => <Now c={c} />} />
+    : r.kind === 'tunes' ? <MusicRail r={{ id: r.id, title: r.title, kind: 'album', items: r.items }} onFocus={go} />
+    : r.kind === 'going' ? <Rail title={r.title} data={r.items as Card[]} width={WIDE} id={(c) => c.id} render={(c, i) => <Going c={c} first={first && i === 0} onFocus={go} />} />
+      : <Rail title={r.title} data={r.items as Card[]} width={POSTER} id={(c) => c.id} render={(c, i) => <Poster c={c} first={first && i === 0} onFocus={go} />} />}</View>;
+});
 function Spot({ first, show }: { first: Card | Album; show: RefObject<(c: Card | Album) => void> }) {
   const [c, set] = useState<Card | Album>(first); show.current = set;
   return 'artist' in c ? <><CrownArt src={c.cover} /><Crown title={c.title} line={albumLine(c)} /></> : <Showing c={c} />;

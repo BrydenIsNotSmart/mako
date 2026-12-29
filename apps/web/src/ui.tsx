@@ -70,14 +70,18 @@ export function Bones({ of }: { of: 'home' | 'grid' | 'title' | 'list' }) {
     : of === 'list' ? <div className="narrow"><i className="bone big" style={{ width: 260, margin: '18px 0' }} />{Array.from({ length: 8 }, (_, i) => <i key={i} className="bone line" />)}</div>
     : <><div className="tools"><i className="bone big" style={{ width: 180 }} /></div><ul className="grid">{cards(24)}</ul></>}</div>;
 }
+/** How many cards of this width reach past the edge of the window. */
+const some = (width: string) => { const [, a, b, c] = /([\d.]+)px, *([\d.]+)vw, *([\d.]+)px/.exec(width)?.map(Number) ?? [0, 120, 0, 120]; return Math.ceil((innerWidth * 1.25) / Math.min(c, Math.max(a, (b * innerWidth) / 100))) + 1; };
 export function Rail({ title, more, width, mid, children }: { title: string; more?: string; width: string; mid?: string; children: ReactNode }) {
-  const ul = useRef<HTMLUListElement>(null); const [end, set] = useState({ l: true, r: true });
-  const look = () => { const e = ul.current; if (e) set({ l: e.scrollLeft < 8, r: e.scrollLeft + e.clientWidth > e.scrollWidth - 8 }); };
+  const ul = useRef<HTMLUListElement>(null), [end, set] = useState({ l: true, r: true }), [whole, setWhole] = useState(false), cards = Children.toArray(children), first = some(width);
+  // Most rows are never moved. The cards past the edge come once a hand, a pointer or the keyboard is on the row.
+  const part = !whole && cards.length > first + 3, all = part ? () => setWhole(true) : undefined;
+  const look = () => { const e = ul.current; if (!e) return; const l = e.scrollLeft < 8, r = e.scrollLeft + e.clientWidth > e.scrollWidth - 8; if (part && (!l || r)) setWhole(true); set((x) => (x.l === l && x.r === r ? x : { l, r })); };
   useEffect(() => { look(); const o = new ResizeObserver(look); o.observe(ul.current!); return () => o.disconnect(); }, [children]);
   const go = (d: number) => ul.current?.scrollBy({ left: d * ul.current.clientWidth * 0.85, behavior: 'smooth' });
   return <section className="row-sec" aria-label={title} style={{ '--w': width, '--mid': mid ?? '42%' } as CSSProperties}>
     <header><h2>{title}</h2>{more && <Link to={more}>See all</Link>}</header>
-    <div className="rail"><ul ref={ul} onScroll={look}>{children}</ul><button className="prev" hidden={end.l} onClick={() => go(-1)} aria-label="Scroll back" tabIndex={-1}><I n="left" /></button><button className="nxt" hidden={end.r} onClick={() => go(1)} aria-label="Scroll forward" tabIndex={-1}><I n="right" /></button></div>
+    <div className="rail" onPointerEnter={all} onTouchStart={all} onFocus={all}><ul ref={ul} onScroll={look}>{part ? cards.slice(0, first) : cards}</ul><button className="prev" hidden={end.l} onClick={() => go(-1)} aria-label="Scroll back" tabIndex={-1}><I n="left" /></button><button className="nxt" hidden={end.r} onClick={() => go(1)} aria-label="Scroll forward" tabIndex={-1}><I n="right" /></button></div>
   </section>;
 }
 export function Logo({ id, name, has, big }: { id: string; name: string; has: boolean; big?: boolean }) {

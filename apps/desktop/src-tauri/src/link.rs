@@ -18,7 +18,7 @@ pub struct Link { file: PathBuf, saved: Mutex<Option<Saved>>, base: Mutex<Option
 /// Artwork that was just shown, because the page does not keep it by itself.
 #[derive(Default)]
 struct Kept { map: HashMap<String, (String, Vec<u8>, u64)>, size: usize, turn: u64 }
-const ROOM: usize = 96 << 20;
+const ROOM: usize = 32 << 20;
 
 impl Link {
     pub fn new(file: PathBuf) -> Link {

@@ -106,6 +106,11 @@ impl Core {
         }
     }
 }
+/// What a film needed goes back to the system once it is over. Otherwise it would stay with Mako until it is closed.
+fn give_back() {
+    // SAFETY: it only looks for free memory, and any thread may ask for that.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))] unsafe { libc::malloc_trim(0); }
+}
 /// For every kind of player.
 const BASE: [(&str, &str); 17] = [("config", "no"), ("load-scripts", "no"), ("ytdl", "no"), ("osc", "no"), ("osd-level", "0"), ("input-default-bindings", "no"), ("terminal", "no"), ("idle", "yes"), ("force-seekable", "no"), ("hr-seek", "yes"), ("cache", "yes"), ("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"),
     ("sid", "no"), ("audio-display", "no"), ("audio-client-name", "Mako"), ("volume-max", "100"), ("user-agent", "Mako Desktop")];
@@ -119,13 +124,16 @@ impl Player {
     /// `more` are the options for how pictures reach the window.
     pub fn new(more: &[(&str, &str)], news: impl Fn(News) + Send + 'static) -> Option<&'static Player> {
         let base = [("input-vo-keyboard", "no"), ("input-cursor", "no"), ("cursor-autohide", "no"), ("keep-open", "yes"), ("keep-open-pause", "no"), ("hwdec", "auto-safe"), ("deinterlace", "auto"), ("background", "color"), ("background-color", "#000000"),
-            ("cache-pause-initial", "no"), ("cache-pause-wait", "2"), ("demuxer-max-bytes", "256MiB"), ("demuxer-max-back-bytes", "128MiB"), ("demuxer-readahead-secs", "60"), ("network-timeout", "40"),
+            ("cache-pause-initial", "no"), ("cache-pause-wait", "2"), ("demuxer-max-bytes", "256MiB"), ("demuxer-max-back-bytes", "64MiB"), ("demuxer-readahead-secs", "60"), ("network-timeout", "40"),
             ("sub-auto", "no"), ("audio-file-auto", "no"), ("audio-channels", "auto-safe"), ("title", "Mako")];
         let core = Core::new(&[&base[..], more].concat(), &["pause", "core-idle", "paused-for-cache", "eof-reached", "seeking"])?;
         let (tx, rx) = mpsc::channel();
         let p: &'static Player = Box::leak(Box::new(Player { core, orders: Mutex::new(tx), now: Default::default() }));
         // Orders wait for mpv, and mpv waits for the window to draw. So they never run on the window's own thread.
-        std::thread::spawn(move || for o in rx { p.obey(o); });
+        std::thread::spawn(move || while let Ok(o) = rx.recv() {
+            let mut over = matches!(o, Order::Stop); p.obey(o);
+            while over { match rx.recv_timeout(std::time::Duration::from_secs(2)) { Ok(o) => { over = matches!(o, Order::Stop); p.obey(o); } Err(mpsc::RecvTimeoutError::Timeout) => { give_back(); over = false; } Err(_) => return } }
+        });
         std::thread::spawn(move || p.listen(news));
         Some(p)
     }
@@ -156,7 +164,8 @@ impl Player {
     fn listen(&self, news: impl Fn(News)) {
         let mut beat = std::time::Instant::now(); let mut count = 0u32;
         loop {
-            let (id, entry, reason, why) = self.wait(0.2); let mut look = id == 0;
+            // A new film wakes it up, so without one there is no need to look around.
+            let (id, entry, reason, why) = self.wait(if self.now.lock().unwrap().n == 0 { 30.0 } else { 0.2 }); let mut look = id == 0;
             match id {
                 1 => return,
                 6 => { let mut x = self.now.lock().unwrap(); x.on = true; if x.entry == 0 { x.entry = entry; } }

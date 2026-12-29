@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as KE, type PointerEvent as PE } from 'react';
-import { audioLabel, bifPictures, clock, language, moment, nowS, previewIndex, time, type Air, QUALITIES, RATES, SLEEPS, SUB_LOOKS, SUB_SIZES, subLabel, useAct, useApi, useFoundSubs, useMe, useSend, useDetails, usePlayback, type useTogether, type Facts, type FoundSub, type PlaySession, type Previews } from '@mako/core';
+import { audioLabel, bifPictures, clock, language, moment, nowS, previewIndex, time, type Air, QUALITIES, RATES, SLEEPS, SUB_LOOKS, SUB_SIZES, subLabel, useAct, useApi, useFoundSubs, useMe, useSend, useDetails, usePlayback, usePlaybackOf, type useTogether, type Facts, type FoundSub, type PlaySession, type Previews } from '@mako/core';
 import type { Player } from './engine.ts';
 import { who } from './platform.tsx';
 import { attempt, copy, Dialog, I, Pop, prefs, Select, Spinner, toast, useMuted } from './ui.tsx';
@@ -14,16 +14,15 @@ export function Screen({ player, onClick, onDoubleClick }: { player: Player; onC
   return <div ref={box} style={{ position: 'absolute', inset: 0 }} onClick={onClick} onDoubleClick={onDoubleClick} />;
 }
 export function Captions({ player }: { player: Player }) {
-  usePlayback(player.playback); const c = player.playback.captions, look = useSyncExternalStore(looks.on, looks.get);
+  const c = usePlaybackOf(player.playback, () => player.playback.captions), look = useSyncExternalStore(looks.on, looks.get);
   return <div className={`cue-look ${look.split(' ')[1]}`} style={{ '--cue': look.split(' ')[0] } as CSSProperties}>{[false, true].map((top) => { const l = c.filter((x) => x.top === top); return l.length > 0 && <div key={String(top)} className={top ? 'cues top' : 'cues'}>{l.map((x) => x.lines.map((y, i) => <span key={`${x.start}${i}`} className={y.italic ? 'it' : undefined}>{y.text}</span>))}</div>; })}</div>;
 }
 export function Middle({ player, children }: { player: Player; children?: React.ReactNode }) {
-  const s = usePlayback(player.playback), [slow, set] = useState(false);
-  const busy = s.status === 'loading' || s.seeking !== null;
+  const s = usePlayback(player.playback), busy = s.status === 'loading' || s.seeking !== null, [slow, set] = useState(false);
   useEffect(() => { if (!busy) { set(false); return; } const t = setTimeout(() => set(true), 300); return () => clearTimeout(t); }, [busy]);
   return <div className="mid">{s.status === 'error' ? <div className="fail" role="alert"><b>{s.error}</b><p>{s.item?.kind === 'channel' && s.session ? 'Other channels may still work.' : ''}</p><div className="acts"><button className="btn main" onClick={() => player.playback.toggle()}>Try again</button>{children}</div></div> : busy && slow && <div className="spin" role="status" aria-label="Loading" />}</div>;
 }
-export function Unmute({ player }: { player: Player }) { const { muted } = useMuted(player); usePlayback(player.playback); return muted && player.engine.blocked ? <button className="btn main unmute" onClick={() => player.engine.unmute()}><I n="mute" />Turn on sound</button> : null; }
+export function Unmute({ player }: { player: Player }) { const { muted } = useMuted(player), blocked = usePlaybackOf(player.playback, () => player.engine.blocked); return muted && blocked ? <button className="btn main unmute" onClick={() => player.engine.unmute()}><I n="mute" />Turn on sound</button> : null; }
 
 export function SubtitleMenu({ player, onOpen }: { player: Player; onOpen?: (o: boolean) => void }) {
   const p = player.playback, s = usePlayback(p), ses = s.session, me = useMe().data, [more, setMore] = useState<'find' | 'look' | null>(null), can = !!me?.findsSubs && (s.item?.kind === 'movie' || s.item?.kind === 'episode');
@@ -106,8 +105,12 @@ function usePictures(p: Previews | null | undefined) {
     return api.url(`${p.url}${n}.jpg`);
   };
 }
-export function Scrubber({ player }: { player: Player }) {
-  const p = player.playback, s = usePlayback(p), box = useRef<HTMLDivElement>(null), [hover, setHover] = useState<number | null>(null), [drag, setDrag] = useState<number | null>(null);
+/** Where someone is and how long it is. While `on` is off nobody sees it, and it stands still. */
+export function Times({ player, on }: { player: Player; on: boolean }) { const p = player.playback, s = p.state; usePlaybackOf(p, (x) => (on ? [Math.floor(x.position), Math.floor(x.duration)] : null)); return <span className="times">{clock(s.position)} <span className="soft">/ {clock(s.duration)}</span></span>; }
+export function Scrubber({ player, on }: { player: Player; on: boolean }) {
+  // The bar is drawn again once it is a hair longer, not each time the player says where it is.
+  const p = player.playback, s = p.state; usePlaybackOf(p, (x) => (on ? [x.session, x.duration, Math.floor(x.position), Math.floor((x.position / (x.duration || 1)) * 2000), Math.floor((x.buffered / (x.duration || 1)) * 1000)] : null));
+  const box = useRef<HTMLDivElement>(null), [hover, setHover] = useState<number | null>(null), [drag, setDrag] = useState<number | null>(null);
   const len = s.duration || 1, at = drag ?? s.position, pct = (t: number) => `${Math.min(100, Math.max(0, (t / len) * 100))}%`;
   const where = (e: PE) => { const r = box.current!.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * len; };
   const chapters = s.session?.chapters ?? [], show = drag ?? hover, name = show !== null ? chapters.find((c) => show >= c.start && show < c.end)?.title : undefined;
@@ -123,7 +126,7 @@ export function Scrubber({ player }: { player: Player }) {
 /** A live channel's timeline: what aired, how much of it is still here, where live is and where you are. */
 export function AirBar({ player, air }: { player: Player; air: Air }) {
   const p = player.playback, box = useRef<HTMLDivElement>(null), [hover, setHover] = useState<number | null>(null), [drag, setDrag] = useState<number | null>(null);
-  const len = air.end - air.start, pct = (t: number) => `${Math.min(100, Math.max(0, ((t - air.start) / len) * 100))}%`, at = drag ?? air.position, show = drag ?? hover, s = usePlayback(p), shots = s.session?.previews, picture = usePictures(shots), [none, setNone] = useState('');
+  const len = air.end - air.start, pct = (t: number) => `${Math.min(100, Math.max(0, ((t - air.start) / len) * 100))}%`, at = drag ?? air.position, show = drag ?? hover, shots = usePlayback(p).session?.previews, picture = usePictures(shots), [none, setNone] = useState('');
   const where = (e: PE) => { const r = box.current!.getBoundingClientRect(); return air.start + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * len; }, inside = (t: number) => Math.min(air.edge, Math.max(air.from, t));
   const name = show !== null ? air.shows.find((x) => show >= x[1] && show < x[2])?.[3] : undefined, note = show === null ? '' : show < air.from - 5 ? 'Not kept' : show > air.edge + 5 ? 'Not aired yet' : show > air.edge - 5 ? 'Live' : '', pic = show !== null && !note ? picture(p.moment(show)) : null, seen = !!pic && pic !== none;
   const key = (e: KE) => { const d = { ArrowLeft: -10, ArrowRight: 30, PageDown: -300, PageUp: 300 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); p.skip(d); } else if (e.key === 'End') { e.preventDefault(); p.goLive(); } else if (e.key === 'Home') { e.preventDefault(); p.seek(p.state.from); } };

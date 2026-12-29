@@ -15,7 +15,8 @@ const config: ExpoConfig = {
     ['expo-font', { fonts: [400, 500, 600, 700, 800].map((w) => `./assets/fonts/Archivo-${w}.ttf`).concat('./assets/fonts/Archivo-Wide.ttf') }],
     ['expo-splash-screen', { image: './assets/splash.png', imageWidth: 130, backgroundColor: '#0f1626' }],
     // Servers at home speak plain HTTP on the local network. Away from home the address is always HTTPS.
-    ['expo-build-properties', { android: { usesCleartextTraffic: true, minSdkVersion: 26 } }],
+    // Code that nobody calls stays out of the app, and its libraries are packed, which more than halves what a phone has to load.
+    ['expo-build-properties', { android: { usesCleartextTraffic: true, minSdkVersion: 26, enableMinifyInReleaseBuilds: true, enableShrinkResourcesInReleaseBuilds: true, useLegacyPackaging: true } }],
     ['@react-native-tvos/config-tv', { androidTVRequired: false, androidTVBanner: './assets/banner.png' }],
   ],
   experiments: { typedRoutes: false },

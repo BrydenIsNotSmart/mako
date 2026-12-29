@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { plural, query, useApi, useMe, useShelf, useTitles, type Browse, type Kind, type Page } from '@mako/core';
+import { plural, query, useApi, useLongTitles, useMe, useShelf, type Browse, type Kind, type Long, type Page } from '@mako/core';
 import { PosterCard } from '../cards.tsx';
+import { Blank, useNear, type Ways } from '../long.tsx';
 import { attempt, Bones, Chips, Empty, I, Pop, prefs, Problem, Select, toast, useTitleTag } from '../ui.tsx';
 
 const SORTS = [['title', 'By name'], ['added', 'Newest first'], ['year', 'By year'], ['rating', 'Best rated'], ['runtime', 'Shortest first'], ['random', 'Any order']] as const;
@@ -10,10 +11,7 @@ export function LibraryPage({ kind }: { kind: Kind | '' }) {
   const [q, setQ] = useSearchParams(), me = useMe().data!, api = useApi(), go = useNavigate(), able = me.findsSubs !== undefined, shelf = useShelf(kind || 'movie', kind ? Number(q.get('in')) || 0 : 0), name = kind ? shelf.name : 'My list'; useTitleTag(name);
   const sort = q.get('sort') ?? prefs.get(`sort.${kind}`, 'title'), genre = q.get('genre') ?? '', unwatched = q.has('unwatched'), decade = Number(q.get('decade')) || undefined, quality = (q.get('quality') ?? '') as Browse['quality'], picked = [unwatched, decade, quality].filter(Boolean).length;
   const set = (k: string, v: string) => setQ((p) => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true, preventScrollReset: true });
-  const want = { kind, genre, sort, unwatched, decade, quality, list: !kind, library: shelf.library || undefined }, r = useTitles(want), [busy, setBusy] = useState(false);
-  const items = useMemo(() => { const seen = new Set<number>(); return r.data?.pages.flatMap((p) => p.items).filter((c) => !seen.has(c.id) && seen.add(c.id)) ?? []; }, [r.data]), top = r.data?.pages[0];
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (!r.hasNextPage || !end.current) return; const o = new IntersectionObserver((e) => { if (e[0].isIntersecting && !r.isFetchingNextPage) void r.fetchNextPage(); }, { rootMargin: '1200px' }); o.observe(end.current); return () => o.disconnect(); }, [r.hasNextPage, !!r.error, r.isFetchingNextPage, items.length]);
+  const want = { kind, genre, sort, unwatched, decade, quality, list: !kind, library: shelf.library || undefined }, [seed] = useState(() => 1 + Math.floor(Math.random() * 1e6)), r = useLongTitles({ ...want, seed: sort === 'random' ? seed : undefined }), [busy, setBusy] = useState(false), ways = useRef<Ways>(null), top = r.top;
   if (r.error) return <Problem error={r.error} retry={() => void r.refetch()} />;
   if (!top) return <Bones of="grid" />;
   if (!top.total && !genre && !picked) return kind ? <Empty title={kind === 'movie' ? 'No movies yet' : 'No shows yet'}><p>{me.admin ? `Point Mako at the folder where your ${kind === 'movie' ? 'movies' : 'shows'} are kept.` : 'The owner of this server has not added any.'}</p>{me.admin && <Link className="btn main" to="/settings/libraries"><I n="plus" />Add a library</Link>}</Empty>
@@ -34,30 +32,24 @@ export function LibraryPage({ kind }: { kind: Kind | '' }) {
       <Select label="Sort by" value={sort} onChange={(e) => { if (e.target.value !== 'random') prefs.set(`sort.${kind}`, e.target.value); set('sort', e.target.value); }}>{SORTS.filter(([k]) => able || (k !== 'runtime' && k !== 'random')).filter(([k]) => k !== 'runtime' || kind === 'movie').map(([k, n]) => <option key={k} value={k}>{n}</option>)}</Select>
     </div>
     {top.genres.length > 1 && <Chips className="genres" label="Genre"><button className="chip" aria-pressed={!genre} onClick={() => set('genre', '')}>All</button>{top.genres.map((g) => <button key={g} className="chip" aria-pressed={g === genre} onClick={() => set('genre', g === genre ? '' : g)}>{g}</button>)}</Chips>}
-    {items.length ? <ul className="grid" style={r.isPlaceholderData ? { opacity: 0.5 } : undefined}>{items.map((c) => <li key={c.id}><PosterCard c={c} /></li>)}</ul> : <Empty title="Nothing matches"><p>{unwatched ? 'You have watched everything here.' : 'Try fewer filters.'}</p><button className="btn" onClick={() => setQ((p) => new URLSearchParams(p.has('in') ? { in: p.get('in')! } : {}), { replace: true })}>Clear filters</button></Empty>}
-    {!!top.letters?.length && <Letters at={top.letters} more={async () => { const n = await r.fetchNextPage(); return !n.error && n.hasNextPage; }} />}
-    <div ref={end} /><p className="sr" role="status">{plural(top.total, 'title')}</p>
+    {top.total ? <Grid name="grid" list={r} ways={ways} cell={(c) => <PosterCard c={c} />} /> : <Empty title="Nothing matches"><p>{unwatched ? 'You have watched everything here.' : 'Try fewer filters.'}</p><button className="btn" onClick={() => setQ((p) => new URLSearchParams(p.has('in') ? { in: p.get('in')! } : {}), { replace: true })}>Clear filters</button></Empty>}
+    {!!top.letters?.length && <Letters at={top.letters} ways={ways} />}
+    <p className="sr" role="status">{plural(top.total, 'title')}</p>
   </>;
 }
 const ALPHABET = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
-/** Jumps to a letter in a long library. What lies in between is loaded on the way. */
-export function Letters({ at, more, rows: what = '.grid > li' }: { at: [string, number][]; more: () => Promise<boolean>; rows?: string }) {
-  const [here, setHere] = useState(at[0][0]), [busy, setBusy] = useState(''), rows = () => document.querySelectorAll<HTMLElement>(what), run = useRef(0);
+/** Any number of cards. Those far from the screen are not in the page. */
+export function Grid<T extends { id: number }>({ name, list, cell, ways, square }: { name: string; list: Long<T>; cell: (x: T) => ReactNode; ways?: Ref<Ways>; square?: boolean }) {
+  const n = useNear(name, list.total, true, ways); useEffect(() => list.see(n.from, n.to));
+  return <div className="near" ref={n.box} style={n.tall}><ul className={name} ref={n.list as Ref<HTMLUListElement>} style={{ ...n.shift, ...(list.isPlaceholderData && { opacity: 0.5 }) } as CSSProperties}>{Array.from({ length: n.to - n.from }, (_, k) => { const i = n.from + k, x = list.at(i); return <li key={x ? `${i} ${x.id}` : i} aria-setsize={list.total} aria-posinset={i + 1}>{x ? cell(x) : <Blank square={square} />}</li>; })}</ul></div>;
+}
+/** Jumps to a letter in a long library. */
+export function Letters({ at, ways }: { at: [string, number][]; ways: RefObject<Ways | null> }) {
+  const [here, setHere] = useState(at[0][0]);
   useEffect(() => {
-    let raf = 0; const look = () => { raf ||= requestAnimationFrame(() => {
-      raf = 0; const l = rows(), top = l[0]?.offsetTop; if (top === undefined) return;
-      let across = 1; while (across < l.length && l[across].offsetTop === top) across++;
-      const high = across < l.length ? l[across].offsetTop - top : 1, n = Math.max(0, Math.floor((90 - l[0].getBoundingClientRect().top + high * 0.1) / high)) * across + across - 1;
-      setHere(at.findLast(([, i]) => i <= n)?.[0] ?? at[0][0]);
-    }); };
+    let raf = 0; const look = () => { raf ||= requestAnimationFrame(() => { raf = 0; const n = ways.current?.top() ?? 0; setHere(at.findLast(([, i]) => i <= n)?.[0] ?? at[0][0]); }); };
     look(); addEventListener('scroll', look, { passive: true }); addEventListener('resize', look); return () => { cancelAnimationFrame(raf); removeEventListener('scroll', look); removeEventListener('resize', look); };
   }, [at]);
-  const jump = async (c: string, n: number) => {
-    const mine = ++run.current; setBusy(c);
-    for (let on = true; on && rows().length <= n && mine === run.current;) { on = await more(); await new Promise(requestAnimationFrame); }
-    if (mine !== run.current) return; setBusy(''); const l = rows(); l[Math.min(n, l.length - 1)]?.scrollIntoView({ block: 'start' });
-  };
-  useEffect(() => () => { run.current++; }, []);
-  return <nav className="az" aria-label="Jump to a letter">{ALPHABET.map((c) => { const n = at.find((x) => x[0] === c)?.[1]; return <button key={c} className={busy === c ? 'wait' : undefined} disabled={n === undefined} aria-current={here === c} tabIndex={here === c ? 0 : -1} onClick={() => void jump(c, n!)}
+  return <nav className="az" aria-label="Jump to a letter">{ALPHABET.map((c) => { const n = at.find((x) => x[0] === c)?.[1]; return <button key={c} disabled={n === undefined} aria-current={here === c} tabIndex={here === c ? 0 : -1} onClick={() => ways.current?.go(n!)}
     onKeyDown={(e) => { const d = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key] as 'nextElementSibling' | undefined; if (!d) return; e.preventDefault(); let x = e.currentTarget[d] as HTMLButtonElement | null; while (x?.disabled) x = x[d] as HTMLButtonElement | null; x?.focus(); }}>{c}</button>; })}</nav>;
 }

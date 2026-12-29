@@ -3,8 +3,8 @@ import { FlatList, ScrollView, TVFocusGuideView, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { plural, query, useApi, useMe, useMusic, useMusicAct, useMusicFront, useMusicLists, useMusicPages, useShelf, type Album, type Artist, type MusicBrowse, type MusicFront, type MusicPage, type Track } from '@mako/core';
 import { toBrowse, useFilterRow } from '../../back.ts';
-import { BoneGrid, Header, Rail, Ring, useGrid } from '../../cards.tsx';
-import { attempt, Bone, BoneRail, BoneRows, Bones, Btn, Chip, Failed, Group, Icon, Line, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC } from '../../kit.tsx';
+import { BoneGrid, Header, Rail, useGrid } from '../../cards.tsx';
+import { attempt, Bone, BoneRail, BoneRows, Bones, Btn, Chip, Failed, Group, Icon, Line, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC, Ring } from '../../kit.tsx';
 import { Naming } from '../../menu.tsx';
 import { AlbumCard, ArtistCard, GenreTile, ListCard, MusicRail, SONG, SongRow, SQUARE, toNow, usePlay, useSongs } from '../../music.tsx';
 import { prefs } from '../../store.ts';
@@ -81,6 +81,6 @@ function Lists() {
     {make && <Sheet title="New playlist" onClose={() => setMake(false)}><Naming yes="Create" run={async (name) => { const id = await act.makeList(name); setMake(false); toast('Open the menu of any song or album to add it'); router.push(`/music/list/${id}`); }} /></Sheet>}
   </ScrollView>;
 }
-function Auto({ icon, name, note, hue, width, go }: { icon: IconName; name: string; note: string; hue?: number; width: number; go: () => void }) { const C = useC(); return <Tap scrollSnapAlign="center" onPress={go} grow={1.05} accessibilityLabel={name} style={{ width }}>{(f) => <><Ring on={f}><View style={{ width, height: width, borderRadius: C.r(10), backgroundColor: hue === undefined ? C.glass : AUTO_INK[hue], alignItems: 'center', justifyContent: 'center' }}><Icon n={icon} size={width * 0.32} color="#fff" /></View></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{name}</T><T soft s={12.5} numberOfLines={1}>{note}</T></>}</Tap>; }
+function Auto({ icon, name, note, hue, width, go }: { icon: IconName; name: string; note: string; hue?: number; width: number; go: () => void }) { const C = useC(); return <Tap scrollSnapAlign="center" onPress={go} grow={1.05} accessibilityLabel={name} style={{ width }}><Ring><View style={{ width, height: width, borderRadius: C.r(10), backgroundColor: hue === undefined ? C.glass : AUTO_INK[hue], alignItems: 'center', justifyContent: 'center' }}><Icon n={icon} size={width * 0.32} color="#fff" /></View></Ring><T w={600} s={TV ? 13 : 14} numberOfLines={1} style={{ marginTop: 8 }}>{name}</T><T soft s={12.5} numberOfLines={1}>{note}</T></Tap>; }
 const AUTO_INK: Record<number, string> = { 12: '#a8425a', 150: '#2f7f5b', 264: '#4663b8' };
 function Genres({ f, lib }: { f: MusicFront; lib: number }) { const { cols } = useGrid(), n = TV ? 5 : Math.max(2, Math.floor(cols / 1.6)), [w, setW] = useState(0), gap = 12; return <ScrollView {...STEPS} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40, paddingHorizontal: PAD, paddingTop: 10 }}><View onLayout={(e) => setW(Math.floor((e.nativeEvent.layout.width - gap * (n - 1)) / n))} style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>{w > 0 && f.genres.map((g) => <GenreTile key={g.name} g={g} width={w} lib={lib} />)}</View></ScrollView>; }

@@ -21,18 +21,22 @@ export class Api {
 
   async call<T>(method: string, path: string, body?: unknown, timeout = 60_000, end?: AbortSignal): Promise<T> {
     const stop = new AbortController(); const timer = setTimeout(() => stop.abort(), timeout), quit = () => stop.abort(); end?.addEventListener('abort', quit); if (end?.aborted) quit(); this.open.add(stop);
-    let r: Response;
+    const away = () => new ApiError('The server cannot be reached. Check that it is on and that you are connected.', 0);
+    let r: Response, text: string | null = null;
     try {
       r = await fetch(`${this.base}/api${path}`, { method, signal: stop.signal, headers: { ...this.headers, ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
       // The desktop app answers for a server it cannot reach.
       if (r.headers.has('x-mako-away')) throw new Error();
-    } catch { if (!end?.aborted) void this.find?.(); throw new ApiError('The server cannot be reached. Check that it is on and that you are connected.', 0); }
+      text = await r.text().catch(() => null);
+    } catch { if (!end?.aborted) void this.find?.(); throw away(); }
     finally { clearTimeout(timer); this.open.delete(stop); end?.removeEventListener('abort', quit); }
-    const j = await r.json().catch(() => null);
+    let j = null, whole = text !== null; try { if (text) j = JSON.parse(text); else whole &&= !r.headers.get('content-type')?.includes('json'); } catch { whole = !r.headers.get('content-type')?.includes('json'); }
     if (!r.ok) {
       if (r.status === 401 && path !== '/login') this.onSignedOut?.();
       throw new ApiError(j?.error ?? `The server answered ${r.status}.`, r.status);
     }
+    // An answer that broke off half way is not an empty one. Taken for that, it would bring down the page that waits for it.
+    if (!whole) throw away();
     return j as T;
   }
   get<T>(path: string, timeout?: number) { return this.call<T>('GET', path, undefined, timeout); }

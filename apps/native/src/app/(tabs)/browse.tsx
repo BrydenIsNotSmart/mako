@@ -3,10 +3,10 @@ import { ScrollView, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { HUE, hex, shelfLine, useApart, useMe, useShelves, type Shelf } from '@mako/core';
 import { up } from '../../back.ts';
-import { Header, Ring } from '../../cards.tsx';
+import { Header } from '../../cards.tsx';
 import { useMayKeep } from '../../downloads.tsx';
 import { useKept } from '../../kept.ts';
-import { attempt, Bone, Bones, Btn, Failed, Icon, Middle, PAD, Pic, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
+import { attempt, Bone, Bones, Btn, Failed, Icon, Middle, PAD, Pic, STEPS, T, Tap, TV, useC, Ring } from '../../kit.tsx';
 import { useHasMusic } from '../../music.tsx';
 
 type Node = View & { requestTVFocus?: () => void };
@@ -33,8 +33,8 @@ export default function Browse() {
 }
 function Tile({ s, width, take, go }: { s: Shelf; width: number; take: (n: Node | null) => void; go: () => void }) {
   const C = useC(), square = s.kind === 'music', w = square ? 98 : 88, h = square ? 98 : 132, step = TV ? 24 : square ? 28 : 30, art = s.art.slice(0, 3), line = shelfLine(s);
-  return <Tap ref={take} scrollSnapAlign="center" grow={1.03} onPress={go} accessibilityLabel={[s.name, line].filter(Boolean).join(', ')} style={{ width }}>{(f) => <Ring on={f}><View style={{ height: HIGH, borderRadius: C.r(12), overflow: 'hidden', backgroundColor: hex(0.34, C.style.hue === -1 && s.hue === null ? 0 : 0.06, s.hue ?? C.style.hue ?? HUE), padding: 15 }}>
+  return <Tap ref={take} scrollSnapAlign="center" grow={1.03} onPress={go} accessibilityLabel={[s.name, line].filter(Boolean).join(', ')} style={{ width }}><Ring><View style={{ height: HIGH, borderRadius: C.r(12), overflow: 'hidden', backgroundColor: hex(0.34, C.style.hue === -1 && s.hue === null ? 0 : 0.06, s.hue ?? C.style.hue ?? HUE), padding: 15 }}>
     {art.map((a, i) => <View key={a} style={{ position: 'absolute', zIndex: 3 - i, right: 15 + (art.length - 1 - i) * step, top: 15 + i * 9, width: w, height: h, borderRadius: C.r(7), overflow: 'hidden', borderWidth: 1, borderColor: '#ffffff14', elevation: 6 - i, backgroundColor: C.raise }}><Pic src={a} w={320} style={{ flex: 1 }} contentFit="cover" /></View>)}
     <Icon n={ICONS[s.kind]} size={22} /><View style={{ flex: 1 }} /><View style={{ width: width - 30 - (art.length ? w + (art.length - 1) * step + 12 : 0) }}><T w={800} s={TV ? 18 : 20} numberOfLines={2}>{s.name}</T>{!!line && <T s={13.5} c="#ffffffc8" style={{ marginTop: 2 }}>{line}</T>}</View>
-  </View></Ring>}</Tap>;
+  </View></Ring></Tap>;
 }

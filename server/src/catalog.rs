@@ -161,10 +161,11 @@ async fn newest(app: &App, shows: &[Card]) -> R<Vec<Value>> {
 #[derive(Deserialize)]
 #[serde(default)]
 pub struct Browse { kind: String, genre: String, sort: String, unwatched: bool, list: bool, offset: i64, limit: i64, /// The first year of ten, like 1990
-    decade: i64, /// "4k", "hd" or "sd"
+    decade: i64, /// For `random`: the same number gives the same order, so that parts of the list fit together
+    seed: i64, /// "4k", "hd" or "sd"
     quality: String, /// 0 is all of them
     library: i64 }
-impl Default for Browse { fn default() -> Self { Browse { kind: String::new(), genre: String::new(), sort: "title".into(), unwatched: false, list: false, offset: 0, limit: 120, decade: 0, quality: String::new(), library: 0 } } }
+impl Default for Browse { fn default() -> Self { Browse { kind: String::new(), genre: String::new(), sort: "title".into(), unwatched: false, list: false, offset: 0, limit: 120, decade: 0, seed: 0, quality: String::new(), library: 0 } } }
 /// The place of the first title for each letter. Numbers and signs count as "#", and only those in front of the letters do.
 pub fn letters<'a>(first: impl Iterator<Item = &'a String>) -> Vec<(char, usize)> {
     let mut l: Vec<(char, usize)> = vec![];
@@ -176,7 +177,7 @@ pub fn letters<'a>(first: impl Iterator<Item = &'a String>) -> Vec<(char, usize)
 }
 pub async fn titles(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<Value>> {
     let u = u.within(q.library);
-    let order = match q.sort.as_str() { "added" => "t.added DESC, t.id DESC", "year" => "t.year DESC, t.sort", "rating" => "t.rating DESC, t.sort", "runtime" => "t.runtime IS NULL, t.runtime, t.sort", "random" => "RANDOM()", _ => "t.sort, t.year" };
+    let order = match q.sort.as_str() { "added" => "t.added DESC, t.id DESC", "year" => "t.year DESC, t.sort, t.id", "rating" => "t.rating DESC, t.sort, t.id", "runtime" => "t.runtime IS NULL, t.runtime, t.sort, t.id", "random" if q.seed > 0 => &{ let x = format!("(t.id % 1000003 * {} % 1000003)", q.seed % 1_000_002 + 1); format!("{x} * {x} % 1000003 * {x} % 1000003, t.id") }, "random" => "RANDOM()", _ => "t.sort, t.year, t.id" };
     let mut w = u.sees();
     if q.kind == "movie" || q.kind == "show" { w += &format!(" AND t.kind = '{}'", q.kind); }
     if q.decade > 0 { w += &format!(" AND t.year BETWEEN {} AND {}", q.decade, q.decade + 9); }

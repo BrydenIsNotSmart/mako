@@ -1,10 +1,11 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
-import { ActivityIndicator, Animated, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TVFocusGuideView, useWindowDimensions, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
+import { ActivityIndicator, Animated, Keyboard, Modal, Platform, Pressable, processColor, ScrollView, StyleSheet, Text, TextInput, TVFocusGuideView, useWindowDimensions, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { router } from 'expo-router';
 import { Image, type ImageProps } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { light } from '../modules/caps/index.ts';
 import { avatar, colors, CORNERS, faces, icons, initials, mark, posterColors, STYLE, useApi, type Card, type Colors, type FaceName, type IconName, type Style, type Who } from '@mako/core';
 
 export const TV = Platform.isTV;
@@ -12,7 +13,7 @@ export const TV = Platform.isTV;
 export const PAD = TV ? 40 : 16;
 export const R = 10;
 /** For every scrolling view. Left alone, Android moves the page first and the focus only on the next press when the next thing is far away. This way one press is one step, and what has `scrollSnapAlign` is brought fully into view. The movement starts at full speed: Android's own curve starts slowly, again on every press, and feels like lag. */
-export const STEPS = TV ? { snapToAlignment: 'item' as const, scrollAnimationDuration: 110, scrollAnimationEasing: [0, 0, 0.2, 1] as [number, number, number, number] } : {};
+export const STEPS = TV ? { /* Android cannot go to a row it has taken out of the page, and the one above is always just outside. */ removeClippedSubviews: false, snapToAlignment: 'item' as const, scrollAnimationDuration: 110, scrollAnimationEasing: [0, 0, 0.2, 1] as [number, number, number, number] } : {};
 /** The colours of the page, and the corners somebody likes: `r` for boxes, `pill` for buttons. */
 export interface Theme extends Colors { style: Style; r(n: number): number; pill: number }
 const theme = (style: Style, hue: number | null = null): Theme => { const { by, pill } = CORNERS[style.corners]; return { ...colors(hue, style), style, r: (n) => n * by, pill }; };
@@ -37,14 +38,25 @@ export const Mark = ({ size = 28 }: { size?: number }) => { const C = useC(); re
 export const Brand = () => <View style={st.row}><Mark /><T w="wide" s={19} style={{ marginLeft: 10 }}>Mako</T></View>;
 
 /** The remote's focus ring. Outlines ignore the corner radius on Android, so this is a border around the outside. */
-export const Halo = ({ r }: { r?: number }) => { const C = useC(), n = r ?? C.r(R); return <View pointerEvents="none" style={{ position: 'absolute', left: -5, top: -5, right: -5, bottom: -5, borderWidth: 3, borderColor: C.main, borderRadius: n > 90 ? 999 : n + 5 }} />; };
-export interface TapProps extends Omit<PressableProps, 'style' | 'children' | 'ref'> { style?: StyleProp<ViewStyle>; lit?: StyleProp<ViewStyle>; ring?: boolean; grow?: number; first?: boolean; ref?: Ref<any>; children?: ReactNode | ((focused: boolean) => ReactNode) }
-/** Anything you can press. On a TV it also shows clearly when the remote is on it. */
-export function Tap({ ref, style, lit, ring, grow = 1, first, children, onFocus, onBlur, ...p }: TapProps) {
-  const [f, set] = useState(false), C = useC();
-  return <Pressable ref={ref} hasTVPreferredFocus={first} accessibilityRole="button" onFocus={(e) => { set(true); onFocus?.(e); }} onBlur={(e) => { set(false); onBlur?.(e); }} {...p}
-    style={({ pressed }) => [style, f && TV && lit, f && TV && grow !== 1 && { transform: [{ scale: grow }] }, pressed && !TV && { opacity: 0.7 }]}>{typeof children === 'function' ? children(f && TV) : children}{f && TV && ring && <Halo r={Number(StyleSheet.flatten(style)?.borderRadius ?? C.r(R))} />}</Pressable>;
+const Halo = ({ r }: { r?: number }) => { const C = useC(), n = r ?? C.r(R); return <View pointerEvents="none" style={{ position: 'absolute', left: -5, top: -5, right: -5, bottom: -5, borderWidth: 3, borderColor: C.main, borderRadius: n > 90 ? 999 : n + 5 }} />; };
+/** Android draws the ring itself (`Light.kt`), so it moves with the remote also while React is busy with new rows. Not in panels, which are windows of their own, and not on other systems. */
+const Quick = createContext(!!light), Lit = createContext(false); light?.on();
+/** Whether what the remote is on shows without React. */
+export const useQuick = () => useContext(Quick);
+/** Around the picture of something you can press: the ring comes here instead of around the whole of it. */
+export const Ring = ({ r, children }: { r?: number; children: ReactNode }) => { const C = useC(), f = useContext(Lit), quick = useQuick(); return <View collapsable={false} nativeID={quick ? `ring;${r ?? C.r(R)}` : undefined}>{children}{f && <Halo r={r} />}</View>; };
+const inks = new Map<string, string>(), ink = (c?: string) => { if (!c) return ''; let n = inks.get(c); if (n === undefined) inks.set(c, n = String(processColor(c) ?? '')); return n; };
+export interface TapProps extends Omit<PressableProps, 'style' | 'children' | 'ref'> { style?: StyleProp<ViewStyle>; lit?: StyleProp<ViewStyle>; /** `in` draws it inside the edge, for things without room around them. */ ring?: boolean | 'in'; /** A second line inside the ring, where its colour is that of the background */ inner?: string; grow?: number; first?: boolean; ref?: Ref<any>; children?: ReactNode | ((focused: boolean) => ReactNode) }
+/** Anything you can press. On a TV it also shows clearly when the remote is on it. What does not have to look different inside then is not drawn again: give a function as children only where it does. */
+export function Tap({ ref, style, lit, ring, inner, grow = 1, first, children, onFocus, onBlur, ...p }: TapProps) {
+  const [f, set] = useState(false), C = useC(), quick = useQuick(), r = ring ? Number(StyleSheet.flatten(style)?.borderRadius ?? C.r(R)) : 0, still = typeof children !== 'function';
+  const on = lit && StyleSheet.flatten(lit), fill = quick && still && on && Object.keys(on).length === 1 ? on.backgroundColor as string | undefined : undefined, hears = !quick || !still || (!!on && !fill);
+  return <Pressable ref={ref} nativeID={quick ? `tap;${grow};${ring ? (ring === 'in' ? 2 : 1) : 0};${r};${ink(C.main)};${ink(inner)};${ink(fill)}` : undefined} hasTVPreferredFocus={first} accessibilityRole="button" onFocus={(e) => { if (hears) set(true); onFocus?.(e); }} onBlur={(e) => { if (hears) set(false); onBlur?.(e); }} {...p}
+    style={({ pressed }) => [style, f && TV && !fill && lit, f && TV && !quick && grow !== 1 && { transform: [{ scale: grow }] }, pressed && !TV && { opacity: 0.7 }]}>{still ? (quick || !TV ? children : <Lit.Provider value={f}>{children}</Lit.Provider>) : children(f && TV)}{f && TV && ring && !quick && (ring === 'in' ? <Inside r={r} inner={inner} /> : <Halo r={r} />)}</Pressable>;
 }
+const Inside = ({ r, inner }: { r: number; inner?: string }) => { const C = useC(), all = { position: 'absolute' as const, left: 0, top: 0, right: 0, bottom: 0 }; return <View pointerEvents="none" style={[all, { borderWidth: 3, borderColor: C.main, borderRadius: r }]}>{inner && <View style={[all, { borderWidth: 2.5, borderColor: inner, borderRadius: Math.max(0, r - 2) }]} />}</View>; };
+/** For what follows the remote around, like the text and the picture above the rows. One press shows at once; while somebody holds the button it waits until they are there. */
+export function useCalm() { const s = useRef({ at: 0, t: undefined as ReturnType<typeof setTimeout> | undefined }); useEffect(() => () => clearTimeout(s.current.t), []); return useCallback((fn: () => void) => { const o = s.current, n = Date.now(), quick = n - o.at < 260; o.at = n; clearTimeout(o.t); if (quick) o.t = setTimeout(fn, 180); else fn(); }, []); }
 export interface BtnProps extends Omit<TapProps, 'children' | 'lit' | 'style'> { icon?: IconName; label?: string; main?: boolean; quiet?: boolean; on?: boolean; busy?: boolean; big?: boolean; style?: StyleProp<ViewStyle> }
 /** The white pill is the main action on a phone. On a TV, white means "the remote is here". */
 export function Btn({ ref, icon, label, main, quiet, on, busy, big, style, disabled, ...p }: BtnProps) {
@@ -105,13 +117,13 @@ export const Floor = createContext(0);
 /** A panel over the screen: from below on a phone, from the side on a TV. */
 export function Sheet({ title, onClose, children, open = true, back }: { title?: string; onClose: () => void; children: ReactNode; open?: boolean; /** For a second page: goes to the first one instead of closing */ back?: () => void }) {
   const C = useC(), safe = useSafeAreaInsets(), floor = useContext(Floor), { height, width } = useWindowDimensions(), side = TV || width > height, keys = useKeys(open && !TV);
-  return <Modal visible={open} transparent animationType="fade" onRequestClose={back ?? onClose} statusBarTranslucent navigationBarTranslucent supportedOrientations={['portrait', 'landscape']}>
+  return <Quick.Provider value={false}><Modal visible={open} transparent animationType="fade" onRequestClose={back ?? onClose} statusBarTranslucent navigationBarTranslucent supportedOrientations={['portrait', 'landscape']}>
     <Pressable focusable={false} isTVSelectable={false} style={{ flex: 1, backgroundColor: '#060a14a8', justifyContent: 'flex-end', alignItems: side ? 'flex-end' : 'stretch', paddingBottom: keys }} onPress={onClose}>
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={[{ backgroundColor: C.raise, overflow: 'hidden' }, side ? { width: 340, height: height - keys, borderTopLeftRadius: C.r(18), borderBottomLeftRadius: C.r(18), paddingVertical: TV ? 24 : safe.top } : { borderTopLeftRadius: C.r(20), borderTopRightRadius: C.r(20), maxHeight: keys ? height - keys - safe.top - 20 : height * 0.8, paddingBottom: keys ? 8 : safe.bottom - floor + 8 }]}>
         <Pressable focusable={false} isTVSelectable={false} style={side ? { flex: 1 } : { flexShrink: 1 }}>{title && <View style={[st.row, { paddingHorizontal: 22, paddingTop: 20, paddingBottom: 8, gap: 12 }]}>{back && !TV && <Tap onPress={back} hitSlop={12} accessibilityLabel="Back"><Icon n="left" size={22} /></Tap>}<T w={700} s={20} numberOfLines={2} style={{ flex: 1 }}>{title}</T></View>}<ScrollView key={title} {...STEPS} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 12, gap: 2 }}>{children}</ScrollView></Pressable>
       </TVFocusGuideView>
     </Pressable>
-  </Modal>;
+  </Modal></Quick.Provider>;
 }
 export function Line({ icon, label, hint, on, ...p }: { icon?: IconName; label: string; hint?: string; on?: boolean } & Omit<TapProps, 'children' | 'style'>) { const C = useC(); return <Tap scrollSnapAlign="center" lit={{ backgroundColor: C.main }} accessibilityState={{ selected: on }} {...p} style={[st.row, { minHeight: 46, paddingHorizontal: 12, paddingVertical: 9, borderRadius: C.r(10), gap: 13 }]}>{(f) => <>{icon && <Icon n={icon} size={20} color={f ? C.onMain : C.soft} />}<View style={{ flex: 1 }}><T w={on ? 700 : 500} s={15.5} c={f ? C.onMain : C.text}>{label}</T>{hint && <T s={13} c={f ? C.lift : C.soft}>{hint}</T>}</View>{on && <Icon n="check" size={18} color={f ? C.onMain : C.text} />}</>}</Tap>; }
 /** How many things wait for you. */

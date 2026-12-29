@@ -60,6 +60,10 @@ class CapsModule : Module() {
     OnCreate { Sound.tell = { n, what, at -> sendEvent("sound", mapOf("n" to n, "what" to what, "t" to at)) }; MusicService.react = { appContext.reactContext as? ReactContext } }
     OnDestroy { Sound.tell = null; Handler(Looper.getMainLooper()).post { Sound.stop(context) } }
     Function("sounds") { sounds() }
+    // Where the remote is, drawn without waiting for JavaScript.
+    OnActivityEntersForeground { appContext.currentActivity?.let { if (Light.wanted) Light.start(it) } }
+    AsyncFunction("light") { Light.wanted = true; appContext.currentActivity?.let { Light.start(it) } }.runOnQueue(Queues.MAIN)
+    AsyncFunction("nowAt") { x: Float -> Light.nowAt(x) }.runOnQueue(Queues.MAIN)
     AsyncFunction("soundLoad") { now: SongRecord, next: SongRecord?, start: Double, play: Boolean, headers: Map<String, String> -> Sound.load(context, now, next, start, play, headers) }.runOnQueue(Queues.MAIN)
     AsyncFunction("soundNext") { next: SongRecord? -> Sound.next(next) }.runOnQueue(Queues.MAIN)
     AsyncFunction("soundPlay") { Sound.play() }.runOnQueue(Queues.MAIN)

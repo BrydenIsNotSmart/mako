@@ -91,12 +91,12 @@ const farewell = async () => { const w = music?.lastWord(); if (w) await music!.
 export function useLastWord(player: Player) { useEffect(() => { open.add(player); return () => { open.delete(player); }; }, [player]); }
 
 export function useNowPlaying(player: Player, ses: PlaySession | null, o: { title?: string; sub?: string; next?: (() => void) | null; previous?: () => void }) {
-  const p = player.playback, s = usePlayback(p), title = o.title ?? ses?.title ?? '', sub = o.sub ?? ses?.subtitle ?? '', latest = useRef(o); latest.current = o; useLastWord(player);
+  const p = player.playback, { status, seeking } = usePlayback(p), title = o.title ?? ses?.title ?? '', sub = o.sub ?? ses?.subtitle ?? '', latest = useRef(o); latest.current = o; useLastWord(player);
   useEffect(() => {
     if (!ses) { void invoke('on', { now: null }); return; }
     const tell = () => { const x = p.state; void invoke('on', { now: { title, sub, paused: x.status === 'paused' || x.status === 'ended', position: ses.live ? 0 : x.position, duration: ses.live ? 0 : x.duration } }); };
     tell(); const t = setInterval(tell, 5000); return () => clearInterval(t);
-  }, [ses, title, sub, s.status, s.seeking]);
+  }, [ses, title, sub, status, seeking]);
   useEffect(() => {
     const off = listen<[string, number]>('key', ({ payload: [what, by] }) => ({ play: () => p.play(), pause: () => p.pause(), toggle: () => p.toggle(), stop: () => p.pause(), skip: () => p.skip(by), seek: () => { if (!p.state.session?.live) p.seek(by); }, next: () => latest.current.next?.(), previous: () => (latest.current.previous ? latest.current.previous() : p.seek(0)) } as Record<string, () => void>)[what]?.());
     return () => { void off.then((f) => f()); void invoke('on', { now: null }); };
