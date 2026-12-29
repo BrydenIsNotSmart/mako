@@ -49,6 +49,7 @@ sub idle()
     t.from = 0
     t.edge = 0
     t.behind = 0
+    t.signal = invalid
     t.subtitle = ""
     t.audio = -1
     t.delay = 0.0
@@ -192,6 +193,7 @@ sub onPlay(res as object, c as object)
     t.session = s
     t.seeking = -1
     t.behind = 0
+    t.signal = s.signal
     m.live = s.live = true
     m.offset = s.offset * 1.0
     m.hls = s.hls = true
@@ -352,7 +354,9 @@ sub ping()
 end sub
 sub onPinged(res as object, id as string)
     s = m.top.session
-    if res.ok and s <> invalid and s.id = id and type(res.data) = "roAssociativeArray" and res.data.window <> invalid then heard(res.data.window)
+    if not res.ok or s = invalid or s.id <> id or type(res.data) <> "roAssociativeArray" then return
+    if m.live then m.top.signal = res.data.signal
+    if res.data.window <> invalid then heard(res.data.window)
 end sub
 sub onPing()
     ping()
@@ -555,6 +559,7 @@ sub failed(gone as boolean)
     halt()
     m.top.status = "error"
     m.top.error = pick(m.live, "The channel stopped sending video.", "This Roku could not play the video.")
+    if m.live and m.top.signal <> invalid and m.top.signal.bars = 1 then m.top.error = "The antenna signal is too weak for this channel right now."
     changed()
 end sub
 

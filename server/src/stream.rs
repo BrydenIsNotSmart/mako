@@ -741,7 +741,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     }
     // Numbered from 1970, so there is no last one.
     let pictures = app.settings().previews.then(|| json!({ "every": tuner::PICTURES, "count": i32::MAX, "width": crate::previews::WIDTH, "height": crate::previews::WIDTH * 9 / 16, "url": format!("/api/stream/{pid}/preview/") }));
-    Ok(Json(json!({ "id": pid, "previews": pictures, "mode": mode, "url": format!("/api/stream/{pid}/index.m3u8?at={at:.3}"), "hls": true, "live": true, "window": t.steady(), "offset": 0, "start": at, "duration": 0, "title": c.name, "subtitle": "", "art": format!("logo:{id}"), "audio": describe_audio(&probe), "audioIndex": audio, "subs": [], "markers": [], "chapters": [], "height": v.height })))
+    Ok(Json(json!({ "id": pid, "previews": pictures, "mode": mode, "url": format!("/api/stream/{pid}/index.m3u8?at={at:.3}"), "hls": true, "live": true, "window": t.steady(), "signal": t.meter.lock().unwrap().json(), "offset": 0, "start": at, "duration": 0, "title": c.name, "subtitle": "", "art": format!("logo:{id}"), "audio": describe_audio(&probe), "audioIndex": audio, "subs": [], "markers": [], "chapters": [], "height": v.height })))
 }
 
 #[derive(Deserialize)]
@@ -759,7 +759,7 @@ pub async fn ping(State(app): S, u: User, from: Origin, P(id): P<String>, Json(b
     { let mut s = p.state.lock().unwrap(); *s = Seen { at: now(), position: b.position, paused: b.paused }; }
     // Whoever left the house or came home with a video has other limits now, so the app asks for it anew.
     let again = p.device_local != from.local && app.settings().remote_kbps > 0;
-    if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { return Ok(Json(json!({ "again": again, "window": l.hold.lock().unwrap().as_ref().map(|h| h.tuner.steady()) }))); }
+    if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { let tuner = l.hold.lock().unwrap().as_ref().map(|h| h.tuner.clone()); return Ok(Json(json!({ "again": again, "window": tuner.as_ref().map(|t| t.steady()), "signal": tuner.as_ref().and_then(|t| t.meter.lock().unwrap().json()) }))); }
     if p.kind == "movie" || p.kind == "episode" { catalog::save_progress(&app, u.id, &p.kind, p.item_id, b.position, p.duration, p.over).await?; }
     Ok(Json(json!({ "again": again })))
 }

@@ -10,7 +10,7 @@ use crate::{app::{App, E, R, S, sha}, auth::User};
 
 static WORK: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(6));
 static FRAMES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
-const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/", "https://i.ytimg.com/vi/", "https://cdn-images.dzcdn.net/", "https://e-cdns-images.dzcdn.net/", "https://coverartarchive.org/", "https://images.lidarr.audio/", "https://imagecache.lidarr.audio/", "https://assets.fanart.tv/"];
+const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/", "https://i.ytimg.com/vi/", "https://cdn-images.dzcdn.net/", "https://e-cdns-images.dzcdn.net/", "https://coverartarchive.org/", "https://images.lidarr.audio/", "https://imagecache.lidarr.audio/", "https://assets.fanart.tv/", "https://a.espncdn.com/i/teamlogos/"];
 const WIDTHS: &[u32] = &[96, 200, 400, 780, 1280, 1920];
 /// Waits for its turn, so many pictures at once do not take all the memory.
 pub async fn busy() -> R<tokio::sync::SemaphorePermit<'static>> { Ok(WORK.acquire().await?) }
@@ -84,7 +84,15 @@ async fn still(app: &App, src: &str, u: Option<&User>) -> R<PathBuf> {
         let library: Option<i64> = sqlx::query_scalar("SELECT library_id FROM recordings WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
         if let Some(u) = u { u.live()?; if !u.may_open(library.unwrap_or(0)) { return Err(E::not_found()); } }
     }
+    if src.starts_with("guide:") { let icon = in_guide(app, src).await?; if let Some(u) = u { u.live()?; } return Ok(slot(app, &format!("{icon}{PASSING}"))); }
     Ok(slot(app, src))
+}
+/// The picture of a programme, for a page that shows what is on. Numbers in the guide are used again, so the reference also says which picture it was.
+pub fn guide_ref(id: i64, icon: &str) -> Option<String> { icon.starts_with("http").then(|| format!("guide:{id}.{}", &sha(icon)[..8])) }
+async fn in_guide(app: &App, src: &str) -> R<String> {
+    let id = src.strip_prefix("guide:").and_then(|x| x.split('.').next()?.parse::<i64>().ok()).ok_or_else(E::not_found)?;
+    let icon: String = sqlx::query_scalar("SELECT icon FROM programmes WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    if guide_ref(id, &icon).as_deref() == Some(src) { Ok(icon) } else { Err(E::not_found()) }
 }
 /// The original for a reference: `https://…` from a metadata provider, `art:` local artwork, `frame:` a still from a file, `rec:` a still from a recording.
 async fn original(app: &App, src: &str) -> R<PathBuf> {
@@ -94,6 +102,15 @@ async fn original(app: &App, src: &str) -> R<PathBuf> {
         let b = download(app, src).await.map_err(|_| E::not_found())?;
         write(&path, &b).await?;
         return Ok(path);
+    }
+    if src.starts_with("guide:") {
+        // They come as large as 1920 by 2880, and nobody sees them bigger than a card.
+        let b = download(app, &in_guide(app, src).await?).await.map_err(|_| E::not_found())?; let _p = WORK.acquire().await?;
+        let small = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+            let mut r = ImageReader::new(std::io::Cursor::new(b)).with_guessed_format()?; let mut l = image::Limits::default(); l.max_image_width = Some(6000); l.max_image_height = Some(6000); r.limits(l);
+            let img = r.decode()?; Ok(encode(&if img.width() > 780 { img.resize(780, u32::MAX, FilterType::Triangle) } else { img })?.0)
+        }).await?.map_err(|_| E::not_found())?;
+        write(&path, &small).await?; return Ok(path);
     }
     let (file, duration): (String, f64) = if let Some(id) = src.strip_prefix("frame:").and_then(|i| i.parse::<i64>().ok()) {
         sqlx::query_as("SELECT path, duration FROM files WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?

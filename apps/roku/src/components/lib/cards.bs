@@ -1,5 +1,6 @@
 import "pkg:/components/lib/ui.bs"
 import "pkg:/components/lib/finds.bs"
+import "pkg:/components/lib/games.bs"
 
 ' Moves a group to a place quickly, from wherever it is now.
 class Slide
@@ -656,6 +657,9 @@ function newCard(kind as string, parent as object, w as dynamic) as object
     if kind = "genre" then return new GenreCard(parent, w)
     if kind = "list" then return new ListCard(parent, w)
     if kind = "shelf" then return new ShelfCard(parent, w)
+    if kind = "game" then return new GameCard(parent, w)
+    if kind = "tv" then return new TvCard(parent, w)
+    if kind = "team" then return new TeamCard(parent, w)
     return new PosterCard(parent, w)
 end function
 
@@ -683,7 +687,7 @@ class Rail
         m.kind = kind
         m.items = items
         m.title = title
-        sizes = { poster: [112, 262], going: [216, 217], wide: [216, 217], now: [216, 186], asked: [260, 152], season: [184, 124], person: [104, 188], extra: [216, 217], album: [126, 226], artist: [104, 188], genre: [165, 146] }
+        sizes = { poster: [112, 262], going: [216, 217], wide: [216, 217], now: [216, 186], asked: [260, 152], season: [184, 124], person: [104, 188], extra: [216, 217], album: [126, 226], artist: [104, 188], genre: [165, 146], game: [232, 194], tv: [168, 230] }
         m.w = sizes[kind][0]
         m.h = sizes[kind][1]
         m.root = group(parent, 0, y)
@@ -804,18 +808,20 @@ class Grid
     function new(host as object, parent as object, y as dynamic, kind = "poster" as string)
         m.most = 9999999
         m.kind = kind
-        m.cols = pick(kind = "genre", 5, pick(kind = "shelf", 3, 7))
+        m.cols = pick(kind = "genre" or kind = "tv", 5, pick(kind = "shelf", 3, 7))
         m.pool = pick(kind = "poster", 28, 35)
         m.root = group(parent, 0, y)
         m.root.clippingRect = [0, 0, 1920, 1080 - y * 2]
         m.inner = group(m.root, 40, 10)
         m.slide = new Slide(host, m.inner)
-        m.w = pick(kind = "genre", 165, pick(kind = "shelf", 284, 113))
+        m.w = pick(kind = "genre" or kind = "tv", 165, pick(kind = "shelf", 284, 113))
         m.h = 113 * 1.5 + 42.5 + 18
         if kind = "album" or kind = "list" then m.h = 113 + 42.5 + 18
         if kind = "artist" then m.h = 92 + 42.5 + 18
         if kind = "genre" then m.h = 82.5 + 14
         if kind = "shelf" then m.h = 132 + 14
+        if kind = "tv" then m.h = 165 * 0.75 + 42.5 + 18
+        if kind = "team" then m.h = 116 + 14
         m.items = []
         m.slots = []
         m.shown = []

@@ -3,10 +3,10 @@ import { keepPreviousData, QueryClient, useInfiniteQuery, useMutation, useQuery,
 import { ApiError, query, type Api } from './api.ts';
 import { nowS, plural } from './format.ts';
 import { airline, lineup, type Air, type Epg } from './live.ts';
-import { details, type Facts } from './details.ts';
+import { details, WEAK, type Facts } from './details.ts';
 import { STYLE, styleOf, type Style } from './theme.ts';
 import type { Playback } from './playback.ts';
-import type { ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Sources, Status, Title, User } from './types.ts';
+import type { Leagues, OnPage, Player, Team, ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Signals, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 const Ctx = createContext<Api | null>(null);
@@ -24,6 +24,10 @@ export function useHome() {
   return q;
 }
 export const useOnNow = (on: boolean) => useGet<OnNow[]>(['now'], on ? '/live/now' : null, { poll: 60_000 });
+/** The On now page. Scores move, so it is asked for often while somebody looks. */
+export const useOnPage = (on = true) => useGet<OnPage>(['on'], on ? '/live/on' : null, { poll: 20_000, stale: 5_000 });
+export const useLeagues = () => useGet<Leagues>(['leagues'], '/live/teams', { stale: 5_000 });
+export const useTeams = (league: string) => useGet<(Team & { /** Has a game in the guide */ soon: boolean })[]>(['teams', league], league && league !== 'mine' ? `/live/teams/${league}` : null, { stale: 600_000 });
 export const useRecap = (year?: number) => useGet<Recap>(['recap', year], `/me/recap${query({ year, tz: -new Date().getTimezoneOffset() })}`, { keep: true });
 const KINDS = { movie: ['/movies', 'Movies', 'movie'], show: ['/shows', 'TV shows', 'show'], music: ['/music', 'Music', 'album'] } as const;
 /** Where a tile of the Browse page leads. */
@@ -146,6 +150,11 @@ export function useAct() {
       qc.setQueryData<LineupData>([api.key, 'lineup'], (d) => d && { ...d, favorites: favorite ? [...d.favorites.filter((x) => x !== id), id] : d.favorites.filter((x) => x !== id) });
       await api.post(`/live/channels/${id}/favorite`, { favorite }); await fresh('now');
     },
+    async follow(t: Team, follow: boolean) {
+      const put = (l: Team[]) => (follow ? [...l.filter((x) => x.id !== t.id), t] : l.filter((x) => x.id !== t.id)), mark = (p: Player) => (p.id === t.id ? { ...p, mine: follow } : p);
+      qc.setQueryData<Leagues>([api.key, 'leagues'], (d) => d && { ...d, teams: put(d.teams) }); qc.setQueryData<OnPage>([api.key, 'on'], (d) => d && { ...d, teams: put(d.teams), games: d.games.map((g) => ({ ...g, away: mark(g.away), home: mark(g.home) })) });
+      try { await api.post('/live/teams', { id: t.id, league: t.league, follow }); } finally { await fresh('on', 'leagues'); }
+    },
     /** Gives back why it will probably be missed, if so. */
     async record(channel: string, programme: number, series: boolean, options: Partial<RecordOptions> = {}) { const r = await api.post<{ clash?: string | null }>('/recordings', { channel, programme, series, options }); await fresh('recordings'); return r.clash ?? null; },
     async editRecording(id: number, o: Partial<RecordOptions>) { await api.patch(`/recordings/${id}`, o); await fresh('recordings'); },
@@ -186,6 +195,13 @@ export function useDetails(p: Playback, on: boolean): Facts[] {
   const s = usePlayback(p), { data } = useLook(on ? s.session?.id : null); useTick(on ? 1000 : 60_000);
   return on && s.session ? details(s.session.mode, p.measured, data ?? null, s.session.live ? s.behind : null) : [];
 }
+/** Says once per channel that its antenna signal is weak. */
+export function useWeakSignal(p: Playback, say: (t: string) => void) {
+  const s = usePlayback(p), told = useRef(''), weak = s.signal?.bars === 1, id = String(s.item?.id ?? '');
+  useEffect(() => { if (told.current && told.current !== id) told.current = ''; if (weak && !told.current) { told.current = id; say(WEAK); } }, [weak, id]);
+}
+/** Every antenna channel with its signal. Asked often while the owner has everything measured. */
+export function useSignals() { const api = useApi(); return useQuery<Signals, Error>({ queryKey: [api.key, 'signals'], queryFn: () => api.get<Signals>('/live/signals'), staleTime: 0, refetchInterval: (q) => (q.state.data?.measuring ? 1000 : 10_000) }); }
 export const usePlayback = (p: Playback) => useSyncExternalStore(p.subscribe, p.snapshot, p.snapshot);
 export function useDebounced<T>(v: T, ms: number): T { const [s, set] = useState(v); useEffect(() => { const t = setTimeout(() => set(v), ms); return () => clearTimeout(t); }, [v, ms]); return s; }
 /** Re-renders on a timer, for clocks and progress bars. */

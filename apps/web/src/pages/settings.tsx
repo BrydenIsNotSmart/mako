@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router';
-import { accentOf, ago, avatar, BACK_NAMES, BACKS, bytes, CORNER_NAMES, CORNERS, faces, GENRES, genreHex, HUE, HUE_NAMES, HUES, LOGO_NAMES, LOGOS, palette, STYLE, plural, SKIP_LINES, span, useAct, useApart, useApi, useApps, useDevices, useInvites, useLibraries, useMe, useRecordings, useSend, useServer, useSettings, useSources, useStatus, useStyle, useUsers, type Access, type Alert, type AlertEvent, type AlertKind, type Asking, type GetApp, type IconName, type Library, type RemoteStatus, type Settings as Conf, type Step, type Style, type User } from '@mako/core';
+import { accentOf, ago, avatar, BACK_NAMES, BACKS, bytes, CORNER_NAMES, CORNERS, faces, GENRES, genreHex, HUE, HUE_NAMES, HUES, LOGO_NAMES, LOGOS, palette, STYLE, plural, SKIP_LINES, span, useAct, useApart, useApi, useApps, useDevices, useInvites, useLibraries, useMe, useRecordings, useSend, useServer, useSettings, useSignals, useSources, useStatus, useStyle, useUsers, type Access, type Alert, type AlertEvent, type AlertKind, type Asking, type GetApp, type IconName, type Library, type RemoteStatus, type Settings as Conf, type Step, type Style, type User } from '@mako/core';
 import { attempt, Avatar, Bar, Confirm, Dialog, Field, I, Pop, prefs, Select, toast, useTitleTag, copy } from '../ui.tsx';
 import { Activity, Devices, Log, Overview, Pane, Wait } from './admin.tsx';
+import { SignalBars } from '../player.tsx';
 import { AppPage } from '../platform.tsx';
 import { ArrForm, FolderPicker, LibraryForm, SourceForm, TmdbForm } from './forms.tsx';
 
@@ -48,6 +49,17 @@ function Shelves({ conf, save }: { conf: Conf; save: ReturnType<typeof useSave> 
     {shut.length > 0 && <p className="soft small">Mako may only read the folders of {shut.map((p) => p.name).join(', ')}. In Docker, share them without <code>:ro</code> to record there.</p>}
     {conf.findsAds ? <Switch title="Find commercials" hint="Looks through each new recording for commercials and marks them, so players can skip them. Nothing is cut out. This keeps the processor busy for a while." on={conf.findAds} set={(v) => save({ findAds: v })} /> : <p className="soft small">Install comskip on the server and Mako can find commercials in recordings. The Docker image has it.</p>}</>;
 }
+/** Every antenna channel and how well it comes in, the weakest first. */
+function Antenna() {
+  const d = useSignals().data, api = useApi(), { fresh } = useAct(), [all, setAll] = useState(false), run = d?.measuring;
+  return <>{d?.boxes.filter((b) => b.channels.length).map((b) => {
+    const list = [...b.channels].sort((x, y) => (x.quality ?? -1) - (y.quality ?? -1) || x.num - y.num), weak = list.filter((c) => c.bars === 1).length;
+    return <section key={b.host} className="group"><h2>Antenna signal</h2>
+      <p className="soft">{b.name}, {b.used} of {plural(b.tuners, 'tuner')} in use. {weak ? `${plural(weak, 'channel')} ${weak === 1 ? 'comes' : 'come'} in weak and may break up.` : 'Every channel comes in well enough.'} To see what moving the antenna does, move it and measure again.</p>
+      <ul className="list">{(all ? list : list.slice(0, 6)).map((c) => <li key={c.id} className="line"><div className="grow"><b className="cut" style={{ display: 'block' }}>{c.name}</b><p>{[c.antenna, c.quality !== null && `${c.quality}% quality`, c.strength !== null && `${c.strength}% strength`, c.live ? 'On right now' : c.at ? `Measured ${ago(c.at).toLowerCase()}` : c.quality !== null && 'From the last channel scan'].filter(Boolean).join(' · ')}</p></div><SignalBars x={c} /></li>)}</ul>
+      <div className="acts"><button className="btn" disabled={!!run} onClick={() => attempt(api.post('/live/signals').then(() => fresh('signals')))}><I n="refresh" />{run ? run.all ? `Measuring ${Math.min(run.done + 1, run.all)} of ${run.all}` : 'Measuring' : 'Measure now'}</button>{list.length > 6 && <button className="btn quiet" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length}`}</button>}</div></section>;
+  })}</>;
+}
 function LiveTv() {
   const q = useSources(2000), conf = useSettings().data, api = useApi(), { fresh } = useAct(), save = useSave(), [add, setAdd] = useState(false), [drop, setDrop] = useState<{ id: number; name: string } | null>(null), [pick, setPick] = useState(false), d = q.data;
   const busy = d?.sources.some((s) => s.busy !== null); useEffect(() => { if (!busy) void fresh('lineup', 'me', 'now'); }, [busy, d?.channels]);
@@ -58,6 +70,8 @@ function LiveTv() {
       {s.kind !== 'guide' && <Select label="Channels at once" value={s.streamsSet ?? 0} onChange={(e) => attempt(api.patch(`/live/sources/${s.id}`, { streams: Number(e.target.value) }).then(() => fresh('sources')), 'Saved')}>{[0, 1, 2, 3, 4, 5, 6, 8, 10].map((n) => <option key={n} value={n}>{n ? `${n} at once` : s.streams ? `${s.streams} at once (automatic)` : 'Any number'}</option>)}</Select>}
       <button className="icon-btn" aria-label={`Refresh ${s.name}`} title="Refresh" disabled={s.busy !== null} onClick={() => attempt(api.post(`/live/sources/${s.id}/refresh`).then(() => fresh('sources')))}><I n="refresh" /></button><button className="icon-btn" aria-label={`Remove ${s.name}`} title="Remove" onClick={() => setDrop(s)}><I n="trash" /></button></li>)}</ul>
       <div><button className="btn main" onClick={() => setAdd(true)}><I n="plus" />Connect a source</button></div></section>
+    <Antenna />
+    {conf && conf.scores !== undefined && <section className="group"><h2>Sports</h2><Switch title="Scores and team logos" hint="The On now page gets them from ESPN, and people can follow teams. Mako asks for whole leagues, never for what anyone follows or watches. Without this, the page still lists the games in your guide." on={conf.scores} set={(v) => save({ scores: v })} /></section>}
     {conf && <section className="group"><h2>Rewinding</h2><label className="line"><div className="grow"><b>Keep the last</b><p>Everyone on a channel shares one connection to your provider and this buffer. A popular HD channel needs about 3 GB an hour while it is on.</p></div><Select label="Keep the last" value={conf.timeshift} onChange={(e) => save({ timeshift: Number(e.target.value) })}>{[...new Set([15, 30, 60, 90, 120, 180, 360, conf.timeshift])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{span(m * 60)}</option>)}</Select></label></section>}
     {conf && <section className="group"><h2>Recordings</h2><Shelves conf={conf} save={save} /><div className="line"><div className="grow"><b>Recordings folder</b><p style={{ overflowWrap: 'anywhere' }}>{conf.recordDir}</p></div><button className="btn" onClick={() => setPick(true)}>Change</button></div>
       <label className="line"><b className="grow">Start early</b><Select label="Start early" value={conf.padBefore} onChange={(e) => save({ padBefore: Number(e.target.value) })}>{[0, 60, 120, 300, 600].map((s) => <option key={s} value={s}>{s ? plural(s / 60, 'minute') : 'On time'}</option>)}</Select></label><label className="line"><b className="grow">Keep going after the end</b><Select label="Stop late" value={conf.padAfter} onChange={(e) => save({ padAfter: Number(e.target.value) })}>{[0, 60, 120, 180, 300, 600, 1800].map((s) => <option key={s} value={s}>{s ? plural(s / 60, 'minute') : 'On time'}</option>)}</Select></label>

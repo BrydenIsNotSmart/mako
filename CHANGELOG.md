@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+- **On now, a new page in Live TV.** It starts with the games: every game on your channels with both teams, the score, the clock and where to watch it, and what is coming up in the next day. Below that are the movies, shows, kids' programs, documentaries, news and music that are on right now, with their artwork and how long they still take. Sports has a section for each league, from the NFL, NBA, NHL, MLB and college to soccer. A game on several channels is listed once, and you pick the channel. Open it from the guide, in all apps.
+- **Follow your teams.** Choose them on the On now page, and their games come first, up to a week ahead. Everyone has their own teams. An upcoming game can be recorded right from its card.
+- **Scores and team logos come from ESPN.** Mako only asks for whole leagues, never for the teams you follow or what you watch. You can turn this off under Settings, Live TV, and the page then lists the games from your guide alone.
+- **Signal strength for antenna channels.** With an HDHomeRun, the live bar shows how well the antenna gets a channel, as four bars and a word. When it is too weak, Mako says so once, so nobody looks for the trouble in the server or the network. Stream details have the numbers. In all apps, and also for channels that come through Dispatcharr or another playlist, as long as it passes on the tuner's own addresses.
+- **See every antenna channel at once** under Settings, Live TV, with the weakest first. "Measure now" visits every station for a few seconds, which helps when you move the antenna. It never takes the last free tuner.
+- **Clearer messages from an HDHomeRun** when a channel does not start: the signal is too weak, every tuner is in use, or the channel is gone.
+- **Fixed: a broken ring in the Roku guide.** The ring around the logo of the channel you are watching has whole, round corners again.
+
 ## 0.9.1
 
 - **Live TV takes on the color of what you are watching,** like the pages of movies and shows do. The guide, the bars and the page around the player lean towards the artwork of the show, and change with the channel or when the next show starts. The color comes from your library, from the place Mako looks up artwork, or from the picture in the guide. It follows the setting "Pages take on the color of their artwork".

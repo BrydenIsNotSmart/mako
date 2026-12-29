@@ -30,9 +30,9 @@ sub init()
     m.behindText = text(m.behind, { s: 12.5, w: "600", x: 10, h: 24 })
     m.behind.visible = false
 
-    m.chips = new Strip(m.desk, 40, 268, 740, "chip")
-    m.recs = new Strip(m.desk, 790, 266, 140)
-    m.recs.set([{ id: "recs", icon: "record", label: "Schedule", quiet: true }])
+    m.chips = new Strip(m.desk, 40, 268, 612, "chip")
+    m.recs = new Strip(m.desk, 680, 266, 250)
+    m.recs.set([{ id: "on", icon: "tv", label: "On now", quiet: true }, { id: "recs", icon: "record", label: "Schedule", quiet: true }])
     place(m.recs.root, 920 - m.recs.span + 8, 266)
     guideInit(m.desk, 306)
     m.nothing = text(m.desk, { c: m.C.soft, x: 240, y: 390, width: 480, align: "center", lines: 3 })
@@ -434,6 +434,14 @@ sub hudInit()
     m.hTitle = text(m.hud, { s: 28, w: "800", x: 152, y: 373, width: 600 })
     m.hTag = text(m.hud, { s: 14, w: "600" })
     m.hDot = slab(m.hud, 0, 0, 8, 8, 4, m.C.live)
+    ' How well the antenna gets the channel: four bars and a word.
+    m.hSignal = group(m.hud)
+    m.hSignal.visible = false
+    m.hBars = []
+    for i = 0 to 3
+        m.hBars.push(slab(m.hSignal, i * 5.5, 9 - i * 3, 3.5, 4 + i * 3, 1.5, "0xffffffff"))
+    end for
+    m.hWord = text(m.hSignal, { s: 14, w: "600", x: 28, y: -3 })
     m.bar = group(m.hud, 0, 434)
     m.bFrom = text(m.bar, { s: 13, w: "600", c: m.C.soft, x: 48, h: 26 })
     m.bTo = text(m.bar, { s: 13, w: "600", c: m.C.soft, h: 26 })
@@ -529,6 +537,7 @@ sub onTick()
     st = p.status
     bad = st = "error"
     hueCheck()
+    checkSignal()
     if not m.full
         m.trouble.text = pick(bad, p.error, "")
         busy(st = "loading", 214, 162)
@@ -604,6 +613,7 @@ sub drawHud()
     m.hDot.visible = not some(m.noteText) and st <> "paused"
     m.hDot.blendColor = pick(late > 0, m.C.soft, m.C.live)
     place(m.hDot, 912 - widthOf(m.hTag) - 15, 388)
+    drawSignal(p.signal, late > 0 or some(m.noteText) or st = "paused" or m.browse <> invalid)
 
     lit = m.using and m.part = "bar" and m.top.isInFocusChain()
     m.bar.visible = a <> invalid
@@ -702,6 +712,25 @@ sub drawHud()
     end if
     m.row.root.opacity = pick(m.using, 1, 0.5)
     m.row.focus(m.using and m.part = "row" and m.top.isInFocusChain())
+end sub
+sub drawSignal(x as object, hidden as boolean)
+    m.hSignal.visible = x <> invalid and not hidden
+    if not m.hSignal.visible then return
+    c = m.C.main
+    if x.bars = 1 then c = m.C.live
+    if x.bars = 2 then c = m.C.warn
+    for i = 0 to 3
+        m.hBars[i].blendColor = pick(i < x.bars, c, "0xffffff48")
+    end for
+    m.hWord.text = x.word
+    place(m.hSignal, 912 - widthOf(m.hTag) - 15 - 18 - 28 - widthOf(m.hWord), 386)
+end sub
+' Said once per channel, so nobody looks for the trouble in the server or the network.
+sub checkSignal()
+    x = m.p.signal
+    if x = invalid or x.bars <> 1 or m.saidWeak = m.p.itemId then return
+    m.saidWeak = m.p.itemId
+    toast("The antenna signal is weak, so the picture may break up")
 end sub
 sub poke()
     m.awake = true
@@ -901,17 +930,18 @@ function onKey(k as string, times as integer) as boolean
     end if
     if k = "left" or k = "right"
         if m.on = "recs"
-            if k = "left" then m.on = "chips"
+            if not m.recs.move(pick(k = "left", -1, 1)) and k = "left" then m.on = "chips"
         else if not m.chips.move(pick(k = "left", -1, 1)) and times = 0
             ' Left of the first group is a shortcut: some providers have hundreds of them.
             m.on = "recs"
+            m.recs.choose(pick(k = "left", "recs", "on"))
         end if
         light()
         return true
     end if
     if k = "OK"
         if m.on = "recs"
-            go("Recordings", {})
+            go(pick(m.recs.id() = "on", "On", "Recordings"), {})
         else
             id = m.chips.id()
             if left(id, 2) = "g:" then m.filter = { type: "group", group: mid(id, 3) } else m.filter = { type: id }

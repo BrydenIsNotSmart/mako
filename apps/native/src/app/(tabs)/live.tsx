@@ -7,11 +7,11 @@ import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useAirHue, useApi, useDebounced, useLineup, useMe, usePlayback, useQuiet, useRecordings, useTick, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useAirHue, useWeakSignal, useApi, useDebounced, useLineup, useMe, usePlayback, useQuiet, useRecordings, useTick, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow, type Signal } from '@mako/core';
 import { createPlayer, type Player } from '../../engine.ts';
 import { Guide } from '../../guide.tsx';
 import { RecordSheet } from '../../dvr.tsx';
-import { attempt, Bar, Big, Btn, Chip, Failed, Icon, lean, Leaning, Line, Logo, Middle, PAD, Sheet, st, STEPS, T, Tap, TV, useC } from '../../kit.tsx';
+import { attempt, Bar, Big, Btn, Chip, Failed, Icon, lean, Leaning, Line, Logo, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC } from '../../kit.tsx';
 import { useFilterRow } from '../../back.ts';
 import { onStage } from '../../link.tsx';
 import { useOnTv } from '../../remote.tsx';
@@ -25,7 +25,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const [player] = useState(() => createPlayer(api)), [epg] = useState(() => new Epg(api)), p = player.playback, s = usePlayback(p), [recents, setRecents] = useState<string[]>(() => prefs.get('recents', [])), [filter, setFilter] = useState<Filter>(() => prefs.get('filter', { type: 'all' })), here = useRef(false), [aim, setAim] = useState(TV), was = useRef(false), [digits, setDigits] = useState('');
   const [id, setId] = useState(() => [asked, ...recents, ...favorites].find((x) => x && lineup.byId.has(x)) ?? lineup.channels[0].id), ch = lineup.byId.get(id) ?? lineup.channels[0], [full, setFull] = useState(false), [options, setOptions] = useState(false), [info, setInfo] = useState<{ c: Channel; p?: ShowRow } | null>(null), spot = useRef<(x: Shown) => void>(() => {}), [held, setHeld] = useState(false), [onBar, setOnBar] = useState(false), [note, setNote] = useState(''), [scrub, setScrub] = useState(false), looking = useLooking(p), look = looking.look, wake = useAwake(options || scrub || look !== null || s.status === 'paused' && (TV || !details[0]), TV ? 6000 : 4500), air = useAir(p, epg, s.item?.id === ch.id ? ch.guide : 0, look), hue = useAirHue(epg, ch.guide, air);
   useEffect(() => { lean(hue); }, [hue]); useEffect(() => () => lean(null), []);
-  useBackground(player); useQuiet(s.status === 'playing' || s.status === 'loading', () => p.pause());
+  useWeakSignal(p, toast); useBackground(player); useQuiet(s.status === 'playing' || s.status === 'loading', () => p.pause());
   /** The remote is on the controls. When it is not, up and down change the channel. */
   const using = TV && full && held && wake.awake && s.status !== 'error';
   useEffect(() => { if (!wake.awake) setHeld(false); }, [wake.awake]);
@@ -67,7 +67,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
     {!full && <View style={{ height: stage + (TV ? 4 : 0), paddingLeft: TV || wide ? PAD + (stage * 16) / 9 + 24 : 0, paddingRight: PAD }}>{(TV || wide) && <Beside c={ch} epg={epg} show={spot} />}</View>}
     {!full && !TV && !wide && <Air c={ch} epg={epg} small favorite={favs.has(ch.id)} more={() => setInfo({ c: ch, p: epg.at(ch.guide, nowS()) })} />}
     <View style={[{ flex: 1 }, full && { display: 'none' }]}>
-      <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><Filters lineup={lineup} favorites={favorites.length > 0} recents={recents.length > 0} filter={filter} pick={setFilter} chip={chip} /><Btn {...chip()} quiet icon="record" label="Schedule" accessibilityLabel="Schedule and recordings" onPress={() => router.push('/recordings')} style={{ height: 34 }} /></TVFocusGuideView>
+      <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><Filters lineup={lineup} favorites={favorites.length > 0} recents={recents.length > 0} filter={filter} pick={setFilter} chip={chip} /><Btn {...chip()} quiet icon="tv" label="On now" accessibilityLabel="Games, movies and shows that are on now" onPress={() => router.push('/on')} style={{ height: 34 }} /><Btn {...chip()} quiet icon="record" label={TV ? 'Schedule' : undefined} accessibilityLabel="Schedule and recordings" onPress={() => router.push('/recordings')} style={{ height: 34 }} /></TVFocusGuideView>
       {list.length ? <Guide key={filter.type === 'group' ? filter.group : filter.type} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} away={away} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
     </View>
     <View style={[box, { backgroundColor: '#000', overflow: 'hidden' }]}>
@@ -108,6 +108,11 @@ function LiveTag({ behind, go }: { behind: number; go?: () => void }) {
   if (behind && go) return <Btn label="Go to live" icon="next" onPress={go} />;
   return <View style={[st.row, { gap: 7, height: TV ? 38 : 42 }]}><View style={{ width: 8, height: 8, borderRadius: 9, backgroundColor: behind ? C.soft : C.live }} /><T w={600} s={14}>{behind ? `${clock(behind)} behind live` : 'Live'}</T></View>;
 }
+/** How well the antenna gets a channel. */
+function SignalBars({ x }: { x: Signal }) {
+  const C = useC(), on = x.bars === 1 ? C.live : x.bars === 2 ? C.warn : C.text;
+  return <View accessible accessibilityLabel={`Antenna signal: ${x.word}`} style={[st.row, { gap: 7, height: TV ? 38 : 42 }]}><View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 2, height: 13 }}>{[4, 7, 10, 13].map((h, i) => <View key={h} style={{ width: 3.5, height: h, borderRadius: 2, backgroundColor: i < x.bars ? on : C.text, opacity: i < x.bars ? 1 : 0.28 }} />)}</View>{(TV || x.bars === 1) && <T w={600} s={14}>{x.word}</T>}</View>;
+}
 /** The one set of controls over a live channel. The arrow keys move along the timeline, OK pauses, and the buttons are one press down. */
 function Banner({ c, epg, air, player, using, look, go, note, onBar, hold, recorded, zap, poke, options, exit, safe }: { c: Channel; epg: Epg; air: AirData | null; player: Player; using: boolean; /** Somebody looks around on the bar, and `air` is where */ look: boolean; go: () => void; note: string; onBar: (f: boolean) => void; hold: (h: boolean) => void; recorded: Set<string>; zap: (d: number) => void; poke: () => void; options: () => void; exit: () => void; safe: { left: number; right: number; bottom: number; top: number } }) {
   const p = player.playback, s = usePlayback(p), act = useAct(), show = air?.here ?? epg.at(c.guide, nowS()), side = TV ? 48 : 20, playing = s.status === 'playing' || s.status === 'loading', behind = air?.behind ?? 0, q = !TV, bar = useRef<{ requestTVFocus?: () => void }>(null);
@@ -120,12 +125,12 @@ function Banner({ c, epg, air, player, using, look, go, note, onBar, hold, recor
     <View style={{ position: 'absolute', left: safe.left + side, right: safe.right + side, bottom: TV ? 30 : safe.bottom + 10, gap: TV ? 12 : 4 }}>
       <View style={[st.row, { gap: 16, marginBottom: TV ? 16 : 0, opacity: look ? 0 : 1 }]}><Logo id={c.id} name={c.name} has={c.logo} w={TV ? 88 : 62} /><View style={{ flex: 1, gap: 2 }}><T w={600} s={14} soft numberOfLines={1}>{c.num}  {c.name}{show ? `  ·  ${time(show[1])} to ${time(show[2])}` : ''}</T><T w={800} s={TV ? 28 : 21} numberOfLines={1}>{show?.[3] ?? 'Live'}</T></View>
         {q && <><Btn quiet icon="up" accessibilityLabel="Previous channel" onPress={() => zap(-1)} /><Btn quiet icon="down" accessibilityLabel="Next channel" onPress={() => zap(1)} /></>}
-        {note ? <T w={600} s={14}>{note}</T> : <>{TV && s.status === 'paused' && <T w={600} s={14}>Paused</T>}{(TV || !behind) && <LiveTag behind={behind} />}</>}</View>
+        {note ? <T w={600} s={14}>{note}</T> : <>{TV && s.status === 'paused' && <T w={600} s={14}>Paused</T>}{s.signal && !behind && <SignalBars x={s.signal} />}{(TV || !behind) && <LiveTag behind={behind} />}</>}</View>
       {q ? air && <AirTrack player={player} air={air} hold={hold} /> : <TVFocusGuideView trapFocusLeft trapFocusRight><Tap ref={bar} first={using} accessibilityRole="adjustable" accessibilityLabel="Position on the channel" onFocus={() => onBar(true)} onBlur={() => onBar(false)} onPress={() => { if (look) go(); else p.toggle(); poke(); }}>{(f) => air ? <AirTrack player={player} air={air} hold={hold} lit={f} looking={look} /> : <View style={{ height: 26 }} />}</Tap></TVFocusGuideView>}
       {look ? <View style={{ height: 38, justifyContent: 'center' }}><T w={600} s={14} soft center>{note ? `${note}. ` : ''}{behind ? `${clock(behind)} behind live. OK plays from here.` : 'OK goes to live.'} Back returns to where you were.</T></View> : <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight trapFocusDown style={[st.row, { gap: 8, opacity: q || using ? 1 : 0.5 }]}>{TV && <Btn icon={playing ? 'pause' : 'play'} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => { p.toggle(); poke(); }} style={{ width: 44 }} />}{behind > 0 && <LiveTag behind={behind} go={then(() => p.goLive())} />}{over}{q && behind > 0 && <T w={600} s={13.5} soft>{clock(behind)} behind live</T>}<View style={{ flex: 1 }} />{record}{more}</TVFocusGuideView>}
     </View></View>;
 }
-function Showing({ c, p, replay, whole, favorite, recorded, onClose, watch }: { c: Channel; p?: ShowRow; replay?: () => void; whole: boolean; favorite: boolean; recorded: boolean; onClose: () => void; watch: () => void }) {
+export function Showing({ c, p, replay, whole, favorite, recorded, onClose, watch }: { c: Channel; p?: ShowRow; replay?: () => void; whole: boolean; favorite: boolean; recorded: boolean; onClose: () => void; watch: () => void }) {
   const tv = useOnTv(), act = useAct(), full = useProgramme(p?.[0]), past = !p || p[2] < nowS(), me = useMe().data, [ask, setAsk] = useState(false), x = p && airing(p);
   if (ask && p) return <RecordSheet channel={c} programme={{ id: p[0], start: p[1], title: p[3], movie: p[9] === 1, knows: p[8] != null }} onClose={onClose} />;
   return <Sheet title={p?.[3] ?? c.name} onClose={onClose}><View style={{ paddingHorizontal: 12, paddingBottom: 10, gap: 8 }}><T soft s={14}>{p ? `${c.name} · ${day(p[1])}, ${time(p[1])} to ${time(p[2])}` : `Channel ${c.num}`}</T>{!!(x?.episode || x?.tag) && <T s={14} w={600}>{[x.episode, x.tag].filter(Boolean).join(' · ')}</T>}{(p?.[4] || full?.desc) && <T s={14.5} numberOfLines={7}>{[p?.[4], full?.desc].filter(Boolean).join('. ')}</T>}</View>

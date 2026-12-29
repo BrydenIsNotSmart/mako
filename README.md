@@ -93,6 +93,8 @@ Settings, Live TV takes an M3U playlist (address or file), an Xtream login, or a
 
 **Rewind.** Pause, go back, start the programme over or jump to live. The bar shows what is kept, where live is and where you are. The buffer starts when the channel is opened and holds 90 minutes unless you change it. It shrinks when the disk has less than 2 GB left. A channel nobody watches is closed after a minute.
 
+**On now.** Next to the guide is a page with what is on: games by league with both teams, the score and the channels that have them, then movies, shows and other kinds. Everybody can follow teams, whose games then come first, up to a week ahead. The games come from your guide. Scores and team logos come from ESPN's public scoreboard, which is asked for whole leagues only. The owner can turn that off under Settings, Live TV.
+
 **Limits.** Xtream and HDHomeRun say how many channels can be open at once, and playlists can be given a number by hand. When all are in use, Mako says which channels are on so you can join one.
 
 ## Recording

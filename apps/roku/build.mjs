@@ -49,6 +49,7 @@ for (const r of sizes(2, 50)) { const c = r + 2, one = `M0 0H${c}V2A${r} ${r} 0 
 const fade = (file, w, h, stops, dir) => draw(file, svg(w, h, `<defs><linearGradient id="g" ${dir}>${stops.map(([o, a]) => `<stop offset="${o}" stop-color="#fff" stop-opacity="${a}"/>`).join('')}</linearGradient></defs><rect width="${w}" height="${h}" fill="url(#g)"/>`));
 const down = 'x1="0" y1="0" x2="0" y2="1"', across = 'x1="0" y1="0" x2="1" y2="0"';
 fade('fade-down', 8, 256, [[0, 0], [1, 1]], down); fade('fade-up', 8, 256, [[0, 1], [1, 0]], down);
+fade('team-a', 232, 8, [[0, 1], [0.52, 0]], across); fade('team-b', 232, 8, [[0.48, 0], [1, 1]], across);
 fade('home-side', 640, 8, [[0, 1], [0.4, 0.69], [0.8, 0]], across); fade('home-foot', 8, 360, [[0.3, 0], [0.78, 1]], down);
 fade('title-side', 692, 8, [[0, 1], [0.324, 0.85], [0.72, 0]], across); fade('title-foot', 8, 390, [[0.45, 0], [1, 1]], down);
 

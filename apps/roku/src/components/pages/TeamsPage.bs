@@ -1,0 +1,127 @@
+' Which teams somebody follows. Their games come first on the On now page.
+sub init()
+    text(m.top, { t: "Your teams", s: 26, w: "800", x: 40, y: 28 })
+    m.views = new Strip(m.top, 196, 27, 724, "chip")
+    m.league = ""
+    m.up = true
+    m.teams = []
+end sub
+sub enter()
+    spin()
+    api("GET", "/live/teams", invalid, onLeagues, invalid, { timeout: 60000 })
+end sub
+sub onLeagues(res as object, ctx as dynamic)
+    if not res.ok
+        failed(res.error)
+        return
+    end if
+    m.leagues = res.data.leagues
+    m.mine = res.data.teams
+    if m.league = "" and m.leagues.count() > 0 then m.league = m.leagues[0].id
+    heads()
+    load()
+end sub
+sub failed(why as string)
+    clearMiddle()
+    middle({ title: "That did not load", text: why, buttons: [{ id: "again", label: "Try again", up: true }] })
+end sub
+sub heads()
+    items = []
+    if m.mine.count() > 0 or m.league = "mine" then items.push({ id: "mine", label: "Following", on: m.league = "mine" })
+    for each l in m.leagues
+        items.push({ id: l.id, label: l.name, on: m.league = l.id })
+    end for
+    m.views.set(items)
+    m.views.choose(m.league)
+    light()
+end sub
+sub load()
+    if m.league = "mine"
+        list = []
+        list.append(m.mine)
+        fill(list)
+        return
+    end if
+    spin()
+    api("GET", "/live/teams/" + enc(m.league), invalid, onTeams, m.league, { timeout: 60000 })
+end sub
+sub onTeams(res as object, league as string)
+    if league <> m.league then return
+    if not res.ok
+        failed(res.error)
+        return
+    end if
+    fill(res.data)
+end sub
+sub fill(list as object)
+    clearMiddle()
+    for each t in list
+        t.mine = follows(t.id)
+    end for
+    m.teams = list
+    if m.grid = invalid then m.grid = new Grid(m.top, m.top, 76, "team")
+    m.grid.set(list)
+    if list.count() = 0 then middle({ title: "No teams yet", text: "Pick a league, then the teams you follow." })
+    light()
+end sub
+function follows(id as string) as boolean
+    for each t in m.mine
+        if t.id = id then return true
+    end for
+    return false
+end function
+sub light()
+    on = m.top.isInFocusChain()
+    if m.midRow <> invalid then m.midRow.focus(on)
+    if m.views <> invalid then m.views.focus(on and m.up)
+    if m.grid <> invalid then m.grid.focus(on and not m.up)
+end sub
+sub onLit(on as boolean)
+    light()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if k = "back" then return false
+    if k = "OK" and m.midRow <> invalid
+        clearMiddle()
+        enter()
+        return true
+    end if
+    if m.up
+        if k = "left" or k = "right"
+            if m.views.move(pick(k = "left", -1, 1))
+                m.league = m.views.id()
+                heads()
+                if m.grid <> invalid then m.grid.set([])
+                m.teams = []
+                later("load", 250, "load")
+            end if
+        else if (k = "down" or k = "OK") and m.teams.count() > 0
+            m.up = false
+            light()
+        end if
+        return k <> "up"
+    end if
+    if k = "left" or k = "right" or k = "up" or k = "down"
+        if not m.grid.go(k) and times = 0
+            m.up = true
+            light()
+        end if
+        return true
+    end if
+    if k = "OK" then turn(m.grid.item())
+    return k = "OK"
+end function
+sub turn(t as object)
+    t.mine = not t.mine
+    m.grid.slots[m.grid.ix mod m.grid.slots.count()].set(t)
+    list = []
+    for each x in m.mine
+        if x.id <> t.id then list.push(x)
+    end for
+    if t.mine then list.push(t)
+    m.mine = list
+    api("POST", "/live/teams", { "id": t.id, "league": t.league, "follow": t.mine }, onTurned, t)
+end sub
+sub onTurned(res as object, t as object)
+    if not res.ok then toast(res.error)
+end sub

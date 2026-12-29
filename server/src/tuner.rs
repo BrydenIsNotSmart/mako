@@ -126,6 +126,8 @@ pub struct Tuner {
     pub gate: tokio::sync::Mutex<()>,
     /// Little pictures of what can be rewound to, by number
     pictures: Mutex<BTreeMap<i64, Arc<Vec<u8>>>>,
+    /// How well the antenna gets it, for a channel from an antenna
+    pub meter: Mutex<crate::signal::Meter>,
 }
 struct Using { viewing: usize, recording: usize, idle: Instant }
 #[derive(Clone, Copy, PartialEq)]
@@ -160,7 +162,7 @@ impl Tuner {
     /// How the channel itself is doing. `silence` is the longest it sent nothing in the last minutes.
     pub fn report(&self, app: &App) -> Value {
         let (buffered, silence) = { let t = self.tape.lock().unwrap(); (t.edge - t.from(), t.worst().map(|w| w.max(0.0))) };
-        json!({ "channel": self.channel, "name": self.name, "viewers": app.plays.watching(&self.channel), "recording": self.using.lock().unwrap().recording > 0, "buffered": buffered, "kbps": self.kbps.load(Relaxed), "drops": self.drops(), "silence": silence, "video": *self.about.lock().unwrap() })
+        json!({ "channel": self.channel, "name": self.name, "viewers": app.plays.watching(&self.channel), "recording": self.using.lock().unwrap().recording > 0, "buffered": buffered, "kbps": self.kbps.load(Relaxed), "drops": self.drops(), "silence": silence, "video": *self.about.lock().unwrap(), "signal": self.meter.lock().unwrap().json() })
     }
     fn idle(&self) -> Option<Instant> { let u = self.using.lock().unwrap(); (u.viewing + u.recording == 0).then_some(u.idle) }
     pub fn reader(self: &Arc<Self>, from: Mark) -> Reader { Reader { tuner: self.clone(), news: self.news.subscribe(), n: from.n, at: from.at, file: None, head: true } }
@@ -235,13 +237,14 @@ impl Tuner {
             let mut w = Writer::new(self.clone());
             loop {
                 let log = self.dir.join("ffmpeg.log");
-                let got = match live::channel(&app, &self.channel).await { Ok(c) => self.pump(&app, &c, &mut w, &log).await.unwrap_or(0), Err(e) => { return e.1; } };
+                let c = match live::channel(&app, &self.channel).await { Ok(c) => c, Err(e) => { return e.1; } };
+                let got = self.pump(&app, &c, &mut w, &log).await.unwrap_or(0);
                 ever |= got > 0; self.drops.fetch_add(1, Relaxed);
                 if got > 500_000 { fails = 0; } else { fails += 1; }
                 let said = std::fs::read_to_string(&log).unwrap_or_default();
                 tracing::debug!("{} dropped after {got} bytes: {}", self.name, stream::redact(said.lines().last().unwrap_or("no message")));
                 // A provider can take a moment to notice that the last channel was closed, so the first refusal is not final.
-                if (!ever && fails >= 3) || fails >= 9 { return stream::why(&said); }
+                if (!ever && fails >= 3) || fails >= 9 { return match crate::signal::excuse(&app, &c.url).await { Some(e) => e, None => stream::why(&said) }; }
                 tokio::time::sleep(Duration::from_millis((400u64 << fails.min(5)).min(8000))).await;
             }
         };
@@ -521,9 +524,10 @@ pub async fn tune(app: &Arc<App>, channel: &str, why: Why) -> R<Hold> {
     for (_, t) in idle.iter().take(idle.len().saturating_sub(spare)) { map.remove(&t.channel); t.stop().await; }
     let dir = app.cfg.data.join("cache").join(format!("tv-{}", crate::app::random_id(12)));
     tokio::fs::create_dir_all(&dir).await?;
-    let t = Arc::new(Tuner { channel: channel.into(), name: c.name.clone(), source: c.source_id, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default(), pictures: Default::default() });
+    let t = Arc::new(Tuner { channel: channel.into(), name: c.name.clone(), source: c.source_id, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default(), pictures: Default::default(), meter: Default::default() });
     *t.task.lock().unwrap() = Some(tokio::spawn(t.clone().run(app.clone())));
     tokio::spawn(album(app.clone(), Arc::downgrade(&t)));
+    if let Some(a) = crate::signal::aerial(&c.url) { tokio::spawn(crate::signal::follow(app.clone(), a, Arc::downgrade(&t))); }
     let hold = Hold::new(&t, why);
     map.insert(channel.into(), t);
     Ok(hold)
@@ -580,7 +584,7 @@ mod tests {
     }
     fn tuner() -> Arc<Tuner> {
         let dir = std::env::temp_dir().join(format!("mako-test-{}", crate::app::random_id(8))); std::fs::create_dir_all(&dir).unwrap();
-        Arc::new(Tuner { channel: "a".into(), name: "A".into(), source: 1, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default(), pictures: Default::default() })
+        Arc::new(Tuner { channel: "a".into(), name: "A".into(), source: 1, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default(), pictures: Default::default(), meter: Default::default() })
     }
     /// A picture whose content depends on `n`, with sound next to it.
     fn frame(n: i64, clock: i64) -> Vec<u8> {

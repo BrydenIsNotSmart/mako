@@ -117,6 +117,11 @@ function detailsList() as object
     c = k.channel
     if c <> invalid
         r = []
+        if c.signal <> invalid
+            fact(r, "Antenna signal", c.signal.word + ", " + c.signal.quality.toStr() + "% quality", c.signal.bars = 1)
+            fact(r, "Signal strength", c.signal.strength.toStr() + "%")
+            if c.signal.clean < 100 then fact(r, "Picture lost", (100 - c.signal.clean).toStr() + "%", true)
+        end if
         if some(c.kbps) then fact(r, "Coming in at", rateOf(c.kbps))
         fact(r, "Connection lost", pick(c.drops > 0, timesOf(c.drops), "Never"), c.drops > 0)
         if c.silence <> invalid then fact(r, "Longest silence", pick(c.silence < 1, "None", secsOf(c.silence)), c.silence > 20)

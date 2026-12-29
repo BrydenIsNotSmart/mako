@@ -14,6 +14,7 @@
     <field id="from" type="float" />
     <field id="edge" type="float" />
     <field id="behind" type="float" />
+    <field id="signal" type="assocarray" />
     <field id="base" type="integer" />
     <field id="skew" type="float" />
     <field id="subtitle" type="string" />

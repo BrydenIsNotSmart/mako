@@ -73,6 +73,10 @@ CREATE INDEX IF NOT EXISTS programmes_ch ON programmes(ch, start);
 CREATE INDEX IF NOT EXISTS programmes_title ON programmes(title COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS favorites (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, channel_id TEXT NOT NULL, added INTEGER NOT NULL, PRIMARY KEY (user_id, channel_id));
+-- Teams somebody follows. A college or a club has one number for all it plays in, like "ncaa:12".
+CREATE TABLE IF NOT EXISTS teams (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, team TEXT NOT NULL, league TEXT NOT NULL, name TEXT NOT NULL, short TEXT NOT NULL,
+  abbr TEXT NOT NULL, color TEXT NOT NULL, logo TEXT, added INTEGER NOT NULL, PRIMARY KEY (user_id, team));
 CREATE TABLE IF NOT EXISTS rules (
   -- `channel_id` is where it was chosen; with `anywhere` other channels count too. `sid` is the show's number in American guides.
   -- `library_id` is where the videos go: 0 is the recordings folder, and empty is whatever the server is set to. `early` and `late` likewise.

@@ -16,6 +16,8 @@ export function dropped(m: { dropped?: number | null; frames?: number | null }):
   return `${count(m.dropped)}${m.frames ? ` of ${count(m.frames)} (${p < 0.1 ? 'under 0.1' : p.toFixed(1)}%)` : ''}`;
 }
 
+/** Said once when a channel from an antenna starts to break up, so nobody looks for the trouble in the server or the network. */
+export const WEAK = 'The antenna signal is weak, so the picture may break up';
 /** One line of the panel. `bad` marks what explains a stutter. */
 export interface Fact { label: string; value: string; bad?: boolean }
 export interface Facts { title: string; rows: Fact[] }
@@ -44,6 +46,7 @@ export function details(mode: PlaySession['mode'], m: Measured | null, look: Loo
     row('Made in advance', look.ahead != null && mode === 'transcode' && secs(look.ahead), look.ahead != null && look.ahead < 2),
   ]);
   if (c) group('Channel', [
+    row('Antenna signal', c.signal && `${c.signal.word}, ${c.signal.quality}% quality`, c.signal?.bars === 1), row('Signal strength', c.signal && `${c.signal.strength}%`), row('Picture lost', !!c.signal && c.signal.clean < 100 && `${100 - c.signal.clean}%`, true),
     row('Coming in at', c.kbps > 0 && mbps(c.kbps)), row('Connection lost', c.drops ? plural(c.drops, 'time') : 'Never', c.drops > 0),
     row('Longest silence', c.silence != null && (c.silence < 1 ? 'None' : secs(c.silence)), (c.silence ?? 0) > 20), row('Watching', plural(c.viewers, 'viewer')), row('Can rewind', c.buffered > 0 && secs(c.buffered)),
   ]);

@@ -1,6 +1,6 @@
 import { ApiError, type Api } from './api.ts';
 import { cuesAt, parseVtt, type Cue } from './subtitles.ts';
-import type { AirWindow, Caps, Engaged, Marker, Measured, PlayKind, PlaySession, SubTrack } from './types.ts';
+import type { AirWindow, Caps, Engaged, Marker, Measured, PlayKind, PlaySession, Signal, SubTrack } from './types.ts';
 
 /** What a platform has to provide: hls.js and a video element on the web, ExoPlayer or AVPlayer on native. Times are the engine's own, except on live channels: there they are moments on the channel's timeline, read from the playlist's dates. */
 export interface Engine { load(src: { url: string; hls: boolean; live: boolean; start: number; /** How long it goes on from its beginning, 0 when nobody knows */ length: number; /** The sound track in the file, when the file itself is played */ track?: number }): void; play(): void; pause(): void; seek(t: number): void; rate(r: number): void; stop(): void; /** Counted since `load` */ stats?(): Engaged; /** Switches the sound without starting over. */ sound?(track: number): void; /** Draws a subtitle that is a picture, from the file itself. Without this the server draws it in. */ picture?(track: number | null): void; /** Goes on by itself when the server is reached another way */ roams?: boolean }
@@ -12,12 +12,12 @@ export interface PlayState {
   status: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'; error: string; item: Item | null; session: PlaySession | null;
   position: number; buffered: number; duration: number; seeking: number | null;
   /** Live only: the oldest moment that can be watched, the newest, and how far behind it this person is. */
-  from: number; edge: number; behind: number;
+  from: number; edge: number; behind: number; /** Only for a channel from an antenna */ signal: Signal | null;
   subtitle: string | null; loadingSubs: boolean; quality: number; rate: number;
   /** Seconds the subtitles come later, or earlier below zero */ delay: number;
   /** When it turns itself off: a moment in milliseconds, or once this one is over */ sleep: number | 'end' | null;
 }
-const IDLE: PlayState = { status: 'idle', error: '', item: null, session: null, position: 0, buffered: 0, duration: 0, from: 0, edge: 0, behind: 0, seeking: null, subtitle: null, loadingSubs: false, quality: 0, rate: 1, delay: 0, sleep: null };
+const IDLE: PlayState = { status: 'idle', error: '', item: null, session: null, position: 0, buffered: 0, duration: 0, from: 0, edge: 0, behind: 0, signal: null, seeking: null, subtitle: null, loadingSubs: false, quality: 0, rate: 1, delay: 0, sleep: null };
 export const QUALITIES = [{ value: 0, label: 'Original' }, { value: 1080, label: '1080p' }, { value: 720, label: '720p' }, { value: 480, label: '480p' }];
 /** Seconds behind that still count as watching live. */
 export const LATE = 6;
@@ -77,6 +77,8 @@ export class Playback implements EngineEvents {
       if (this.burn !== undefined && !this.drawn && this.engine.picture && s.mode !== 'direct') { this.drawn = true; this.state.session = s; return this.begin(start, seen); }
       this.set({ session: s, duration: s.duration, position: s.start, seeking: null, behind: 0 });
       this.since = s.start; clearInterval(this.ticker); this.follow = !!s.live && start === undefined;
+      // The tuner needs a few seconds before it knows how good the signal is.
+      if (s.live) { this.set({ signal: s.signal ?? null }); setTimeout(() => { if (run === this.run && !s.signal) void this.ping(); }, 5_000); }
       if (s.window) { this.heard(s.window); this.ticker = setInterval(() => this.tick(), 1000); }
       this.engine.load({ url: this.api.url(s.url), hls: s.hls, live: !!s.live, start: s.live ? 0 : Math.max(0, s.start - s.offset), length: s.live ? 0 : Math.max(0, s.duration - s.offset), track: s.mode === 'direct' ? s.audioIndex ?? undefined : undefined });
       if (this.burn !== undefined && !this.drawn) this.engine.picture?.(this.burn);
@@ -114,7 +116,7 @@ export class Playback implements EngineEvents {
     if (!s) return Promise.resolve();
     const stats = this.measured; this.told = `${stats.stalls} ${stats.errors}`;
     // Until the first frame, the position is only a plan.
-    return this.api.post<{ window?: AirWindow; again?: boolean }>(`/play/${s.id}`, { position: this.started || s.live ? position : 0, paused: status === 'paused', stats }, 9_000).then((r) => { if (this.state.session?.id !== s.id) return; if (r?.window) this.heard(r.window); if (r?.again && this.started) this.again(); }).catch((e) => {
+    return this.api.post<{ window?: AirWindow; signal?: Signal | null; again?: boolean }>(`/play/${s.id}`, { position: this.started || s.live ? position : 0, paused: status === 'paused', stats }, 9_000).then((r) => { if (this.state.session?.id !== s.id) return; if (r?.window) this.heard(r.window); if (s.live && (r?.signal ?? null) !== this.state.signal) this.set({ signal: r?.signal ?? null }); if (r?.again && this.started) this.again(); }).catch((e) => {
       // An account that only works at home has left it.
       if (e instanceof ApiError && e.status === 403 && this.state.session?.id === s.id) this.again();
     });
@@ -219,7 +221,7 @@ export class Playback implements EngineEvents {
     // A channel that fell silent gets about a minute, because players give up on it after seven seconds and the server needs longer to call the source again.
     if (gone && this.retries++ < (s.live ? 8 : 3)) { this.carried = 1; this.again(); return; }
     if (s.mode !== 'transcode' && (!gone || s.live)) { this.carried = 1; this.mode = s.mode === 'direct' ? 'remux' : 'transcode'; this.again(); return; }
-    this.errors++; void this.ping(); this.engine.stop(); this.set({ status: 'error', error: s.live ? 'The channel stopped sending video.' : 'This device could not play the video.' });
+    this.errors++; void this.ping(); this.engine.stop(); this.set({ status: 'error', error: s.live ? (this.state.signal?.bars === 1 ? 'The antenna signal is too weak for this channel right now.' : 'The channel stopped sending video.') : 'This device could not play the video.' });
   }
 
   /* Watching together */

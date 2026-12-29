@@ -1,0 +1,207 @@
+import "pkg:/components/lib/ui.bs"
+
+' Games and what else is on right now, in words and as cards.
+
+' "2nd 6:52", "Final", "7:00 PM" or "Tomorrow, 7:00 PM".
+function gameWhen(g as object) as string
+    if g.state = "live" then return pick(some(g.detail), g.detail, "Live")
+    if g.state = "over" then return pick(some(g.detail), g.detail, "Final")
+    if dayOf(g.start) = "Today" then return timeOf(g.start)
+    return dayOf(g.start) + ", " + timeOf(g.start)
+end function
+function gameName(g as object) as string
+    return g.away.short + " at " + g.home.short
+end function
+function airingLine(a as object) as string
+    return a.name + " · " + span(larger(0, a.stop - nowS())) + " left"
+end function
+' A programme that is on, the way the cards want it.
+function airingCard(a as object) as object
+    return { id: a.id, title: a.title, poster: a.art, note: airingLine(a), progress: (nowS() - a.start) / larger(1, a.stop - a.start), airing: a }
+end function
+function teamColor(t as object, alpha as string) as string
+    if some(t.color) then return "0x" + t.color + alpha
+    return "0xffffff14"
+end function
+
+' A team's logo, or the first letters for one that has none here.
+class TeamLogo
+    root as object
+    img as object
+    back as object
+    name as object
+    function new(parent as object, x as dynamic, y as dynamic, s as integer)
+        m.root = group(parent, x, y)
+        m.back = slab(m.root, 0, 0, s, s, s / 2, "0xffffff22")
+        m.name = text(m.root, { s: s * 0.34, w: "700", width: s, h: s, align: "center" })
+        m.img = add(m.root, "Poster", { width: s * 2, height: s * 2, loadWidth: s * 2, loadHeight: s * 2, loadDisplayMode: "scaleToFit" })
+        signed(m.img)
+    end function
+    sub set(t as object)
+        bare = not some(t.logo)
+        m.back.visible = bare
+        m.name.visible = bare
+        m.name.text = pick(some(t.abbr), t.abbr, initialsOf(t.name))
+        u = ""
+        if not bare then u = imageUrl(t.logo, 200)
+        if m.img.uri <> u then m.img.uri = u
+    end sub
+end class
+
+' Two teams in their own colours, how it stands, and where to see it.
+class GameCard
+    root as object
+    art as object
+    label as object
+    when as object
+    dot as object
+    a as object
+    b as object
+    rows as object
+    logo as object
+    channel as object
+    count as object
+    name as object
+    ring as object
+    item as object
+    last as object
+    w as float
+    function new(parent as object, w = 232 as dynamic)
+        h = 134
+        c = colors()
+        m.w = w
+        m.root = group(parent)
+        m.root.scaleRotateCenter = [w, h]
+        face = group(m.root)
+        ' lastCard hides this for the card that leads to all of them.
+        m.art = { root: face }
+        rect(face, 0, 0, w, h, "0x1e212cff")
+        m.a = image(face, "team-a", 0, 0, w, h)
+        m.b = image(face, "team-b", 0, 0, w, h)
+        cut(face, w, h, 12, c.bg)
+        m.label = text(face, { s: 12, c: "0xffffffc8", x: 13, y: 9, width: 100 })
+        m.when = text(face, { s: 12, w: "600", y: 9 })
+        m.dot = slab(face, 0, 14, 7, 7, 3.5, c.live)
+        m.rows = []
+        for i = 0 to 1
+            r = group(face, 13, 32 + i * 32)
+            m.rows.push({ root: r, logo: new TeamLogo(r, 0, 0, 26), name: text(r, { s: 14.5, w: "600", x: 36, h: 26, width: w - 112 }), heart: icon(r, "heart", 0, 7, 12, c.text), score: text(r, { s: 17, w: "700", x: w - 86, h: 26, width: 60, align: "right" }) })
+        end for
+        rect(face, 13, 99, w - 26, 1, "0xffffff1c")
+        m.logo = new Logo(face, 13, 106, 32)
+        m.channel = text(face, { s: 12, c: "0xffffffc8", x: 53, y: 106, h: 21, width: w - 96 })
+        m.count = text(face, { s: 12, w: "600", c: "0xffffffc8", x: w - 43, y: 106, h: 21, width: 30, align: "right" })
+        ' Under the card. Only there because every card has one.
+        m.name = text(m.root, { s: 13, y: h })
+        m.ring = halo(m.root, w, h, 12)
+    end function
+    sub set(g as object)
+        m.item = g
+        if lastCard(m, g, m.w, 134) then return
+        m.a.blendColor = teamColor(pick(some(g.away.color), g.away, g.home), "75")
+        m.b.blendColor = teamColor(pick(some(g.home.color), g.home, g.away), "75")
+        m.when.text = gameWhen(g)
+        x = m.w - 13 - widthOf(m.when)
+        endAt(m.when, m.w - 13, 9 + 0.262 * 6)
+        m.dot.visible = g.state = "live"
+        place(m.dot, x - 13, 14)
+        m.label.width = larger(20, x - 13 - pick(g.state = "live", 20, 8)) * 2
+        m.label.text = pick(some(g.note), g.note, g.leagueName)
+        sides = [g.away, g.home]
+        for i = 0 to 1
+            t = sides[i]
+            r = m.rows[i]
+            r.logo.set(t)
+            ' Its own width first, to put the heart right behind it.
+            r.name.width = 0
+            r.name.text = pick(some(t.rank), strOf(t.rank) + "  ", "") + t.short
+            r.heart.visible = t.mine = true
+            place(r.heart, 43 + smaller(widthOf(r.name), m.w - 112), 7)
+            r.name.width = (m.w - 112) * 2
+            r.score.text = pick(some(t.score), strOf(t.score), "")
+            lost = g.state = "over" and t.won <> true and (g.home.won = true or g.away.won = true)
+            r.root.opacity = pick(lost, 0.62, 1.0)
+        end for
+        m.logo.root.visible = g.on.count() > 0
+        m.channel.text = ""
+        if g.on.count() > 0
+            m.logo.set(g.on[0].id, g.on[0].name, g.on[0].logo)
+            m.channel.text = g.on[0].name
+        end if
+        m.count.text = pick(g.on.count() > 1, "+" + (g.on.count() - 1).toStr(), "")
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.04, 1.04], [1, 1])
+    end sub
+end class
+
+' A show that is on, with a picture as wide as old television.
+class TvCard
+    root as object
+    art as object
+    name as object
+    year as object
+    ring as object
+    item as object
+    last as object
+    function new(parent as object, w = 168 as dynamic)
+        m.root = group(parent)
+        m.art = new Art(m.root, w, true, 10, false, 0.75)
+        m.root.scaleRotateCenter = [w, m.art.h]
+        m.name = text(m.root, { s: 13, w: "600", y: m.art.h + 8, width: w })
+        m.year = text(m.root, { s: 12.5, c: colors().soft, y: m.art.h + 25.5, width: w })
+        m.ring = halo(m.root, w, m.art.h)
+    end function
+    sub set(c as object)
+        m.item = c
+        if lastCard(m, c, m.art.w, m.art.h) then return
+        m.art.set(c.title, c.poster)
+        m.art.progress(c.progress)
+        m.name.text = c.title
+        m.year.text = c.note
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.05, 1.05], [1, 1])
+    end sub
+end class
+
+' A team to follow, or not.
+class TeamCard
+    root as object
+    tint as object
+    logo as object
+    name as object
+    soon as object
+    tick as object
+    ring as object
+    item as object
+    function new(parent as object, w = 113 as dynamic)
+        h = 116
+        c = colors()
+        m.root = group(parent)
+        m.root.scaleRotateCenter = [w, h]
+        slab(m.root, 0, 0, w, h, 12, "0x1e212cff")
+        m.tint = slab(m.root, 0, 0, w, h, 12, "0xffffff14")
+        m.logo = new TeamLogo(m.root, (w - 44) / 2, 11, 44)
+        m.name = text(m.root, { s: 12, w: "600", x: 6, y: 60, width: w - 12, align: "center", lines: 2 })
+        m.soon = text(m.root, { s: 11, c: c.soft, x: 6, y: 95, width: w - 12, align: "center" })
+        m.tick = group(m.root, w - 26, 6)
+        slab(m.tick, 0, 0, 20, 20, 10, c.main)
+        icon(m.tick, "check", 3.5, 3.5, 13, c.onMain)
+        m.ring = halo(m.root, w, h, 12)
+    end function
+    sub set(t as object)
+        m.item = t
+        m.tint.blendColor = teamColor(t, "46")
+        m.logo.set(t)
+        m.name.text = t.name
+        m.soon.text = pick(t.soon = true, "In the guide", "")
+        m.tick.visible = t.mine = true
+    end sub
+    sub focus(on as boolean)
+        m.ring.visible = on
+        m.root.scale = pick(on, [1.05, 1.05], [1, 1])
+    end sub
+end class

@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { airing, clock, day, Epg, filterChannels, nowS, span, tagOf, time, useAct, useApi, useLineup, useMe, usePlayback, useQuiet, useAir, useAirHue, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, span, tagOf, time, useAct, useApi, useLineup, useMe, usePlayback, useQuiet, useAir, useAirHue, useWeakSignal, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
 import { Guide } from '../guide.ts';
 import { createPlayer, fullscreen, isFull, leaveFull, useFull, useNowPlaying } from '../platform.tsx';
-import { AirBar, Middle, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
-import { attempt, Bar, Chips, Dialog, Empty, I, Loading, Logo, prefs, Problem, useHue, useTitleTag } from '../ui.tsx';
+import { AirBar, SignalBars, Middle, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
+import { attempt, Bar, Chips, Dialog, Empty, I, Loading, Logo, prefs, Problem, toast, useHue, useTitleTag } from '../ui.tsx';
 import Dvr, { RecordDialog } from './dvr.tsx';
+import { OnNow } from './on.tsx';
 
-export default function Live() { const { tab } = useParams(); return tab ? <Dvr tab={tab} /> : <Watching />; }
+export default function Live() { const { tab } = useParams(); return tab === 'on' ? <OnNow /> : tab ? <Dvr tab={tab} /> : <Watching />; }
 
 function Watching() {
   const me = useMe().data!, l = useLineup(me.hasLive); useTitleTag('Live TV');
@@ -25,7 +26,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const wake = useAwake(menu || s.status !== 'playing', 2600), box = useRef<HTMLDivElement>(null), page = useRef<HTMLDivElement>(null), guide = useRef<Guide>(null), back = useRef(''), details = useStreamDetails();
   const list = useMemo(() => filterChannels(lineup, filter, favorites, recents, guided), [lineup, filter, favorites, filter.type === 'recent' ? recents : null, guided]);
 
-  const air = useAir(p, epg, s.item?.id === ch?.id ? ch?.guide ?? 0 : 0); useHue(useAirHue(epg, ch?.guide ?? 0, air));
+  const air = useAir(p, epg, s.item?.id === ch?.id ? ch?.guide ?? 0 : 0); useHue(useAirHue(epg, ch?.guide ?? 0, air)); useWeakSignal(p, toast);
   const tune = (c: Channel) => { if (c.id === p.state.item?.id && p.state.status !== 'error') { if (p.state.behind > 6) p.goLive(); return; } back.current = id; setId(c.id); void p.open({ kind: 'channel', id: c.id }); const r = [c.id, ...recents.filter((x) => x !== c.id)].slice(0, 30); setRecents(r); prefs.set('recents', r); };
   const zap = (d: number) => { const at = list.findIndex((c) => c.id === id); if (list.length) tune(list[(at + d + list.length) % list.length]); };
   useEffect(() => { const c = q.get('ch') && lineup.byId.get(q.get('ch')!); if (c) { tune(c); guide.current?.reveal(c.id, false); setQ({}, { replace: true }); } }, [q]);
@@ -61,7 +62,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
         <div className="shade">{air && <AirBar player={player} air={air} />}<div className="ctl-row">
           <button className="ctl keep" onClick={() => p.toggle()} aria-label={playing ? 'Pause' : 'Play'}><I n={playing ? 'pause' : 'play'} /></button><button className="ctl" onClick={() => p.skip(-10)} aria-label="Back 10 seconds" title="Back 10 seconds (←)"><I n="back10" /></button><button className="ctl" disabled={!late} onClick={() => p.skip(30)} aria-label="Forward 30 seconds" title="Forward 30 seconds (→)"><I n="forward30" /></button>
           {air?.restart && <button className="ctl wide" onClick={() => p.seek(p.moment(air.restart!))} aria-label="Start over" title="Start over"><I n="replay" /></button>}<Volume player={player} />
-          <button className={late ? 'live-tag late' : 'live-tag'} onClick={() => p.goLive()} title={late ? 'Jump to live (L)' : 'You are watching live'}><i />{late ? 'Go to live' : 'Live'}</button>{late && <span className="times wide">{clock(air!.behind)} behind</span>}<span className="grow" />
+          <button className={late ? 'live-tag late' : 'live-tag'} onClick={() => p.goLive()} title={late ? 'Jump to live (L)' : 'You are watching live'}><i />{late ? 'Go to live' : 'Live'}</button>{late && <span className="times wide">{clock(air!.behind)} behind</span>}{s.signal && !late && <SignalBars x={s.signal} />}<span className="grow" />
           <SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} details={details} />
           {theater && <button className={`ctl${over ? ' lit' : ''}`} onClick={() => setOver(!over)} aria-label="Guide" title="Guide (G)"><I n="guide" /></button>}
           {player.engine.small && <button className="ctl wide" onClick={player.engine.small} aria-label="Picture in picture" title="Picture in picture"><I n="pip" /></button>}
@@ -74,6 +75,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
     <div className={`guide${over ? ' shown' : ''}`}>
       <div className="filters"><Chips label="Channels">{chip({ type: 'all' }, 'All', lineup.channels.length)}{favorites.length > 0 && chip({ type: 'favorites' }, 'Favorites', favorites.length)}{recents.length > 0 && chip({ type: 'recent' }, 'Recent')}{lineup.groups.length > 1 && lineup.groups.map((g) => chip({ type: 'group', group: g.name }, g.name, g.count))}</Chips>
         {lineup.guided < lineup.channels.length && lineup.guided > 0 && <label className="check wide" title="Only channels that have a schedule"><input type="checkbox" className="tick" checked={guided} onChange={(e) => { setGuided(e.target.checked); prefs.set('guided', e.target.checked); }} />With guide</label>}
+        <Link className="btn quiet" to="/live/on" title="Games, movies and shows that are on now"><I n="tv" /><span className="wide">On now</span></Link>
         <Link className="btn quiet" to="/live/schedule" title="Schedule and recordings"><I n="list" /><span className="wide">Schedule</span></Link>
         <button className="icon-btn wide" onClick={() => { setTall(!tall); prefs.set('tall', !tall); }} aria-pressed={tall} aria-label="Taller guide" title="Taller guide (G)"><I n="expand" /></button></div>
       {!list.length && <div className="none"><h3>Nothing here</h3><p>{filter.type === 'favorites' ? 'Press the heart on a channel to keep it here.' : 'No channels match.'}</p></div>}
@@ -96,12 +98,12 @@ function OnAir({ ch, epg, air, favorite, recorded, open }: { ch: Channel; epg: E
     {next.length > 0 && <ul className="queue">{next.map((x) => <li key={x[0]}><button onClick={() => open(x)}><span>{time(x[1])}</span><b className="cut">{x[3]}</b></button></li>)}</ul>}
   </div>;
 }
-function RecordButton({ c, p, on, main }: { c: Channel; p: ShowRow; on?: Recording['state']; main?: boolean }) {
+export function RecordButton({ c, p, on, main }: { c: Channel; p: ShowRow; on?: Recording['state']; main?: boolean }) {
   const [ask, setAsk] = useState(false), me = useMe().data!; if (!on && !me.record) return null;
   if (on) return <Link className="btn" to={on === 'done' ? '/live/recordings' : '/live/schedule'}><I n="record" />{{ scheduled: 'Will record', recording: 'Recording', saving: 'Saving', done: 'Recorded', failed: '' }[on]}</Link>;
   return <><button className={main ? 'btn main' : 'btn'} onClick={() => setAsk(true)}><I n="record" />Record</button>{ask && <RecordDialog channel={c} programme={{ id: p[0], start: p[1], title: p[3], movie: p[9] === 1, fresh: p[8] == null ? null : p[8] === 1 }} onClose={() => setAsk(false)} />}</>;
 }
-function Showing({ c, p, recorded, onClose, watch, replay, whole }: { c: Channel; p: ShowRow; replay?: () => void; whole?: boolean; recorded?: Recording['state']; onClose: () => void; watch: () => void }) {
+export function Showing({ c, p, recorded, onClose, watch, replay, whole }: { c: Channel; p: ShowRow; replay?: () => void; whole?: boolean; recorded?: Recording['state']; onClose: () => void; watch: () => void }) {
   const full = useProgramme(p[0]), past = p[2] < nowS(), x = airing(p);
   return <Dialog title={p[3]} onClose={onClose}>
     <div className="who"><Logo id={c.id} name={c.name} has={c.logo} big /><div><b>{c.name}</b><span>{day(p[1])}, {time(p[1])} to {time(p[2])}</span></div></div>

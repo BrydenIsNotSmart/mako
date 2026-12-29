@@ -71,6 +71,8 @@ pub struct Settings {
     /// Make pictures for scrubbing.
     pub previews: bool,
     pub guide_hours: i64,
+    /// Scores and logos of teams, from a public scoreboard.
+    pub scores: bool,
     pub radarr: crate::arr::Arr,
     pub sonarr: crate::arr::Arr,
     pub lidarr: crate::arr::Arr,
@@ -88,7 +90,7 @@ impl Default for Settings {
         Settings {
             id: random_id(12), name: "Mako".into(), language: "en-US".into(), tmdb_key: String::new(), remote: false, upnp: true, host: String::new(),
             duckdns_token: String::new(), external_port: 443, public_url: String::new(), remote_kbps: 8000, hardware: "auto".into(),
-            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, record_shows: 0, record_movies: 0, find_ads: false, find_marks: true, previews: true, guide_hours: 12, radarr: Default::default(), sonarr: Default::default(), lidarr: Default::default(), request_limit: 0, subs_key: String::new(), subs_user: String::new(), subs_password: String::new(), alerts: vec![],
+            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, record_shows: 0, record_movies: 0, find_ads: false, find_marks: true, previews: true, guide_hours: 12, scores: true, radarr: Default::default(), sonarr: Default::default(), lidarr: Default::default(), request_limit: 0, subs_key: String::new(), subs_user: String::new(), subs_password: String::new(), alerts: vec![],
         }
     }
 }
@@ -115,6 +117,8 @@ pub struct App {
     pub ads: crate::ads::Ads,
     pub previews: crate::previews::Previews,
     pub finds: crate::discover::Finds,
+    pub signals: crate::signal::Signals,
+    pub games: crate::games::Games,
     pub subtitles: crate::subtitles::Subtitles,
     pub downloads: crate::downloads::Downloads,
     pub listens: crate::listen::Listens,
@@ -174,7 +178,7 @@ impl App {
         let settings: Settings = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
         let plays = crate::stream::Plays::default();
-        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), parties: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), finds: Default::default(), subtitles: Default::default(), downloads: Default::default(), listens: Default::default(), started: now(), again: Default::default() });
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), parties: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), finds: Default::default(), signals: Default::default(), games: Default::default(), subtitles: Default::default(), downloads: Default::default(), listens: Default::default(), started: now(), again: Default::default() });
         app.save_settings(settings).await?;
         Ok(app)
     }

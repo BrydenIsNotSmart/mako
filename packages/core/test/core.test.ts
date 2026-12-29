@@ -4,8 +4,9 @@ import { ApiError, type Api } from '../src/api.ts';
 import { airline, stepAir } from '../src/live.ts';
 import { airedOn, clock, date, facts, midnight, span } from '../src/format.ts';
 import { episodeOf, finished, moved, playOf, recordForm, ruleLine, schedule, startWith, tagOf, turn } from '../src/recording.ts';
+import { findTeams, gameTint, onSections, onViews } from '../src/onnow.ts';
 import { details, dropped } from '../src/details.ts';
-import type { Find, FindFull, Look, Recording, Recordings, Rule } from '../src/types.ts';
+import type { Airing, Game, OnPage, Player, Find, FindFull, Look, Recording, Recordings, Rule, Signal } from '../src/types.ts';
 import { Playback, type Engine } from '../src/playback.ts';
 import { TvLink } from '../src/tvs.ts';
 import { Together } from '../src/together.ts';
@@ -294,4 +295,19 @@ test('what of a show is here', () => {
   assert.equal(show(s(1, 'here', 8), s(2, 'here', 8)), 'On this server'); assert.equal(show(s(1, 'here', 8), s(2, 'coming', 6)), 'Season 1 is on this server'); assert.equal(show(s(1, 'here', 8), s(2, 'here', 8), s(3, 'here', 8), s(4, '')), 'Seasons 1 to 3 are on this server');
   assert.equal(show(s(1, 'partly', 1)), 'Some episodes are on this server'); assert.equal(hereLine({ kind: 'movie', state: 'here', seasons: [] }), 'On this server'); assert.equal(hereLine({ kind: 'show', state: 'coming', seasons: [s(1, 'coming')] }), '');
   assert.equal(seasonLine(s(2, 'coming', 6)), '6 of 8, more on the way'); assert.equal(seasonLine(s(2, 'coming', 6, null)), '6 here, more on the way'); assert.equal(seasonLine(s(2, 'coming')), 'On its way');
+});
+test('antenna signal in the details', () => {
+  const row = (signal: Signal | null) => details('remux', null, { source: {}, sent: {}, kbps: 0, bytes: 0, ahead: null, events: [], channel: { kbps: 0, drops: 0, silence: null, viewers: 1, buffered: 0, signal } } as unknown as Look).find((g) => g.title === 'Channel')!.rows.filter((r) => /signal|Picture/i.test(r.label)).map((r) => [r.label, r.value, !!r.bad]);
+  assert.deepEqual(row(null), []);
+  assert.deepEqual(row({ strength: 74, quality: 71, clean: 100, bars: 3, word: 'Good' }), [['Antenna signal', 'Good, 71% quality', false], ['Signal strength', '74%', false]]);
+  assert.deepEqual(row({ strength: 60, quality: 40, clean: 62, bars: 1, word: 'Breaking up' }), [['Antenna signal', 'Breaking up, 40% quality', true], ['Signal strength', '60%', false], ['Picture lost', '38%', true]]);
+});
+test('what the On now page shows', () => {
+  const team = (id: string, mine = false): Player => ({ id, league: 'nba', name: `${id} town`, short: id, abbr: id.slice(0, 3), color: id === 'x' ? '' : 'ff0000', logo: null, score: null, rank: 0, won: false, mine });
+  const game = (id: string, league: string, state: Game['state'], mine = false, far = false): Game => ({ id, league, state, start: 0, stop: 1, detail: '', note: '', away: team('a', mine), home: team('b'), on: [], far });
+  const air = { title: 'A' } as Airing, d: OnPage = { scores: true, teams: [], leagues: [{ id: 'nfl', name: 'NFL' }, { id: 'nba', name: 'NBA' }], games: [game('1', 'nba', 'live'), game('2', 'nba', 'live', true), game('3', 'nfl', 'next'), game('4', 'nfl', 'next', true, true)], rows: [{ id: 'sports', title: 'More sports', items: [air] }, { id: 'movies', title: 'Movies', items: [air] }, { id: 'factual', title: 'Documentaries', items: [air] }] };
+  const look = (view: string) => onSections(d, view).map((s) => `${s.id}:${s.kind === 'games' ? s.items.map((g) => g.id).join('') : s.items.length}`);
+  assert.deepEqual(look(''), ['mine:24', 'live:1', 'movies:1', 'next:3', 'sports:1', 'factual:1']); assert.deepEqual(look('sports'), ['mine:24', 'nfl:3', 'nba:12', 'sports:1']); assert.deepEqual(look('movies'), ['movies:1']);
+  assert.deepEqual(onViews(d).map((v) => v.id), ['', 'sports', 'movies', 'factual']); assert.deepEqual(onViews({ ...d, games: [], rows: [] }).map((v) => v.id), ['']);
+  assert.deepEqual(findTeams([team('ab'), team('cd')], ' AB ').map((t) => t.id), ['ab']); assert.equal(gameTint(d.games[0])[0], '#861218'); assert.equal(gameTint({ ...d.games[0], away: team('x'), home: team('x') })[0], '#262a38');
 });

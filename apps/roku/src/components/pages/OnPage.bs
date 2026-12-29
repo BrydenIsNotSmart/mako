@@ -1,0 +1,439 @@
+import "pkg:/components/lib/dvr.bs"
+
+' What is on right now: games with their teams, then movies and shows by kind.
+sub init()
+    text(m.top, { t: "On now", s: 26, w: "800", x: 40, y: 28 })
+    m.view = ""
+    m.on = "views"
+    m.views = new Strip(m.top, 150, 27, 610, "chip")
+    m.team = new Strip(m.top, 780, 25, 140)
+    m.hasTeam = false
+    m.body = group(m.top)
+    m.rails = []
+    m.row = 0
+    m.sheetFor = ""
+end sub
+sub enter()
+    if m.data = invalid then spin()
+    load()
+    api("GET", "/recordings", invalid, onRecordings)
+end sub
+sub leave()
+    never("load")
+    never("rest")
+end sub
+sub load()
+    api("GET", "/live/on", invalid, onList, invalid, { timeout: 60000 })
+end sub
+sub onRecordings(res as object, ctx as dynamic)
+    if res.ok then m.recData = res.data
+end sub
+sub onList(res as object, ctx as dynamic)
+    if m.top.visible then later("load", 20000, "load")
+    if not res.ok
+        if m.data = invalid then middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        return
+    end if
+    first = m.data = invalid
+    m.data = res.data
+    m.leagues = {}
+    for each l in m.data.leagues
+        m.leagues[l.id] = l.name
+    end for
+    heads()
+    show()
+    if first and not empty() then m.on = "rows"
+    light()
+end sub
+' The choices on top, and the button for the teams.
+sub heads()
+    items = [{ id: "", label: "All" }]
+    sport = m.data.games.count() > 0
+    for each r in m.data.rows
+        if r.id = "sports" then sport = true
+    end for
+    if sport then items.push({ id: "sports", label: "Sports" })
+    for each r in m.data.rows
+        if r.id <> "sports" then items.push({ id: r.id, label: pick(r.id = "factual", "Documentaries", r.title) })
+    end for
+    known = false
+    for each it in items
+        it.on = it.id = m.view
+        if it.on then known = true
+    end for
+    if not known
+        m.view = ""
+        items[0].on = true
+    end if
+    m.views.set(items)
+    if m.on <> "views" then m.views.choose(m.view)
+    m.hasTeam = m.data.scores = true
+    m.team.root.visible = m.hasTeam
+    m.team.set([{ id: "teams", icon: "heart", label: pick(m.data.teams.count() > 0, "Your teams", "Choose teams"), quiet: true }])
+    place(m.team.root, 920 - m.team.span + 8, 25)
+    if m.on = "teams" and not m.hasTeam then m.on = "views"
+end sub
+function empty() as boolean
+    return m.rails.count() = 0 and m.grid = invalid
+end function
+
+' ---- What there is ----
+
+function cardsOf(items as object) as object
+    out = []
+    for each a in items
+        out.push(airingCard(a))
+    end for
+    return out
+end function
+' Games that fit, with the name of their league unless the row says it already.
+function gamesOf(what as string) as object
+    out = []
+    for each g in m.data.games
+        ours = g.away.mine = true or g.home.mine = true
+        yes = false
+        if what = "mine"
+            yes = ours
+        else if what = "live"
+            yes = not ours and g.far <> true and g.state <> "next"
+        else if what = "next"
+            yes = not ours and g.far <> true and g.state = "next"
+        else
+            yes = g.far <> true and g.league = what
+        end if
+        if yes
+            c = {}
+            c.append(g)
+            c.leagueName = ""
+            if what <> g.league and m.leagues[g.league] <> invalid then c.leagueName = m.leagues[g.league]
+            out.push(c)
+        end if
+    end for
+    return out
+end function
+sub addGames(rows as object, id as string, title as string, more = "" as string)
+    items = gamesOf(id)
+    if items.count() = 0 then return
+    if more <> "" then items.push({ id: "all", all: true, view: more })
+    rows.push({ id: id, title: title, kind: "game", items: items })
+end sub
+sub addRow(rows as object, r as object)
+    items = cardsOf(r.items)
+    items.push({ id: "all", all: true, view: r.id })
+    rows.push({ id: r.id, title: r.title, kind: pick(r.id = "movies", "poster", "tv"), items: items })
+end sub
+sub show()
+    clearMiddle()
+    if m.view <> "" and m.view <> "sports"
+        for each r in m.data.rows
+            if r.id = m.view then showGrid(cardsOf(r.items), pick(r.id = "movies", "poster", "tv"))
+        end for
+        return
+    end if
+    rows = []
+    addGames(rows, "mine", "Your teams")
+    if m.view = "sports"
+        for each l in m.data.leagues
+            addGames(rows, l.id, l.name)
+        end for
+        for each r in m.data.rows
+            if r.id = "sports" then rows.push({ id: r.id, title: r.title, kind: "tv", items: cardsOf(r.items) })
+        end for
+    else
+        addGames(rows, "live", "Games on now", "sports")
+        for each r in m.data.rows
+            if r.id = "movies" or r.id = "series" then addRow(rows, r)
+        end for
+        addGames(rows, "next", "Coming up", "sports")
+        for each r in m.data.rows
+            if r.id <> "movies" and r.id <> "series" then addRow(rows, r)
+        end for
+    end if
+    showRows(rows)
+end sub
+sub wipeBody()
+    m.body.removeChildrenIndex(m.body.getChildCount(), 0)
+    m.rails = []
+    m.row = 0
+    m.grid = invalid
+    m.list = invalid
+end sub
+sub showGrid(items as object, kind as string)
+    if m.grid = invalid
+        wipeBody()
+        m.grid = new Grid(m.top, m.body, 76, kind)
+        m.grid.set(items)
+    else
+        ' The one with the remote stays where it is, even when others came and went.
+        was = invalid
+        if m.grid.items.count() > 0 then was = m.grid.item().id
+        for i = 0 to items.count() - 1
+            if was <> invalid and items[i].id = was then m.grid.ix = i
+        end for
+        m.grid.set(items, true)
+    end if
+end sub
+sub showRows(rows as object)
+    if rows.count() = 0
+        wipeBody()
+        middle({ title: "Nothing to show", text: "The guide has nothing for right now. The channels themselves may still be on." })
+        m.on = "views"
+        return
+    end if
+    ' The same rows as before only get new contents, so nothing moves under the remote.
+    same = m.list <> invalid and rows.count() = m.rails.count()
+    if same
+        for i = 0 to rows.count() - 1
+            if m.rails[i].id <> rows[i].id then same = false
+        end for
+    end if
+    if same
+        for i = 0 to rows.count() - 1
+            m.rails[i].line.update(rows[i].items)
+        end for
+        return
+    end if
+    here = ""
+    if m.rails.count() > 0 then here = m.rails[m.row].id
+    wipeBody()
+    clip = group(m.body, 0, 72)
+    clip.clippingRect = [0, 0, 1920, 936]
+    m.list = group(clip)
+    m.slide = new Slide(m.top, m.list)
+    y = 0
+    for each r in rows
+        line = new Rail(m.top, m.list, r.kind, r.title, r.items, y)
+        m.rails.push({ id: r.id, line: line })
+        if r.id = here then m.row = m.rails.count() - 1
+        y += line.h
+    end for
+    m.slide.go(0, -m.rails[m.row].line.y, true)
+    near()
+end sub
+' Rows are drawn when they are about to be seen.
+sub near()
+    for i = larger(0, m.row - 1) to smaller(m.row + 1, m.rails.count() - 1)
+        m.rails[i].line.build()
+    end for
+    later("rest", 200, "drawRest")
+end sub
+sub drawRest()
+    for i = 0 to smaller(m.row + 3, m.rails.count() - 1)
+        m.rails[i].line.build()
+    end for
+end sub
+
+' ---- The remote ----
+
+sub light()
+    if m.views = invalid then return
+    on = m.top.isInFocusChain()
+    if m.midRow <> invalid then m.midRow.focus(on)
+    m.views.focus(on and m.on = "views")
+    m.team.focus(on and m.on = "teams")
+    if m.grid <> invalid then m.grid.focus(on and m.on = "rows")
+    if m.rails.count() > 0 then m.rails[m.row].line.focus(on and m.on = "rows")
+end sub
+sub onLit(on as boolean)
+    light()
+end sub
+sub choose(id as string, down = false as boolean)
+    m.view = id
+    wipeBody()
+    m.on = pick(down, "rows", "views")
+    heads()
+    m.views.choose(id)
+    show()
+    light()
+end sub
+function onKey(k as string, times as integer) as boolean
+    if k = "OK" and m.midRow <> invalid
+        clearMiddle()
+        enter()
+        return true
+    end if
+    if m.data = invalid or k = "back" then return false
+    if m.on <> "rows"
+        if k = "down" and not empty()
+            m.on = "rows"
+            light()
+        else if m.on = "teams"
+            if k = "left" or k = "right"
+                m.on = "views"
+                if k = "right" then choose("") else light()
+            end if
+            if k = "OK" then go("Teams", {})
+        else if k = "left" or k = "right"
+            if m.views.move(pick(k = "left", -1, 1))
+                choose(m.views.id())
+            else if m.hasTeam and times = 0
+                ' Left of the first one is a shortcut, like in the guide.
+                m.on = "teams"
+                light()
+            end if
+        end if
+        return k <> "up"
+    end if
+    if m.grid <> invalid
+        if k = "left" or k = "right" or k = "up" or k = "down"
+            if not m.grid.go(k) and times = 0
+                m.on = "views"
+                light()
+            end if
+            return true
+        end if
+        return press(k, m.grid.item())
+    end if
+    r = m.rails[m.row].line
+    if k = "left" or k = "right"
+        r.step(pick(k = "left", -1, 1))
+        return true
+    end if
+    if k = "up" or k = "down"
+        n = m.row + pick(k = "up", -1, 1)
+        if n < 0
+            if times = 0
+                m.on = "views"
+                light()
+            end if
+            return true
+        end if
+        if n >= m.rails.count() then return true
+        r.focus(false)
+        m.row = n
+        near()
+        m.slide.go(0, -m.rails[n].line.y)
+        light()
+        return true
+    end if
+    return press(k, r.item())
+end function
+function press(k as string, c as object) as boolean
+    if k <> "OK" and k <> "hold" and k <> "play" then return false
+    if c.all = true
+        choose(c.view, true)
+        return true
+    end if
+    if c.airing <> invalid
+        if k = "hold" then airingSheet(c.airing) else watch(c.id)
+        return true
+    end if
+    if k <> "hold" and c.state <> "over" and c.on.count() = 1 and c.on[0].start <= nowS() then watch(c.on[0].id) else gameSheet(c)
+    return true
+end function
+sub watch(id as string)
+    go("Live", { ch: id })
+end sub
+
+' ---- Panels ----
+
+function isRecorded(id as string, start as integer) as boolean
+    if m.recData = invalid then return false
+    for each r in m.recData.recordings
+        if r.channelId = id and r.start = start and r.state <> "failed" then return true
+    end for
+    return false
+end function
+sub airingSheet(a as object)
+    m.sheetFor = "airing"
+    m.place = [a]
+    m.movie = a.movie = true
+    words = [{ t: a.name + " · " + timeOf(a.start) + " to " + timeOf(a.stop), soft: true }]
+    said = joined([episodeOf({ season: a.season, episode: a.episode, date: "" }), a.sub])
+    if said <> "" then words.push({ t: said, s: 14 })
+    items = [{ id: "watch:0", icon: "play", label: "Watch " + a.name }]
+    recordLine(items, a, 0, "Record", "")
+    sheet({ title: a.title, text: words, items: items })
+end sub
+sub recordLine(items as object, o as object, i as integer, label as string, hint as string)
+    if m.global.me.record = false or o.stop <= nowS() then return
+    if isRecorded(o.id, o.start)
+        items.push({ id: "recs", icon: "record", label: "Already being recorded", hint: "See it in the schedule" })
+    else
+        items.push({ id: "rec:" + i.toStr(), icon: "record", label: label, hint: hint })
+    end if
+end sub
+sub gameSheet(g as object, first = "" as string)
+    m.sheetFor = "game"
+    m.game = g
+    m.place = g.on
+    m.movie = false
+    n = nowS()
+    words = []
+    if some(g.away.score) and some(g.home.score) then words.push({ t: g.away.short + " " + strOf(g.away.score) + ", " + g.home.short + " " + strOf(g.home.score), s: 17 })
+    league = ""
+    if m.leagues[g.league] <> invalid then league = m.leagues[g.league]
+    words.push({ t: joined([gameWhen(g), league, g.note]), soft: true })
+    items = []
+    for i = 0 to g.on.count() - 1
+        o = g.on[i]
+        if o.start <= n then items.push({ id: "watch:" + i.toStr(), icon: "play", label: "Watch " + o.name, hint: joined(["Until " + timeOf(o.stop), o.note]) })
+    end for
+    many = g.on.count() > 1
+    for i = 0 to g.on.count() - 1
+        o = g.on[i]
+        recordLine(items, o, i, pick(many, "Record " + o.name, "Record"), pick(o.start > n, joined([dayOf(o.start) + ", " + timeOf(o.start), pick(many, "", o.name), o.note]), ""))
+    end for
+    if m.data.scores = true
+        for each side in ["away", "home"]
+            t = g[side]
+            if some(t.id) then items.push({ id: "team:" + side, icon: "heart", label: pick(t.mine = true, "Stop following ", "Follow ") + t.short })
+        end for
+    end if
+    if items.count() = 0 then items.push({ id: "", label: "Close" })
+    sheet({ title: gameName(g), text: words, items: items, first: first })
+end sub
+sub onSheet(id as string)
+    if m.sheetFor = "record"
+        howAnswered(id)
+        return
+    end if
+    if left(id, 6) = "watch:" then watch(m.place[val(mid(id, 7), 10)].id)
+    if left(id, 4) = "rec:"
+        m.spot = m.place[val(mid(id, 5), 10)]
+        if m.recData = invalid
+            saveIt(false, {})
+            return
+        end if
+        m.how = startWith(m.recData, m.movie, m.spot.fresh <> invalid)
+        m.sheetFor = "record"
+        askHow("one")
+    end if
+    if id = "recs" then go("Recordings", {})
+    if left(id, 5) = "team:"
+        side = mid(id, 6)
+        t = m.game[side]
+        t.mine = not (t.mine = true)
+        api("POST", "/live/teams", { "id": t.id, "league": t.league, "follow": t.mine }, onFollowed, pick(t.mine, "You follow " + t.name, "You no longer follow " + t.name))
+    end if
+end sub
+sub onFollowed(res as object, words as string)
+    toast(pick(res.ok, words, res.error))
+    load()
+end sub
+sub askHow(first as string)
+    sheet(recordSheet(m.recData, m.spot.title, m.how, m.movie, m.spot.name, first))
+end sub
+sub howAnswered(id as string)
+    if left(id, 4) = "ask:"
+        turnAsk(m.recData, mid(id, 5), m.how, m.movie, m.spot.name)
+        askHow(id)
+        return
+    end if
+    m.sheetFor = ""
+    if id = "one" or id = "all" then saveIt(id = "all", optionBody(m.how, id = "all"))
+end sub
+sub saveIt(all as boolean, how as object)
+    o = m.spot
+    words = pick(all, o.title + " is recorded from now on", pick(o.start <= nowS(), "Recording " + o.title, o.title + " will be recorded"))
+    api("POST", "/recordings", { "channel": o.id, "programme": o.programme, "series": all, "options": how }, onSaved, words)
+end sub
+sub onSaved(res as object, words as string)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    if res.data <> invalid and some(res.data.clash) then words = "Planned, but it will probably be missed. " + res.data.clash
+    toast(words)
+    api("GET", "/recordings", invalid, onRecordings)
+end sub

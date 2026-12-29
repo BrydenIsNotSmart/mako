@@ -29,8 +29,9 @@ sub guideInit(parent as object, y as integer)
     g.cells = group(cells)
     for i = 0 to 5
         r = { ix: -1, side: group(names, 40, 0), line: group(g.cells), cells: {}, spare: [], white: false }
-        r.ring = add(r.side, "Poster", { uri: shape("thin", corner(7) + 2), translation: [-6, 0], width: 112, height: 78, blendColor: m.C.main, visible: false })
         r.logo = new Logo(r.side, 0, 9, 50, m.C.bg)
+        ' After the logo, whose rounded corners are painted over what is behind it.
+        r.ring = add(r.side, "Poster", { uri: shape("thin", corner(7) + 3), translation: [-6, 12], width: 112, height: 77, blendColor: m.C.main, visible: false })
         r.name = text(r.side, { s: 12.5, w: "600", x: 59, width: 119, lines: 2 })
         r.name.lineSpacing = 1
         r.num = text(r.side, { s: 11.5, c: m.C.soft, x: 59 })
