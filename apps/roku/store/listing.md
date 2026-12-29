@@ -15,9 +15,9 @@ What to enter at [developer.roku.com](https://developer.roku.com) under Develope
 | Needs internet | Yes |
 | Customer sign-in | Yes, on the TV. No sign-up or payment with us |
 | Making money | I will not be monetizing |
-| Privacy policy | https://github.com/BrydenIsNotSmart/mako/blob/main/docs/privacy.md |
-| Terms, if required | https://github.com/BrydenIsNotSmart/mako/blob/main/LICENSE |
-| Support | https://github.com/BrydenIsNotSmart/mako/blob/main/docs/support.md |
+| Privacy policy | https://makoserver.org/privacy |
+| Terms, if required | https://makoserver.org/terms |
+| Support | https://makoserver.org/support |
 | Minimum firmware | 15.1.0. The app needs this because of `rsg_version=1.3` |
 
 ## Description on the device (245 of 300 characters)

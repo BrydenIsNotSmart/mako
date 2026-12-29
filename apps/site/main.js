@@ -104,7 +104,7 @@ function draw(changed) {
   screen_.classList.toggle('on-home', mode === 'home'); $('home').inert = mode !== 'home'; $('osd').inert = mode === 'home';
   $('backdrop').src = `media/${c.id}.webp`; $('h-title').textContent = c.title; $('h-meta').textContent = c.meta; $('h-text').textContent = c.text;
   all('button', $('posters')).forEach((p, i) => p.classList.toggle('on', i === focus));
-  tint($('top'), c.hue); if (picked === null) tint(root, c.hue);
+  tint($('top'), c.hue); if (picked === null && scrollY < stage.offsetHeight - innerHeight / 2) tint(root, c.hue);
   if (tick) $('say').textContent = mode === 'home' ? `Home. ${c.title}` : `${live ? `Channel ${line}. ` : ''}${c.title}`;
 }
 
@@ -127,6 +127,9 @@ scrub.addEventListener('keydown', (e) => {
 });
 setInterval(() => { tick++; if (mode === 'live' && paused) behind = Math.min(KEPT, behind + 0.25); if (inView && mode !== 'home') draw(); }, 250);
 new IntersectionObserver(([e]) => { inView = e.isIntersecting; run(); }).observe($('sticky'));
+// Further down, every part of the page has a colour of its own, until somebody picks one.
+const parts = new IntersectionObserver((l) => l.forEach((e) => { if (e.isIntersecting && picked === null) tint(root, e.target === $('top') ? now().hue : Number(e.target.dataset.hue)); }), { rootMargin: '-50% 0px -50% 0px' });
+all('.stage, [data-hue]').forEach((e) => parts.observe(e));
 
 /* ---------- From the whole window to a TV ---------- */
 const nav = $('nav'), hero = $('hero'), says = $('says'), phone = $('phone'), stand = $('stand'), stage = $('top');
@@ -170,30 +173,30 @@ hero.addEventListener('focusin', () => { if (scrollY > innerHeight * 0.3) scroll
 /* ---------- The guide ---------- */
 const GUIDE = [
   ['Movies, shows', [
-    [2, 'Skip intro', 'Mako listens for the music a season’s episodes share and looks for the credits. Everyone can skip both, or have them skipped without asking. Your files are never changed.', 'skipping-intros-and-credits'],
     [2, 'Pictures while you scrub', 'Move along the bar and see where you would land, on the web, phones and TVs. The pictures are ready before you ask for them.', 'pictures-while-scrubbing'],
     [2, 'Collections', 'Films that belong together gather by themselves, in story order. The parts you’re missing are there too, one tap away from a request.', 'collections'],
+    [2, 'Trailers and extras', 'Featurettes, deleted scenes and trailers next to a film get a row of their own on its page.', 'trailers-and-extras'],
     [2, 'Subtitles', 'Find them in your language from inside the player, move them earlier or later, and make them as large as you like.', 'subtitles-from-the-internet']]],
   ['Live TV', [
-    [3, 'Rewind live TV', 'Pause, go back, start the show over or jump to live. An open channel keeps its last 90 minutes, or as many as you choose.', 'live-tv'],
-    [3, 'One connection for everybody', 'Ten people on one channel use one connection to the provider, or one tuner. Bring an M3U playlist, an Xtream login or an HDHomeRun.', 'live-tv'],
-    [2, 'Game day', 'See every game on your channels with the score and where to watch it. Follow your teams and their games come first.', 'live-tv']]],
+    [3, 'Bring your own channels', 'An M3U playlist, an Xtream login or an HDHomeRun tuner. Guides named in a playlist are found by themselves.', 'live-tv'],
+    [3, 'Antenna signal', 'See how well each channel comes in, weakest first, and measure again after you move the antenna. If the picture breaks up, you know whether it’s the signal.', 'live-tv'],
+    [2, 'On right now', 'Movies, shows, news and kids’ programs that are on at this moment, with their artwork and how long they still take.', 'live-tv']]],
   ['Recording', [
     [2, 'Record the series', 'New episodes only or repeats too, on one channel or any. Episodes you already have are left out.', 'recording'],
     [3, 'Straight into your library', 'Recordings land in your TV or movie library with the right names, and join the seasons that are already there.', 'recording'],
-    [3, 'Skip the commercials', 'Mako can look for the breaks after recording and offers to skip them. Nothing is cut from the file.', 'recording']]],
+    [3, 'Late to the show', 'Press Record halfway through, and the part you missed is included, as long as the channel was already open.', 'recording']]],
   ['Music', [
     [3, 'Lyrics that keep up', 'They move along with the song, from a file next to it, the song itself or LRCLIB.', 'music'],
     [2, 'Original first', 'FLAC stays FLAC wherever the device can play it. Choose something smaller when you want to save data.', 'music'],
     [3, 'Mixes from your own shelf', 'Made on your server from what you have and what you play. When the queue ends, music like it can go on.', 'music']]],
   ['Everyone', [
-    [3, 'Watch together', 'Browsers, phones and TVs show the same moment. Anyone can pause, and when somebody’s connection stalls, the others wait for them.', 'watching-together'],
-    [3, 'Ask for something new', 'Discover shows what you don’t have yet. A request goes to Radarr, Sonarr or Lidarr, and Mako tells you when it’s ready.', 'discover-and-requests'],
-    [2, 'Your year', 'Hours, favorites, longest run and one word for how you watch. Only you can see yours.', 'your-year']]],
-  ['House rules', [
-    [2, 'Limits for kids', 'Set an age for each person, and what they may record, download or request.', 'for-the-owner'],
+    [2, 'Playlists', 'Movies and episodes in any order, played one after the other or shuffled. Keep a list to yourself or share it with the family.', 'playlists-and-shuffle'],
     [3, 'Downloads for the road', 'Take the original or a smaller copy. The Android app plays it without a connection and tells the server later how far you got.', 'downloads'],
-    [3, 'Away from home', 'Off until you turn it on. Mako then opens one port and gets a real certificate, or uses the tunnel you already have.', 'away-from-home']]],
+    [3, 'Limits for kids', 'Set an age for each person, and what they may record, download or request.', 'for-the-owner']]],
+  ['The owner', [
+    [2, 'Stream details', 'Open any stream to see what the server sends, why it’s converted, and every wait or dropped frame so far.', 'stream-details-in-the-player'],
+    [3, 'Away from home', 'Off until you turn it on. Mako then opens one port and gets a real certificate, or uses the tunnel you already have.', 'away-from-home'],
+    [3, 'Notifications', 'A message on Discord, on your phone through ntfy or to a web hook when something is new, recorded or in trouble.', 'notifications']]],
 ];
 const epg = $('epg'), begin = new Date(); begin.setMinutes(begin.getMinutes() < 30 ? 0 : 30, 0, 0);
 const hour = (d) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });

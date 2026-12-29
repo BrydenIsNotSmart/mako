@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en" style="--hue:246">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy | Mako</title>
+<meta name="description" content="What Mako keeps, where it keeps it, and who can see it. The makers of Mako collect nothing about you.">
+<meta name="theme-color" content="#0b1526">
+<link rel="canonical" href="https://makoserver.org/privacy">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mark" viewBox="9.3 9 46 46"><path fill="#f4f6fb" fill-rule="evenodd" d="M12 16.970A7 7 0 0 1 22.430 10.870L49.150 25.900A7 7 0 0 1 49.150 38.100L22.430 53.130A7 7 0 0 1 12 47.030zM15.300 45.500C17.600 34.800 23 25.800 34.300 22.600c1.100-.3 1.800.9 1 1.700C31.200 28.800 30.300 37 34 45.500z"/><path fill="var(--logo)" d="M12 41.600C15.870 41.600 16.730 44 20.600 44C24.470 44 25.330 41.600 29.200 41.600C33.070 41.600 33.930 44 37.800 44C38.140 44 38.460 43.980 38.760 43.950L22.430 53.130A7 7 0 0 1 12 47.030z"/></symbol></svg>
+<header class="nav solid">
+  <a class="brand" href="./" aria-label="Mako, to the start page"><svg><use href="#mark"/></svg><span>Mako</span></a>
+  <nav aria-label="Site"><a class="wide" href="./#together">Features</a><a href="https://github.com/BrydenIsNotSmart/mako">GitHub</a><a class="btn main slim" href="./#get">Get Mako</a></nav>
+</header>
+<main class="doc">
+<h1>Privacy</h1>
+<p class="when">Last changed December 29, 2026</p>
+<p class="short">The people who make Mako do not collect anything about you. There is no Mako account and no Mako cloud. The apps have no ads, no analytics and no tracking.</p>
+<p>Mako plays movies, shows, music and live TV from a server that you, or somebody you know, runs at home. This page covers the Mako apps for Android, Android TV, Roku, Samsung and LG TVs, Windows, macOS, Linux and the web, the Mako server, and this website.</p>
+
+<h2>The apps</h2>
+<ul>
+<li><b>They talk to the Mako server you choose.</b> To find it, an app looks for Mako servers on your home network. Artwork and video come from that server too.</li>
+<li><b>What an app keeps on your device:</b> the address of your server, a key that keeps you signed in, your name on that server, your settings, and any downloads you made. Your password is sent to your server to sign in and is not kept by the app.</li>
+<li><b>What it sends to your server:</b> a name for the device and what it can play, what you watch or listen to and how far you got, how well it played, and what you choose, such as favorites, ratings, requests and settings. Your server uses this to continue where you stopped and to send the right video.</li>
+<li><b>Photos:</b> only if you choose one as your profile picture. The server keeps a small square of it and nothing else that was in the file, such as where it was taken.</li>
+<li><b>Voice:</b> the apps do not record sound. On a Roku, the Roku itself turns what you say into text, and Mako receives only the text.</li>
+<li><b>Updates:</b> the desktop and Android apps from our downloads ask GitHub whether there is a new version. That says nothing about you or your server beyond what every internet request shows, such as your internet address. You can turn it off in the settings of the app.</li>
+<li><b>Trailers:</b> when you play one that is on YouTube, your device loads it from YouTube, and <a href="https://policies.google.com/privacy">Google’s privacy policy</a> applies.</li>
+</ul>
+
+<h2>Your Mako server</h2>
+<p>Everything the server knows is on the computer it runs on: accounts, what was played, settings and the library. Passwords are kept only as a hash, which cannot be turned back into the password. We cannot see any of it.</p>
+<p><b>Whoever runs the server can see what the people on it watched</b> and on which device. If the server isn’t yours, that person is responsible for your data on it, so ask them about it.</p>
+<p>On the home network, apps and server talk without encryption. Remote access that Mako sets up is always encrypted (HTTPS).</p>
+
+<h2>Who the server talks to</h2>
+<p>To find artwork, descriptions, scores and lyrics, the server asks other services about the titles in the library. Which ones depends on what is there and what is switched on: The Movie Database, TVmaze, TheTVDB, fanart.tv, MusicBrainz, the Cover Art Archive, ListenBrainz, Lidarr, Deezer, Wikipedia, Wikidata, LRCLIB, OpenSubtitles, YouTube for pictures of trailers, and ESPN. They see the internet address of the server and what is asked for, never who is watching. ESPN is only asked for whole leagues, never for the teams somebody follows. OpenSubtitles also gets a fingerprint of the file, to find subtitles that fit.</p>
+<p>These are used only if the owner sets them up:</p>
+<ul>
+<li>A TV provider or tuner, for live channels.</li>
+<li>Radarr, Sonarr and Lidarr, for requests.</li>
+<li>Let’s Encrypt and DuckDNS, for access away from home. They learn the internet address of the server and the name it is reached by.</li>
+<li>Discord, ntfy or a web hook, for notifications. Those messages can contain titles and the name of the person who asked for something.</li>
+</ul>
+
+<h2>How long data stays, and how to delete it</h2>
+<ul>
+<li><b>On your device:</b> signing out removes the key. Removing the app removes everything it kept.</li>
+<li><b>On the server:</b> your account and history stay until the owner deletes them. The owner can clear a history or remove an account with everything that belongs to it, at any time, in Mako’s settings.</li>
+<li><b>With us:</b> there is nothing to delete, because we have nothing.</li>
+</ul>
+
+<h2>This website</h2>
+<p>This site sets no cookies and counts no visitors. It is hosted by GitHub, which sees your internet address when you open it and may log it for security, as described in <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub’s privacy statement</a>. The download section also asks GitHub which version is the newest.</p>
+
+<h2>Children</h2>
+<p>Mako is not aimed at children under 13. We do not collect data about anybody, children included. The owner of a server can set an age limit for each person on it.</p>
+
+<h2>Changes and questions</h2>
+<p>When this page changes, the date at the top changes too, and <a href="https://github.com/BrydenIsNotSmart/mako/commits/main/apps/site/privacy.html">every version is public</a>. For questions, see <a href="support">support</a>.</p>
+</main>
+<footer class="wrap"><nav aria-label="Links"><div><b>Mako</b><a href="./">Start page</a><a href="https://github.com/BrydenIsNotSmart/mako/releases">All versions</a><a href="https://github.com/BrydenIsNotSmart/mako">Source code</a></div><div><b>Help</b><a href="support">Support</a><a href="https://github.com/BrydenIsNotSmart/mako#readme">Documentation</a></div><div><b>Legal</b><a href="privacy">Privacy</a><a href="terms">Terms</a><a href="https://github.com/BrydenIsNotSmart/mako/blob/main/LICENSE">License</a></div></nav></footer>
+</body>
+</html>
