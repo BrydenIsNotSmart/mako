@@ -195,7 +195,7 @@ const GUIDE = [
     [3, 'Limits for kids', 'Set an age for each person, and what they may record, download or request.', 'for-the-owner']]],
   ['The owner', [
     [2, 'Stream details', 'Open any stream to see what the server sends, why it’s converted, and every wait or dropped frame so far.', 'stream-details-in-the-player'],
-    [3, 'Away from home', 'Off until you turn it on. Mako then opens one port and gets a real certificate, or uses the tunnel you already have.', 'away-from-home'],
+    [3, 'Who may do what', 'Live TV, recording, downloads, watching away from home and how many screens at once, set for each person.', 'for-the-owner'],
     [3, 'Notifications', 'A message on Discord, on your phone through ntfy or to a web hook when something is new, recorded or in trouble.', 'notifications']]],
 ];
 const epg = $('epg'), begin = new Date(); begin.setMinutes(begin.getMinutes() < 30 ? 0 : 30, 0, 0);

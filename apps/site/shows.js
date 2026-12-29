@@ -5,6 +5,39 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const seen = (el, go) => new IntersectionObserver(([e]) => go(e.isIntersecting), { rootMargin: '80px' }).observe(el);
 const person = (face, hue) => `<span class="av" style="--h:${hue}"><svg><use href="#f-${face}"/></svg></span>`;
 
+/* ---------- Away from home: carry the phone out of the house ---------- */
+{
+  const scene = $('scene'), phone = $('carry'), film = $('trip'), wire = $('wire').firstElementChild, [ready, seenBar] = phone.querySelectorAll('.ahead i');
+  const SAYS = { home: 'On the home Wi-Fi, the phone gets the original file if it can play it.', between: 'No network for a moment. The phone plays what it has already loaded.', away: 'On cellular, the same movie went on without a stop. You decide how much data it may use.' };
+  const NAMES = { home: 'Home Wi-Fi', between: 'Changing networks', away: 'Cellular' };
+  let at = 0, net = 'home', out = false, reserve = 0.3, timer, run = 0, last = 0, near = false;
+  const wide = () => scene.clientWidth - phone.offsetWidth - phone.offsetLeft - Math.min(phone.offsetLeft, scene.clientWidth / 26);
+  function set(n) { net = n; scene.dataset.net = n; $('net').textContent = NAMES[n]; $('trip-says').textContent = SAYS[n]; phone.setAttribute('aria-valuetext', NAMES[n]); }
+  function place() {
+    const x = at * wide(), house = scene.querySelector('.house'), roof = house.clientWidth, s = scene.getBoundingClientRect(), box = house.querySelector('.box').getBoundingClientRect(), mast = scene.querySelector('.mast').getBoundingClientRect();
+    phone.style.transform = `translateX(${x}px)`; phone.setAttribute('aria-valuenow', Math.round(at * 100));
+    const cx = phone.offsetLeft + x + phone.offsetWidth / 2, top = phone.offsetTop + 2, bx = box.left - s.left + box.width / 2, by = box.top - s.top, mx = mast.left - s.left + mast.width / 2, my = mast.top - s.top + mast.height * 0.05;
+    const left = cx > roof * 0.94;
+    if (left !== out) { out = left; clearTimeout(timer); set('between'); timer = setTimeout(() => { set(out ? 'away' : 'home'); place(); }, 1300); $('go').textContent = out ? 'Come back home' : 'Leave the house'; }
+    wire.setAttribute('d', net === 'home' ? `M${bx} ${box.bottom - s.top}L${cx} ${top}` : `M${bx} ${by}Q${(bx + mx) / 2} ${Math.min(by, my) - 46} ${mx} ${my}Q${(mx + cx) / 2} ${my + 6} ${cx} ${top}`);
+  }
+    /** What is loaded runs ahead of what is played, and shrinks while there is no network. */
+  function bar(t) { if (!near) return; const d = Math.min(0.1, (t - last) / 1000 || 0); last = t; reserve = clamp(reserve + d * (net === 'between' ? -0.09 : 0.08), 0.06, 0.3); const p = film.duration ? film.currentTime / film.duration : 0; seenBar.style.transform = `scaleX(${p})`; ready.style.transform = `scaleX(${Math.min(1, p + reserve)})`; requestAnimationFrame(bar); }
+  function walk(to) {
+    const from = at, begin = performance.now(), mine = ++run; if (still.matches) { at = to; return place(); }
+    const step = (t) => { if (mine !== run) return; const k = clamp((t - begin) / 1700, 0, 1); at = from + (to - from) * (k < 0.5 ? 2 * k * k : 1 - (2 - 2 * k) ** 2 / 2); place(); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
+  let grip = 0;
+  phone.addEventListener('pointerdown', (e) => { if (e.button) return; run++; phone.setPointerCapture(e.pointerId); phone.classList.add('held'); grip = e.clientX - at * wide(); });
+  phone.addEventListener('pointermove', (e) => { if (phone.classList.contains('held')) { at = clamp((e.clientX - grip) / wide(), 0, 1); place(); } });
+  for (const end of ['pointerup', 'pointercancel']) phone.addEventListener(end, () => phone.classList.remove('held'));
+  phone.addEventListener('keydown', (e) => { const to = { ArrowLeft: at - 0.1, ArrowRight: at + 0.1, Home: 0, End: 1 }[e.key]; if (to !== undefined) { e.preventDefault(); run++; at = clamp(to, 0, 1); place(); } });
+  $('go').addEventListener('click', () => walk(out ? 0 : 1));
+  seen(scene, (on) => { near = on; if (on) { if (!film.src) film.src = `media/sintel.${type}`; if (!still.matches) film.play().catch(() => {}); requestAnimationFrame(bar); } else film.pause(); });
+  set('home'); new ResizeObserver(place).observe(scene);
+}
+
 /* ---------- Watch together: one film drawn on three screens ---------- */
 {
   const film = $('film'), seats = all('.seat button', $('room')), names = ['Sam', 'Robin', 'June'], first = new Image();
