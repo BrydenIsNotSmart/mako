@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+
+- **Live TV has one row of pages on top, everywhere.** Guide, On now, Schedule, Series and Recordings are now in the same place on every one of those pages, in all apps. On now and Schedule used to come after the last channel group, which was a long way with many groups. With a TV remote, the row is one press up from the groups, and Back returns to the guide.
+- **Fixed: corners looked different on many Roku TVs.** Rokus that draw their screen in 720p, which includes many 1080p TVs, made every corner half again as round as it should be, so small buttons and logos came out misshapen. All four choices under Appearance, Corners now look the same there as in the other apps.
+- **Fixed: with square corners, the show you had selected in the Roku guide was a blank white box.**
+- **More of the small things match between the apps:** the corners of game cards, lists and stream details, the picture above the guide on a TV, and the profile pictures on "Who is watching?" on Roku.
+
 ## 0.10.0
 
 - **On now, a new page in Live TV.** It starts with the games: every game on your channels with both teams, the score, the clock and where to watch it, and what is coming up in the next day. Below that are the movies, shows, kids' programs, documentaries, news and music that are on right now, with their artwork and how long they still take. Sports has a section for each league, from the NFL, NBA, NHL, MLB and college to soccer. A game on several channels is listed once, and you pick the channel. Open it from the guide, in all apps.
