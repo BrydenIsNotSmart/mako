@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.2
 
-- **The Roku app is ready for Roku's store.** It passes Roku's own check without a remark, gives memory back when the TV runs low, and has a new tile. With "Autoplay" off in the Roku's settings, Live TV waits until you press OK on a channel. There is now a [privacy page](docs/privacy.md) and [help](docs/support.md).
+- **The Roku app is ready for Roku's store.** It passes Roku's own check without a remark, gives memory back when the TV runs low, and has a new tile. With "Autoplay" off in the Roku's settings, Live TV waits until you press OK on a channel. There is now a [privacy page](https://makoserver.org/privacy) and [help](https://makoserver.org/support).
 - **Fixed: on Roku, going back quickly from a movie could leave the next page in that movie's color.**
 - **Faster on Android TV.** The border around what you selected now moves together with the screen, most of all in the guide, where it used to trail behind the rows. The guide does about a third of the work for each press, so holding a button goes through the channels without stalling.
 - **Fixed: going up in a long library on Android TV.** Up did nothing, or jumped to the top of the page.
