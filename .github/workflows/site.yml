@@ -1,0 +1,28 @@
+# Puts apps/site on https://makoserver.org whenever it changes. There is nothing to build.
+name: Website
+on:
+  push:
+    branches: [main]
+    paths: [apps/site/**, .github/workflows/site.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: apps/site
+      - uses: actions/deploy-pages@v5
+        id: pages
