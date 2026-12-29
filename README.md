@@ -8,8 +8,10 @@ A media server for your home: movies, TV shows, music, and live TV with a guide,
 
 | | |
 | --- | --- |
-| ![Home](docs/home.png) | ![Live TV on Android TV](docs/tv.png) |
+| ![Home](docs/home.png) | ![Live TV on a TV](docs/tv.png) |
 | ![The owner's dashboard: who is watching, channels that are open, and the server's health](docs/dashboard.png) | <img src="docs/remote.png" alt="The phone as the remote of a TV" width="300"> |
+
+The pictures show open films by the [Blender Foundation and Blender Studio](https://studio.blender.org/films/), [CC BY](https://creativecommons.org/licenses/by/4.0/), on made-up channels.
 
 | Part | What it is |
 | --- | --- |
