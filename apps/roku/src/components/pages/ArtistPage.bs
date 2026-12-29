@@ -18,7 +18,7 @@ sub reload()
     api("GET", "/music/artists/" + strOf(m.top.args.id), invalid, onArtist)
 end sub
 sub wear()
-    m.top.getScene().callFunc("setPaper", m.K.bg)
+    pagePaper(m.K.bg)
 end sub
 sub onArtist(res as object, ctx as dynamic)
     if not res.ok

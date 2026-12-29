@@ -12,7 +12,7 @@ sub reload()
     api("GET", "/people?name=" + enc(m.top.args.name), invalid, onPerson)
 end sub
 sub wear()
-    m.top.getScene().callFunc("setPaper", m.K.bg)
+    pagePaper(m.K.bg)
 end sub
 sub onPerson(res as object, ctx as dynamic)
     if not res.ok

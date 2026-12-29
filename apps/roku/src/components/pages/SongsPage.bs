@@ -25,7 +25,7 @@ sub reload()
     api("GET", path, invalid, onSongs)
 end sub
 sub wear()
-    m.top.getScene().callFunc("setPaper", m.K.bg)
+    pagePaper(m.K.bg)
 end sub
 ' What a list looks like that makes itself.
 function autoOf(from as string) as object

@@ -266,7 +266,7 @@ The desktop and Android apps ask GitHub for the latest release when they open an
 
 ## The Roku app
 
-The app is not in the Roku store. It goes on over the network, with the Roku in developer mode:
+The app is not in the Roku store yet ([what it takes](apps/roku/store/listing.md)). Until then it goes on over the network, with the Roku in developer mode:
 
 1. On the Roku remote, press Home three times, Up twice, then Right, Left, Right, Left, Right. Choose a password and let it restart.
 2. Open `http://<the Roku's address>` in a browser, sign in as `rokudev` with that password, and upload the `_roku.zip` from the [latest release](https://github.com/BrydenIsNotSmart/mako/releases/latest).

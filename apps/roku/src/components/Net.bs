@@ -49,7 +49,6 @@ sub start(req as object)
     x.setUrl(f.url)
     if lcase(left(f.url, 6)) = "https:"
         x.setCertificatesFile("common:/certs/ca-bundle.crt")
-        x.initClientCertificates()
     end if
     x.retainBodyOnError(true)
     x.enableEncodings(true)

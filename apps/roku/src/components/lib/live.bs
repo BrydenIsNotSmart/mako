@@ -33,3 +33,10 @@ function liveKey(k as string) as boolean
     end if
     return true
 end function
+' Whether the Roku lets apps start a video that nobody pressed OK for (Settings, Accessibility). Its store asks to follow it (certification 4.8).
+function mayAutoplay() as boolean
+    d = CreateObject("roDeviceInfo")
+    ' Roku OS 13 and later.
+    if FindMemberFunction(d, "isAutoplayEnabled") = invalid then return true
+    return d.isAutoplayEnabled()
+end function

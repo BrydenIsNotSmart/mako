@@ -30,7 +30,7 @@ sub draw(t as object)
     m.top.removeChildrenIndex(m.top.getChildCount(), 0)
     m.K = colors(hueFor(t, t.album))
     K = m.K
-    m.top.getScene().callFunc("setPaper", K.bg)
+    pagePaper(K.bg)
     glowOf(m.top, t.cover, K, 540, 0.38)
     cover = new Art(m.top, 208, false, 12, true)
     cover.paper(K.bg)

@@ -12,7 +12,7 @@ sub reload()
     api("GET", "/playlists/" + m.top.args.id.toStr(), invalid, onPlaylist)
 end sub
 sub wear()
-    m.top.getScene().callFunc("setPaper", m.K.bg)
+    pagePaper(m.K.bg)
 end sub
 sub onPlaylist(res as object, ctx as dynamic)
     if not res.ok

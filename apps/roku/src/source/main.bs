@@ -9,12 +9,13 @@ sub main(args as dynamic)
     input = CreateObject("roInput")
     input.setMessagePort(port)
     wish(scene, args)
-    scene.signalBeacon("AppLaunchComplete")
+    memory = watchMemory(port)
     while true
         msg = wait(0, port)
         if type(msg) = "roSGScreenEvent" and msg.isScreenClosed() then return
         if type(msg) = "roSGNodeEvent" and msg.getField() = "leave" then screen.close()
         if type(msg) = "roInputEvent" and msg.isInput() then wish(scene, msg.getInfo())
+        if isMemoryEvent(msg) then lighten(scene, memory)
     end while
 end sub
 ' Something to open right away. One half without the other is a broken link, which the scene answers.
@@ -28,4 +29,43 @@ sub wish(scene as object, args as dynamic)
         end if
     end for
     if w.id <> "" or w.media <> "" then scene.wish = w
+end sub
+
+' ---- Memory ----
+
+' The Roku says when Mako uses much of what it may, or when the whole device runs low. Its store asks for this (static analysis, "Monitoring").
+function watchMemory(port as object) as object
+    app = CreateObject("roAppMemoryMonitor")
+    if app <> invalid
+        ' A few older models have the object, but not all of its functions.
+        try
+            app.setMessagePort(port)
+            app.enableMemoryWarningEvent(true)
+        catch e
+            app = invalid
+        end try
+    end if
+    device = CreateObject("roDeviceInfo")
+    device.setMessagePort(port)
+    try
+        device.enableLowGeneralMemoryEvent(true)
+    catch e
+        print "This Roku does not tell when its memory runs low."
+    end try
+    ' Whoever holds these keeps the messages coming.
+    return { app: app, device: device }
+end function
+function isMemoryEvent(msg as dynamic) as boolean
+    if type(msg) = "roAppMemoryNotificationEvent" or type(msg) = "roAppMemoryMonitorEvent" then return true
+    if type(msg) <> "roDeviceInfoEvent" then return false
+    level = msg.getInfo().generalMemoryLevel
+    return level <> invalid and level <> "normal"
+end function
+' Pages that are kept for later go. They are made anew when somebody opens them.
+sub lighten(scene as object, memory as object)
+    if memory.app <> invalid
+        limit = memory.app.getChannelMemoryLimit()
+        print "Memory: "; memory.app.getMemoryLimitPercent(); "% used, "; memory.app.getChannelAvailableMemory(); " kB left of "; limit.maxForegroundMemory
+    end if
+    scene.lighten = true
 end sub

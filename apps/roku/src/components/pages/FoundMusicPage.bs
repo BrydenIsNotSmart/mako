@@ -20,7 +20,7 @@ sub reload()
     api("GET", "/discover/" + a.kind + "/" + enc(strOf(a.id)), invalid, onFound)
 end sub
 sub wear()
-    m.top.getScene().callFunc("setPaper", m.K.bg)
+    pagePaper(m.K.bg)
 end sub
 sub onFound(res as object, ctx as dynamic)
     if not res.ok

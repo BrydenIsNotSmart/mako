@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The Roku app is ready for Roku's store.** It passes Roku's own check without a remark, gives memory back when the TV runs low, and has a new tile. With "Autoplay" off in the Roku's settings, Live TV waits until you press OK on a channel. There is now a [privacy page](docs/privacy.md) and [help](docs/support.md).
+- **Fixed: on Roku, going back quickly from a movie could leave the next page in that movie's color.**
+
 ## 0.10.1
 
 - **Live TV has one row of pages on top, everywhere.** Guide, On now, Schedule, Series and Recordings are now in the same place on every one of those pages, in all apps. On now and Schedule used to come after the last channel group, which was a long way with many groups. With a TV remote, the row is one press up from the groups, and Back returns to the guide.

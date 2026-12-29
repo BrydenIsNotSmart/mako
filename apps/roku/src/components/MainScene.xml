@@ -2,6 +2,7 @@
 <component name="MainScene" extends="Scene">
   <interface>
     <field id="leave" type="boolean" alwaysNotify="true" />
+    <field id="lighten" type="boolean" alwaysNotify="true" />
     <field id="wish" type="assocarray" alwaysNotify="true" />
     <function name="showPage" />
     <function name="showNow" />

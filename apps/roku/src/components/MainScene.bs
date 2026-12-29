@@ -23,7 +23,6 @@ sub init()
     end if
     m.agent = CreateObject("roHttpAgent")
     m.agent.setCertificatesFile("common:/certs/ca-bundle.crt")
-    m.agent.initClientCertificates()
     m.global.setHttpAgent(m.agent)
     m.top.setHttpAgent(m.agent)
 
@@ -48,7 +47,10 @@ sub init()
     m.kept = {}
     m.trail = []
     m.viaTabs = ""
+    m.asking = false
+    m.launched = false
     m.top.observeField("wish", "onWish")
+    m.top.observeField("lighten", "onLighten")
     m.global.observeField("signedOut", "onSignedOut")
     m.global.net = CreateObject("roSGNode", "Net")
     m.global.net.observeField("ready", "onReady")
@@ -108,6 +110,30 @@ end sub
 ' The first screen has something to show, so the opening can go.
 sub opened()
     if m.intro <> invalid then m.intro.callFunc("ready")
+    name = m.stack.peek().name
+    if name = "Connect" or name = "SignIn" or name = "Lost" then asks(true) else launched()
+end sub
+' Roku measures how long the app takes to open (certification 3.2). Time that somebody spends on choosing a server and signing in does not count.
+sub asks(on as boolean)
+    if m.launched or m.asking = on then return
+    m.asking = on
+    m.top.signalBeacon(pick(on, "AppDialogInitiate", "AppDialogComplete"))
+end sub
+sub launched()
+    asks(false)
+    if m.launched then return
+    m.launched = true
+    m.top.signalBeacon("AppLaunchComplete")
+end sub
+' Little memory is left: tabs that are not in view go, and are made anew when somebody comes back to them.
+sub onLighten()
+    for each name in m.kept.keys()
+        p = m.kept[name]
+        if not m.stack[0].isSameNode(p)
+            m.pages.removeChild(p)
+            m.kept.delete(name)
+        end if
+    end for
 end sub
 sub onIntro()
     m.top.removeChild(m.intro)
@@ -257,6 +283,7 @@ sub reset(name as string)
     m.trail = []
     m.viaTabs = ""
     m.pages.removeChildrenIndex(m.pages.getChildCount(), 0)
+    if name = "Wait" or name = "Home" then asks(false)
     showPage(name, {})
     if name <> "Wait" and name <> "Home" then opened()
 end sub

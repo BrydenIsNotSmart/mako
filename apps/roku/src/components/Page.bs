@@ -127,3 +127,7 @@ sub onTypedClosed()
     m.typing = invalid
     m.top.setFocus(true)
 end sub
+' The color behind the page. An answer that comes after the page was left must not color the next one.
+sub pagePaper(c as string)
+    if m.top.visible then m.top.getScene().callFunc("setPaper", c)
+end sub

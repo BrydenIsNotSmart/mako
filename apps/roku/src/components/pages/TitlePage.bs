@@ -18,7 +18,7 @@ sub reload()
     api("GET", "/titles/" + m.top.args.id.toStr(), invalid, onTitle)
 end sub
 sub wear()
-    m.top.getScene().callFunc("setPaper", m.K.bg)
+    pagePaper(m.K.bg)
 end sub
 sub onTitle(res as object, ctx as dynamic)
     if not res.ok

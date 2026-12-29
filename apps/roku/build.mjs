@@ -60,7 +60,10 @@ fade('title-side', 692, 8, [[0, 1], [0.324, 0.85], [0.72, 0]], across); fade('ti
 
 /* The app's tile on the Roku home screen, and the picture while it starts. */
 const page = '#0f1626', name = (x, y, s, anchor = 'start') => `<text x="${x}" y="${y}" font-family="Archivo" font-size="${s}" font-weight="800" fill="#f4f6fb" text-anchor="${anchor}">Mako</text>`;
-for (const [file, w, h] of [['tile-fhd', 540, 405], ['tile-hd', 290, 218]]) { const m = h * 0.4; draw(file, svg(w, h, `<rect width="${w}" height="${h}" fill="${page}"/>${logo((w - m) / 2, h * 0.13, m)}${name(w / 2, h * 0.8, h * 0.17, 'middle')}`), true); }
+/** The water of the logo across a picture w wide, from (x, y) on in both directions: one wave is 17.2 of the logo's units, u pixels each. */
+const sea = (w, h, x, y, u) => { const p = 17.2 * u, a = 2.4 * u, from = x - Math.ceil(x / p) * p; return `<path d="M${from} ${y}${`c${p * 0.225} 0 ${p * 0.275} ${a} ${p / 2} ${a}s${p * 0.275} ${-a} ${p / 2} ${-a}`.repeat(Math.ceil(w / p) + 1)}V${h}H${from}z" fill="#1a439c"/>`; };
+// The poster in the Channel Store is the same picture, so people find Mako again.
+for (const [file, w, h] of [['tile-fhd', 540, 405], ['tile-hd', 290, 218]]) { const m = h * 0.55, u = m / 46, x = (w - m) / 2 + m * 0.035, y = h * 0.06; draw(file, svg(w, h, `<rect width="${w}" height="${h}" fill="${mark.tile}"/>${sea(w, h, x + 2.7 * u, y + 32.6 * u, u)}${logo(x, y, m)}${name(w / 2, h * 0.87, h * 0.2, 'middle')}`), true); }
 for (const [file, w, h] of [['splash-fhd', 1920, 1080], ['splash-hd', 1280, 720]]) { const m = h * 200 / 1080; draw(file, svg(w, h, `<rect width="${w}" height="${h}" fill="${page}"/>${logo((w - m) / 2, (h - m) / 2, m, false)}`)); }
 
 const bs = (v) => (v === null ? 'invalid' : Array.isArray(v) ? `[${v.map(bs).join(', ')}]` : typeof v === 'object' ? `{ ${Object.entries(v).map(([k, x]) => `"${k}": ${bs(x)}`).join(', ')} }` : typeof v === 'string' ? `"${v}"` : String(v));

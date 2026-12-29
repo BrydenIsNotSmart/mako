@@ -133,7 +133,12 @@ sub arrive()
     stay = m.stay and not big and m.ch <> invalid
     m.stay = false
     if not stay then m.on = "guide"
-    tune(m.chans[m.byId[id]], big, not big)
+    if big or mayAutoplay()
+        tune(m.chans[m.byId[id]], big, not big)
+    else
+        m.ch = m.chans[m.byId[id]]
+        m.trouble.text = "Press OK on a channel to watch it."
+    end if
     if stay
         guideRefresh()
         light()
@@ -542,7 +547,7 @@ sub onTick()
     hueCheck()
     checkSignal()
     if not m.full
-        m.trouble.text = pick(bad, p.error, "")
+        m.trouble.text = pick(bad, p.error, pick(p.itemId = "", "Press OK on a channel to watch it.", ""))
         busy(st = "loading", 178, 183)
         late = p.behind
         m.behind.visible = p.session <> invalid and late >= 6 and not bad
@@ -882,7 +887,7 @@ function onKey(k as string, times as integer) as boolean
     end if
     if m.full then return keyFull(k, times)
     if k = "play"
-        m.p.callFunc("toggle")
+        if m.p.itemId = "" then tune(m.ch, false) else m.p.callFunc("toggle")
         return true
     end if
     ' First to what is playing, then to the filters. The tabs come after that.

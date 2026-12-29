@@ -16,7 +16,7 @@ sub enter()
         m.grid = new Grid(m.top, m.top, 78, "album")
         spin()
     end if
-    m.top.getScene().callFunc("setPaper", m.K.bg)
+    pagePaper(m.K.bg)
     reload()
 end sub
 sub reload()
