@@ -463,6 +463,28 @@ pub async fn programme(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Va
     let r: Row = sqlx::query_as("SELECT ch, start, stop, title, sub, descr, genre, icon, season, episode, fresh, movie, date FROM programmes WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
     Ok(Json(json!({ "id": id, "guide": r.0, "start": r.1, "stop": r.2, "title": r.3, "sub": r.4, "desc": r.5, "genre": r.6, "icon": r.7, "season": r.8, "episode": r.9, "fresh": r.10, "movie": r.11, "date": r.12 })))
 }
+/// The hue of what is on, for a page that leans towards it: from the library when it is there, else from where artwork is looked up, else from the picture in the guide.
+/// It goes by the title, so a show has one colour all day, on every channel.
+pub async fn programme_hue(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>> {
+    u.live()?;
+    let (title, genre, icon, movie, date): (String, String, String, bool, String) = sqlx::query_as("SELECT title, genre, icon, movie, date FROM programmes WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let kind = if movie || genre == "movies" { "movie" } else { "show" };
+    let year: Option<i64> = date.get(..4).and_then(|y| y.parse().ok()).filter(|_| kind == "movie");
+    let get = async {
+        let own: Option<i64> = sqlx::query_scalar("SELECT hue FROM titles WHERE kind = ?1 AND title = ?2 COLLATE NOCASE AND hue IS NOT NULL AND (?3 IS NULL OR year IS NULL OR ABS(year - ?3) < 2) LIMIT 1").bind(kind).bind(&title).bind(year).fetch_optional(&app.db).await?;
+        if own.is_some() { return Ok(json!(own)); }
+        let found = crate::meta::find(&app, kind, &title, year, None, &[]).await;
+        if let Ok(Some(m)) = &found { for p in [&m.backdrop, &m.poster].into_iter().flatten() {
+            // A small one is enough for its colour.
+            let h = images::passing_hue(&app, &p.replace("/t/p/w1280/", "/t/p/w300/").replace("/t/p/w780/", "/t/p/w342/")).await; if h.is_some() { return Ok(json!(h)); }
+        } }
+        let h = images::passing_hue(&app, &icon).await; if h.is_some() { return Ok(json!(h)); }
+        // When nobody could be asked, the next one to look asks again.
+        found.map(|_| Value::Null)
+    };
+    let hue = app.finds.keep(format!("hue:{kind}:{}:{year:?}", crate::parse::fold(&title)), 86400, get).await.map(|v| (*v).clone()).unwrap_or(Value::Null);
+    Ok(Json(json!({ "hue": hue })))
+}
 /// What is on now on this person's favourites, for the home page.
 pub async fn on_now(State(app): S, u: User) -> R<Json<Value>> {
     if u.live().is_err() { return Ok(Json(json!([]))); }

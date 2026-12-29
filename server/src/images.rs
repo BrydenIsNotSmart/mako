@@ -147,23 +147,34 @@ fn encode(img: &DynamicImage) -> anyhow::Result<(Vec<u8>, bool)> {
 /// The hue (0-359, OKLab) a picture leans towards. Every client tints the page with it.
 pub async fn hue(app: &App, src: &str) -> Option<i64> {
     let path = original(app, src).await.ok()?;
+    tokio::task::spawn_blocking(move || leaning(&open(&path).ok()?)).await.ok()?
+}
+/// The same for a picture that is only looked at for its colour, from anywhere. It is not kept.
+pub async fn passing_hue(app: &App, url: &str) -> Option<i64> {
+    if !url.starts_with("http") { return None; }
+    let b = tokio::time::timeout(std::time::Duration::from_secs(10), download(app, url)).await.ok()?.ok()?;
+    let _p = WORK.acquire().await.ok()?;
     tokio::task::spawn_blocking(move || {
-        let img = open(&path).ok()?.thumbnail(64, 64).to_rgb8();
-        // Votes per 15 degree bucket, weighted by colourfulness, so one strong colour beats a grey average.
-        let mut votes = [(0f32, 0f32, 0f32); 24];
-        for p in img.pixels() {
-            let (l, a, b) = oklab(p.0);
-            let c = a.hypot(b);
-            if l < 0.12 || c < 0.02 { continue; }
-            let h = b.atan2(a).to_degrees().rem_euclid(360.0);
-            let v = &mut votes[(h / 15.0) as usize % 24];
-            v.0 += c; v.1 += a; v.2 += b;
-        }
-        let (i, total) = (0..24).map(|i| (i, votes[(i + 23) % 24].0 + votes[i].0 + votes[(i + 1) % 24].0)).max_by(|a, b| a.1.total_cmp(&b.1))?;
-        if total < 1.0 { return None; }
-        let (a, b) = [(i + 23) % 24, i, (i + 1) % 24].iter().fold((0.0, 0.0), |s, k| (s.0 + votes[*k].1, s.1 + votes[*k].2));
-        Some(b.atan2(a).to_degrees().rem_euclid(360.0).round() as i64 % 360)
+        let mut r = ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?;
+        let mut l = image::Limits::default(); l.max_image_width = Some(6000); l.max_image_height = Some(6000); r.limits(l);
+        leaning(&r.decode().ok()?)
     }).await.ok()?
+}
+fn leaning(img: &DynamicImage) -> Option<i64> {
+    // Votes per 15 degree bucket, weighted by colourfulness, so one strong colour beats a grey average.
+    let mut votes = [(0f32, 0f32, 0f32); 24];
+    for p in img.thumbnail(64, 64).to_rgb8().pixels() {
+        let (l, a, b) = oklab(p.0);
+        let c = a.hypot(b);
+        if l < 0.12 || c < 0.02 { continue; }
+        let h = b.atan2(a).to_degrees().rem_euclid(360.0);
+        let v = &mut votes[(h / 15.0) as usize % 24];
+        v.0 += c; v.1 += a; v.2 += b;
+    }
+    let (i, total) = (0..24).map(|i| (i, votes[(i + 23) % 24].0 + votes[i].0 + votes[(i + 1) % 24].0)).max_by(|a, b| a.1.total_cmp(&b.1))?;
+    if total < 1.0 { return None; }
+    let (a, b) = [(i + 23) % 24, i, (i + 1) % 24].iter().fold((0.0, 0.0), |s, k| (s.0 + votes[*k].1, s.1 + votes[*k].2));
+    Some(b.atan2(a).to_degrees().rem_euclid(360.0).round() as i64 % 360)
 }
 fn oklab(p: [u8; 3]) -> (f32, f32, f32) {
     let f = |c: u8| { let c = c as f32 / 255.0; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } };
@@ -204,4 +215,14 @@ pub async fn logo_tile(app: &App, url: &str) -> R<Vec<u8>> {
     let bytes = made.unwrap_or_default();
     write(&path, &bytes).await?;
     if bytes.is_empty() { Err(E::not_found()) } else { Ok(bytes) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn leans_towards_the_strongest_colour() {
+        let of = |f: fn(u32) -> [u8; 3]| leaning(&DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 36, |x, _| image::Rgb(f(x)))));
+        assert!(of(|x| if x < 16 { [200, 30, 40] } else { [120, 120, 120] }).is_some_and(|h| !(40..350).contains(&h)), "a little red beats a lot of grey");
+        assert_eq!(of(|_| [128, 128, 128]), None);
+    }
 }

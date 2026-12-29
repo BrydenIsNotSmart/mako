@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { keepPreviousData, QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, query, type Api } from './api.ts';
-import { plural } from './format.ts';
+import { nowS, plural } from './format.ts';
 import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, type Facts } from './details.ts';
 import { STYLE, styleOf, type Style } from './theme.ts';
@@ -172,6 +172,12 @@ export function useAir(p: Playback, epg: Epg, guide: number, look: number | null
   const on = !!s.session?.live, from = on ? p.clock(s.from) : 0, to = on ? p.clock(s.edge) : 0;
   useEffect(() => { if (on) void epg.load(guide, from, to + 4 * 3600); }, [on, guide, Math.floor(from / 1800), Math.floor(to / 1800)]);
   return on ? airline(look === null ? s : { from: s.from, edge: s.edge, position: Math.min(look, s.edge), behind: Math.max(0, s.edge - look) }, (t) => p.clock(t), (a, b) => (guide ? epg.range(guide, a, b).list : [])) : null;
+}
+/** The hue of what a channel shows at this person's place in it, for the page to lean towards. The last one stays until the next is known. */
+export function useAirHue(epg: Epg, guide: number, air: Air | null): number | null {
+  const { style } = useStyle(), id = useDebounced(air?.here?.[0] ?? epg.at(guide, nowS())?.[0], 350), on = !!id && style.art;
+  const q = useGet<{ hue: number | null }>(['air-hue', id], on ? `/live/programmes/${id}/hue` : null, { keep: true, stale: Infinity });
+  return on ? q.data?.hue ?? null : null;
 }
 /** One stream close up, for as long as someone looks. */
 export const useLook = (id: string | null | undefined, poll = 2_000) => useGet<Look>(['look', id], id ? `/play/${id}` : null, { poll, stale: 0 });

@@ -126,10 +126,11 @@ function genreColor(genre as dynamic) as string
     return g.genres[k]
 end function
 ' A programme in the guide and on the home page. What is on now is a little lighter than what comes later.
-function showColor(genre as dynamic, airing as boolean) as string
+function showColor(genre as dynamic, airing as boolean, c = invalid as dynamic) as string
     if look().guide = true then return genreColor(genre)
-    if airing then return colors().lift
-    return colors().raise
+    if c = invalid then c = colors()
+    if airing then return c.lift
+    return c.raise
 end function
 function hueOf(name as string) as integer
     ' 32 bit wrap-around, kept in range by hand

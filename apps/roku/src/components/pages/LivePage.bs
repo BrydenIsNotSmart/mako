@@ -8,6 +8,8 @@ sub init()
     m.on = "guide"
     m.full = false
     m.descs = {}
+    m.hues = {}
+    m.huedFor = ""
     m.ch = invalid
     m.chans = invalid
     epgInit()
@@ -40,6 +42,7 @@ end sub
 sub enter()
     m.here = true
     m.p.observeFieldScoped("tick", "onTick")
+    m.top.getScene().callFunc("setPaper", m.C.bg)
     small()
     m.asked = m.top.args.ch
     m.linked = m.top.args.linked
@@ -58,9 +61,10 @@ end sub
 sub leave()
     m.here = false
     m.p.unobserveFieldScoped("tick")
-    for each n in ["clock", "rest", "note"]
+    for each n in ["clock", "rest", "note", "hue"]
         never(n)
     end for
+    m.huedFor = ""
     m.browse = invalid
     m.p.callFunc("shut")
     if m.full then small()
@@ -335,6 +339,49 @@ sub onShowsHere()
     end if
 end sub
 
+' ---- The colour of what is on ----
+
+' The page leans towards the artwork of the show at this person's place in the channel, for whoever wants pages to do that.
+sub hueCheck()
+    if look().art = false or m.ch = invalid or m.p.itemId <> m.ch[0] then return
+    k = ""
+    show = showAt(m.ch[6], nowS() - int(m.p.behind))
+    if show <> invalid then k = show[0].toStr()
+    if k = m.huedFor then return
+    m.huedFor = k
+    ' Not for every channel somebody flies past. The last colour stays until the next is known.
+    later("hue", 350, "askHue")
+end sub
+sub askHue()
+    k = m.huedFor
+    if k = "" or m.hues.doesExist(k)
+        lean(m.hues[k])
+        return
+    end if
+    api("GET", "/live/programmes/" + m.huedFor + "/hue", invalid, onHue, m.huedFor)
+end sub
+sub onHue(res as object, k as string)
+    ' A server from before this has no colours to give.
+    if res.ok then m.hues[k] = res.data.hue else m.hues[k] = invalid
+    if k = m.huedFor then lean(m.hues[k])
+end sub
+sub lean(hue as dynamic)
+    c = colors(hue)
+    if c.bg = m.C.bg and c.lift = m.C.lift then return
+    m.C = c
+    if m.here then m.top.getScene().callFunc("setPaper", c.bg)
+    m.pLogo.paper(c.bg)
+    for each n in [m.pNum, m.pWhen, m.pLeft, m.pDesc, m.nothing, m.hLine, m.bFrom, m.bTo, m.hint]
+        n.color = c.soft
+    end for
+    m.lDone.blendColor = c.main
+    m.tipBack.blendColor = c.main
+    m.tipText.color = c.onMain
+    m.cutsFor = ""
+    guideWear()
+    if not m.full and m.g.list.count() > 0 then guideDraw()
+end sub
+
 ' ---- Small and large ----
 
 sub small()
@@ -481,6 +528,7 @@ sub onTick()
     p = m.p
     st = p.status
     bad = st = "error"
+    hueCheck()
     if not m.full
         m.trouble.text = pick(bad, p.error, "")
         busy(st = "loading", 214, 162)

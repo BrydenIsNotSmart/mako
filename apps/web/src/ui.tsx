@@ -15,8 +15,8 @@ export function Avatar({ name, hue, face }: Who) {
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => <div className="center"><h1>{title}</h1>{children}</div>;
 export const Problem = ({ error, retry }: { error: Error; retry?: () => void }) => <div className="center"><h1>That did not load</h1><p>{error.message}</p>{retry && <button className="btn" onClick={retry}>Try again</button>}</div>;
 
-let worn = STYLE, art: number | null = null; const sheet = document.head.appendChild(document.createElement('style'));
-const lean = () => { const h = pageHue(worn, art), s = document.documentElement.style; s.setProperty('--hue', String(h < 0 ? HUE : h)); s.setProperty('--calm', String(calm(h))); };
+let worn = STYLE, art: number | null = null, turned = HUE; const sheet = document.head.appendChild(document.createElement('style'));
+const lean = () => { const h = pageHue(worn, art), s = document.documentElement.style; /* The short way around: from pink to orange not through all the others. */ turned += (((h < 0 ? HUE : h) - turned) % 360 + 540) % 360 - 180; s.setProperty('--hue', String(turned)); s.setProperty('--calm', String(calm(h))); };
 /** Puts on somebody's look. */
 export function wear(s: Style) { worn = s; sheet.textContent = cssVars(s); document.documentElement.toggleAttribute('data-guide', s.guide); lean(); }
 /** Leans the whole page towards the artwork on it. */

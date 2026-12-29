@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { airing, clock, day, Epg, filterChannels, nowS, span, tagOf, time, useAct, useApi, useLineup, useMe, usePlayback, useQuiet, useAir, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, span, tagOf, time, useAct, useApi, useLineup, useMe, usePlayback, useQuiet, useAir, useAirHue, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
 import { Guide } from '../guide.ts';
 import { createPlayer, fullscreen, isFull, leaveFull, useFull, useNowPlaying } from '../platform.tsx';
 import { AirBar, Middle, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useStreamDetails, Volume } from '../player.tsx';
-import { attempt, Bar, Chips, Dialog, Empty, I, Loading, Logo, prefs, Problem, useTitleTag } from '../ui.tsx';
+import { attempt, Bar, Chips, Dialog, Empty, I, Loading, Logo, prefs, Problem, useHue, useTitleTag } from '../ui.tsx';
 import Dvr, { RecordDialog } from './dvr.tsx';
 
 export default function Live() { const { tab } = useParams(); return tab ? <Dvr tab={tab} /> : <Watching />; }
@@ -25,7 +25,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const wake = useAwake(menu || s.status !== 'playing', 2600), box = useRef<HTMLDivElement>(null), page = useRef<HTMLDivElement>(null), guide = useRef<Guide>(null), back = useRef(''), details = useStreamDetails();
   const list = useMemo(() => filterChannels(lineup, filter, favorites, recents, guided), [lineup, filter, favorites, filter.type === 'recent' ? recents : null, guided]);
 
-  const air = useAir(p, epg, s.item?.id === ch?.id ? ch?.guide ?? 0 : 0);
+  const air = useAir(p, epg, s.item?.id === ch?.id ? ch?.guide ?? 0 : 0); useHue(useAirHue(epg, ch?.guide ?? 0, air));
   const tune = (c: Channel) => { if (c.id === p.state.item?.id && p.state.status !== 'error') { if (p.state.behind > 6) p.goLive(); return; } back.current = id; setId(c.id); void p.open({ kind: 'channel', id: c.id }); const r = [c.id, ...recents.filter((x) => x !== c.id)].slice(0, 30); setRecents(r); prefs.set('recents', r); };
   const zap = (d: number) => { const at = list.findIndex((c) => c.id === id); if (list.length) tune(list[(at + d + list.length) % list.length]); };
   useEffect(() => { const c = q.get('ch') && lineup.byId.get(q.get('ch')!); if (c) { tune(c); guide.current?.reveal(c.id, false); setQ({}, { replace: true }); } }, [q]);

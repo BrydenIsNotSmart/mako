@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { ActivityIndicator, Animated, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TVFocusGuideView, useWindowDimensions, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { router } from 'expo-router';
 import { Image, type ImageProps } from 'expo-image';
@@ -22,6 +22,10 @@ export const useC = () => useContext(Palette);
 export const Wear = ({ style, children }: { style: Style; children: ReactNode }) => { const c = useMemo(() => theme(style), [style]); return <Palette.Provider value={c}>{children}</Palette.Provider>; };
 /** Leans a page towards the artwork on it. */
 export const Tint = ({ hue, children }: { hue: number | null; children: ReactNode }) => { const { style } = useC(), c = useMemo(() => theme(style, hue), [style, hue]); return <Palette.Provider value={c}>{children}</Palette.Provider>; };
+/** What Live TV leans towards. The bars around it are not inside its page, so it is kept here. */
+let air: number | null = null; const heard = new Set<() => void>(), hear = (fn: () => void) => { heard.add(fn); return () => { heard.delete(fn); }; };
+export const lean = (hue: number | null) => { if (hue === air) return; air = hue; for (const fn of heard) fn(); };
+export const Leaning = ({ on = true, children }: { on?: boolean; children: ReactNode }) => { const hue = useSyncExternalStore(hear, () => air); return <Tint hue={on ? hue : null}>{children}</Tint>; };
 
 type Weight = 400 | 500 | 600 | 700 | 800 | 'wide';
 export function T({ w = 400, s = 15, c, soft, center, style, ...p }: TextProps & { w?: Weight; s?: number; c?: string; soft?: boolean; center?: boolean }) {

@@ -46,6 +46,20 @@ sub guideInit(parent as object, y as integer)
     g.slideHead = new Slide(m.top, g.head)
     g.slideCells = new Slide(m.top, g.cells)
 end sub
+' The colours of the page changed. The shows follow when they are drawn next.
+sub guideWear()
+    g = m.g
+    for each r in g.rows
+        r.ring.blendColor = m.C.main
+        r.logo.paper(m.C.bg)
+        r.num.color = m.C.soft
+    end for
+    for each n in g.ticks
+        n.color = m.C.soft
+    end for
+    g.inner.blendColor = m.C.onMain
+    g.outer.blendColor = m.C.main
+end sub
 ' Another set of channels, or back from full screen: starts at one channel, now.
 sub guideSet(list as object, row as integer)
     g = m.g
@@ -255,7 +269,7 @@ sub guideCell(cell as object, s as object, c as object, on as boolean, waiting a
         if w > 190 and some(p[4]) then more += " · " + p[4]
     end if
     rec = p <> invalid and g.recorded[c[0] + ":" + p[1].toStr()] = true
-    sig = s.k + "|" + x.toStr() + "|" + w.toStr() + "|" + tuck.toStr() + "|" + more + "|" + white.toStr() + "|" + rec.toStr() + "|" + tag + "|" + waiting.toStr()
+    sig = s.k + "|" + x.toStr() + "|" + w.toStr() + "|" + tuck.toStr() + "|" + more + "|" + white.toStr() + "|" + rec.toStr() + "|" + tag + "|" + waiting.toStr() + m.C.bg
     if cell.sig = sig then return
     cell.sig = sig
     cell.root.visible = w >= 3
@@ -267,7 +281,7 @@ sub guideCell(cell as object, s as object, c as object, on as boolean, waiting a
     if p <> invalid
         k = p[5]
         if not some(k) then k = c[5]
-        cell.back.blendColor = pick(white, m.C.main, showColor(k, airing))
+        cell.back.blendColor = pick(white, m.C.main, showColor(k, airing, m.C))
     else
         cell.back.blendColor = "0xffffff09"
     end if

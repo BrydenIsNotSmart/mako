@@ -7,7 +7,7 @@ import { useMe, useMusicState, type IconName } from '@mako/core';
 import { INSIDE, up } from '../../back.ts';
 import { Mini, useGround, useMini, toNow } from '../../music.tsx';
 import { TvBar } from '../../remote.tsx';
-import { Art, Avatar, Brand, Count, Icon, PAD, st, T, Tap, TV, useC } from '../../kit.tsx';
+import { Art, Avatar, Brand, Count, Icon, Leaning, PAD, st, T, Tap, TV, useC } from '../../kit.tsx';
 
 const NAMES: Record<string, [IconName, string]> = { index: ['home', 'Home'], browse: ['browse', 'Browse'], live: ['guide', 'Live TV'], discover: ['compass', 'Discover'] };
 export default function Layout() {
@@ -17,7 +17,7 @@ export default function Layout() {
     const items = p.state.routes.filter((r) => NAMES[r.name] && (r.name !== 'live' || me.hasLive && (me.live || me.admin)) && (r.name !== 'discover' || me.discover)), count = (n: string) => (n === 'discover' ? me.waiting : 0), go = (r: (typeof items)[number]) => { if (!p.emitter.emit({ type: 'tabPress', target: r.key, canPreventDefault: true }).defaultPrevented) p.navigateToTab(r.key); };
     // The tab somebody came from, also when it is a library.
     const lit = (n: string) => n === active.name || (n === 'browse' && INSIDE.includes(active.name)); up.back = () => { const last = p.state.routes.find((r) => r.name === up.trail.at(-2)); if (last) { up.trail.pop(); go(last); } return !!last; };
-    return TV ? <TopBar items={items.map((r) => ({ key: r.key, id: r.name, name: NAMES[r.name][1], count: count(r.name), on: lit(r.name), own: r.name === 'live', go: () => go(r) }))} at={active.name} /> : <><TvBar />{mini && <Mini />}<BottomBar items={items.map((r) => ({ key: r.key, icon: NAMES[r.name][0], name: NAMES[r.name][1], count: count(r.name), on: lit(r.name), go: () => go(r) }))} at={active.name} /></>;
+    return <Leaning on={active.name === 'live'}>{TV ? <TopBar items={items.map((r) => ({ key: r.key, id: r.name, name: NAMES[r.name][1], count: count(r.name), on: lit(r.name), own: r.name === 'live', go: () => go(r) }))} at={active.name} /> : <><TvBar />{mini && <Mini />}<BottomBar items={items.map((r) => ({ key: r.key, icon: NAMES[r.name][0], name: NAMES[r.name][1], count: count(r.name), on: lit(r.name), go: () => go(r) }))} at={active.name} /></>}</Leaning>;
   }}>{[...Object.keys(NAMES), ...INSIDE].map((n) => <Tabs.Screen key={n} name={n} />)}</Tabs>;
 }
 interface Item { key: string; name: string; /** Shown next to the name when it is not 0 */ count: number; on: boolean; /** The screen takes the remote itself. */ own?: boolean; id?: string; go: () => void }
