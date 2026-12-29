@@ -171,34 +171,9 @@ phone.addEventListener('focusin', () => { if (scrollY < innerHeight * 0.9) scrol
 hero.addEventListener('focusin', () => { if (scrollY > innerHeight * 0.3) scrollTo({ top: 0, behavior: 'instant' }); });
 
 /* ---------- The guide ---------- */
-const GUIDE = [
-  ['Movies, shows', [
-    [2, 'Pictures while you scrub', 'Move along the bar and see where you would land, on the web, phones and TVs. The pictures are ready before you ask for them.', 'pictures-while-scrubbing'],
-    [2, 'Collections', 'Films that belong together gather by themselves, in story order. The parts you’re missing are there too, one tap away from a request.', 'collections'],
-    [2, 'Trailers and extras', 'Featurettes, deleted scenes and trailers next to a film get a row of their own on its page.', 'trailers-and-extras'],
-    [2, 'Subtitles', 'Find them in your language from inside the player, move them earlier or later, and make them as large as you like.', 'subtitles-from-the-internet']]],
-  ['Live TV', [
-    [3, 'Bring your own channels', 'An M3U playlist, an Xtream login or an HDHomeRun tuner. Guides named in a playlist are found by themselves.', 'live-tv'],
-    [3, 'Antenna signal', 'See how well each channel comes in, weakest first, and measure again after you move the antenna. If the picture breaks up, you know whether it’s the signal.', 'live-tv'],
-    [2, 'On right now', 'Movies, shows, news and kids’ programs that are on at this moment, with their artwork and how long they still take.', 'live-tv']]],
-  ['Recording', [
-    [2, 'Record the series', 'New episodes only or repeats too, on one channel or any. Episodes you already have are left out.', 'recording'],
-    [3, 'Straight into your library', 'Recordings land in your TV or movie library with the right names, and join the seasons that are already there.', 'recording'],
-    [3, 'Late to the show', 'Press Record halfway through, and the part you missed is included, as long as the channel was already open.', 'recording']]],
-  ['Music', [
-    [3, 'Lyrics that keep up', 'They move along with the song, from a file next to it, the song itself or LRCLIB.', 'music'],
-    [2, 'Original first', 'FLAC stays FLAC wherever the device can play it. Choose something smaller when you want to save data.', 'music'],
-    [3, 'Mixes from your own shelf', 'Made on your server from what you have and what you play. When the queue ends, music like it can go on.', 'music']]],
-  ['Everyone', [
-    [2, 'Playlists', 'Movies and episodes in any order, played one after the other or shuffled. Keep a list to yourself or share it with the family.', 'playlists-and-shuffle'],
-    [3, 'Downloads for the road', 'Take the original or a smaller copy. The Android app plays it without a connection and tells the server later how far you got.', 'downloads'],
-    [3, 'Limits for kids', 'Set an age for each person, and what they may record, download or request.', 'for-the-owner']]],
-  ['The owner', [
-    [2, 'Stream details', 'Open any stream to see what the server sends, why it’s converted, and every wait or dropped frame so far.', 'stream-details-in-the-player'],
-    [3, 'Who may do what', 'Live TV, recording, downloads, watching away from home and how many screens at once, set for each person.', 'for-the-owner'],
-    [3, 'Notifications', 'A message on Discord, on your phone through ntfy or to a web hook when something is new, recorded or in trouble.', 'notifications']]],
-];
 const epg = $('epg'), begin = new Date(); begin.setMinutes(begin.getMinutes() < 30 ? 0 : 30, 0, 0);
+// The texts are in the page itself, so that they can be read without this script. Here they become the guide.
+const GUIDE = all('.plain section', epg).map((s) => [s.querySelector('h3').textContent, all('article', s).map((a) => [+a.dataset.span, a.querySelector('h4').textContent, a.querySelector('p').textContent, a.dataset.more])]);
 const hour = (d) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 epg.innerHTML = '<span class="ch"></span>' + Array.from({ length: 8 }, (_, i) => `<span class="t">${i ? hour(new Date(+begin + i * 18e5)) : ''}</span>`).join('')
   + GUIDE.map(([name, shows], r) => `<span class="ch">${name}</span>` + shows.map(([span, title], i) => `<button type="button" data-r="${r}" data-i="${i}" style="grid-column:span ${span}" tabindex="-1" aria-pressed="false"><span>${title}</span></button>`).join('')).join('') + '<i class="nowline" id="line" aria-hidden="true"><b></b></i>';

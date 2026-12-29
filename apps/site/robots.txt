@@ -1,0 +1,5 @@
+# Everybody may read this site, search engines and AI assistants included.
+User-agent: *
+Allow: /
+
+Sitemap: https://makoserver.org/sitemap.xml

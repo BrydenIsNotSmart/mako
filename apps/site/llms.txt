@@ -1,0 +1,76 @@
+# Mako media server
+
+> Mako is a free, open source media server for your movies, shows, music and live TV. It runs on your own computer and streams to every screen, at home and away. The license is AGPL-3.0. There is no paid tier, no Mako account and no Mako cloud.
+
+Mako is not related to the Mako Server web server for Lua by Real Time Logic, or to the Mako template library for Python.
+
+## Highlights
+
+- Streaming away from home: free, always encrypted, set up with one switch. On Android phones, playback goes on when the phone changes from Wi-Fi to cellular.
+- Watching together: movies and episodes stay in step in different places, on any mix of TVs, computers and phones.
+- Live TV: M3U playlists, Xtream logins and HDHomeRun tuners, with a guide. Everybody can rewind up to 90 minutes on their own, over one connection to the provider.
+- Games: scores, clocks and channels of what is on, with the teams somebody follows first.
+- Skipping: finds intros and credits by itself, and commercials in recordings if the owner wants that.
+- Requests: people ask for titles, which go to Radarr, Sonarr or Lidarr.
+- Your year: what each person watched, worked out on their own server.
+- Pictures while you scrub: Move along the bar and see where you would land, on the web, phones and TVs. The pictures are ready before you ask for them.
+- Collections: Films that belong together gather by themselves, in story order. The parts you’re missing are there too, one tap away from a request.
+- Trailers and extras: Featurettes, deleted scenes and trailers next to a film get a row of their own on its page.
+- Subtitles: Find them in your language from inside the player, move them earlier or later, and make them as large as you like.
+- Bring your own channels: An M3U playlist, an Xtream login or an HDHomeRun tuner. Guides named in a playlist are found by themselves.
+- Antenna signal: See how well each channel comes in, weakest first, and measure again after you move the antenna. If the picture breaks up, you know whether it’s the signal.
+- On right now: Movies, shows, news and kids’ programs that are on at this moment, with their artwork and how long they still take.
+- Record the series: New episodes only or repeats too, on one channel or any. Episodes you already have are left out.
+- Straight into your library: Recordings land in your TV or movie library with the right names, and join the seasons that are already there.
+- Late to the show: Press Record halfway through, and the part you missed is included, as long as the channel was already open.
+- Lyrics that keep up: They move along with the song, from a file next to it, the song itself or LRCLIB.
+- Original first: FLAC stays FLAC wherever the device can play it. Choose something smaller when you want to save data.
+- Mixes from your own shelf: Made on your server from what you have and what you play. When the queue ends, music like it can go on.
+- Playlists: Movies and episodes in any order, played one after the other or shuffled. Keep a list to yourself or share it with the family.
+- Downloads for the road: Take the original or a smaller copy. The Android app plays it without a connection and tells the server later how far you got.
+- Limits for kids: Set an age for each person, and what they may record, download or request.
+- Stream details: Open any stream to see what the server sends, why it’s converted, and every wait or dropped frame so far.
+- Who may do what: Live TV, recording, downloads, watching away from home and how many screens at once, set for each person.
+- Notifications: A message on Discord, on your phone through ntfy or to a web hook when something is new, recorded or in trouble.
+
+## Questions
+
+### What is Mako?
+
+Mako is a free, open source media server. It runs on your own computer, NAS or home server, puts your movies, shows and music in order, adds live TV with a guide and recordings, and streams it all to your browser, phones, computers and TVs.
+
+### How is Mako different from Plex, Jellyfin and Emby?
+
+They are media servers too, and the idea is the same: your own files, on your own screens. Everything in Mako is free, including streaming away from home, skipping intros and recording. Watching together, requests and live TV that many people can rewind over one connection are built in. Mako is also much younger, so read [what’s missing](https://github.com/BrydenIsNotSmart/mako#not-there-yet) before you switch.
+
+### What does the server run on?
+
+Linux, Windows and macOS. On Linux, Docker is the easiest way. Elsewhere you [build it yourself](https://github.com/BrydenIsNotSmart/mako#without-docker), which takes a few commands.
+
+### Where can I watch?
+
+In a browser, on Android phones and tablets, Android TV, Roku, Windows, macOS and Linux. Apps for Samsung and LG TVs come with the next version. There is no iPhone or Apple TV app yet.
+
+### Can I keep my folders as they are?
+
+Yes, if your files are named the usual way, such as `Movies/Sintel (2010)/Sintel (2010).mkv`. Mako reads them and leaves them where they are.
+
+### Can I watch and record live TV?
+
+Yes. Add an M3U playlist, an Xtream login or an HDHomeRun tuner. You get a guide, up to 90 minutes of rewind, and recordings of single programs or whole series. Mako itself comes with no channels, movies or shows.
+
+### Is this the Mako Server for Lua?
+
+No. That is a web server made by Real Time Logic. This Mako is a media server for your home, and the two have nothing to do with each other.
+
+## Links
+
+- [Website](https://makoserver.org/)
+- [Download the apps](https://github.com/BrydenIsNotSmart/mako/releases/latest)
+- [Install the server](https://github.com/BrydenIsNotSmart/mako#run-it)
+- [Documentation and source code](https://github.com/BrydenIsNotSmart/mako)
+- [Changelog](https://github.com/BrydenIsNotSmart/mako/blob/main/CHANGELOG.md)
+- [What is missing](https://github.com/BrydenIsNotSmart/mako#not-there-yet)
+- [Support](https://makoserver.org/support): support@makoserver.org
+- [Privacy](https://makoserver.org/privacy)
+- [Terms of use](https://makoserver.org/terms)

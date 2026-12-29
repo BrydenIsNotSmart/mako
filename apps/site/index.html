@@ -3,21 +3,110 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mako media server</title>
-<meta name="description" content="A free, open source media server for your home. Your movies, shows, music and live TV on every screen you own.">
+<title>Mako media server: free and open source, for your home</title>
+<meta name="description" content="Mako is a free, open source media server for your movies, shows, music and live TV. It runs on your own computer and streams to every screen, at home and away.">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <meta name="theme-color" content="#0d1a20">
-<meta property="og:title" content="Mako: your own streaming service">
-<meta property="og:description" content="A free, open source media server for your home. Movies, shows, music and live TV on every screen you own.">
+<meta property="og:site_name" content="Mako">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Mako media server: your own streaming service">
+<meta property="og:description" content="Mako is a free, open source media server for your movies, shows, music and live TV. It runs on your own computer and streams to every screen, at home and away.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://makoserver.org/">
 <meta property="og:image" content="https://makoserver.org/media/share.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Mako, a media server for your home">
 <link rel="canonical" href="https://makoserver.org/">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "WebSite",
+   "@id": "https://makoserver.org/#site",
+   "url": "https://makoserver.org/",
+   "name": "Mako",
+   "alternateName": [
+    "Mako media server",
+    "makoserver.org"
+   ],
+   "inLanguage": "en",
+   "publisher": {
+    "@id": "https://makoserver.org/#project"
+   }
+  },
+  {
+   "@type": "Organization",
+   "@id": "https://makoserver.org/#project",
+   "name": "Mako",
+   "url": "https://makoserver.org/",
+   "logo": "https://makoserver.org/icon-512.png",
+   "email": "support@makoserver.org",
+   "sameAs": [
+    "https://github.com/BrydenIsNotSmart/mako"
+   ]
+  },
+  {
+   "@type": "SoftwareApplication",
+   "@id": "https://makoserver.org/#app",
+   "name": "Mako",
+   "alternateName": "Mako media server",
+   "url": "https://makoserver.org/",
+   "description": "Mako is a free, open source media server for your movies, shows, music and live TV. It runs on your own computer and streams to every screen, at home and away.",
+   "disambiguatingDescription": "A media server for home use, like Plex, Jellyfin or Emby. Not related to the Mako Server web server for Lua by Real Time Logic, or to the Mako template library for Python.",
+   "applicationCategory": "MultimediaApplication",
+   "applicationSubCategory": "Media server",
+   "operatingSystem": "Linux, Windows, macOS, Docker, Android, Android TV, Roku",
+   "image": "https://makoserver.org/media/share.jpg",
+   "screenshot": "https://makoserver.org/media/dashboard.webp",
+   "downloadUrl": "https://github.com/BrydenIsNotSmart/mako/releases/latest",
+   "softwareHelp": "https://github.com/BrydenIsNotSmart/mako#readme",
+   "license": "https://github.com/BrydenIsNotSmart/mako/blob/main/LICENSE",
+   "isAccessibleForFree": true,
+   "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+   },
+   "publisher": {
+    "@id": "https://makoserver.org/#project"
+   },
+   "featureList": [
+    "Movies, TV shows and music from your own files",
+    "Live TV from M3U playlists, Xtream logins and HDHomeRun tuners, with a guide",
+    "Recording of single programs and whole series",
+    "Rewinding live TV up to 90 minutes, for each person",
+    "Streaming away from home without a fee",
+    "Watching movies and episodes together in different places",
+    "Skipping of intros and credits",
+    "Requests through Radarr, Sonarr and Lidarr",
+    "Downloads on Android",
+    "Original files without conversion when the device can play them, otherwise hardware conversion"
+   ]
+  },
+  {
+   "@type": "SoftwareSourceCode",
+   "name": "Mako",
+   "codeRepository": "https://github.com/BrydenIsNotSmart/mako",
+   "programmingLanguage": [
+    "Rust",
+    "TypeScript"
+   ],
+   "license": "https://github.com/BrydenIsNotSmart/mako/blob/main/LICENSE",
+   "targetProduct": {
+    "@id": "https://makoserver.org/#app"
+   }
+  }
+ ]
+}
+</script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -114,7 +203,7 @@
 
     <div class="hero" id="hero">
       <h1>Your own streaming service</h1>
-      <p>Mako runs on a computer at home and plays your movies, shows, music and live TV on every screen you own, at home and away. It’s free and open source.</p>
+      <p>Mako is a free, open source media server. It runs on your own computer and plays your movies, shows, music and live TV on every screen you have, at home and away.</p>
       <div class="row"><a class="btn main" href="#get">Get Mako</a><a class="btn" href="https://github.com/BrydenIsNotSmart/mako">View on GitHub</a></div>
     </div>
 
@@ -226,7 +315,39 @@
   <div class="picked" id="picked" aria-live="polite">
     <small id="k-row"></small><h3 id="k-title"></h3><p id="k-text"></p><a id="k-more" href="https://github.com/BrydenIsNotSmart/mako#readme">Read more</a>
   </div>
-  <div class="epg-scroll" tabindex="-1"><div class="epg" id="epg" role="group" aria-label="Features, as a TV guide"></div></div>
+  <div class="epg-scroll" tabindex="-1"><div class="epg" id="epg" role="group" aria-label="Features, as a TV guide"><div class="plain">
+    <section><h3>Movies, shows</h3>
+      <article data-span="2" data-more="pictures-while-scrubbing"><h4>Pictures while you scrub</h4><p>Move along the bar and see where you would land, on the web, phones and TVs. The pictures are ready before you ask for them.</p></article>
+      <article data-span="2" data-more="collections"><h4>Collections</h4><p>Films that belong together gather by themselves, in story order. The parts you’re missing are there too, one tap away from a request.</p></article>
+      <article data-span="2" data-more="trailers-and-extras"><h4>Trailers and extras</h4><p>Featurettes, deleted scenes and trailers next to a film get a row of their own on its page.</p></article>
+      <article data-span="2" data-more="subtitles-from-the-internet"><h4>Subtitles</h4><p>Find them in your language from inside the player, move them earlier or later, and make them as large as you like.</p></article>
+    </section>
+    <section><h3>Live TV</h3>
+      <article data-span="3" data-more="live-tv"><h4>Bring your own channels</h4><p>An M3U playlist, an Xtream login or an HDHomeRun tuner. Guides named in a playlist are found by themselves.</p></article>
+      <article data-span="3" data-more="live-tv"><h4>Antenna signal</h4><p>See how well each channel comes in, weakest first, and measure again after you move the antenna. If the picture breaks up, you know whether it’s the signal.</p></article>
+      <article data-span="2" data-more="live-tv"><h4>On right now</h4><p>Movies, shows, news and kids’ programs that are on at this moment, with their artwork and how long they still take.</p></article>
+    </section>
+    <section><h3>Recording</h3>
+      <article data-span="2" data-more="recording"><h4>Record the series</h4><p>New episodes only or repeats too, on one channel or any. Episodes you already have are left out.</p></article>
+      <article data-span="3" data-more="recording"><h4>Straight into your library</h4><p>Recordings land in your TV or movie library with the right names, and join the seasons that are already there.</p></article>
+      <article data-span="3" data-more="recording"><h4>Late to the show</h4><p>Press Record halfway through, and the part you missed is included, as long as the channel was already open.</p></article>
+    </section>
+    <section><h3>Music</h3>
+      <article data-span="3" data-more="music"><h4>Lyrics that keep up</h4><p>They move along with the song, from a file next to it, the song itself or LRCLIB.</p></article>
+      <article data-span="2" data-more="music"><h4>Original first</h4><p>FLAC stays FLAC wherever the device can play it. Choose something smaller when you want to save data.</p></article>
+      <article data-span="3" data-more="music"><h4>Mixes from your own shelf</h4><p>Made on your server from what you have and what you play. When the queue ends, music like it can go on.</p></article>
+    </section>
+    <section><h3>Everyone</h3>
+      <article data-span="2" data-more="playlists-and-shuffle"><h4>Playlists</h4><p>Movies and episodes in any order, played one after the other or shuffled. Keep a list to yourself or share it with the family.</p></article>
+      <article data-span="3" data-more="downloads"><h4>Downloads for the road</h4><p>Take the original or a smaller copy. The Android app plays it without a connection and tells the server later how far you got.</p></article>
+      <article data-span="3" data-more="for-the-owner"><h4>Limits for kids</h4><p>Set an age for each person, and what they may record, download or request.</p></article>
+    </section>
+    <section><h3>The owner</h3>
+      <article data-span="2" data-more="stream-details-in-the-player"><h4>Stream details</h4><p>Open any stream to see what the server sends, why it’s converted, and every wait or dropped frame so far.</p></article>
+      <article data-span="3" data-more="for-the-owner"><h4>Who may do what</h4><p>Live TV, recording, downloads, watching away from home and how many screens at once, set for each person.</p></article>
+      <article data-span="3" data-more="notifications"><h4>Notifications</h4><p>A message on Discord, on your phone through ntfy or to a web hook when something is new, recorded or in trouble.</p></article>
+    </section>
+  </div></div></div>
 </section>
 
 <section class="server wrap" id="server" data-hue="264" aria-labelledby="s-h">
@@ -288,13 +409,25 @@ MEDIA=<mark id="cmd">/path/to/your/media</mark> docker compose up -d</code></pre
     </ul>
   </div>
 </section>
+<section class="asked-often wrap" id="questions" aria-labelledby="q-h">
+  <h2 id="q-h">Good to know</h2>
+  <div>
+    <details open><summary><h3>What is Mako?</h3><svg aria-hidden="true"><use href="#i-down"/></svg></summary><p>Mako is a free, open source media server. It runs on your own computer, NAS or home server, puts your movies, shows and music in order, adds live TV with a guide and recordings, and streams it all to your browser, phones, computers and TVs.</p></details>
+    <details><summary><h3>How is Mako different from Plex, Jellyfin and Emby?</h3><svg aria-hidden="true"><use href="#i-down"/></svg></summary><p>They are media servers too, and the idea is the same: your own files, on your own screens. Everything in Mako is free, including streaming away from home, skipping intros and recording. Watching together, requests and live TV that many people can rewind over one connection are built in. Mako is also much younger, so read <a href="https://github.com/BrydenIsNotSmart/mako#not-there-yet">what’s missing</a> before you switch.</p></details>
+    <details><summary><h3>What does the server run on?</h3><svg aria-hidden="true"><use href="#i-down"/></svg></summary><p>Linux, Windows and macOS. On Linux, Docker is the easiest way. Elsewhere you <a href="https://github.com/BrydenIsNotSmart/mako#without-docker">build it yourself</a>, which takes a few commands.</p></details>
+    <details><summary><h3>Where can I watch?</h3><svg aria-hidden="true"><use href="#i-down"/></svg></summary><p>In a browser, on Android phones and tablets, Android TV, Roku, Windows, macOS and Linux. Apps for Samsung and LG TVs come with the next version. There is no iPhone or Apple TV app yet.</p></details>
+    <details><summary><h3>Can I keep my folders as they are?</h3><svg aria-hidden="true"><use href="#i-down"/></svg></summary><p>Yes, if your files are named the usual way, such as <code>Movies/Sintel (2010)/Sintel (2010).mkv</code>. Mako reads them and leaves them where they are.</p></details>
+    <details><summary><h3>Can I watch and record live TV?</h3><svg aria-hidden="true"><use href="#i-down"/></svg></summary><p>Yes. Add an M3U playlist, an Xtream login or an HDHomeRun tuner. You get a guide, up to 90 minutes of rewind, and recordings of single programs or whole series. Mako itself comes with no channels, movies or shows.</p></details>
+    <details><summary><h3>Is this the Mako Server for Lua?</h3><svg aria-hidden="true"><use href="#i-down"/></svg></summary><p>No. That is a web server made by Real Time Logic. This Mako is a media server for your home, and the two have nothing to do with each other.</p></details>
+  </div>
+</section>
 </main>
 
 <footer class="wrap">
   <div class="again"><button class="btn" id="again" type="button"><svg><use href="#i-replay"/></svg>Start over</button></div>
   <nav aria-label="Links">
     <div><b>Mako</b><a href="https://github.com/BrydenIsNotSmart/mako/releases">All versions</a><a href="https://github.com/BrydenIsNotSmart/mako/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/BrydenIsNotSmart/mako">Source code</a></div>
-    <div><b>Help</b><a href="https://github.com/BrydenIsNotSmart/mako#readme">Documentation</a><a href="https://github.com/BrydenIsNotSmart/mako#not-there-yet">What’s missing</a><a href="support">Support</a><a href="mailto:support@makoserver.org">support@makoserver.org</a></div>
+    <div><b>Help</b><a href="https://github.com/BrydenIsNotSmart/mako#readme">Documentation</a><a href="https://github.com/BrydenIsNotSmart/mako#not-there-yet">What’s missing</a><a href="#questions">Questions</a><a href="support">Support</a><a href="mailto:support@makoserver.org">support@makoserver.org</a></div>
     <div><b>Legal</b><a href="privacy">Privacy</a><a href="terms">Terms</a><a href="https://github.com/BrydenIsNotSmart/mako/blob/main/LICENSE">License</a></div>
   </nav>
   <p>Mako comes with no movies or channels. The channels, teams and people here are made up. The films are Spring, Big Buck Bunny, Caminandes: Gran Dillama, Sintel, Cosmos Laundromat, Charge, Sprite Fright, Tears of Steel and Wing It!, some as shortened clips, by the <a href="https://studio.blender.org/films/">Blender Foundation and Blender Studio</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY</a>.</p>
