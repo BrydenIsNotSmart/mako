@@ -1,29 +1,33 @@
 import "pkg:/components/lib/dvr.bs"
+import "pkg:/components/lib/live.bs"
 
 ' What is planned, the series, and what was recorded.
 sub init()
-    text(m.top, { t: "Recording", s: 26, w: "800", x: 40, y: 28 })
-    m.tabs = new Strip(m.top, 190, 27, 700, "chip")
     m.tab = "schedule"
+    liveRow(m.top, m.tab)
     m.up = true
-    m.clip = group(m.top, 0, 76)
-    m.clip.clippingRect = [0, 0, 1920, 928]
+    m.clip = group(m.top, 0, 104)
+    m.clip.clippingRect = [0, 0, 1920, 872]
     m.page = group(m.clip)
     m.slide = new Slide(m.top, m.page)
     m.rows = []
     m.ix = 0
     m.editing = invalid
-    names()
 end sub
-sub names()
-    items = []
-    for each x in [["schedule", "Schedule"], ["series", "Series"], ["recordings", "Recordings"]]
-        items.push({ id: x[0], label: x[1], on: m.tab = x[0] })
-    end for
-    m.tabs.set(items)
-    m.tabs.choose(m.tab)
+' Another of its three lists.
+sub turn(part as string)
+    if part = m.tab then return
+    m.tab = part
+    m.ix = 0
+    m.rows = []
+    liveNow(part)
+    if m.data <> invalid then draw()
 end sub
 sub enter()
+    a = m.top.args
+    m.top.args = {}
+    if some(a.part) then turn(a.part)
+    if a.row = true then m.up = true
     if m.data = invalid then spin()
     load()
 end sub
@@ -40,7 +44,6 @@ sub onList(res as object, ctx as dynamic)
         end if
         return
     end if
-    first = m.data = invalid
     m.data = res.data
     busy = false
     for each r in m.data.recordings
@@ -48,10 +51,6 @@ sub onList(res as object, ctx as dynamic)
     end for
     if m.top.visible then later("load", pick(busy, 1500, 15000), "load")
     draw()
-    if first and m.rows.count() > 0
-        m.up = false
-        lightAll()
-    end if
 end sub
 sub draw()
     clearMiddle()
@@ -183,7 +182,7 @@ function drawDone(r as object, y as dynamic) as object
     return { id: r.id.toStr(), rec: r, plate: plate, art: a, y: y, h: 100 }
 end function
 sub lightAll()
-    m.tabs.focus(m.up and m.top.isInFocusChain())
+    m.live.focus(m.up and m.top.isInFocusChain())
     paint(true)
 end sub
 sub paint(now = false as boolean)
@@ -200,45 +199,45 @@ sub paint(now = false as boolean)
     end for
     r = m.rows[m.ix]
     y = 0
-    if m.total > 464 then y = clamp(r.y + r.h / 2 - 232, 0, m.total - 440)
+    if m.total > 436 then y = clamp(r.y + r.h / 2 - 218, 0, m.total - 412)
     if m.ix = 0 then y = 0
     m.slide.go(0, -y, now)
 end sub
 sub onLit(on as boolean)
-    if m.tabs = invalid then return
+    if m.live = invalid then return
     if m.midRow <> invalid then m.midRow.focus(on)
     lightAll()
 end sub
 function onKey(k as string, times as integer) as boolean
-    if k = "OK" and m.midRow <> invalid
+    if k = "OK" and m.midRow <> invalid and m.live.id() = m.tab
         clearMiddle()
         enter()
         return true
     end if
-    if m.data = invalid then return false
     if m.up
-        if k = "left" or k = "right"
-            if m.tabs.move(pick(k = "left", -1, 1))
-                m.tab = m.tabs.id()
-                m.ix = 0
-                m.rows = []
-                names()
-                draw()
+        if k = "up"
+            if times = 0 then toTabs()
+            return true
+        end if
+        if k = "down"
+            if m.rows.count() > 0
+                m.up = false
+                lightAll()
             end if
             return true
         end if
-        if (k = "down" or k = "OK") and m.rows.count() > 0
-            m.up = false
-            m.tabs.focus(false)
-            paint()
+        id = m.live.id()
+        if k = "OK" and id <> "guide" and id <> "on"
+            turn(id)
             return true
         end if
-        return k = "OK" or k = "down"
+        return liveKey(k)
     end if
     if k = "up" and m.ix = 0
+        if times > 0 then return true
         m.up = true
-        m.tabs.focus(true)
-        paint()
+        m.live.choose(m.tab)
+        lightAll()
         return true
     end if
     if k = "up" or k = "down"

@@ -12,9 +12,9 @@ export function Screen({ player, style, pip }: { player: Player; style?: StylePr
   const e = player.engine, [covered, set] = useState(e.covered); useEffect(() => { e.onCover = () => set(e.covered); e.onCover(); return () => { e.onCover = undefined; }; }, [e]);
   return <><VideoView player={player.engine.player} nativeControls={false} contentFit="contain" allowsPictureInPicture={pip} startsPictureInPictureAutomatically={pip} focusable={false} style={[StyleSheet.absoluteFill, style]} />{covered && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />}</>;
 }
-export function State({ player, first, children }: { player: Player; first?: boolean; children?: React.ReactNode }) {
+export function State({ player, first, plain, children }: { player: Player; first?: boolean; /** Only says what is wrong */ plain?: boolean; children?: React.ReactNode }) {
   const s = usePlayback(player.playback);
-  if (s.status === 'error') return <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 }]}><T w={700} s={17} center>{s.error}</T><View style={{ flexDirection: 'row', gap: 9 }}><Btn main first={first} label="Try again" onPress={() => player.playback.toggle()} />{children}</View></View>;
+  if (s.status === 'error') return <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 }]}><T w={700} s={17} center>{s.error}</T>{!plain && <View style={{ flexDirection: 'row', gap: 9 }}><Btn main first={first} label="Try again" onPress={() => player.playback.toggle()} />{children}</View>}</View>;
   return s.status === 'loading' || s.seeking !== null ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}><Late key={s.seeking === null ? 'l' : 's'}><Spin /></Late></View> : null;
 }
 /** Whether the stream's details lie over the picture. Remembered. */

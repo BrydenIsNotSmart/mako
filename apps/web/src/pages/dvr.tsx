@@ -4,14 +4,14 @@ import { bytes, day, episodeOf, finished, moved, nowS, placeName, playOf, plural
 import { Art, attempt, Chips, Dialog, Empty, I, Loading, Pop, Problem, Select, toast, useTitleTag } from '../ui.tsx';
 
 const TABS = [['schedule', 'Schedule'], ['series', 'Series'], ['recordings', 'Recordings']] as const;
-/** The pages of Live TV. `n` puts a number behind some of them. */
-export const LiveTabs = ({ now, n = {} }: { now: string; n?: Record<string, number> }) => <div className="tools"><h1>Live TV</h1><Chips nav label="Live TV"><Link className="chip" to="/live">Guide</Link>{[['on', 'On now'] as const, ...TABS].map(([id, name]) => <Link key={id} className="chip" aria-current={id === now ? 'page' : undefined} to={`/live/${id}`}>{name}{n[id] > 0 && <small>{n[id]}</small>}</Link>)}</Chips></div>;
+/** The pages of Live TV, on top of each of them. */
+export const LiveTabs = ({ now }: { now: string }) => <div className="tools live-tabs"><h1>Live TV</h1><Chips nav label="Live TV">{[['guide', 'Guide'] as const, ['on', 'On now'] as const, ...TABS].map(([id, name]) => <Link key={id} className="chip" aria-current={id === now ? 'page' : undefined} to={id === 'guide' ? '/live' : `/live/${id}`}>{name}</Link>)}</Chips></div>;
 export default function Dvr({ tab }: { tab: string }) {
   const q = useRecordings(), me = useMe().data!, d = q.data, now = TABS.find((t) => t[0] === tab) ?? TABS[0]; useTitleTag(now[1]); useTick(30_000);
   const [edit, setEdit] = useState<Recording | Rule | null>(null), [drop, setDrop] = useState<Recording | Rule | null>(null), act = useAct();
   if (q.error) return <Problem error={q.error} retry={() => void q.refetch()} />; if (!d) return <Loading />;
-  const mine = (x: { userId: number | null }) => me.record && (me.admin || x.userId === me.id), p: Page = { d, mine, edit: setEdit, drop: setDrop }, n: Record<string, number> = { schedule: d.recordings.filter((r) => r.state === 'scheduled' || r.state === 'recording').length, series: d.rules.length, recordings: finished(d).length };
-  return <><LiveTabs now={now[0]} n={n} />
+  const mine = (x: { userId: number | null }) => me.record && (me.admin || x.userId === me.id), p: Page = { d, mine, edit: setEdit, drop: setDrop };
+  return <><LiveTabs now={now[0]} />
     <div className="recs">{now[0] === 'schedule' ? <Schedule {...p} /> : now[0] === 'series' ? <Series {...p} admin={me.admin} /> : <Recorded {...p} />}</div>
     {edit && ('ruleId' in edit ? <Edit d={d} title={edit.title} what={{ series: false, movie: edit.movie, channel: edit.channel }} start={{ ...edit, onlyNew: false, anywhere: false, keep: 0 }} save={(o) => act.editRecording(edit.id, { library: o.library, early: o.early, late: o.late, ads: o.ads })} onClose={() => setEdit(null)} />
       : <Edit d={d} title={edit.title} what={{ series: true, movie: false, channel: edit.channel }} start={edit} save={(o) => act.editRule(edit.id, o)} onClose={() => setEdit(null)} />)}

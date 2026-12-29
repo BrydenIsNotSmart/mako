@@ -17,7 +17,7 @@ sub draw()
     end if
     m.strip = new Strip(m.top, 160, 13, 760, "tab")
     m.face = avatar(m.top, me, 885, 14, 34)
-    m.ring = add(m.top, "Poster", { uri: "pkg:/images/ring44.9.png", translation: [1760, 18], width: 88, height: 88, blendColor: colors().main, visible: false })
+    m.ring = add(m.top, "Poster", { uri: "pkg:/images/hoop88.png", translation: [1760, 18], width: 88, height: 88, blendColor: colors().main, visible: false })
     items = [{ id: "Home", label: "Home" }, { id: "Browse", label: "Browse" }]
     if me.hasLive = true and (me.live = true or me.admin = true) then items.push({ id: "Live", label: "Live TV" })
     if me.discover = true then items.push({ id: "Discover", label: "Discover", count: me.waiting })
@@ -63,10 +63,11 @@ sub onCurrent()
     end for
     m.strip.choose(openTabId())
 end sub
-' The libraries belong to Browse, so it stays lit in all of them.
+' The libraries belong to Browse and the schedule to Live TV, so those stay lit.
 function openTabId() as string
     c = m.top.current
     if c = "Movies" or c = "Shows" or c = "Music" then return "Browse"
+    if c = "On" or c = "Recordings" then return "Live"
     return c
 end function
 ' Coming up from below lands on the tab that is open, coming back from Search on Search.

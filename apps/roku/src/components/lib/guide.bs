@@ -307,7 +307,7 @@ sub guideCell(cell as object, s as object, c as object, on as boolean, waiting a
         if tag <> ""
             if cell.tag = invalid
                 cell.tag = group(cell.root)
-                cell.tagBack = slab(cell.tag, 0, 0, 30, 14, 4, "0xffffff24")
+                cell.tagBack = slab(cell.tag, 0, 0, 30, 14, corner(4), "0xffffff24")
                 cell.tagText = text(cell.tag, { s: 9.5, w: "700", x: 5, h: 14 })
             end if
             cell.tag.visible = true

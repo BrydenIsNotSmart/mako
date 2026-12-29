@@ -236,11 +236,15 @@ end sub
 ' ---- Which screen ----
 
 function isTab(name as string) as boolean
-    return name = "Home" or name = "Movies" or name = "Shows" or name = "Live" or name = "Discover" or name = "Music" or name = "Browse"
+    return name = "Home" or name = "Movies" or name = "Shows" or name = "Live" or name = "Discover" or name = "Music" or name = "Browse" or isLive(name)
 end function
 ' A library: a tab without a place in the bar. Browse leads to it.
 function isLibrary(name as string) as boolean
     return name = "Movies" or name = "Shows" or name = "Music"
+end function
+' The pages next to the guide: they belong to Live TV.
+function isLive(name as string) as boolean
+    return name = "On" or name = "Recordings"
 end function
 ' Starts over with one screen.
 sub reset(name as string)
@@ -327,8 +331,8 @@ sub onTrail(name as string)
     m.trail = []
     if name <> "Home"
         for each x in old
-            ' Whoever is at Browse again has left the library.
-            if x <> name and not (name = "Browse" and isLibrary(x)) then m.trail.push(x)
+            ' Whoever is at Browse again has left the library, and at the guide the pages next to it.
+            if x <> name and not (name = "Browse" and isLibrary(x)) and not (name = "Live" and isLive(x)) then m.trail.push(x)
         end for
     end if
     m.trail.push(name)
@@ -376,6 +380,12 @@ sub stepUp()
     n = m.trail.count()
     if m.stack.count() = 1 and isLibrary(m.stack[0].name) and not m.tabs.isInFocusChain() and n > 1 and m.trail[n - 2] = "Browse"
         showPage("Browse", {})
+        return
+    end if
+    ' The pages next to the guide go back to the one before, in the end to the guide.
+    if m.stack.count() = 1 and isLive(m.stack[0].name) and not m.tabs.isInFocusChain() and n > 1 and (m.trail[n - 2] = "Live" or isLive(m.trail[n - 2]))
+        m.trail.pop()
+        showPage(m.trail.peek(), {})
         return
     end if
     if m.stack.count() = 1 and m.tabs.visible and not m.tabs.isInFocusChain() then m.tabs.setFocus(true) else goBack()

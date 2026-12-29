@@ -1,6 +1,7 @@
 import "pkg:/components/lib/dvr.bs"
 import "pkg:/components/lib/play.bs"
 import "pkg:/components/lib/guide.bs"
+import "pkg:/components/lib/live.bs"
 
 ' The guide with a small picture on top, and the same picture full screen.
 sub init()
@@ -15,25 +16,25 @@ sub init()
     epgInit()
 
     m.desk = group(m.top)
-    m.panel = group(m.desk, 412, 64)
+    liveRow(m.desk, "guide")
+    m.panel = group(m.desk, 340, 106)
     m.pLogo = new Logo(m.panel, 0, 0, 56, m.C.bg)
-    m.pName = text(m.panel, { s: 14.5, w: "600", x: 67, y: 0, width: 430 })
+    m.pName = text(m.panel, { s: 14.5, w: "600", x: 67, y: 0, width: 500 })
     m.pNum = text(m.panel, { s: 12.5, c: m.C.soft, x: 67, y: 19 })
-    m.pTitle = text(m.panel, { s: 27, w: "800", y: 46, width: 508, lines: 2 })
+    m.pTitle = text(m.panel, { s: 26, w: "800", y: 42, width: 580, lines: 2 })
     m.pWhen = text(m.panel, { s: 13.5, w: "500", c: m.C.soft })
     m.pBar = new Bar(m.panel, 0, 0, 100)
     m.pLeft = text(m.panel, { s: 13.5, w: "500", c: m.C.soft })
-    m.pDesc = text(m.panel, { s: 13.5, c: m.C.soft, width: 508, lines: 3 })
-    m.trouble = text(m.desk, { s: 14, w: "600", x: 52, y: 64, h: 196, width: 324, align: "center", lines: 3 })
-    m.behind = group(m.desk, 52, 226)
+    m.pDesc = text(m.panel, { s: 13.5, c: m.C.soft, width: 580, lines: 2 })
+    ' The picture lies under this page, so its corners are painted over like those of any other.
+    m.picCut = cut(group(m.desk, 40, 106), 276, 155, 14, m.C.bg)
+    m.trouble = text(m.desk, { s: 14, w: "600", x: 50, y: 106, h: 155, width: 256, align: "center", lines: 3 })
+    m.behind = group(m.desk, 48, 229)
     m.behindBack = slab(m.behind, 0, 0, 100, 24, 12, "0x0a0f1cc8")
     m.behindText = text(m.behind, { s: 12.5, w: "600", x: 10, h: 24 })
     m.behind.visible = false
 
-    m.chips = new Strip(m.desk, 40, 268, 612, "chip")
-    m.recs = new Strip(m.desk, 680, 266, 250)
-    m.recs.set([{ id: "on", icon: "tv", label: "On now", quiet: true }, { id: "recs", icon: "record", label: "Schedule", quiet: true }])
-    place(m.recs.root, 920 - m.recs.span + 8, 266)
+    m.chips = new Strip(m.desk, 40, 268, 880, "chip")
     guideInit(m.desk, 306)
     m.nothing = text(m.desk, { c: m.C.soft, x: 240, y: 390, width: 480, align: "center", lines: 3 })
 
@@ -299,7 +300,7 @@ sub beside()
         on = p[1] <= n and p[2] > n
         m.pWhen.text = pick(on, "", dayOf(p[1]) + ", ") + timeOf(p[1]) + " to " + timeOf(p[2])
     end if
-    y = under(m.pTitle, 46, 27) + 6
+    y = under(m.pTitle, 42, 26) + 5
     place(m.pWhen, 0, y + 1.8)
     m.pBar.root.visible = on
     m.pLeft.visible = on
@@ -310,7 +311,8 @@ sub beside()
         m.pLeft.text = span(p[2] - n) + " left"
         place(m.pLeft, w + 111, y + 1.8)
     end if
-    place(m.pDesc, 0, y + 25.5)
+    place(m.pDesc, 0, y + 24)
+    m.pDesc.maxLines = pick(y > 90, 1, 2)
     describe()
     if p <> invalid and m.descs[p[0].toStr()] = invalid then later("desc", 250, "askDesc")
 end sub
@@ -371,6 +373,7 @@ sub lean(hue as dynamic)
     m.C = c
     if m.here then m.top.getScene().callFunc("setPaper", c.bg)
     m.pLogo.paper(c.bg)
+    m.picCut.blendColor = c.bg
     for each n in [m.pNum, m.pWhen, m.pLeft, m.pDesc, m.nothing, m.hLine, m.bFrom, m.bTo, m.hint]
         n.color = c.soft
     end for
@@ -393,7 +396,7 @@ sub small()
     m.hud.visible = false
     m.slow = false
     m.p.raised = false
-    m.p.callFunc("setBox", 40, 64, 348, 196)
+    m.p.callFunc("setBox", 40, 106, 276, 155)
     m.desk.visible = m.chans <> invalid and m.chans.count() > 0
     if m.here then m.top.getScene().callFunc("showTabs", true)
 end sub
@@ -540,7 +543,7 @@ sub onTick()
     checkSignal()
     if not m.full
         m.trouble.text = pick(bad, p.error, "")
-        busy(st = "loading", 214, 162)
+        busy(st = "loading", 178, 183)
         late = p.behind
         m.behind.visible = p.session <> invalid and late >= 6 and not bad
         if m.behind.visible
@@ -575,7 +578,7 @@ end sub
 sub onBusy()
     if m.busyFor = invalid then return
     m.busyAt = m.busyFor
-    m.busyNode = spinnerAt(m.top, m.busyAt, pick(m.busyAt = 480, 270, 162), pick(m.busyAt = 480, 40, 28))
+    m.busyNode = spinnerAt(m.top, m.busyAt, pick(m.busyAt = 480, 270, 183), pick(m.busyAt = 480, 40, 28))
 end sub
 sub failure(on as boolean)
     if on = (m.err <> invalid) then return
@@ -857,7 +860,7 @@ end sub
 sub light()
     on = m.top.isInFocusChain() and not m.full
     m.chips.focus(on and m.on = "chips")
-    m.recs.focus(on and m.on = "recs")
+    m.live.focus(on and m.on = "live")
     guideFocus(on and m.on = "guide")
     beside()
 end sub
@@ -917,8 +920,22 @@ function onKey(k as string, times as integer) as boolean
         end if
         return false
     end if
+    ' From the groups to the pages of live TV, and from there to the tabs.
     if k = "up"
-        if times = 0 then toTabs()
+        if times > 0 then return true
+        if m.on = "live"
+            toTabs()
+        else
+            m.on = "live"
+            m.live.choose("guide")
+            light()
+        end if
+        return true
+    end if
+    if m.on = "live"
+        if k <> "down" then return liveKey(k)
+        m.on = "chips"
+        light()
         return true
     end if
     if k = "down"
@@ -929,26 +946,15 @@ function onKey(k as string, times as integer) as boolean
         return true
     end if
     if k = "left" or k = "right"
-        if m.on = "recs"
-            if not m.recs.move(pick(k = "left", -1, 1)) and k = "left" then m.on = "chips"
-        else if not m.chips.move(pick(k = "left", -1, 1)) and times = 0
-            ' Left of the first group is a shortcut: some providers have hundreds of them.
-            m.on = "recs"
-            m.recs.choose(pick(k = "left", "recs", "on"))
-        end if
-        light()
+        m.chips.move(pick(k = "left", -1, 1))
         return true
     end if
     if k = "OK"
-        if m.on = "recs"
-            go(pick(m.recs.id() = "on", "On", "Recordings"), {})
-        else
-            id = m.chips.id()
-            if left(id, 2) = "g:" then m.filter = { type: "group", group: mid(id, 3) } else m.filter = { type: id }
-            setPref("filter", m.filter)
-            filters()
-            choose(true)
-        end if
+        id = m.chips.id()
+        if left(id, 2) = "g:" then m.filter = { type: "group", group: mid(id, 3) } else m.filter = { type: id }
+        setPref("filter", m.filter)
+        filters()
+        choose(true)
         return true
     end if
     return false

@@ -1,12 +1,13 @@
 import "pkg:/components/lib/dvr.bs"
+import "pkg:/components/lib/live.bs"
 
 ' What is on right now: games with their teams, then movies and shows by kind.
 sub init()
-    text(m.top, { t: "On now", s: 26, w: "800", x: 40, y: 28 })
+    liveRow(m.top, "on")
     m.view = ""
-    m.on = "views"
-    m.views = new Strip(m.top, 150, 27, 610, "chip")
-    m.team = new Strip(m.top, 780, 25, 140)
+    m.on = "live"
+    m.views = new Strip(m.top, 40, 104, 720, "chip")
+    m.team = new Strip(m.top, 780, 102, 140)
     m.hasTeam = false
     m.body = group(m.top)
     m.rails = []
@@ -14,6 +15,8 @@ sub init()
     m.sheetFor = ""
 end sub
 sub enter()
+    if m.top.args.row = true then m.on = "live"
+    m.top.args = {}
     if m.data = invalid then spin()
     load()
     api("GET", "/recordings", invalid, onRecordings)
@@ -34,7 +37,6 @@ sub onList(res as object, ctx as dynamic)
         if m.data = invalid then middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
         return
     end if
-    first = m.data = invalid
     m.data = res.data
     m.leagues = {}
     for each l in m.data.leagues
@@ -42,7 +44,6 @@ sub onList(res as object, ctx as dynamic)
     end for
     heads()
     show()
-    if first and not empty() then m.on = "rows"
     light()
 end sub
 ' The choices on top, and the button for the teams.
@@ -70,7 +71,7 @@ sub heads()
     m.hasTeam = m.data.scores = true
     m.team.root.visible = m.hasTeam
     m.team.set([{ id: "teams", icon: "heart", label: pick(m.data.teams.count() > 0, "Your teams", "Choose teams"), quiet: true }])
-    place(m.team.root, 920 - m.team.span + 8, 25)
+    place(m.team.root, 920 - m.team.span + 8, 102)
     if m.on = "teams" and not m.hasTeam then m.on = "views"
 end sub
 function empty() as boolean
@@ -161,7 +162,7 @@ end sub
 sub showGrid(items as object, kind as string)
     if m.grid = invalid
         wipeBody()
-        m.grid = new Grid(m.top, m.body, 76, kind)
+        m.grid = new Grid(m.top, m.body, 144, kind)
         m.grid.set(items)
     else
         ' The one with the remote stays where it is, even when others came and went.
@@ -177,7 +178,7 @@ sub showRows(rows as object)
     if rows.count() = 0
         wipeBody()
         middle({ title: "Nothing to show", text: "The guide has nothing for right now. The channels themselves may still be on." })
-        m.on = "views"
+        if m.on = "rows" then m.on = "views"
         return
     end if
     ' The same rows as before only get new contents, so nothing moves under the remote.
@@ -196,8 +197,8 @@ sub showRows(rows as object)
     here = ""
     if m.rails.count() > 0 then here = m.rails[m.row].id
     wipeBody()
-    clip = group(m.body, 0, 72)
-    clip.clippingRect = [0, 0, 1920, 936]
+    clip = group(m.body, 0, 140)
+    clip.clippingRect = [0, 0, 1920, 800]
     m.list = group(clip)
     m.slide = new Slide(m.top, m.list)
     y = 0
@@ -229,6 +230,7 @@ sub light()
     if m.views = invalid then return
     on = m.top.isInFocusChain()
     if m.midRow <> invalid then m.midRow.focus(on)
+    m.live.focus(on and m.on = "live")
     m.views.focus(on and m.on = "views")
     m.team.focus(on and m.on = "teams")
     if m.grid <> invalid then m.grid.focus(on and m.on = "rows")
@@ -247,6 +249,18 @@ sub choose(id as string, down = false as boolean)
     light()
 end sub
 function onKey(k as string, times as integer) as boolean
+    if m.on = "live"
+        if k = "up"
+            if times = 0 then toTabs()
+            return true
+        end if
+        if k <> "down" and not (k = "OK" and m.midRow <> invalid and m.live.id() = "on") then return liveKey(k)
+        if k = "down"
+            if m.data <> invalid then m.on = "views"
+            light()
+            return true
+        end if
+    end if
     if k = "OK" and m.midRow <> invalid
         clearMiddle()
         enter()
@@ -272,7 +286,12 @@ function onKey(k as string, times as integer) as boolean
                 light()
             end if
         end if
-        return k <> "up"
+        if k = "up" and times = 0
+            m.on = "live"
+            m.live.choose("on")
+            light()
+        end if
+        return true
     end if
     if m.grid <> invalid
         if k = "left" or k = "right" or k = "up" or k = "down"

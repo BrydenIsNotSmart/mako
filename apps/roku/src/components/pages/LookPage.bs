@@ -71,7 +71,7 @@ sub drawDot(it as object)
     if it.face <> invalid then s = 44
     it.root.scaleRotateCenter = [s + 10, s + 10]
     if it.face <> invalid then avatar(it.root, it.face, 5, 5, s) else slab(it.root, 5, 5, s, s, s / 2, it.dot)
-    it.ring = add(it.root, "Poster", { uri: "pkg:/images/ring" + (s + 10).toStr() + ".9.png", width: s * 2 + 20, height: s * 2 + 20, blendColor: page.C.text })
+    it.ring = add(it.root, "Poster", { uri: "pkg:/images/hoop" + (s * 2 + 20).toStr() + ".png", width: s * 2 + 20, height: s * 2 + 20, blendColor: page.C.text })
 end sub
 sub dots(kind as string, first as object, now as dynamic, colorOf as function)
     list = first

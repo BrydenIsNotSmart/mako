@@ -22,6 +22,14 @@ function slab(parent as object, x as dynamic, y as dynamic, w as dynamic, h as d
     if r >= 7 and (w <> h or r * 2 < h)
         if r * 2 >= h then r = pill(h) else r = corner(r)
     end if
+    ' A circle. The smallest ones are the start of a bar, which grows.
+    if w = h and r * 2 >= h and h >= 7
+        size = 200
+        for each d in [96, 48, 24]
+            if h * 2 <= d then size = d
+        end for
+        return image(parent, "disc" + size.toStr(), x, y, w, h, color)
+    end if
     return add(parent, "Poster", { uri: shape("r", r, w, h), translation: [x * 2, y * 2], width: w * 2, height: h * 2, blendColor: color })
 end function
 ' The picture of a rounded shape. A box too small for its corners gets smaller ones.
@@ -30,6 +38,19 @@ function shape(kind as string, r as dynamic, w = 999 as dynamic, h = 999 as dyna
     if n * 2 + 2 > w * 2 then n = int(w) - 1
     if n * 2 > h * 2 then n = int(h)
     if n < 2 then n = 2
+    return patch(kind, n)
+end function
+function small720() as boolean
+    g = GetGlobalAA()
+    if g.small720 = invalid then g.small720 = CreateObject("roDeviceInfo").getUIResolution().height < 1080
+    return g.small720
+end function
+' The same shape by the pixels of its corners. A TV with a 720p screen of its own shrinks everything but these, so it gets smaller ones.
+function patch(kind as string, n as integer) as string
+    if small720()
+        n = larger(2, int(n * 2 / 3))
+        if kind <> "r" and kind <> "corner" then kind += "-hd"
+    end if
     return "pkg:/images/" + kind + n.toStr() + ".9.png"
 end function
 ' The logo, with the water in the colour somebody picked.
@@ -43,7 +64,9 @@ sub resize(n as object, w as dynamic, h as dynamic)
 end sub
 ' Rounds off a picture by painting over its corners, and a little past them.
 function cut(parent as object, w as dynamic, h as dynamic, r as dynamic, color as string) as object
-    return add(parent, "Poster", { uri: shape("corner", corner(r), w, h), translation: [-2, -2], width: w * 2 + 4, height: h * 2 + 4, blendColor: color })
+    ' Two of the TV's own pixels.
+    past = pick(small720(), 3, 2)
+    return add(parent, "Poster", { uri: shape("corner", corner(r), w, h), translation: [-past, -past], width: w * 2 + past * 2, height: h * 2 + past * 2, blendColor: color })
 end function
 ' The remote is here: a ring around the outside.
 function halo(parent as object, w as dynamic, h as dynamic, r = 10 as dynamic) as object
@@ -223,7 +246,7 @@ class Art
             return
         end if
         if m.badge = invalid
-            m.badge = add(m.root, "Poster", { uri: "pkg:/images/r23.9.png", height: 46, width: 46 })
+            m.badge = add(m.root, "Poster", { uri: patch("r", 23), height: 46, width: 46 })
             m.tick = icon(m.root, sign, 0, 10.5, 14, colors().text)
             m.badgeText = text(m.root, { s: 12, w: "700", c: colors().onMain, y: 6, h: 23, width: 23, align: "center" })
         end if
@@ -351,19 +374,20 @@ class Logo
     end sub
 end class
 
-' A person { name, hue, face }: their photo, the drawing they picked, or the first letters of their name.
+' A person { name, hue, face }: their photo, the drawing they picked, or the first letters of their name. A large one has corners instead of being round, like in the other apps.
 function avatar(parent as object, who as object, x as dynamic, y as dynamic, s as integer) as object
     c = avatarColors(who.hue)
     g = group(parent, x, y)
     face = ""
     if some(who.face) then face = who.face
     if left(face, 6) = "photo:"
-        p = add(g, "Poster", { width: s * 2, height: s * 2, loadWidth: s * 2, loadHeight: s * 2, loadDisplayMode: "scaleToFit" })
+        p = add(g, "Poster", { width: s * 2, height: s * 2, loadWidth: s * 2, loadHeight: s * 2, loadDisplayMode: pick(s > 90, "scaleToZoom", "scaleToFit") })
         signed(p)
-        p.uri = GetGlobalAA().global.base + "/api/face/" + mid(face, 7) + "?round=1"
+        p.uri = GetGlobalAA().global.base + "/api/face/" + mid(face, 7) + pick(s > 90, "", "?round=1")
+        if s > 90 then cut(g, s, s, s * 0.27, colors().bg)
         return g
     end if
-    slab(g, 0, 0, s, s, s / 2, c.back)
+    slab(g, 0, 0, s, s, pick(s > 90, s * 0.27, s / 2), c.back)
     if face <> "" and inFaces(face)
         k = s * 0.66
         image(g, "faces/" + face, (s - k) / 2, (s - k) / 2, k, k, c.ink)

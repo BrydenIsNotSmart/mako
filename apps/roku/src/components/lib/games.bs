@@ -78,7 +78,7 @@ class GameCard
         rect(face, 0, 0, w, h, "0x1e212cff")
         m.a = image(face, "team-a", 0, 0, w, h)
         m.b = image(face, "team-b", 0, 0, w, h)
-        cut(face, w, h, 12, c.bg)
+        cut(face, w, h, 14, c.bg)
         m.label = text(face, { s: 12, c: "0xffffffc8", x: 13, y: 9, width: 100 })
         m.when = text(face, { s: 12, w: "600", y: 9 })
         m.dot = slab(face, 0, 14, 7, 7, 3.5, c.live)
@@ -93,7 +93,7 @@ class GameCard
         m.count = text(face, { s: 12, w: "600", c: "0xffffffc8", x: w - 43, y: 106, h: 21, width: 30, align: "right" })
         ' Under the card. Only there because every card has one.
         m.name = text(m.root, { s: 13, y: h })
-        m.ring = halo(m.root, w, h, 12)
+        m.ring = halo(m.root, w, h, 14)
     end function
     sub set(g as object)
         m.item = g

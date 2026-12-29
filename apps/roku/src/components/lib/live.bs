@@ -1,0 +1,35 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/keys.bs"
+
+' The pages of live TV, in one row on top of each of them.
+sub liveRow(parent as object, now as string)
+    m.live = new Strip(parent, 40, 64, 880, "chip")
+    liveNow(now)
+end sub
+sub liveNow(now as string)
+    m.liveAt = now
+    items = []
+    for each x in [["guide", "Guide"], ["on", "On now"], ["schedule", "Schedule"], ["series", "Series"], ["recordings", "Recordings"]]
+        items.push({ id: x[0], label: x[1], on: x[0] = now })
+    end for
+    m.live.set(items)
+    m.live.choose(now)
+end sub
+' The remote is on the row. Like on the tabs, OK opens a page and the remote stays, except on the guide, which takes it.
+function liveKey(k as string) as boolean
+    if k = "left" or k = "right"
+        m.live.move(pick(k = "left", -1, 1))
+        return true
+    end if
+    if k <> "OK" then return false
+    id = m.live.id()
+    if id = m.liveAt then return true
+    if id = "guide"
+        go("Live", {})
+    else if id = "on"
+        go("On", { row: true })
+    else
+        go("Recordings", { part: id, row: true })
+    end if
+    return true
+end function

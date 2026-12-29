@@ -12,8 +12,9 @@ import { createPlayer, type Player } from '../../engine.ts';
 import { Guide } from '../../guide.tsx';
 import { RecordSheet } from '../../dvr.tsx';
 import { attempt, Bar, Big, Btn, Chip, Failed, Icon, lean, Leaning, Line, Logo, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC } from '../../kit.tsx';
-import { useFilterRow } from '../../back.ts';
+import { up, useFilterRow } from '../../back.ts';
 import { onStage } from '../../link.tsx';
+import { LIVE_TABS, LiveTabs } from '../../livetabs.tsx';
 import { useOnTv } from '../../remote.tsx';
 import { AirTrack, Captions, Options, Screen, State, StreamDetails, stride, useAwake, useBackground, useLooking, useRemote, useSideways, useStreamDetails } from '../../player.tsx';
 import { prefs } from '../../store.ts';
@@ -62,23 +63,27 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   useEffect(() => { if (!digits) return; const t = setTimeout(() => { const c = lineup.channels.find((x) => x.num === Number(digits)); setDigits(''); if (c) { tune(c); setFull(true); } }, 1600); return () => clearTimeout(t); }, [digits]);
   useRemote((k, n) => { if (!here.current || options || info) return; if (/^\d$/.test(k)) setDigits((d) => (d + k).slice(-4)); else if (k === 'channelUp') zap(-1); else if (k === 'channelDown') zap(1); else if (!full) return; else if (k === 'fastForward' || k === 'rewind') { setHeld(true); says(looking.by(k, n)); } else if (['playPause', 'play', 'pause'].includes(k)) { looking.slip(); wake.poke(); }
     else if ((k === 'left' || k === 'right') && (!using || onBar || look !== null)) { setHeld(true); if (looking.hop(n, !using)) skip(k, n); else says(looking.by(k, n)); } else if (look !== null && (k === 'up' || k === 'down')) { looking.away(); wake.poke(); } else if (using) wake.poke(); else if (k === 'up') zap(-1); else if (k === 'down') zap(1); });
-  const wide = !TV && width > height, stage = TV ? 196 : wide ? Math.min(height * 0.45, 330) : (width * 9) / 16, box = full ? StyleSheet.absoluteFill : TV || wide ? { position: 'absolute' as const, left: PAD, top: 2, width: (stage * 16) / 9, height: stage } : { position: 'absolute' as const, left: 0, top: 0, width, height: stage };
+  const wide = !TV && width > height, stage = TV ? 155 : wide ? Math.min(height * 0.45 - LIVE_TABS, 330) : (width * 9) / 16, box = full ? StyleSheet.absoluteFill : TV || wide ? { position: 'absolute' as const, left: PAD, top: LIVE_TABS, width: (stage * 16) / 9, height: stage } : { position: 'absolute' as const, left: 0, top: LIVE_TABS, width, height: stage };
   return <View style={{ flex: 1 }}>
-    {!full && <View style={{ height: stage + (TV ? 4 : 0), paddingLeft: TV || wide ? PAD + (stage * 16) / 9 + 24 : 0, paddingRight: PAD }}>{(TV || wide) && <Beside c={ch} epg={epg} show={spot} />}</View>}
+    {!full && <LiveTabs now="guide" chip={chip} />}
+    {!full && <View style={{ height: stage + (TV ? 2 : 0), paddingLeft: TV || wide ? PAD + (stage * 16) / 9 + 24 : 0, paddingRight: PAD }}>{(TV || wide) && <Beside c={ch} epg={epg} show={spot} />}</View>}
     {!full && !TV && !wide && <Air c={ch} epg={epg} small favorite={favs.has(ch.id)} more={() => setInfo({ c: ch, p: epg.at(ch.guide, nowS()) })} />}
     <View style={[{ flex: 1 }, full && { display: 'none' }]}>
-      <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><Filters lineup={lineup} favorites={favorites.length > 0} recents={recents.length > 0} filter={filter} pick={setFilter} chip={chip} /><Btn {...chip()} quiet icon="tv" label="On now" accessibilityLabel="Games, movies and shows that are on now" onPress={() => router.push('/on')} style={{ height: 34 }} /><Btn {...chip()} quiet icon="record" label={TV ? 'Schedule' : undefined} accessibilityLabel="Schedule and recordings" onPress={() => router.push('/recordings')} style={{ height: 34 }} /></TVFocusGuideView>
+      <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><Filters lineup={lineup} favorites={favorites.length > 0} recents={recents.length > 0} filter={filter} pick={setFilter} chip={chip} /></TVFocusGuideView>
       {list.length ? <Guide key={filter.type === 'group' ? filter.group : filter.type} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} away={away} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
     </View>
     <View style={[box, { backgroundColor: '#000', overflow: 'hidden' }]}>
       <Screen player={player} /><Captions player={player} raised={full && wake.awake} size={full ? 22 : 13} />
       {/* Under what State shows, or it would take the taps meant for "Try again". */}
       {!TV && <Pressable style={StyleSheet.absoluteFill} accessibilityLabel={full ? 'Show or hide controls' : 'Full screen'} onPress={() => (!full ? setFull(true) : wake.awake ? wake.rest() : wake.poke())} />}
-      <State player={player} first={TV && full}>{full && !TV && <Btn label="Go back" onPress={() => setFull(false)} />}</State>
+      {/* Above the guide on a TV, a button would be in the way of the remote, and OK on the channel tries again as well. */}
+      <State player={player} first={TV && full} plain={TV && !full}>{full && !TV && <Btn label="Go back" onPress={() => setFull(false)} />}</State>
       {full ? <>{TV && !using && s.status !== 'error' && <Tap first style={StyleSheet.absoluteFill} accessibilityLabel="Show controls" onPress={() => { setHeld(true); wake.poke(); }} />}
         <StatusBar hidden />{!TV && <NavigationBar hidden />}{wake.awake && s.status !== 'error' && <Banner c={ch} epg={epg} air={air} player={player} using={using} look={look !== null} go={looking.go} note={note} onBar={setOnBar} hold={setScrub} recorded={recorded} zap={zap} poke={wake.poke} options={() => setOptions(true)} exit={() => setFull(false)} safe={safe} />}</>
         : !TV && <View pointerEvents="none" style={{ position: 'absolute', right: 8, bottom: 8, width: 36, height: 36, borderRadius: C.pill, backgroundColor: '#0a0f1c88', alignItems: 'center', justifyContent: 'center' }}><Icon n="full" size={19} /></View>}
       {full && details[0] && (TV || !wake.awake) && <StreamDetails player={player} onClose={details[1]} top={TV ? 28 : safe.top + 58} left={TV ? 48 : safe.left + 16} right={TV ? 48 : safe.right + 16} />}
+      {/* The picture itself cannot have round corners, so what is outside them is painted over it. */}
+      {!full && (TV || wide) && <View pointerEvents="none" style={{ position: 'absolute', left: -20, top: -20, right: -20, bottom: -20, borderWidth: 20, borderColor: C.bg, borderRadius: C.r(14) + 20 }} />}
       {!full && !!air?.behind && <View style={{ position: 'absolute', left: 8, bottom: 8 }}><LiveTag behind={air.behind} go={() => p.goLive()} /></View>}
     </View>
     {!!digits && <View pointerEvents="none" style={{ position: 'absolute', right: 48, top: 24, backgroundColor: C.raise, borderRadius: C.r(14), paddingHorizontal: 20, paddingVertical: 12 }}><T w={800} s={34}>{digits}</T><T soft s={14}>{lineup.channels.find((x) => x.num === Number(digits))?.name ?? 'No such channel'}</T></View>}
@@ -98,9 +103,9 @@ function Beside({ c, epg, show }: { c: Channel; epg: Epg; show: RefObject<(x: Sh
 function Air({ c, show, epg, small, favorite, more }: { c: Channel; show?: ShowRow; epg: Epg; small?: boolean; favorite?: boolean; more?: () => void }) {
   useSyncExternalStore(epg.subscribe, epg.snapshot); useTick(20_000); const act = useAct(), n = nowS(), p = show ?? epg.at(c.guide, n), full = useProgramme(useDebounced(small ? undefined : p?.[0], 250)), on = p && p[1] <= n && p[2] > n;
   useEffect(() => { void epg.load(c.guide, n, n + 6 * 3600); }, [c.id]);
-  const line = p ? <View style={[st.row, { gap: 11 }]}><T w={500} s={13.5} soft>{on ? '' : `${day(p[1])}, `}{time(p[1])} to {time(p[2])}</T>{on && <><Bar at={(n - p[1]) / (p[2] - p[1])} style={{ width: small ? 70 : 100 }} /><T w={500} s={13.5} soft>{span(p[2] - n)} left</T></>}</View> : <T s={13.5} soft>{c.guide ? 'Nothing is listed right now.' : 'This channel has no schedule.'}</T>;
+  const line = p ? <View style={[st.row, { gap: 11 }]}><T w={500} s={13.5} soft>{on ? '' : `${day(p[1])}, `}{time(p[1])} to {time(p[2])}</T>{on && <><Bar at={(n - p[1]) / (p[2] - p[1])} style={small ? { flex: 1, maxWidth: 70 } : { width: 100 }} /><T w={500} s={13.5} soft>{span(p[2] - n)} left</T></>}</View> : <T s={13.5} soft>{c.guide ? 'Nothing is listed right now.' : 'This channel has no schedule.'}</T>;
   if (small) return <View style={[st.row, { paddingHorizontal: PAD, paddingTop: 12, gap: 10 }]}><View style={{ flex: 1, gap: 4 }}><T w={700} s={18} numberOfLines={1}>{p?.[3] ?? c.name}</T>{line}</View><Btn icon="heart" on={favorite} accessibilityLabel={favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={() => attempt(act.favorite(c.id, !favorite))} /><Btn icon="more" accessibilityLabel="More" onPress={more} /></View>;
-  return <View style={{ flex: 1, gap: 6 }}><View style={[st.row, { gap: 11 }]}><Logo id={c.id} name={c.name} has={c.logo} w={56} /><View><T w={600} s={14.5}>{c.name}</T><T soft s={12.5}>Channel {c.num}</T></View></View><T w={800} s={27} numberOfLines={2} style={{ marginTop: 4 }}>{p?.[3] ?? c.name}</T>{line}<T soft s={13.5} numberOfLines={3}>{[p?.[4], full?.desc].filter(Boolean).join('. ')}</T></View>;
+  return <View style={{ flex: 1, gap: TV ? 4 : 6 }}><View style={[st.row, { gap: 11 }]}><Logo id={c.id} name={c.name} has={c.logo} w={56} /><View><T w={600} s={14.5}>{c.name}</T><T soft s={12.5}>Channel {c.num}</T></View></View><T w={800} s={TV ? 26 : 27} numberOfLines={TV ? 1 : 2} style={{ marginTop: TV ? 2 : 4 }}>{p?.[3] ?? c.name}</T>{line}<T soft s={13.5} numberOfLines={TV ? 2 : 3}>{[p?.[4], full?.desc].filter(Boolean).join('. ')}</T></View>;
 }
 /** Says whether this is live, and is the way back when it is not. */
 function LiveTag({ behind, go }: { behind: number; go?: () => void }) {
@@ -135,5 +140,5 @@ export function Showing({ c, p, replay, whole, favorite, recorded, onClose, watc
   if (ask && p) return <RecordSheet channel={c} programme={{ id: p[0], start: p[1], title: p[3], movie: p[9] === 1, knows: p[8] != null }} onClose={onClose} />;
   return <Sheet title={p?.[3] ?? c.name} onClose={onClose}><View style={{ paddingHorizontal: 12, paddingBottom: 10, gap: 8 }}><T soft s={14}>{p ? `${c.name} · ${day(p[1])}, ${time(p[1])} to ${time(p[2])}` : `Channel ${c.num}`}</T>{!!(x?.episode || x?.tag) && <T s={14} w={600}>{[x.episode, x.tag].filter(Boolean).join(' · ')}</T>}{(p?.[4] || full?.desc) && <T s={14.5} numberOfLines={7}>{[p?.[4], full?.desc].filter(Boolean).join('. ')}</T>}</View>
     {replay && <Line first icon="replay" label={whole ? 'Watch from the start' : 'Watch what is kept'} onPress={replay} />}<Line first={!replay} icon="play" label={`Watch ${c.name}`} onPress={watch} />{tv.tvs.map((t) => <Line key={t.id} icon="tv" label={`Watch on ${t.name}`} onPress={() => { onClose(); tv.open(t, { kind: 'channel', id: c.id }); }} />)}<Line icon="heart" label={favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={() => { onClose(); attempt(act.favorite(c.id, !favorite)); }} />
-    {!past && (recorded ? <Line icon="record" label="Already being recorded" hint="See it in the schedule" onPress={() => { onClose(); router.push('/recordings'); }} /> : me?.record !== false && <Line icon="record" label="Record" hint={p[9] === 1 ? undefined : 'This one or the series'} onPress={() => setAsk(true)} />)}</Sheet>;
+    {!past && (recorded ? <Line icon="record" label="Already being recorded" hint="See it in the schedule" onPress={() => { onClose(); up.enter = TV; router.navigate('/recordings'); }} /> : me?.record !== false && <Line icon="record" label="Record" hint={p[9] === 1 ? undefined : 'This one or the series'} onPress={() => setAsk(true)} />)}</Sheet>;
 }

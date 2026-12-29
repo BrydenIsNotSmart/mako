@@ -75,7 +75,7 @@ sub showPeople()
         g = group(m.body, x + i * 134, 200)
         g.scaleRotateCenter = [112, 96]
         avatar(g, u, 8, 0, 96)
-        ring = add(g, "Poster", { uri: "pkg:/images/circle.png", translation: [6, -10], width: 212, height: 212, blendColor: m.C.main, visible: false })
+        ring = halo(group(g, 8, 0), 96, 96, 96 * 0.27)
         text(g, { t: u.name, s: 16, w: "600", y: 108, width: 112, align: "center" })
         m.people.push({ g: g, ring: ring, u: u })
     end for

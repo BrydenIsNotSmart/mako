@@ -48,11 +48,11 @@ sub draw(t as object)
     for each it in ["shuffle", "previous", "play", "next", "repeat"]
         s = pick(it = "play", 50, 44)
         b = { id: it, s: s, root: group(m.top, x, 376 + (50 - s) / 2) }
-        b.plate = add(b.root, "Poster", { uri: "pkg:/images/r" + pick(it = "play", "50", "44") + ".9.png", width: s * 2, height: s * 2 })
+        b.plate = add(b.root, "Poster", { uri: patch("r", pick(it = "play", 50, 44)), width: s * 2, height: s * 2 })
         i = pick(it = "previous" or it = "next", 24, pick(it = "play", 23, 22))
         b.face = icon(b.root, it, (s - i) / 2, (s - i) / 2, i, K.text)
-        b.dot = add(b.root, "Poster", { uri: "pkg:/images/r5.9.png", translation: [s - 5, s * 2 - 14], width: 10, height: 10, blendColor: K.main })
-        if it = "play" then b.ring = add(b.root, "Poster", { uri: "pkg:/images/ring60.9.png", translation: [-10, -10], width: 120, height: 120, blendColor: K.main })
+        b.dot = add(b.root, "Poster", { uri: patch("r", 5), translation: [s - 5, s * 2 - 14], width: 10, height: 10, blendColor: K.main })
+        if it = "play" then b.ring = add(b.root, "Poster", { uri: patch("ring", 60), translation: [-10, -10], width: 120, height: 120, blendColor: K.main })
         m.keys.push(b)
         x += s + 12
     end for
