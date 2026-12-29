@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Live TV takes on the color of what you are watching,** like the pages of movies and shows do. The guide, the bars and the page around the player lean towards the artwork of the show, and change with the channel or when the next show starts. The color comes from your library, from the place Mako looks up artwork, or from the picture in the guide. It follows the setting "Pages take on the color of their artwork".
+- **The desktop app has a title bar of its own.** Instead of the system's bar on top, Mako's own bar moves the window, and the buttons to minimize, maximize and close sit at its end. They take on the color of the page, and during a video they come and go with the controls. Double-click the bar to maximize. On Linux the window has round corners and a shadow, the buttons are the ones your desktop uses, on the side it has them, and a right click opens the window's menu.
+- **Fixed: Discover did not always know what is in your library.** Shows that were recognised with TVmaze could be missed, so a complete show said that Sonarr is looking for it. They are now matched by their numbers at TMDB and TheTVDB instead of their name, and seasons are counted over all your libraries. The page says which seasons are here, and one that is only partly here says how many episodes there are. In all apps.
+- **Smoother video on Linux.** On Wayland, the desktop app shows video on a layer of its own under the page, so the page is not drawn again for every picture.
+
 ## 0.9.0
 
 - **Live TV has pictures on the bar.** Going back in a channel shows a little picture of every spot, with the show and the time, like movies have. The server makes them while somebody watches, and only for what can still be rewound to. They follow the setting for preview pictures.

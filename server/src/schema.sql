@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE INDEX IF NOT EXISTS requests_state ON requests(state);
 -- Pictures for scrubbing, in data/previews/<key>.bif. `key` is a file's id, or a recording's made negative. No pictures (`count` 0) means the file could not be read.
 CREATE TABLE IF NOT EXISTS previews (key INTEGER PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL, every REAL NOT NULL, count INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, made INTEGER NOT NULL);
+-- What shows from TVmaze are called elsewhere. tmdb: 0 when TMDB does not have it, empty when it was not asked.
+CREATE TABLE IF NOT EXISTS twins (maze INTEGER PRIMARY KEY, tmdb INTEGER, tvdb INTEGER, asked INTEGER NOT NULL);
 -- Films that belong together. `key` is `tmdb:` and TMDB's number, or `nfo:` and the folded name from the films' NFO files.
 -- `parts` lists every film in it, also those not on the server, oldest first; NFO collections only have what is here.
 CREATE TABLE IF NOT EXISTS collections (

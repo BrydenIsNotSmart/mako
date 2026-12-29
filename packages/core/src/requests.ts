@@ -46,7 +46,14 @@ export function albumGroups(all: Find[]): { name: string; items: Find[] }[] {
   return [{ name: 'Albums', items: of('album') }, { name: 'Singles and EPs', items: of('single', 'ep') }, { name: 'Live albums', items: of('live') }, { name: 'Compilations', items: of('compilation') }, { name: 'Remixes', items: of('remix') }].filter((g) => g.items.length);
 }
 export const canAsk = (f: FindFull) => f.may && (f.kind === 'movie' ? f.state === '' : f.kind === 'album' ? f.state === '' || f.state === 'partly' : f.kind === 'artist' ? openAlbums(f).length > 0 : openSeasons(f).length > 0);
-export const seasonLine = (s: FindSeason): string => (s.state === 'here' ? 'On this server' : s.state === 'coming' ? 'On its way' : s.state === 'waiting' ? 'Waiting for approval' : s.state === 'partly' ? `${s.have}${s.episodes ? ` of ${s.episodes}` : ''} episodes here` : [s.episodes ? `${s.episodes} ${s.episodes === 1 ? 'episode' : 'episodes'}` : '', s.aired ? s.aired.slice(0, 4) : ''].filter(Boolean).join(' · '));
+export const seasonLine = (s: FindSeason): string => (s.state === 'here' ? 'On this server' : s.state === 'coming' ? (s.have ? `${s.have}${s.episodes ? ` of ${s.episodes}` : ' here'}, more on the way` : 'On its way') : s.state === 'waiting' ? 'Waiting for approval' : s.state === 'partly' ? `${s.have}${s.episodes ? ` of ${s.episodes}` : ''} episodes here` : [s.episodes ? `${s.episodes} ${s.episodes === 1 ? 'episode' : 'episodes'}` : '', s.aired ? s.aired.slice(0, 4) : ''].filter(Boolean).join(' · '));
+/** What of a movie or show can be watched already: "On this server", "Seasons 1 to 5 are on this server". */
+export function hereLine(f: Pick<FindFull, 'kind' | 'state' | 'seasons'>): string {
+  if (f.state !== 'here' || isMusic(f.kind)) return '';
+  const full = f.seasons.filter((s) => s.state === 'here').map((s) => s.number);
+  if (f.kind === 'movie' || !f.seasons.length || full.length === f.seasons.length) return 'On this server';
+  return full.length ? `${seasonsLine(full)} ${full.length === 1 ? 'is' : 'are'} on this server` : 'Some episodes are on this server';
+}
 /** The short word on a poster. */
 export const findWord = (f: Pick<Find, 'state' | 'progress'>) => (f.state === 'here' ? 'On this server' : f.state === 'partly' ? 'Partly here' : f.state === 'waiting' ? 'Requested' : f.state === 'coming' ? (f.progress ? `${Math.round(f.progress * 100)}%` : 'On its way') : '');
 /** "Movie", "Show", "Album", "Single" and so on. */

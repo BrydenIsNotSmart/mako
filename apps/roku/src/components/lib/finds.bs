@@ -179,13 +179,28 @@ function askedBy(r as object) as string
 end function
 function seasonLine(s as object) as string
     if s.state = "here" then return "On this server"
-    if s.state = "coming" then return "On its way"
+    if s.state = "coming"
+        if not some(s.have) or s.have = 0 then return "On its way"
+        return s.have.toStr() + pick(some(s.episodes), " of " + textOf(s.episodes), " here") + ", more on the way"
+    end if
     if s.state = "waiting" then return "Waiting for approval"
     if s.state = "partly" then return s.have.toStr() + pick(some(s.episodes), " of " + textOf(s.episodes), "") + " episodes here"
     out = []
     if some(s.episodes) then out.push(s.episodes.toStr() + pick(s.episodes = 1, " episode", " episodes"))
     if some(s.aired) then out.push(left(s.aired, 4))
     return joined(out)
+end function
+' What of a movie or show can be watched already: "On this server", "Seasons 1 to 5 are on this server"
+function hereLine(f as object) as string
+    if f.state <> "here" then return ""
+    if f.kind = "movie" or not some(f.seasons) then return "On this server"
+    full = []
+    for each s in f.seasons
+        if s.state = "here" then full.push(s.number)
+    end for
+    if full.count() = f.seasons.count() then return "On this server"
+    if full.count() = 0 then return "Some episodes are on this server"
+    return seasonsLine(full) + pick(full.count() = 1, " is", " are") + " on this server"
 end function
 function textOf(n as dynamic) as string
     if n = invalid then return ""

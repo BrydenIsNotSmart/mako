@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { ago, albumGroups, askAlbums, canAsk, clock, date, discoverKinds, finderOf, findFacts, findKind, findLine, findWord, hueOf, initials, isMusic, nowS, openAlbums, openSeasons, requestLine, requestPart, requestTitle, requestTone, seasonLine, seasonsLine, useAct, useApi, useDiscover, useFindList, useFound, useMe, useRequests, useSend, type DiscoverKind, type Find, type FindFull, type FindKind, type Request } from '@mako/core';
+import { ago, albumGroups, askAlbums, canAsk, clock, date, discoverKinds, finderOf, findFacts, findKind, findLine, findWord, hereLine, hueOf, initials, isMusic, nowS, openAlbums, openSeasons, requestLine, requestPart, requestTitle, requestTone, seasonLine, seasonsLine, useAct, useApi, useDiscover, useFindList, useFound, useMe, useRequests, useSend, type DiscoverKind, type Find, type FindFull, type FindKind, type Request } from '@mako/core';
 import { CastRail } from '../cards.tsx';
 import { Clip } from './title.tsx';
 import { who } from '../platform.tsx';
@@ -116,13 +116,14 @@ function Albums({ f, busy, error, send, onClose, done }: { f: FindFull; busy: bo
 }
 function Found({ f }: { f: FindFull }) {
   const me = useMe().data!, api = useApi(), [noLogo, setNoLogo] = useState(false), [pick, setPick] = useState(false), [clip, setClip] = useState(false), free = openSeasons(f);
-  const ask = useAsk(f), more = f.kind === 'show' && f.seasons.some((s) => s.state !== '' ), app = finderOf(f.kind);
+  const ask = useAsk(f), more = f.kind === 'show' && f.seasons.some((s) => s.state !== '' ), app = finderOf(f.kind), here = hereLine(f);
   return <div style={{ position: 'relative' }}>
     <div className="sheer" aria-hidden="true" style={{ marginTop: -64 }}>{f.backdrop && <Img src={f.backdrop} w={1920} eager />}</div>
     <section className="about">
       <h1 className="head">{f.logo && !noLogo ? <img className="title-logo" src={api.image(f.logo, 780)} alt={f.title} onError={() => setNoLogo(true)} /> : f.title}</h1>
       <p className="facts">{findFacts(f).map((x) => <span key={x} className={x === f.certificate ? 'cert' : undefined}>{x}</span>)}{f.rating ? <span>{f.rating.toFixed(1)} out of 10</span> : null}</p>
       {f.tagline && <p className="tagline">{f.tagline}</p>}{f.overview && <p className="desc">{f.overview}</p>}
+      {here && <p className="state good" style={{ marginTop: 20 }}><i />{here}</p>}
       {f.requests.length > 0 && <ul className="asked">{f.requests.map((r) => <li key={r.id}><Asked r={r} /></li>)}</ul>}
       {f.state === 'coming' && !f.requests.length && <p className="state busy" style={{ marginTop: 20 }}><i />{f.kind === 'movie' ? `${app} is already looking for this` : `${app} is already looking for this show`}</p>}
       <div className="acts" style={{ marginTop: 20 }}>

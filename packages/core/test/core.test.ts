@@ -9,7 +9,7 @@ import type { Find, FindFull, Look, Recording, Recordings, Rule } from '../src/t
 import { Playback, type Engine } from '../src/playback.ts';
 import { TvLink } from '../src/tvs.ts';
 import { Together } from '../src/together.ts';
-import { albumGroups, askAlbums, awayOf, canAsk, discoverKinds, finderOf, findFacts, findKind, findLine, findWord, openAlbums, requestLine, requestTitle, seasonsLine } from '../src/requests.ts';
+import { albumGroups, askAlbums, awayOf, canAsk, discoverKinds, finderOf, findFacts, findKind, findLine, findWord, hereLine, openAlbums, requestLine, requestTitle, seasonLine, seasonsLine } from '../src/requests.ts';
 import { newer, readRelease, serverBehind, updateNote, Updates, whatsNew } from '../src/updates.ts';
 import { cuesAt, parseVtt } from '../src/subtitles.ts';
 import { calm, colors, cssVars, hex, styleOf } from '../src/theme.ts';
@@ -288,4 +288,10 @@ test('an update waits for the end of what plays, and "not now" is remembered', a
 test('the word a guide puts with a show', () => {
   const row = (fresh: number | null, tag?: number): Parameters<typeof tagOf>[0] => [1, 0, 1, 'A', '', '', null, null, fresh, 0, tag];
   assert.deepEqual([row(1, 1), row(1, 2), row(1, 0), row(0, 0), row(null, 0), row(1), row(0)].map(tagOf), ['Live', 'Premiere', 'New', '', '', 'New', '']);
+});
+test('what of a show is here', () => {
+  const s = (number: number, state: FindFull['seasons'][0]['state'], have = 0, episodes: number | null = 8) => ({ number, state, have, episodes, aired: '2024-01-01' }), show = (...seasons: FindFull['seasons']) => hereLine({ kind: 'show', state: 'here', seasons });
+  assert.equal(show(s(1, 'here', 8), s(2, 'here', 8)), 'On this server'); assert.equal(show(s(1, 'here', 8), s(2, 'coming', 6)), 'Season 1 is on this server'); assert.equal(show(s(1, 'here', 8), s(2, 'here', 8), s(3, 'here', 8), s(4, '')), 'Seasons 1 to 3 are on this server');
+  assert.equal(show(s(1, 'partly', 1)), 'Some episodes are on this server'); assert.equal(hereLine({ kind: 'movie', state: 'here', seasons: [] }), 'On this server'); assert.equal(hereLine({ kind: 'show', state: 'coming', seasons: [s(1, 'coming')] }), '');
+  assert.equal(seasonLine(s(2, 'coming', 6)), '6 of 8, more on the way'); assert.equal(seasonLine(s(2, 'coming', 6, null)), '6 here, more on the way'); assert.equal(seasonLine(s(2, 'coming')), 'On its way');
 });

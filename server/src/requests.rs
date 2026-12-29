@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::FromRow;
 
-use crate::{app::{App, E, R, S, now}, music, arr::{self, Known, Queued, Which}, auth::{Admin, User}, discover::{self, Shelf, kind_of, numbers, reference}, tunes::{self, Rack}};
+use crate::{app::{App, E, R, S, now}, music, arr::{self, Known, Queued, Which}, auth::{Admin, User}, discover::{self, Look, Shelf, kind_of, numbers, reference}, tunes::{self, Rack}};
 
 #[derive(FromRow, Clone, Debug)]
 pub struct Req { pub id: i64, pub user_id: i64, pub kind: String, pub tmdb: Option<i64>, pub tvdb: Option<i64>, pub title: String, pub year: Option<i64>, pub poster: Option<String>, pub backdrop: Option<String>, pub seasons: Option<String>, pub state: String, pub stage: String, pub detail: String, pub progress: Option<f64>, pub note: String, pub created: i64, pub updated: i64, /// For music: what MusicBrainz calls it, who it is by, which albums of an artist, and when Lidarr was told
@@ -26,6 +26,7 @@ impl Req {
     /// Whether an album is part of it. One that comes from a chart has no number yet, so then its name decides.
     pub fn has(&self, id: &str, artist: &str, title: &str) -> bool { self.music() && self.wanted().list.iter().any(|n| n.id == id || (!tunes::mbid(id) && music::key(&self.artist) == music::key(artist) && tunes::name(&n.title) == tunes::name(title))) }
     pub fn is(&self, kind: &str, tmdb: Option<i64>, tvdb: Option<i64>) -> bool { self.kind == kind && ((self.tmdb.is_some() && self.tmdb == tmdb) || (self.tvdb.is_some() && self.tvdb == tvdb)) }
+    fn look(&self) -> Look<'_> { Look { kind: &self.kind, tmdb: self.tmdb, tvdb: self.tvdb, title: &self.title, year: self.year } }
     fn list(&self) -> Vec<i64> { self.seasons.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default() }
     pub fn covers(&self, season: i64) -> bool { self.list().contains(&season) }
     pub fn json(&self, u: &User, title: Option<i64>) -> Value {
@@ -44,7 +45,7 @@ pub async fn list(State(app): S, u: User) -> R<Json<Value>> {
     let shelf = Shelf::load(&app, Some(&u)).await?; let k = app.arr.known();
     let left = match app.settings().request_limit { n if n > 0 && !u.admin => Some((n - recent(&app, u.id).await?).max(0)), _ => None };
     let rack = if all.iter().any(Req::music) { Rack::load(&app, Some(&u)).await? } else { Rack::default() };
-    let here = |r: &Req| match &*r.kind { "artist" => rack.artist(&r.title, r.mbid.as_deref()), "album" => rack.arrived(&r.artist, &r.title).map(|h| (h.0, h.2)), _ => shelf.find(&r.kind, r.tmdb, &r.title, r.year) };
+    let here = |r: &Req| match &*r.kind { "artist" => rack.artist(&r.title, r.mbid.as_deref()), "album" => rack.arrived(&r.artist, &r.title).map(|h| (h.0, h.2)), _ => shelf.find(r.look()) };
     Ok(Json(json!({ "items": all.iter().map(|r| r.json(&u, here(r).filter(|h| h.1).map(|h| h.0))).collect::<Vec<_>>(), "left": left, "trouble": if u.admin { k.trouble.iter().flatten().collect::<Vec<_>>() } else { vec![] } })))
 }
 async fn recent(app: &App, user: i64) -> R<i64> { Ok(sqlx::query_scalar("SELECT COUNT(*) FROM requests WHERE user_id = ? AND state != 'declined' AND created > ?").bind(user).bind(now() - 7 * 86400).fetch_one(&app.db).await?) }
@@ -63,13 +64,13 @@ pub async fn add(State(app): S, u: User, Json(b): Json<Ask>) -> R<Json<Value>> {
     // Two people pressing at once must not make two requests.
     let _one = app.arr.adding.lock().await;
     if limit > 0 && !u.admin && recent(&app, u.id).await? >= limit { return Err(E::bad(format!("You can ask for {limit} a week. Try again in a few days."))); }
-    let here = Shelf::load(&app, None).await?.find(kind, i.tmdb, &i.title, i.year);
+    let shelf = Shelf::load(&app, None).await?;
     let seasons = if kind == "movie" {
-        if here.is_some() { return Err(E::bad("This is already on the server.")); }
+        if shelf.find(i.look()).is_some() { return Err(E::bad("This is already on the server.")); }
         if open(&app).await?.iter().any(|r| r.is(kind, i.tmdb, i.tvdb)) { return Err(E::bad("Someone has already asked for this.")); }
         None
     } else {
-        let now = discover::seasons(&app, i, &f.seasons, here.map(|h| h.0)).await?;
+        let now = discover::seasons(&app, i, &f.seasons, &shelf).await?;
         let free: Vec<i64> = now.iter().filter(|s| s["state"] == "" || s["state"] == "partly").filter_map(|s| s["number"].as_i64()).collect();
         let mut want: Vec<i64> = match b.seasons { Some(l) => l.into_iter().filter(|n| free.contains(n)).collect(), None => free };
         want.sort(); want.dedup();
@@ -266,14 +267,14 @@ async fn follow(app: &Arc<App>, k: &Known) -> anyhow::Result<bool> {
             if n.stage == "arriving" && (r.stage != "arriving" || now() % 300 < 20) { scan.push("music"); }
             set(app, r.id, "approved", n.stage, &n.detail, n.progress).await?; continue;
         }
-        let here = shelf.find(&r.kind, r.tmdb, &r.title, r.year);
+        let here = shelf.find(r.look());
         if r.state == "waiting" { if r.kind == "movie" && here.is_some() { set(app, r.id, "done", "", "", None).await?; } continue; }
         busy = true;
         if r.kind == "movie" && here.is_some() { set(app, r.id, "done", "", "", None).await?; tracing::info!("{} is here", r.title); continue; }
         // One that never got there keeps its reason until the owner tries again; when nobody answers, nothing is known.
         if k.trouble[i].is_some() || !w.conf(app).on() { continue; }
         let n = if r.kind == "movie" { movie(r, k, false, &today) } else {
-            let have: std::collections::HashMap<i64, i64> = match here { Some((t, _)) => sqlx::query_as("SELECT e.season, COUNT(DISTINCT e.number) FROM episodes e JOIN files f ON f.episode_id = e.id WHERE e.title_id = ? GROUP BY e.season").bind(t).fetch_all(&app.db).await?.into_iter().collect(), None => Default::default() };
+            let have = shelf.episodes(app, r.look()).await?;
             show(r, k, |s| have.get(&s).copied().unwrap_or(0))
         };
         let Some(n) = n else { continue };

@@ -65,7 +65,10 @@ struct Paged<T> { records: Vec<T> }
 pub struct Known { pub movies: HashMap<i64, Movie>, pub shows: Vec<Series>, pub albums: HashMap<String, Record>, /// By program, as they are listed in `Which`
     pub queue: [Vec<Queued>; 3], /// Why the last look failed
     pub trouble: [Option<String>; 3] }
-impl Known { pub fn show(&self, tmdb: Option<i64>, tvdb: Option<i64>) -> Option<&Series> { self.shows.iter().find(|s| (s.tvdb_id > 0 && Some(s.tvdb_id) == tvdb) || (s.tmdb_id > 0 && Some(s.tmdb_id) == tmdb)) } }
+impl Known { pub fn show(&self, tmdb: Option<i64>, tvdb: Option<i64>) -> Option<&Series> { self.shows.iter().find(|s| (s.tvdb_id > 0 && Some(s.tvdb_id) == tvdb) || (s.tmdb_id > 0 && Some(s.tmdb_id) == tmdb)) }
+    /// Both numbers of a show, where Sonarr knows the other one.
+    pub fn both(&self, tmdb: Option<i64>, tvdb: Option<i64>) -> (Option<i64>, Option<i64>) { match self.show(tmdb, tvdb) { Some(s) => (tmdb.or(Some(s.tmdb_id).filter(|n| *n > 0)), tvdb.or(Some(s.tvdb_id).filter(|n| *n > 0))), None => (tmdb, tvdb) } }
+}
 #[derive(Default)]
 pub struct Watch { known: RwLock<Arc<Known>>, /// Rings when there is a reason to look now
     pub look: tokio::sync::Notify, /// One request is made or answered at a time

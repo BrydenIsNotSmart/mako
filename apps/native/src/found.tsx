@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { ScrollView, TVFocusGuideView, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { albumGroups, canAsk, clock, findFacts, finderOf, plural, requestPart, useAct, useMe, useSend, type Find, type FindFull, type FindSong, type Request } from '@mako/core';
+import { albumGroups, canAsk, clock, findFacts, finderOf, hereLine, plural, requestPart, useAct, useMe, useSend, type Find, type FindFull, type FindSong, type Request } from '@mako/core';
 import { AlbumSheet, asked, Doing, FindPoster, FindRail, openFind, RequestSheet } from './discover.tsx';
 import { Art, Btn, PAD, st, STEPS, T, Tap, Title, toast, TV, useC } from './kit.tsx';
 import { Face, SONG, SQUARE } from './music.tsx';
@@ -12,8 +12,8 @@ import { Rail } from './cards.tsx';
 export function useAsk(f: FindFull) { const act = useAct(); return useSend((parts?: number[] | string[]) => act.ask(f, parts).catch((e: Error) => { toast(e.message); throw e; }), asked); }
 /** What was asked for before, and how it is going. */
 export function Standing({ f }: { f: FindFull }) {
-  const last = f.requests.slice(-2), more = f.requests.length - last.length;
-  return <>{last.map((r) => <View key={r.id} style={{ marginTop: 16, gap: 4 }}><Doing r={r} s={15} /><T soft s={13}>{[r.kind === 'album' ? '' : requestPart(r), r.mine ? 'Requested by you' : `Requested by ${r.user}`].filter(Boolean).join(' · ')}</T></View>)}{more > 0 && <T soft s={13} style={{ marginTop: 10 }}>And {plural(more, 'earlier request')}</T>}
+  const last = f.requests.slice(-2), more = f.requests.length - last.length, here = hereLine(f);
+  return <>{!!here && <T w={600} s={15} style={{ marginTop: 16 }}>{here}</T>}{last.map((r) => <View key={r.id} style={{ marginTop: 16, gap: 4 }}><Doing r={r} s={15} /><T soft s={13}>{[r.kind === 'album' ? '' : requestPart(r), r.mine ? 'Requested by you' : `Requested by ${r.user}`].filter(Boolean).join(' · ')}</T></View>)}{more > 0 && <T soft s={13} style={{ marginTop: 10 }}>And {plural(more, 'earlier request')}</T>}
     {f.state === 'coming' && !f.requests.length && <T w={600} s={15} style={{ marginTop: 16 }}>{finderOf(f.kind)} is already looking for this</T>}</>;
 }
 /** For the request that this person can do something about. Several are easier to tell apart in the list of requests. */

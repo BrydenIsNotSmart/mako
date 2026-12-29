@@ -273,7 +273,7 @@ class SeasonCard
     ring as object
     item as object
     art as object
-    function new(parent as object, w = 164 as dynamic)
+    function new(parent as object, w = 184 as dynamic)
         m.root = group(parent)
         m.root.scaleRotateCenter = [w, 62]
         m.back = slab(m.root, 0, 0, w, 62, 12, colors().glass)
@@ -683,7 +683,7 @@ class Rail
         m.kind = kind
         m.items = items
         m.title = title
-        sizes = { poster: [112, 262], going: [216, 217], wide: [216, 217], now: [216, 186], asked: [260, 152], season: [164, 124], person: [104, 188], extra: [216, 217], album: [126, 226], artist: [104, 188], genre: [165, 146] }
+        sizes = { poster: [112, 262], going: [216, 217], wide: [216, 217], now: [216, 186], asked: [260, 152], season: [184, 124], person: [104, 188], extra: [216, 217], album: [126, 226], artist: [104, 188], genre: [165, 146] }
         m.w = sizes[kind][0]
         m.h = sizes[kind][1]
         m.root = group(parent, 0, y)

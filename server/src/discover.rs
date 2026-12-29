@@ -1,6 +1,6 @@
 //! Movies and shows that are not on this server: what is popular, search, and a page for each. Music is in `tunes`.
 //! From TMDB when there is a key. Without one, from Radarr, Sonarr and TVmaze.
-use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}};
+use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex}, time::Duration};
 
 use axum::{Json, extract::{Path, Query, State}};
 use futures::{StreamExt, future::join_all, stream};
@@ -8,7 +8,7 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{app::{App, E, R, S, now}, arr::{self, Known, Which}, auth::User, images, meta::{self, s, year}, parse::{age_of, fold}, requests::{self, Req}, tunes};
+use crate::{app::{App, E, R, S, now}, arr::{self, Known, Series, Which}, auth::User, images, meta::{self, s, year}, parse::{age_of, fold}, requests::{self, Req}, tunes};
 
 #[derive(Default)]
 pub struct Finds { cache: Mutex<HashMap<String, (i64, Arc<Value>)>>, pub fresh: tunes::Fresh }
@@ -148,32 +148,84 @@ pub async fn suitable(app: &App, u: &User, items: Vec<Item>) -> Vec<Item> {
     }).buffered(12).filter_map(async |x| x).collect().await
 }
 
-/// What is on the server, for telling what is not.
-pub struct Shelf { by_id: HashMap<(bool, i64), (i64, bool)>, by_name: HashMap<(bool, String), Vec<(i64, Option<i64>, bool)>> }
-impl Shelf {
-    pub async fn load(app: &App, u: Option<&User>) -> anyhow::Result<Self> {
-        let sees = u.map(User::sees).unwrap_or("1".into());
-        let all: Vec<(i64, String, String, Option<i64>, Option<String>, Option<String>, bool)> = sqlx::query_as(&format!("SELECT t.id, t.kind, t.title, t.year, t.provider, t.provider_id, ({sees}) FROM titles t")).fetch_all(&app.db).await?;
-        let mut m = Shelf { by_id: HashMap::new(), by_name: HashMap::new() };
-        for (id, kind, title, year, provider, pid, ok) in all {
-            let movie = kind == "movie";
-            match pid.and_then(|p| p.parse().ok()).filter(|_| provider.as_deref() == Some("tmdb")) { Some(p) => { let e = m.by_id.entry((movie, p)).or_insert((id, ok)); if ok { *e = (id, ok); } } None => m.by_name.entry((movie, fold(&title))).or_default().push((id, year, ok)) }
-        }
-        Ok(m)
+/* ---------- What is on the server ---------- */
+
+/// The TMDB number of a show, from its number somewhere else.
+async fn number_of(app: &App, id: &str, source: &str) -> anyhow::Result<Option<i64>> { Ok(tmdb(app, &format!("/find/{id}"), &[("external_source", source)], 24 * HOUR).await?["tv_results"][0]["id"].as_i64()) }
+/// What a show from TVmaze is called at TMDB and TheTVDB. Asked once and remembered; a show TMDB did not know is asked about again after a week.
+async fn twin(app: &App, maze: i64) -> anyhow::Result<(Option<i64>, Option<i64>)> {
+    let keyed = !app.tmdb_key().is_empty();
+    let old: Option<(Option<i64>, Option<i64>, i64)> = sqlx::query_as("SELECT tmdb, tvdb, asked FROM twins WHERE maze = ?").bind(maze).fetch_optional(&app.db).await?;
+    // No number at all means nobody asked TMDB yet, 0 that it had no answer.
+    if let Some((t, v, asked)) = old && (t.is_some_and(|t| t > 0) || asked > now() - 7 * 86400) && (t.is_some() || !keyed) { return Ok((t.filter(|t| *t > 0), v)); }
+    let v = match meta::get(app, &format!("{}/shows/{maze}", meta::tvmaze_base()), None, &[]).await { Ok(v) => v, Err(e) if e.to_string() == "not found" => Value::Null, Err(e) => return Err(e) };
+    let (tvdb, imdb) = (v["externals"]["thetvdb"].as_i64().filter(|n| *n > 0), s(&v["externals"]["imdb"])); let mut t = None;
+    if keyed {
+        if let Some(n) = tvdb { t = number_of(app, &n.to_string(), "tvdb_id").await?; }
+        if let Some(n) = imdb.filter(|n| t.is_none() && n.chars().all(|c| c.is_ascii_alphanumeric())) { t = number_of(app, &n, "imdb_id").await?; }
     }
-    /// The title here, and whether this person may open it.
-    pub fn find(&self, kind: &str, tmdb: Option<i64>, title: &str, year: Option<i64>) -> Option<(i64, bool)> {
-        let movie = kind == "movie";
-        if let Some(h) = tmdb.and_then(|t| self.by_id.get(&(movie, t))) { return Some(*h); }
-        // Found without TMDB, so only the name and year can tell.
-        self.by_name.get(&(movie, fold(title)))?.iter().find(|x| match (x.1, year) { (Some(a), Some(b)) => (a - b).abs() <= 1, _ => true }).map(|x| (x.0, x.2))
+    sqlx::query("INSERT OR REPLACE INTO twins (maze, tmdb, tvdb, asked) VALUES (?, ?, ?, ?)").bind(maze).bind(if keyed { Some(t.unwrap_or(0)) } else { None }).bind(tvdb).bind(now()).execute(&app.db).await?;
+    Ok((t, tvdb))
+}
+/// Shows that were recognised with TVmaze get their other numbers, so Discover knows they are here.
+pub async fn run(app: Arc<App>) {
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    loop {
+        let all: Vec<(String,)> = sqlx::query_as("SELECT DISTINCT provider_id FROM titles WHERE kind = 'show' AND provider = 'tvmaze' AND provider_id IS NOT NULL").fetch_all(&app.db).await.unwrap_or_default();
+        for m in all.iter().filter_map(|x| x.0.parse().ok()) {
+            if let Err(e) = twin(&app, m).await { tracing::warn!("discover: {e:#}"); break; }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(600)).await;
     }
 }
+
+struct Spot { id: i64, year: Option<i64>, ok: bool, tmdb: Option<i64>, tvdb: Option<i64> }
+/// What is on the server, for telling what is not. One show can be there more than once, in different libraries; the one with the most files comes first.
+#[derive(Default)]
+pub struct Shelf { by_name: HashMap<(bool, String), Vec<usize>>, by_tmdb: HashMap<(bool, i64), Vec<usize>>, by_tvdb: HashMap<i64, Vec<usize>>, all: Vec<Spot>, known: Arc<Known> }
+impl Shelf {
+    pub async fn load(app: &App, u: Option<&User>) -> anyhow::Result<Self> {
+        let sees = u.map(User::sees).unwrap_or("1".into()); let mut m = Shelf { known: app.arr.known(), ..Default::default() };
+        let all: Vec<(String, String, i64, Option<i64>, bool, Option<i64>, Option<i64>)> = sqlx::query_as(&format!("SELECT t.kind, t.title, t.id, t.year, ({sees}), CASE t.provider WHEN 'tmdb' THEN CAST(t.provider_id AS INTEGER) ELSE w.tmdb END, w.tvdb
+            FROM titles t LEFT JOIN twins w ON t.kind = 'show' AND t.provider = 'tvmaze' AND w.maze = CAST(t.provider_id AS INTEGER) ORDER BY CASE t.kind WHEN 'show' THEN (SELECT COUNT(*) FROM files f WHERE f.title_id = t.id) END DESC, t.id")).fetch_all(&app.db).await?;
+        for (kind, title, id, year, ok, tmdb, tvdb) in all { m.put(kind == "movie", &title, Spot { id, year, ok, tmdb: tmdb.filter(|n| *n > 0), tvdb }); }
+        Ok(m)
+    }
+    fn put(&mut self, movie: bool, title: &str, x: Spot) {
+        let n = self.all.len(); self.by_name.entry((movie, fold(title))).or_default().push(n);
+        if let Some(t) = x.tmdb { self.by_tmdb.entry((movie, t)).or_default().push(n); }
+        if let Some(t) = x.tvdb.filter(|_| !movie) { self.by_tvdb.entry(t).or_default().push(n); }
+        self.all.push(x);
+    }
+    /// Every title here that is this movie or show.
+    fn spots(&self, i: Look) -> Vec<&Spot> {
+        let movie = i.kind == "movie"; let (tmdb, tvdb) = if movie { (i.tmdb, None) } else { self.known.both(i.tmdb, i.tvdb) };
+        let mut hits: Vec<usize> = tmdb.and_then(|t| self.by_tmdb.get(&(movie, t))).into_iter().chain(tvdb.and_then(|t| self.by_tvdb.get(&t))).flatten().copied().collect();
+        // Where a number is missing on either side the name and year have to tell. Two different numbers are two different things, whatever they are called.
+        let same = |n: &&usize| { let x = &self.all[**n]; !matches!((x.tmdb, tmdb), (Some(a), Some(b)) if a != b) && !matches!((x.tvdb, tvdb), (Some(a), Some(b)) if a != b) };
+        let named: Vec<usize> = self.by_name.get(&(movie, fold(i.title))).into_iter().flatten().filter(same).copied().collect();
+        hits.extend(named.iter().filter(|n| matches!((self.all[**n].year, i.year), (Some(a), Some(b)) if (a - b).abs() <= 1)));
+        if hits.is_empty() { hits.extend(named.iter().filter(|n| self.all[**n].year.is_none() || i.year.is_none())); }
+        hits.sort(); hits.dedup(); hits.iter().map(|n| &self.all[*n]).collect()
+    }
+    /// The title here, and whether this person may open it.
+    pub fn find(&self, i: Look) -> Option<(i64, bool)> { let all = self.spots(i); all.iter().find(|x| x.ok).or(all.first()).map(|x| (x.id, x.ok)) }
+    /// How many episodes of each season are here, wherever they are.
+    pub async fn episodes(&self, app: &App, i: Look<'_>) -> anyhow::Result<HashMap<i64, i64>> {
+        let ids = self.spots(i).iter().map(|x| x.id.to_string()).collect::<Vec<_>>().join(","); if ids.is_empty() { return Ok(HashMap::new()); }
+        Ok(sqlx::query_as(&format!("SELECT e.season, COUNT(DISTINCT e.number) FROM episodes e JOIN files f ON f.episode_id = e.id WHERE e.title_id IN ({ids}) GROUP BY e.season")).fetch_all(&app.db).await?.into_iter().collect())
+    }
+}
+/// What there is to recognise something by.
+#[derive(Clone, Copy)]
+pub struct Look<'a> { pub kind: &'a str, pub tmdb: Option<i64>, pub tvdb: Option<i64>, pub title: &'a str, pub year: Option<i64> }
+impl Item { pub fn look(&self) -> Look<'_> { Look { kind: self.kind, tmdb: self.tmdb, tvdb: self.tvdb, title: &self.title, year: self.year } } }
 pub struct Marks { shelf: Shelf, asked: Vec<Req>, known: Arc<Known> }
 impl Marks {
     pub async fn load(app: &App, u: &User) -> anyhow::Result<Self> { Ok(Marks { shelf: Shelf::load(app, Some(u)).await?, asked: requests::open(app).await?, known: app.arr.known() }) }
     fn json(&self, i: &Item) -> Value {
-        let here = self.shelf.find(i.kind, i.tmdb, &i.title, i.year); let mine: Vec<&Req> = self.asked.iter().filter(|r| r.is(i.kind, i.tmdb, i.tvdb)).collect();
+        let here = self.shelf.find(i.look()); let (tmdb, tvdb) = if i.kind == "show" { self.known.both(i.tmdb, i.tvdb) } else { (i.tmdb, None) }; let mine: Vec<&Req> = self.asked.iter().filter(|r| r.is(i.kind, tmdb, tvdb)).collect();
         let coming = || if i.kind == "movie" { i.tmdb.and_then(|t| self.known.movies.get(&t)).is_some_and(|m| m.monitored || m.has_file) } else { self.known.show(i.tmdb, i.tvdb).is_some_and(|s| s.monitored && s.seasons.iter().any(|x| x.season_number > 0 && x.monitored)) };
         let state = if here.is_some() { "here" } else if mine.iter().any(|r| r.state == "approved") || coming() { "coming" } else if !mine.is_empty() { "waiting" } else { "" };
         json!({ "kind": i.kind, "id": reference(i.tmdb, i.tvdb), "title": i.title, "year": i.year, "date": i.date, "overview": i.overview, "poster": i.poster, "backdrop": i.backdrop, "rating": i.rating, "genres": i.genres,
@@ -270,7 +322,10 @@ async fn films(app: &App, u: &User, q: &str) -> R<Vec<Value>> {
 pub struct Full { pub item: Item, pub meta: Value, pub seasons: Vec<Value>, similar: Vec<Item> }
 pub async fn full(app: &App, kind: &'static str, tmdb_id: Option<i64>, tvdb_id: Option<i64>) -> R<Full> {
     let gone = |e: anyhow::Error| if e.to_string() == "not found" { E::not_found() } else { E::bad(format!("That could not be loaded: {}.", e.to_string().trim_end_matches('.'))) };
-    if let Some(id) = tmdb_id.filter(|_| !app.tmdb_key().is_empty()) {
+    let keyed = !app.tmdb_key().is_empty();
+    // TMDB tells more, so a show that came with another number is looked up there.
+    let tmdb_id = match tvdb_id { Some(t) if tmdb_id.is_none() && keyed => number_of(app, &t.to_string(), "tvdb_id").await.unwrap_or_default(), _ => tmdb_id };
+    if let Some(id) = tmdb_id.filter(|_| keyed) {
         let (path, more) = if kind == "movie" { (format!("/movie/{id}"), "credits,release_dates,images,recommendations,videos") } else { (format!("/tv/{id}"), "aggregate_credits,content_ratings,images,recommendations,videos,external_ids") };
         let v = tmdb(app, &path, &[("append_to_response", more), ("include_image_language", "en,null")], 12 * HOUR).await.map_err(gone)?;
         let m = if kind == "movie" { meta::movie_of(app, &v) } else { meta::show_of(app, &v) };
@@ -292,16 +347,24 @@ pub async fn full(app: &App, kind: &'static str, tmdb_id: Option<i64>, tvdb_id: 
     Ok(Full { meta: json!({ "tagline": "", "runtime": v["runtime"].as_i64().filter(|r| *r > 0), "certificate": s(&v["certification"]), "people": [], "logo": logo, "trailer": s(&v["youTubeTrailerId"]), "network": s(&v["network"]) }), seasons, similar: vec![], item })
 }
 /// How much of each season is here or on its way.
-pub async fn seasons(app: &App, i: &Item, all: &[Value], title: Option<i64>) -> R<Vec<Value>> {
-    let have: HashMap<i64, i64> = match title { Some(t) => sqlx::query_as("SELECT e.season, COUNT(DISTINCT e.number) FROM episodes e JOIN files f ON f.episode_id = e.id WHERE e.title_id = ? GROUP BY e.season").bind(t).fetch_all(&app.db).await?.into_iter().collect(), None => HashMap::new() };
-    let known = app.arr.known(); let series = known.show(i.tmdb, i.tvdb); let asked = requests::open(app).await?;
+pub async fn seasons(app: &App, i: &Item, all: &[Value], shelf: &Shelf) -> R<Vec<Value>> {
+    let have = shelf.episodes(app, i.look()).await?; let known = app.arr.known(); let series = known.show(i.tmdb, i.tvdb); let asked = requests::open(app).await?;
     let asked: Vec<&Req> = asked.iter().filter(|r| r.is("show", i.tmdb, i.tvdb)).collect();
     Ok(all.iter().map(|x| {
-        let n = x["number"].as_i64().unwrap_or(0); let got = have.get(&n).copied().unwrap_or(0); let sn = series.and_then(|s| s.season(n));
-        let caught_up = got > 0 && (x["episodes"].as_i64().is_some_and(|e| e > 0 && got >= e) || (x["episodes"].is_null() && sn.is_none()) || sn.is_some_and(|s| s.statistics.episode_count > 0 && got >= s.statistics.episode_count));
-        let state = if caught_up { "here" } else if asked.iter().any(|r| r.state == "approved" && r.covers(n)) || (series.is_some_and(|s| s.monitored) && sn.is_some_and(|s| s.monitored)) { "coming" } else if asked.iter().any(|r| r.covers(n)) { "waiting" } else if got > 0 { "partly" } else { "" };
-        json!({ "number": n, "episodes": x["episodes"], "aired": x["aired"], "have": got, "state": state })
+        let n = x["number"].as_i64().unwrap_or(0); let got = have.get(&n).copied().unwrap_or(0);
+        let wants = |state: &str| asked.iter().any(|r| r.state == state && r.covers(n));
+        json!({ "number": n, "episodes": x["episodes"], "aired": x["aired"], "have": got, "state": standing(got, x["episodes"].as_i64(), series, n, wants("approved"), wants("waiting")) })
     }).collect())
+}
+/// `got` is how many episodes are here, `all` how many there are.
+fn standing(got: i64, all: Option<i64>, series: Option<&Series>, n: i64, approved: bool, waiting: bool) -> &'static str {
+    let sn = series.and_then(|s| s.season(n));
+    let full = sn.is_some_and(|x| { let c = &x.statistics;
+        // What Sonarr looks for is counted once it has aired, and what it does not look for only where it has a file.
+        // An episode in two parts can be one file, so when Sonarr misses nothing neither does Mako.
+        if x.monitored { c.episode_count > 0 && (got >= c.episode_count || c.episode_file_count >= c.episode_count) } else { c.total_episode_count > 0 && got >= c.total_episode_count } });
+    if got > 0 && (full || all.is_some_and(|e| e > 0 && got >= e) || (all.is_none() && sn.is_none())) { "here" }
+    else if approved || (series.is_some_and(|s| s.monitored) && sn.is_some_and(|s| s.monitored)) { "coming" } else if waiting { "waiting" } else if got > 0 { "partly" } else { "" }
 }
 pub async fn about(State(app): S, u: User, Path((kind, id)): Path<(String, String)>) -> R<Json<Value>> {
     allowed(&app, &u)?;
@@ -309,10 +372,7 @@ pub async fn about(State(app): S, u: User, Path((kind, id)): Path<(String, Strin
     let kind = kind_of(&kind)?;
     let (a, b) = match id.strip_prefix("maze-").and_then(|m| m.parse::<i64>().ok()) {
         // A show in the library that was recognised with TVmaze.
-        Some(m) if kind == "show" => {
-            let v = app.finds.keep(format!("maze{m}"), 24 * HOUR, meta::get(&app, &format!("{}/shows/{m}", meta::tvmaze_base()), None, &[])).await.map_err(|_| E::not_found())?;
-            (None, Some(v["externals"]["thetvdb"].as_i64().ok_or_else(|| E::bad("This show cannot be looked up."))?))
-        }
+        Some(m) if kind == "show" => match twin(&app, m).await.map_err(|_| E::bad("This show could not be looked up. Try again in a while."))? { (None, None) => return Err(E::bad("This show cannot be looked up.")), x => x },
         _ => numbers(kind, &id)?,
     };
     let f = full(&app, kind, a, b).await?;
@@ -320,9 +380,8 @@ pub async fn about(State(app): S, u: User, Path((kind, id)): Path<(String, Strin
     let (marks, similar) = tokio::join!(Marks::load(&app, &u), suitable(&app, &u, f.similar)); let marks = marks?;
     let mut v = marks.json(&f.item);
     for (k, x) in f.meta.as_object().unwrap() { v[k] = x.clone(); }
-    let here = marks.shelf.find(kind, f.item.tmdb, &f.item.title, f.item.year);
     v["hue"] = json!(match f.item.poster.as_ref().or(f.item.backdrop.as_ref()) { Some(p) => images::hue(&app, p).await, None => None });
-    v["seasons"] = json!(if kind == "show" { seasons(&app, &f.item, &f.seasons, here.map(|h| h.0)).await? } else { vec![] });
+    v["seasons"] = json!(if kind == "show" { seasons(&app, &f.item, &f.seasons, &marks.shelf).await? } else { vec![] });
     let mine = marks.asked.iter().filter(|r| r.is(kind, f.item.tmdb, f.item.tvdb)).map(|r| r.json(&u, None)).collect::<Vec<_>>();
     v["requests"] = json!(mine); v["similar"] = json!(marks.away(&similar));
     v["may"] = requests::asks(&app, &u)[kind].clone();
@@ -344,9 +403,30 @@ mod tests {
         let a = from_arr(&json!({ "title": "Y", "year": 2001, "tmdbId": 0, "tvdbId": 3, "certification": "TV-14", "images": [{ "coverType": "poster", "remoteUrl": "https://image.tmdb.org/t/p/original/b.jpg" }] }), "show").unwrap();
         assert_eq!((a.tmdb, a.tvdb, a.age, a.poster.as_deref()), (None, Some(3), Some(14), Some("https://image.tmdb.org/t/p/w342/b.jpg#d")));
     }
+    fn look<'a>(kind: &'a str, tmdb: Option<i64>, tvdb: Option<i64>, title: &'a str, year: Option<i64>) -> Look<'a> { Look { kind, tmdb, tvdb, title, year } }
+    fn spot(id: i64, year: i64, tmdb: Option<i64>, tvdb: Option<i64>) -> Spot { Spot { id, year: Some(year), ok: true, tmdb, tvdb } }
     #[test] fn shelf() {
-        let s = Shelf { by_id: HashMap::from([((true, 1), (10, true))]), by_name: HashMap::from([((true, fold("Dune")), vec![(20, Some(1984), false)])]) };
-        assert_eq!(s.find("movie", Some(1), "?", None), Some((10, true))); assert_eq!(s.find("show", Some(1), "?", None), None);
-        assert_eq!(s.find("movie", Some(5), "Dune", Some(2021)), None); assert_eq!(s.find("movie", Some(5), "Dune", Some(1985)), Some((20, false)));
+        let mut s = Shelf::default(); s.put(true, "?", spot(10, 2000, Some(1), None)); s.put(true, "Dune", Spot { ok: false, ..spot(20, 1984, None, None) });
+        assert_eq!(s.find(look("movie", Some(1), None, "!", None)), Some((10, true))); assert_eq!(s.find(look("show", Some(1), None, "!", None)), None);
+        assert_eq!(s.find(look("movie", Some(5), None, "Dune", Some(2021))), None); assert_eq!(s.find(look("movie", Some(5), None, "Dune", Some(1985))), Some((20, false)));
+    }
+    /// The same show in two libraries, recognised by different places that do not agree on the year.
+    #[test] fn one_show_many_names() {
+        let mut s = Shelf::default(); s.put(false, "The Chosen", spot(1, 2017, Some(85077), Some(370510))); s.put(false, "SpongeBob", spot(2, 1999, None, Some(75886))); s.put(false, "SpongeBob", spot(3, 1999, Some(387), None)); s.put(false, "Doc", spot(4, 2020, Some(8), None));
+        s.known = Arc::new(Known { shows: vec![series(41, 41, 41, true)], ..Default::default() });
+        let ids = |i: Look| s.spots(i).iter().map(|x| x.id).collect::<Vec<_>>();
+        assert_eq!(ids(look("show", Some(85077), None, "The Chosen", Some(2019))), [1]); assert_eq!(ids(look("show", None, Some(370510), "The Chosen", Some(2019))), [1]);
+        for i in [look("show", Some(387), None, "?", None), look("show", None, Some(75886), "?", None)] { assert_eq!(ids(i), [2, 3]); }
+        assert!(ids(look("show", Some(9), None, "Doc", Some(2020))).is_empty()); assert!(ids(look("show", None, None, "Doc", Some(2025))).is_empty());
+    }
+    fn series(files: i64, aired: i64, total: i64, monitored: bool) -> Series { Series { id: 1, tmdb_id: 387, tvdb_id: 75886, monitored: true, seasons: vec![arr::Season { season_number: 1, monitored, statistics: arr::Counts { episode_file_count: files, episode_count: aired, total_episode_count: total, next_airing: None } }] } }
+    #[test] fn standings() {
+        let st = |got, all, x: &Series| standing(got, all, Some(x), 1, false, false);
+        // Complete, though the two do not count alike, or two episodes share a file.
+        assert_eq!(st(41, Some(20), &series(41, 41, 41, true)), "here"); assert_eq!(st(8, Some(10), &series(8, 8, 10, true)), "here"); assert_eq!(st(9, Some(10), &series(10, 10, 10, true)), "here");
+        assert_eq!(st(6, Some(8), &series(6, 8, 8, true)), "coming"); assert_eq!(st(0, Some(8), &series(0, 0, 8, true)), "coming");
+        // What Sonarr does not look for it only counts where it has a file.
+        assert_eq!(st(2, Some(20), &series(2, 2, 20, false)), "partly"); assert_eq!(st(20, None, &series(20, 20, 20, false)), "here"); assert_eq!(st(0, Some(20), &series(0, 0, 20, false)), "");
+        assert_eq!(standing(3, None, None, 1, false, false), "here"); assert_eq!(standing(3, Some(5), None, 1, false, true), "waiting"); assert_eq!(standing(3, Some(5), None, 1, true, true), "coming");
     }
 }
