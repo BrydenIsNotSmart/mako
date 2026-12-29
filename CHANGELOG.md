@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
 
 - **Live TV takes on the color of what you are watching,** like the pages of movies and shows do. The guide, the bars and the page around the player lean towards the artwork of the show, and change with the channel or when the next show starts. The color comes from your library, from the place Mako looks up artwork, or from the picture in the guide. It follows the setting "Pages take on the color of their artwork".
 - **The desktop app has a title bar of its own.** Instead of the system's bar on top, Mako's own bar moves the window, and the buttons to minimize, maximize and close sit at its end. They take on the color of the page, and during a video they come and go with the controls. Double-click the bar to maximize. On Linux the window has round corners and a shadow, the buttons are the ones your desktop uses, on the side it has them, and a right click opens the window's menu.
