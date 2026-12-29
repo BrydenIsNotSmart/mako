@@ -61,7 +61,7 @@ Everything in them is from open films by the Blender Foundation and Blender Stud
 
 ## Notes for the reviewer
 
-Fill in the address, password and channel of the test server. Never commit them. The server has to stay up until the review is over.
+Fill in the address and password of the test server. Never commit them. The server has to stay up until the review is over.
 
 ```
 Mako plays media from a server the customer runs at home (like other personal media players). It has no content of its own. The test server holds open films by Blender (CC BY), and its live channels are made from the same films.
@@ -78,10 +78,10 @@ TRY
 
 DEEP LINKS (after signing in)
 movie-10 / movie
-episode-2 / episode
-show-1 / series
-show-1 / season
-channel-<ID> / livefeed
+episode-1 / episode
+show-2 / series
+show-2 / season
+channel-7986848f6d58 / livefeed
 
 Accounts are made on the customer's own server, not by us. No purchases, no ads.
 ```
