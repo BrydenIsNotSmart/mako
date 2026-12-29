@@ -10,6 +10,8 @@ html.desktop, .desktop body { background: transparent; }
 @media (max-width: 860px) { .update { right: 16px; bottom: 84px; } }
 /* The title bar: see title.tsx. The pages keep room for the buttons, which come and go with those of a video. */
 .top, .wtop, .now-page > header, .gate > .brand { user-select: none; } .top, .gate > .brand { padding-left: max(var(--pad), var(--room-left, 0px)); padding-right: max(var(--pad), var(--room-right, 0px)); } .wtop, .now-page > header { padding-left: max(20px, var(--room-left, 0px)); padding-right: max(20px, var(--room-right, 0px)); }
+/* In line with the three lights of macOS, which stay where they are. */
+.mac .wtop { padding-top: 11px; }
 .win { position: fixed; z-index: 70; top: 0; right: 0; height: 64px; padding: 0 12px; display: flex; align-items: center; gap: 2px; transition: opacity .25s; } .win.left { right: auto; left: 0; }
 .win button { position: relative; width: 34px; height: 34px; display: grid; place-items: center; border-radius: var(--pill); color: var(--soft); transition: background .15s, color .15s, opacity .2s; } .win svg { width: 16px; height: 16px; } .win button:hover { background: oklch(1 0 0 / .13); color: var(--text); } .win button:active { background: oklch(1 0 0 / .2); } .win [data-act=close]:hover { background: oklch(.58 .2 25); color: #fff; } .win [data-act=close]:active { background: oklch(.5 .18 25); }
 /* The edge of the screen is easy to hit, so each button reaches up to it, and the outer ones to the side. */

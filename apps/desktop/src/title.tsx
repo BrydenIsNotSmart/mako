@@ -6,7 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 /* The title bar is the top of whatever page is open: its empty parts move the window, and its buttons lie over the page.
    They are drawn apart from the pages, so they are there while one loads and after one broke. */
 const win = getCurrentWindow(), root = document.documentElement, mac = /Mac/.test(navigator.userAgent);
-let full = false;
+let full = false; root.classList.toggle('mac', mac);
 
 const line = (d: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 const acts = { minimize: () => win.minimize(), maximize: () => win.toggleMaximize(), close: () => win.close() }; type Act = keyof typeof acts;

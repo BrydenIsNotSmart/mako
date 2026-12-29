@@ -124,10 +124,11 @@ fn main() {
                 .title("Mako").inner_size(1280.0, 800.0).min_inner_size(420.0, 420.0).transparent(true).background_color(tauri::window::Color(15, 22, 38, 0)).focused(true).theme(Some(tauri::Theme::Dark))
                 // Links to other sites belong in the browser.
                 .on_navigation(move |u| own(u) || u.scheme() == "about")
-                .on_new_window({ let app = app.handle().clone(); move |u, _| { use tauri_plugin_opener::OpenerExt; if u.scheme() == "https" || u.scheme() == "http" { let _ = app.opener().open_url(u.as_str(), None::<&str>); } tauri::webview::NewWindowResponse::Deny } })
-                .on_document_title_changed(|w, t| { let _ = w.set_title(&t); });
+                .on_new_window({ let app = app.handle().clone(); move |u, _| { use tauri_plugin_opener::OpenerExt; if u.scheme() == "https" || u.scheme() == "http" { let _ = app.opener().open_url(u.as_str(), None::<&str>); } tauri::webview::NewWindowResponse::Deny } });
+            // A new title makes macOS put its three lights back in the corner, and it does not show the title anyway.
+            #[cfg(not(target_os = "macos"))] let b = b.on_document_title_changed(|w, t| { let _ = w.set_title(&t); });
             // The page draws the title bar. macOS keeps its three lights, and Linux gets a frame of GTK's before the window is seen.
-            #[cfg(target_os = "macos")] let b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(tauri::LogicalPosition::new(20., 26.));
+            #[cfg(target_os = "macos")] let b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(tauri::LogicalPosition::new(20., 29.));
             #[cfg(windows)] let b = b.decorations(false).shadow(true);
             #[cfg(target_os = "linux")] let b = b.visible(false);
             let w = b.build()?;
