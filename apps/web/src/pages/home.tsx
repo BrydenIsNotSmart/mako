@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { episodeLine, facts, nowS, span, useHome, useMe, useOnNow, useTick, useApi, type Card, type OnNow } from '@mako/core';
 import { GoingCard, PosterCard, POSTERS, watchPath } from '../cards.tsx';
 import { MusicRail } from '../music.tsx';
-import { Art, Bar, Bones, Empty, I, Img, Logo, Problem, Rail, useTitleTag } from '../ui.tsx';
+import { Art, Bar, Bones, Empty, Glow, I, Img, Logo, Problem, Rail, useTitleTag } from '../ui.tsx';
 
 /** A title's own lettering where there is any. */
 function Name({ c }: { c: Card }) { const api = useApi(), [bad, set] = useState(''); return <h1 className="head">{c.logo && bad !== c.logo ? <img className="title-logo" src={api.image(c.logo, 780)} alt={c.title} onError={() => set(c.logo!)} /> : c.title}</h1>; }
@@ -23,7 +23,7 @@ export function HomePage() {
   return <>
     {joins.map((c) => c.together && <Link key={c.together.code} className="join" to={`/watch/${c.together.kind}/${c.together.id}?with=${c.together.code}`}><I n="people" /><span className="cut"><b>{c.title}</b> with {c.together.who.join(', ')}</span><span className="btn main">Join</span></Link>)}
     {hero && <section className="stage" aria-label="Featured">
-      <div className="glow" aria-hidden="true">{hero.backdrop && <Img key={hero.id} src={hero.backdrop} w={320} eager />}</div>
+      <div className="glow" aria-hidden="true">{hero.backdrop && <Glow key={hero.id} src={hero.backdrop} fade />}</div>
       <Link className="screen" to={resume ? watchPath(hero) : `/title/${hero.id}`} aria-label={resume ? `Resume ${hero.title}` : hero.title}>
         {(e?.still || hero.backdrop) ? <Img key={hero.id} src={(e?.still?.startsWith('frame:') ? hero.backdrop ?? e.still : e?.still) ?? hero.backdrop!} w={1280} eager /> : <Art title={hero.title} src={null} wide />}
         {resume && <span className="hover-play"><I n="play" /></span>}{resume && hero.progress ? <span className="over"><Bar at={hero.progress} /></span> : null}

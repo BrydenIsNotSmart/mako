@@ -30,6 +30,36 @@ export function Img({ src, w, alt = '', eager, onBad }: { src: string; w: number
   const api = useApi(); const [bad, set] = useState('');
   return bad === src ? null : <img ref={eager ? undefined : come} src={api.image(src, w)} alt={alt} loading={eager ? 'eager' : 'lazy'} fetchPriority={eager && w > 400 ? 'high' : undefined} decoding="async" onLoad={(e) => e.currentTarget.classList.remove('coming')} onError={() => { set(src); onBad?.(); }} />;
 }
+/** Artwork far out of focus, as the light behind a page. It is blurred once, into a small picture that is stretched over the place: a blur in the style sheet is made anew
+ * with every part of the page that is drawn again, and WebKit sometimes leaves it out of some of them. `dim` is for pages with a lot of text on top, `fade` lets it end towards the bottom. */
+export function Glow({ src, blur = 70, rich = 1.3, dim = 1, fade }: { src: string; blur?: number; rich?: number; dim?: number; fade?: boolean }) {
+  const api = useApi(), ref = useRef<HTMLCanvasElement>(null), url = api.image(src, 320);
+  useEffect(() => {
+    const c = ref.current!, img = new Image(); let w = 0, h = 0, later: ReturnType<typeof setTimeout> | undefined;
+    const draw = () => { const { clientWidth: W, clientHeight: H } = c; if (!img.naturalWidth || !W || !H || (Math.abs(W - w) < W / 50 && Math.abs(H - h) < H / 50)) return; w = W; h = H; soften(c, img, W, H, blur, rich, dim, fade); };
+    // While somebody pulls at the window, the picture only stretches along.
+    const o = new ResizeObserver(() => { clearTimeout(later); later = setTimeout(draw, w ? 150 : 0); }); o.observe(c); img.onload = draw; img.src = url;
+    return () => { o.disconnect(); clearTimeout(later); img.onload = null; };
+  }, [url]);
+  return <canvas ref={ref} width={GLOW} height={GLOW} />;
+}
+const GLOW = 144;
+function soften(c: HTMLCanvasElement, img: HTMLImageElement, W: number, H: number, blur: number, rich: number, dim: number, fade?: boolean) {
+  const g = c.getContext('2d', { willReadFrequently: true }); if (!g) return; const N = GLOW, iw = img.naturalWidth, ih = img.naturalHeight, k = Math.max(W / iw, H / ih), sw = W / k, sh = H / k;
+  g.clearRect(0, 0, N, N); g.imageSmoothingQuality = 'high'; g.drawImage(img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, N, N);
+  const px = g.getImageData(0, 0, N, N), d = px.data; let a = Float32Array.from(d), b = new Float32Array(a.length);
+  // First along the rows, then along the columns. Past the edges there is nothing, so it gets fainter towards them.
+  for (const [step, line, s] of [[4, N * 4, (blur / W) * N], [N * 4, 4, (blur / H) * N]]) {
+    const r = Math.min(N - 1, Math.ceil(s * 2.6)), f = Array.from({ length: r + 1 }, (_, i) => Math.exp((-i * i) / (2 * s * s))), all = f.reduce((x, y) => x + 2 * y, -f[0]);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const at = y * line + x * step; let R = 0, G = 0, B = 0, A = 0; for (let i = Math.max(-r, -x), to = Math.min(r, N - 1 - x); i <= to; i++) { const q = at + i * step, m = f[i < 0 ? -i : i]; R += a[q] * m; G += a[q + 1] * m; B += a[q + 2] * m; A += a[q + 3] * m; } b[at] = R / all; b[at + 1] = G / all; b[at + 2] = B / all; b[at + 3] = A / all; }
+    [a, b] = [b, a];
+  }
+  for (let i = 0; i < d.length; i += 4) {
+    const A = a[i + 3] / 255 || 1, R = a[i] / A, G = a[i + 1] / A, B = a[i + 2] / A, grey = 0.213 * R + 0.715 * G + 0.072 * B, y = (i >> 2) / N / N;
+    d[i] = (grey + (R - grey) * rich) * dim; d[i + 1] = (grey + (G - grey) * rich) * dim; d[i + 2] = (grey + (B - grey) * rich) * dim; d[i + 3] = a[i + 3] * (fade ? Math.min(1, Math.max(0, (0.96 - y) / 0.56)) : 1);
+  }
+  g.putImageData(px, 0, 0);
+}
 /** Artwork with a typographic stand-in underneath, so a missing poster still looks designed. */
 export function Art({ title, src, wide, square, w, children }: { title: string; src: string | null; wide?: boolean; square?: boolean; w?: number; children?: ReactNode }) {
   const c = posterColors(title), long = Math.max(...title.split(/\s+/).map((x) => x.length)), size = Math.min(17, 108 / Math.max(long, 6), 60 / Math.sqrt(title.length));

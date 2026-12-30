@@ -3,7 +3,7 @@ import { Link, NavLink, useLocation, useNavigate, useParams, useSearchParams } f
 import { bytes, discs, hueOf, initials, lineAt, plural, query, SLEEPS, SOUND_QUALITIES, soundOf, span, useAlbum, useApi, useArtist, useLongMusic, useLyrics, useMe, useMusic, useMusicAct, useMusicFront, useMusicList, useMusicLists, useMusicQueue, useMusicState, useOnAir, useSend, useShelf, type Album, type AlbumPage, type Artist, type ArtistPage, type Genre, type MusicBrowse, type MusicListPage, type MusicPage, type Queued, type Track } from '@mako/core';
 import { Mosaic } from '../cards.tsx';
 import { AlbumCard, ArtistCard, asks, Heart, ListCard, MusicKeys, MusicRail, MusicScrub, PutSongs, Songs, usePlay, useSound, whereFrom } from '../music.tsx';
-import { Art, attempt, Bones, Chips, Confirm, Dialog, Empty, Field, I, Img, Pop, prefs, Problem, Rail, Select, toast, useHue, useReorder, useTitleTag, Volume } from '../ui.tsx';
+import { Art, attempt, Bones, Chips, Confirm, Dialog, Empty, Field, Glow, I, Img, Pop, prefs, Problem, Rail, Select, toast, useHue, useReorder, useTitleTag, Volume } from '../ui.tsx';
 import type { Ways } from '../long.tsx';
 import { Grid, Letters } from './library.tsx';
 import { Named } from './playlists.tsx';
@@ -95,7 +95,7 @@ export function AlbumPageView() {
   if (!a) return <Bones of="list" />;
   const parts = discs(a.tracks), sound = [...new Set(a.tracks.map(soundOf))], from = `album:${a.id}`;
   return <>
-    <div className="glow" aria-hidden="true">{a.cover && <Img key={a.id} src={a.cover} w={320} eager />}</div>
+    <div className="glow" aria-hidden="true">{a.cover && <Glow key={a.id} src={a.cover} dim={0.62} fade />}</div>
     <div className="narrow wide-list">
       <section className="list-head"><Art title={a.title} src={a.cover} square w={780} /><div className="grow"><p className="kicker">{{ album: 'Album', ep: 'EP', single: 'Single', live: 'Live album', compilation: 'Compilation', '': 'Album' }[a.kind]}</p><h1 className="head">{a.title}</h1>
         <p className="facts"><Link to={`/music/artist/${a.artistId}`}><b>{a.artist}</b></Link>{a.year && <span>{a.year}</span>}<span>{plural(a.tracks.length, 'song')}</span><span>{span(a.duration)}</span></p>
@@ -117,7 +117,7 @@ export function ArtistPageView() {
   if (!a) return <Bones of="title" />;
   const w = 'clamp(128px, 12.6vw, 196px)';
   return <>
-    <div className="glow" aria-hidden="true">{a.image && <Img key={a.id} src={a.image} w={320} eager />}</div>
+    <div className="glow" aria-hidden="true">{a.image && <Glow key={a.id} src={a.image} dim={0.62} fade />}</div>
     <section className="who-page"><span className="face">{a.image ? <Img src={a.image} w={780} eager /> : initials(a.name)}</span><div className="grow"><h1 className="head">{a.name}</h1><p className="facts"><span>{plural(a.albums, 'album')}</span><span>{plural(a.songs, 'song')}</span><span>{span(a.duration)}</span></p>
       {a.bio && <p className={long ? 'desc' : 'desc clamp'} style={{ marginTop: 10 }}>{a.bio}</p>}{a.bio.length > 260 && <button className="link small" onClick={() => setLong(!long)}>{long ? 'Show less' : 'Read more'}</button>}
       <Start from={`artist:${a.id}`}><button className="btn" onClick={() => play(`radio-artist:${a.id}`)}><I n="radio" />Mix</button>{a.find && <Link className="btn" to={`/discover/artist/${a.find}`}><I n="plus" />More albums</Link>}<Heart as="solid" kind="artist" x={a} />{me.admin && <Pop button={(b) => <button className="icon-btn solid" aria-label="More" {...b}><I n="more" /></button>}>{(c) => <><button onClick={() => { c(); setEdit(true); }}><I n="pencil" />Edit</button><button onClick={() => { c(); attempt(act.again('artists', a.id), 'Looked up again'); }}><I n="refresh" />Look them up again</button></>}</Pop>}</Start></div></section>
@@ -185,7 +185,7 @@ export function NowPlayingPage() {
   useEffect(() => { if (!t) go('/music', { replace: true }); }, [!t]);
   if (!t) return null; const source = whereFrom(s.from), side = panel || 'queue';
   return <div className={panel ? 'now-page panel-open' : 'now-page'}>
-    <div className="now-back" aria-hidden="true">{t.cover && <Img key={t.cover} src={t.cover} w={320} eager />}</div>
+    <div className="now-back" aria-hidden="true">{t.cover && <Glow key={t.cover} src={t.cover} blur={80} rich={1.35} dim={0.5} />}</div>
     <header><button className="icon-btn" aria-label="Close" title="Close (Esc)" onClick={close}><I n="down" /></button><span className="grow">{s.title && <><small>Playing from</small>{source ? <Link className="cut" to={source}>{s.title}</Link> : <b className="cut">{s.title}</b>}</>}</span><button className="icon-btn" aria-label={`Options for ${t.title}`} aria-haspopup="menu" onClick={asks({ kind: 'track', t })}><I n="more" /></button></header>
     <section className="now-main"><div className="now-art"><Art key={t.albumId} title={t.album} src={t.cover} square w={1280} /></div>
       <div className="now-name"><div className="grow"><h1 className="cut">{t.title}</h1><p className="cut">{t.artistId ? <Link to={`/music/artist/${t.artistId}`}>{t.artist}</Link> : t.artist}<span className="soft"> · <Link to={`/music/album/${t.albumId}`}>{t.album}</Link></span></p></div><button className="icon-btn" aria-label="Add to a playlist" title="Add to a playlist" onClick={() => setPut(true)}><I n="plus" /></button><Heart kind="track" x={t} /></div>

@@ -4,7 +4,7 @@ import { ago, albumGroups, askAlbums, canAsk, clock, date, discoverKinds, finder
 import { CastRail } from '../cards.tsx';
 import { Clip } from './title.tsx';
 import { who } from '../platform.tsx';
-import { Art, attempt, Avatar, Bar, Bones, Chips, Dialog, Empty, Field, I, Img, Pop, Problem, Rail, toast, useHue, useTitleTag } from '../ui.tsx';
+import { Art, attempt, Avatar, Bar, Bones, Chips, Dialog, Empty, Field, Glow, I, Img, Pop, Problem, Rail, toast, useHue, useTitleTag } from '../ui.tsx';
 
 const POSTERS = 'clamp(116px, 11.4vw, 178px)', COVERS = 'clamp(128px, 12.6vw, 196px)', FACES = 'clamp(104px, 10.4vw, 158px)';
 export const findPath = (f: { kind: FindKind; id: string }) => `/discover/${f.kind}/${f.id}`;
@@ -72,7 +72,7 @@ function Standing({ f, error }: { f: FindFull; error: string }) {
 function FoundAlbum({ f }: { f: FindFull }) {
   const ask = useAsk(f), tracks = f.tracks ?? [], [kind, ...facts] = findFacts(f);
   return <>
-    <div className="glow" aria-hidden="true">{f.poster && <Img src={f.poster} w={320} eager />}</div>
+    <div className="glow" aria-hidden="true">{f.poster && <Glow src={f.poster} dim={0.62} fade />}</div>
     <div className="narrow wide-list">
       <section className="list-head"><Art title={f.title} src={f.poster} square w={780} /><div className="grow"><p className="kicker">{kind}{f.explicit && <abbr title="Explicit">E</abbr>}</p><h1 className="head">{f.title}</h1>
         <p className="facts">{f.artist && (f.artistId ? <Link to={findPath({ kind: 'artist', id: f.artistId })}><b>{f.artist}</b></Link> : <b>{f.artist}</b>)}{facts.map((x) => <span key={x}>{x}</span>)}</p>
@@ -91,7 +91,7 @@ function FoundAlbum({ f }: { f: FindFull }) {
 function FoundArtist({ f }: { f: FindFull }) {
   const ask = useAsk(f), [pick, setPick] = useState(false), [long, setLong] = useState(false), all = f.albums ?? [];
   return <>
-    <div className="glow" aria-hidden="true">{f.poster && <Img src={f.poster} w={320} eager />}</div>
+    <div className="glow" aria-hidden="true">{f.poster && <Glow src={f.poster} dim={0.62} fade />}</div>
     <section className="who-page"><span className="face">{f.poster ? <Img src={f.poster} w={780} eager /> : initials(f.title)}</span><div className="grow"><h1 className="head">{f.title}</h1><p className="facts">{findFacts(f).map((x) => <span key={x}>{x}</span>)}</p>
       {f.overview && <p className={long ? 'desc' : 'desc clamp'} style={{ marginTop: 10 }}>{f.overview}</p>}{f.overview.length > 260 && <button className="link small" onClick={() => setLong(!long)}>{long ? 'Show less' : 'Read more'}</button>}
       <div className="acts" style={{ marginTop: 18 }}>{canAsk(f) && <button className="btn main" onClick={() => setPick(true)}><I n="plus" />Request albums</button>}{f.musicId && <Link className={canAsk(f) ? 'btn' : 'btn main'} to={`/music/artist/${f.musicId}`}><I n="music" />Play what is here</Link>}</div>
