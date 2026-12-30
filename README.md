@@ -45,11 +45,12 @@ What changed is in the [changelog](CHANGELOG.md). Keep the server at least as ne
 ### With Docker
 
 ```sh
-git clone https://github.com/BrydenIsNotSmart/mako.git && cd mako
+mkdir mako && cd mako
+curl -fO https://makoserver.org/compose.yaml
 MEDIA=/path/to/your/media docker compose up -d   # open http://localhost:8470
 ```
 
-The first start builds the image, which takes a few minutes. In the setup, choose folders under `/media`. Accounts, artwork, recordings and temporary video live in the `mako` volume. To keep `MEDIA` for next time, put it in a file called `.env`. Update with `git pull && docker compose up -d --build`.
+The image is for x86 and ARM computers with 64 bits. In the setup, choose folders under `/media`. Accounts, artwork, recordings and temporary video live in the `mako` volume. To keep `MEDIA` for next time, put it in a file called `.env`. Update with `docker compose pull && docker compose up -d`. To stay on one version, write its number instead of `latest` in `compose.yaml`. In a clone of this repository, `docker compose up -d --build` builds the image from the source.
 
 - **Files that cannot be read:** set `user:` in [compose.yaml](compose.yaml) to the owner of your media.
 - **Converting on the graphics card (AMD, Intel):** uncomment the `devices` and `group_add` lines there.

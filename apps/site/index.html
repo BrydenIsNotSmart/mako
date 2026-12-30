@@ -384,12 +384,13 @@
   <div class="step">
     <div>
       <h3>1. Start the server</h3>
-      <p>With Docker on Linux, this is all of it. The first start builds Mako, which takes a few minutes.</p>
+      <p>With Docker on Linux, this is all of it. It downloads Mako and starts it.</p>
       <label for="media">Where are your movies and shows?</label>
       <input id="media" type="text" value="/path/to/your/media" spellcheck="false" autocomplete="off" autocapitalize="off">
     </div>
     <div>
-      <div class="code"><pre><code>git clone https://github.com/BrydenIsNotSmart/mako.git && cd mako
+      <div class="code"><pre><code>mkdir mako && cd mako
+curl -fO https://makoserver.org/compose.yaml
 MEDIA=<mark id="cmd">/path/to/your/media</mark> docker compose up -d</code></pre><button class="btn slim" id="copy" type="button"><svg><use href="#i-copy"/></svg><span>Copy</span></button></div>
       <p>Then open <code>http://localhost:8470</code> and make your account. Windows, Mac or no Docker? <a href="https://github.com/BrydenIsNotSmart/mako#without-docker">Run it directly</a>.</p>
     </div>

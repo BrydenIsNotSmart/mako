@@ -1,9 +1,10 @@
 # Puts apps/site on https://makoserver.org whenever it changes. There is nothing to build.
+# compose.yaml goes along, so that https://makoserver.org/compose.yaml is always the one from here.
 name: Website
 on:
   push:
     branches: [main]
-    paths: [apps/site/**, .github/workflows/site.yml]
+    paths: [apps/site/**, compose.yaml, .github/workflows/site.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +22,7 @@ jobs:
       url: ${{ steps.pages.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+      - run: cp compose.yaml apps/site/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: apps/site

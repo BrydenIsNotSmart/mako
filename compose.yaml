@@ -1,7 +1,8 @@
 services:
   mako:
+    image: ghcr.io/brydenisnotsmart/mako:latest
+    # Only for `docker compose up -d --build`, which makes the image from this folder.
     build: .
-    image: mako
     container_name: mako
     restart: unless-stopped
     init: true
