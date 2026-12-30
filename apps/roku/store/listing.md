@@ -68,7 +68,7 @@ Mako plays media from a server the customer runs at home (like other personal me
 
 SIGN IN
 1. On "Find your server", choose "Enter the address" and type: <DEMO ADDRESS>
-2. Name: press OK. Roku offers your email; choose "Use different email" and type: Sam
+2. Name: press OK. Roku offers your email; choose "Use different email" and type: reviewer
 3. Password: <DEMO PASSWORD>
 
 TRY
@@ -86,6 +86,12 @@ channel-7986848f6d58 / livefeed
 
 Accounts are made on the customer's own server, not by us. No purchases, no ads.
 ```
+
+## Test credentials, deep linking and App Behavior Analysis
+
+- **Test credentials:** user name `reviewer` (Roku wants at least five characters), the password, and the address of the test server in the description.
+- **Deep linking:** the five lines above, one per media type.
+- **App Behavior Analysis** needs two scripts for Roku's robot, one to sign in and one to sign out. They follow the format of [Roku's Remote Tool](https://devtools.web.roku.com/RokuRemote/), with at most 10 pauses, and type `script-login` and `script-password` where the credentials go. In the keyboard they go all the way down and then up to OK, because a Roku with voice typing starts one place higher. The sign-out script ends with "Another server", so the next run starts from the beginning.
 
 ## The package
 
