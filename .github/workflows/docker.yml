@@ -1,0 +1,74 @@
+# Builds the server for Docker and puts it on ghcr.io, for x86 and ARM. Every release does this at the end.
+# By hand it does the same for a version that is already released: gh workflow run docker.yml -f version=0.11.0
+name: Docker image
+on:
+  workflow_call:
+    inputs: { version: { type: string, required: true } }
+  workflow_dispatch:
+    inputs: { version: { type: string, required: true, description: "A released version, like 0.11.0" } }
+permissions:
+  contents: read
+  packages: write
+env:
+  IMAGE: ghcr.io/brydenisnotsmart/mako
+  V: ${{ inputs.version }}
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "v${{ inputs.version }}" }
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with: { context: ., load: true, tags: "mako:test", provenance: false }
+      # Nothing goes out that does not start.
+      - run: |
+          docker run -d --name mako -p 8470:8470 mako:test
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8470/ || { docker logs mako; exit 1; }
+          curl -fsS -o /dev/null http://localhost:8470/tv
+          docker exec mako sh -c 'ffmpeg -version | head -1 && ffprobe -version | head -1 && command -v comskip'
+      - uses: docker/login-action@v4
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      # Without a name for now. The next job puts both under one.
+      - id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          provenance: false
+          labels: |
+            org.opencontainers.image.title=Mako
+            org.opencontainers.image.description=Media server for your home: movies, TV shows, music and live TV
+            org.opencontainers.image.source=https://github.com/BrydenIsNotSmart/mako
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - run: mkdir digest && echo "${{ steps.push.outputs.digest }}" > "digest/${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v7
+        with: { name: "digest-${{ matrix.arch }}", path: digest, if-no-files-found: error }
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { pattern: "digest-*", path: digest, merge-multiple: true }
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      # "latest" follows the newest release, so building an old version again does not take anyone back.
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tags=(-t "$IMAGE:$V")
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)" = "v$V" ]; then tags+=(-t "$IMAGE:latest"); fi
+          docker buildx imagetools create "${tags[@]}" $(sed "s|^|$IMAGE@|" digest/*)
+          docker buildx imagetools inspect "$IMAGE:$V"
+      # The first time, GitHub may keep a new package private until its owner changes that.
+      - run: |
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$IMAGE:$V" > /dev/null || { echo "::error::The image is there, but not public. Change that under Package settings on GitHub, https://github.com/users/BrydenIsNotSmart/packages/container/mako/settings"; exit 1; }
