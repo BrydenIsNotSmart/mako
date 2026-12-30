@@ -72,5 +72,6 @@ No. That is a web server made by Real Time Logic. This Mako is a media server fo
 - [Changelog](https://github.com/BrydenIsNotSmart/mako/blob/main/CHANGELOG.md)
 - [What is missing](https://github.com/BrydenIsNotSmart/mako#not-there-yet)
 - [Support](https://makoserver.org/support): support@makoserver.org
+- [Discord community](https://discord.gg/mn4CV6hrcq): questions, ideas and talk about Mako
 - [Privacy](https://makoserver.org/privacy)
 - [Terms of use](https://makoserver.org/terms)

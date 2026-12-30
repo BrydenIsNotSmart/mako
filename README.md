@@ -1,6 +1,6 @@
 # Mako
 
-**[makoserver.org](https://makoserver.org)**: try it in your browser, get the apps, and find help.
+**[makoserver.org](https://makoserver.org)**: try it in your browser, get the apps, and find help. Questions, ideas, or a setup to show? [Join the Discord](https://discord.gg/mn4CV6hrcq).
 
 A media server for your home: movies, TV shows, music, and live TV with a guide, recordings and rewind, skipping of intros and credits, playlists, downloads for the road, subtitles from the internet, watching together, and requests through Radarr, Sonarr and Lidarr. It runs on your own computer. There is no Mako account and no central service; people sign in to your server.
 

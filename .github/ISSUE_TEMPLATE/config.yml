@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and talk
+    url: https://discord.gg/mn4CV6hrcq
+    about: Ask for help, share your setup or talk about ideas on Discord.
+  - name: Help
+    url: https://makoserver.org/support
+    about: Answers to common problems, and how to write to us.
