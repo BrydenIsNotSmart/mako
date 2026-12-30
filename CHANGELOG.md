@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
+- **Jellyfin compatibility bridge.** Turn it on under Settings, General to connect Jellyfin clients and third-party apps such as Infuse, Swiftfin, Findroid, Finamp, and Symfonium using your Mako account. Serves on the standard Jellyfin port (8096, with local network discovery) or at `/jellyfin` on Mako's own port, with support for movies, shows, music with lyrics, playlists, live TV, progress sync, direct play, and transcoding.
+- **Mako for Samsung and LG TVs, and any TV with a web browser.** They get the same screens as Android TV: home, movies and shows, music with lyrics, live TV with the guide, On now, recordings, search and your colors. There are small apps for Samsung and LG TVs from 2022 on, which find your server by themselves. On other TVs, open `http://<your server>:8470/tv` in the browser. The screens come from your server, so they are up to date whenever it is. This is new and has not been used on a real Samsung or LG TV yet. The README says how to put the apps on.
+- **Faster stream startup across libraries and Live TV.** Direct play skips unnecessary MP4 scanning, startup metadata and subtitles load in parallel, live playlists respond immediately as segments finish, and opening HLS segments and tuner probing are tuned to start streams under two seconds while keeping smooth playback buffers.
+- **4K HDR, 4K60, and Dolby Vision optimizations.** Added a Vulkan (`libplacebo`) GPU decoding, tone-mapping, and encoding pipeline for 4K60 HDR and Dolby Vision with automatic fallback to VAAPI and CPU-only encoding. Preserved Dolby Vision Profile 5 and 8.1 configuration records during compatible remuxing, removed leftover HDR metadata from SDR conversions, and optimized VAAPI and software fallback—including automatic 30/25 fps Auto fallback under heavy CPU load with adaptive buffering.
 - **Signing in on Roku asks once whether to fill in the email address of your Roku account.** Roku's store requires this question. Say no, and you type your name as before. The address only goes to your own server.
 
 ## 0.10.2
