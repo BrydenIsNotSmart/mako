@@ -49,7 +49,7 @@ Linux, Windows and macOS. On Linux, Docker is the easiest way. Elsewhere you [bu
 
 ### Where can I watch?
 
-In a browser, on Android phones and tablets, Android TV, Roku, Windows, macOS and Linux. Apps for Samsung and LG TVs come with the next version. There is no iPhone or Apple TV app yet.
+In a browser, on Android phones and tablets, Android TV, Roku, Samsung and LG TVs from 2022, Windows, macOS and Linux. Other TVs can use their own web browser. The Samsung and LG apps are new and have not been tried on a real TV yet. There is no iPhone or Apple TV app yet.
 
 ### Can I keep my folders as they are?
 

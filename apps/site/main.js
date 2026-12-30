@@ -247,7 +247,6 @@ const fresh = new IntersectionObserver(async ([e]) => {
     const v = await r.json(), found = (end) => v.assets.find((a) => a.name.endsWith(end))?.browser_download_url;
     all('[data-file]').forEach((a) => { a.href = found(a.dataset.file) ?? v.html_url; });
     $('ver').firstChild.textContent = `Version ${v.tag_name.replace(/^v/, '')}, ${new Date(v.published_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}. `;
-    if (found('_lg.ipk') && found('_samsung.wgt')) { $('tv-files').hidden = false; $('tv-note').innerHTML = `Models from 2022. <a href="${REPO}#samsung-lg-and-other-tvs">Here’s how</a>`; }
   } catch { /* The links in the page still work. */ }
 }, { rootMargin: '900px' }); fresh.observe($('get'));
 $('again').addEventListener('click', () => scrollTo({ top: 0 }));

@@ -333,7 +333,7 @@ pnpm --filter @mako/native tv   # the screens for TVs with a browser, which the 
 pnpm check        # types and tests
 ```
 
-A release: `node scripts/version.mjs 0.3.0`, write what changed in `CHANGELOG.md`, commit, and push the tag `v0.3.0`. GitHub builds every app, signs the list of downloads with the secret `UPDATE_KEY` and publishes them. Only a change of the last number may work with older servers of the same line; if the apps need something new from the server, raise the middle one. Running the workflow "Release" by hand builds them without publishing.
+A release: `node scripts/version.mjs 0.3.0`, write what changed in `CHANGELOG.md`, commit, and push the tag `v0.3.0`. GitHub builds every app, signs the list of downloads with the secret `UPDATE_KEY` and publishes them, and then puts the Docker image on ghcr.io. Only a change of the last number may work with older servers of the same line; if the apps need something new from the server, raise the middle one. Running the workflow "Release" by hand builds them without publishing.
 
 ## Not there yet
 
