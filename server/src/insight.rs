@@ -24,6 +24,15 @@ fn cpu() -> Option<(u64, u64)> {
     let n: Vec<u64> = s.lines().next()?.split_whitespace().skip(1).take(8).filter_map(|x| x.parse().ok()).collect();
     let all: u64 = n.iter().sum(); Some((all - n.get(3)? - n.get(4)?, all))
 }
+// The dashboard's five-second average can be stale or absent on a cold start.
+// Only sample on demand for an eligible CPU transcode.
+pub async fn cpu_busy() -> bool {
+    let Some((busy, total)) = cpu() else { return false };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let Some((end_busy, end_total)) = cpu() else { return false };
+    end_total > total && end_busy.saturating_sub(busy) * 5 >= end_total - total
+}
+
 fn memory() -> Option<(u64, u64)> {
     let s = std::fs::read_to_string("/proc/meminfo").ok()?;
     let get = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).and_then(|l| l.trim().split(' ').next()?.parse::<u64>().ok()).map(|k| k * 1024);

@@ -81,9 +81,26 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: mako-roku, path: "release/*.zip", if-no-files-found: error }
 
+  # The small apps for Samsung and LG. The one for Samsung is not signed: those TVs only take a signature made for them.
+  tv:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install -g pnpm@12.29.0 && pnpm install --frozen-lockfile --filter "@mako/tv..."
+      - run: |
+          pnpm --filter @mako/tv check && pnpm --filter @mako/tv package
+          mv release/mako-lg.ipk "release/Mako_${{ needs.version.outputs.version }}_lg.ipk" && mv release/mako-samsung.wgt "release/Mako_${{ needs.version.outputs.version }}_samsung.wgt"
+      # The part that every server brings along for these TVs has to build too.
+      - run: pnpm install --frozen-lockfile --filter "@mako/native..." && pnpm --filter @mako/native tv
+      - uses: actions/upload-artifact@v4
+        with: { name: mako-tv, path: "release/Mako_*", if-no-files-found: error }
+
   publish:
     if: github.ref_type == 'tag'
-    needs: [version, desktop, arch, android, roku]
+    needs: [version, desktop, arch, android, roku, tv]
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     steps:

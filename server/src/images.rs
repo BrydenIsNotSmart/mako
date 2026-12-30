@@ -131,13 +131,13 @@ async fn original(app: &App, src: &str) -> R<PathBuf> {
 
 #[derive(Deserialize)]
 pub struct Ask { s: String, #[serde(default)] w: Option<u32> }
-pub async fn get(State(app): S, u: User, Query(q): Query<Ask>) -> R<Response> {
-    let want = q.w.unwrap_or(400);
+pub async fn get(State(app): S, u: User, Query(q): Query<Ask>) -> R<Response> { render(&app, &q.s, q.w.unwrap_or(400), Some(&u)).await }
+pub(crate) async fn render(app: &App, src: &str, want: u32, u: Option<&User>) -> R<Response> {
     let w = *WIDTHS.iter().find(|w| **w >= want).unwrap_or(&1920);
-    let base = still(&app, &q.s, Some(&u)).await?;
+    let base = still(app, src, u).await?;
     let (jpg, png) = (base.with_extension(format!("{w}.jpg")), base.with_extension(format!("{w}.png")));
     for (p, t) in [(&jpg, "image/jpeg"), (&png, "image/png")] { if let Ok(b) = tokio::fs::read(p).await { return Ok(send(b, t)); } }
-    let path = original(&app, &q.s).await?;
+    let path = original(app, src).await?;
     let _p = WORK.acquire().await?;
     let (bytes, alpha) = tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<u8>, bool)> {
         let img = open(&path)?;

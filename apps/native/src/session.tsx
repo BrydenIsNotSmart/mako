@@ -5,7 +5,7 @@ import * as Network from 'expo-network';
 import { focusManager, QueryClientProvider } from '@tanstack/react-query';
 import { Api, ApiProvider, MusicProvider, newQueryClient, styleOf, type Me, type ServerInfo, type Style } from '@mako/core';
 import { road } from '../modules/caps';
-import { ask, home, type Found } from './find.ts';
+import { another, ask, home, own, type Found } from './find.ts';
 import { onCell } from './kept.ts';
 import { createMusic } from './sound.ts';
 import { saved, type Saved } from './store.ts';
@@ -26,7 +26,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const use = useCallback((f: Found, token: string | null) => { setServer(f.info); const old = link.current; if (old?.key === f.info.id && old.token === token) { const moved = old.base !== f.base; old.move(f.base); road?.shift(f.base); if (moved) void queries.invalidateQueries(); else void queries.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' }); } else setApi((link.current = Object.assign(new Api({ base: f.base, key: f.info.id, token, device, platform: Platform.isTV ? 'tv' : 'phone', onSignedOut: signedOut }), { find: () => again.current() }))); setWhere(token ? 'in' : 'signin'); }, []);
   /** Looks for the server at all its addresses, `tries` times with growing breaks. Only the newest search counts. */
   const find = useCallback((tries = 1): Promise<boolean> => {
-    const n = ++run.current, s = keep.current; if (!s) { setWhere('connect'); return Promise.resolve(false); }
+    const n = ++run.current, s = keep.current;
+    if (!s && own) return ask(own, 8000).then((f) => { if (n !== run.current) return false; if (f) { store({ id: f.info.id, name: f.info.name, addresses: [own!], token: null }); use(f, null); } else setWhere('lost'); return !!f; });
+    if (!s) { setWhere('connect'); return Promise.resolve(false); }
     const job = (async () => {
       for (let i = 0; i < tries; i++) {
         if (i) await new Promise((r) => setTimeout(r, Math.min(5000, 500 * 2 ** (i - 1)))); if (n !== run.current) return false;
@@ -71,11 +73,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     connect(f) { run.current++; const old = keep.current?.id === f.info.id ? keep.current : null; store({ id: f.info.id, name: f.info.name, addresses: [...new Set([f.base, ...(old?.addresses ?? [])])], token: old?.token ?? null }); use(f, old?.token ?? null); },
     signedIn() { run.current++; store({ ...keep.current!, token: api!.token }); queries.clear(); setWhere('in'); },
     signOut() { tune.current?.music.clear(); void api?.post('/logout').catch(() => {}); if (api) api.token = null; signedOut(); },
-    forget() { run.current++; tune.current?.music.clear(); store(null); queries.clear(); setApi((link.current = null)); setServer(null); setLook(styleOf(null)); setWhere('connect'); },
+    forget() { run.current++; tune.current?.music.clear(); store(null); if (own) { another(); return; } queries.clear(); setApi((link.current = null)); setServer(null); setLook(styleOf(null)); setWhere('connect'); },
     retry() { setWhere('loading'); void find(); },
     learn({ addresses: a, look: l0 }) {
       let s = keep.current; if (!s) return; if (JSON.stringify(l0) !== JSON.stringify(s.look ?? undefined)) { s = { ...s, look: l0 ?? null }; store(s); setLook(styleOf(l0)); }
-      const l = [...new Set([a.lan, a.remote, ...s.addresses].filter((x): x is string => !!x))].slice(0, 5); if (l.join() !== s.addresses.join()) store({ ...s, addresses: l });
+      const l = own ? [own] : [...new Set([a.lan, a.remote, ...s.addresses].filter((x): x is string => !!x))].slice(0, 5); if (l.join() !== s.addresses.join()) store({ ...s, addresses: l });
     },
     look,
   }), [where, api, server, look]);

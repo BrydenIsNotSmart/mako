@@ -1,4 +1,4 @@
-mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod games; mod images; mod insight; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod signal; mod stream; mod subtitles; mod tunes; mod together; mod tuner;
+mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod games; mod images; mod insight; mod jellyfin; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod requests; mod signal; mod stream; mod subtitles; mod tunes; mod together; mod tuner;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -9,12 +9,27 @@ use tower_http::{compression::CompressionLayer, set_header::SetResponseHeaderLay
 #[folder = "../apps/web/dist"]
 #[allow_missing = true]
 struct Web;
+/// The app for TVs with a browser.
+#[derive(rust_embed::RustEmbed)]
+#[folder = "../apps/native/dist"]
+#[allow_missing = true]
+struct Couch;
 
 async fn web(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path.starts_with("api/") { return app::E::not_found().into_response(); }
+    if path == "tv" || path.starts_with("tv/") {
+        let path = path[2..].trim_start_matches('/');
+        // A page of the app has no file of its own. A script that is gone must not come back as a page.
+        let (name, f) = match Couch::get(path).map(|f| (path, f)).or_else(|| if path.starts_with("_expo/") { None } else { Couch::get("index.html").map(|f| ("index.html", f)) }) { Some(x) => x, None => return (StatusCode::NOT_FOUND, "The TV app is not built into this server. Run `pnpm build` and compile again.").into_response() };
+        return page(name, f, name.starts_with("_expo/static/") || name.starts_with("fonts/"));
+    }
     let (name, f) = match Web::get(path) { Some(f) => (path, f), None => match Web::get("index.html") { Some(f) => ("index.html", f), None => return (StatusCode::NOT_FOUND, "The web app is not built into this server. Run `pnpm build` and compile again.").into_response() } };
-    let cache = if name.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+    page(name, f, name.starts_with("assets/"))
+}
+/// `kept` is for files whose name changes with what is in them.
+fn page(name: &str, f: rust_embed::EmbeddedFile, kept: bool) -> Response {
+    let cache = if kept { "public, max-age=31536000, immutable" } else { "no-cache" };
     ([(header::CONTENT_TYPE, mime_guess::from_path(name).first_or_octet_stream().to_string()), (header::CACHE_CONTROL, cache.into())], f.data).into_response()
 }
 
@@ -51,6 +66,7 @@ fn router(app: Arc<app::App>) -> Router {
     let h = |n, v: &'static str| SetResponseHeaderLayer::if_not_present(n, HeaderValue::from_static(v));
     // Video skips compression: it cannot shrink, and byte ranges must stay exact.
     Router::new().nest("/api", api).fallback(web).layer(CompressionLayer::new())
+        .nest("/jellyfin", jellyfin::router(app.clone()))
         .route("/api/stream/{id}/{*file}", get(stream::file)).route("/api/music/stream/{id}/{file}", get(listen::file)).route("/api/downloads/{id}/file", get(downloads::file)).route("/api/downloads/{id}/sub/{name}", get(downloads::words))
         .layer(h(header::CONTENT_SECURITY_POLICY, csp)).layer(h(header::X_CONTENT_TYPE_OPTIONS, "nosniff")).layer(h(header::REFERRER_POLICY, "no-referrer"))
         .with_state(app)
@@ -72,7 +88,7 @@ async fn main() -> anyhow::Result<()> {
     let l = tokio::net::TcpListener::bind(("0.0.0.0", app.cfg.port)).await?;
     tracing::info!("Mako is on http://localhost:{}{}", app.cfg.port, remote::lan_ip().map(|i| format!(" and http://{i}:{}", app.cfg.port)).unwrap_or_default());
     { let a = app.clone(); tokio::spawn(async move { stream::detect(&a).await }); }
-    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(listen::tidy(app.clone())); tokio::spawn(music::run(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(marks::run(app.clone())); tokio::spawn(ads::run(app.clone())); tokio::spawn(collections::run(app.clone())); tokio::spawn(discover::run(app.clone())); tokio::spawn(previews::run(app.clone())); tokio::spawn(alerts::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone()));
+    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(listen::tidy(app.clone())); tokio::spawn(music::run(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(marks::run(app.clone())); tokio::spawn(ads::run(app.clone())); tokio::spawn(collections::run(app.clone())); tokio::spawn(discover::run(app.clone())); tokio::spawn(previews::run(app.clone())); tokio::spawn(alerts::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone())); tokio::spawn(jellyfin::run(app.clone()));
     tokio::spawn(remote::serve_tls(app.clone(), r.clone()));
     let _mdns = remote::announce(&app);
     let quit = async {

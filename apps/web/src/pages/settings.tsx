@@ -211,8 +211,20 @@ function AlertForm({ a, done }: { a?: Alert; done: (a: Alert) => void }) {
 }
 function General() {
   const q = useSettings(), save = useSave(), c = q.data; if (!c) return <Wait q={q} />;
-  return <Pane title="General"><section className="group"><Text label="Server name" value={c.name} maxLength={40} save={(v) => save({ name: v })} hint="Shown when people sign in." /></section><section className="group"><h2>Address at home</h2><p className="soft">Open this on any device on your network, or type it into the Mako app.</p><Copyable text={c.addresses.lan ?? location.origin} /></section>
-    <section className="group"><h2>At home</h2><Switch title="Show who has an account when signing in" hint="Only on your own network. Turn off to have people type their name." on={c.showNames} set={(v) => save({ showNames: v })} /><Switch title="Everyone can control every TV" hint="In the Mako app, everybody controls the TVs they are signed in on. With this on, that goes for all TVs, for people without an age limit." on={c.shareTvs} set={(v) => save({ shareTvs: v })} /></section></Pane>;
+  const lan = c.addresses.lan ?? location.origin;
+  const jfPortUrl = c.jellyfinPort ? lan.replace(/:\d+$/, `:${c.jellyfinPort}`) : null;
+  return <Pane title="General"><section className="group"><Text label="Server name" value={c.name} maxLength={40} save={(v) => save({ name: v })} hint="Shown when people sign in." /></section><section className="group"><h2>Address at home</h2><p className="soft">Open this on any device on your network, or type it into the Mako app.</p><Copyable text={lan} /></section>
+    <section className="group"><h2>At home</h2><Switch title="Show who has an account when signing in" hint="Only on your own network. Turn off to have people type their name." on={c.showNames} set={(v) => save({ showNames: v })} /><Switch title="Everyone can control every TV" hint="In the Mako app, everybody controls the TVs they are signed in on. With this on, that goes for all TVs, for people without an age limit." on={c.shareTvs} set={(v) => save({ shareTvs: v })} /></section>
+    {c.jellyfin !== undefined && <section className="group"><h2>Jellyfin apps</h2>
+      <Switch title="Let Jellyfin apps connect" hint="Makes this server compatible with Jellyfin clients and third-party apps such as Infuse, Swiftfin, Findroid, Finamp and Symfonium. People sign in with their Mako name and password." on={c.jellyfin} set={(v) => save({ jellyfin: v }, v ? 'Jellyfin bridge turned on' : 'Jellyfin bridge turned off')} />
+      {c.jellyfin && <>
+        <Text label="Port" inputMode="numeric" value={String(c.jellyfinPort ?? 8096)} save={(v) => { const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 65535) { toast('Enter a port between 0 and 65535'); return; } void save({ jellyfinPort: n }, 'Saved'); }} hint="Standard Jellyfin port is 8096. Enter 0 to only serve at /jellyfin on Mako's own port." />
+        {c.jellyfinError && <p className="err">{c.jellyfinError}</p>}
+        {jfPortUrl && !c.jellyfinError && <div className="group" style={{ gap: 6 }}><b className="small">Address on your home network</b><Copyable text={jfPortUrl} /></div>}
+        <div className="group" style={{ gap: 6 }}><b className="small">Address on Mako's port</b><Copyable text={`${lan}/jellyfin`} /></div>
+        {c.addresses.remote && <div className="group" style={{ gap: 6 }}><b className="small">Away from home</b><Copyable text={`${c.addresses.remote}/jellyfin`} /></div>}
+      </>}
+    </section>}</Pane>;
 }
 /** The middle of a photo, made small here: phones take pictures of many megabytes. */
 async function square(f: File) {

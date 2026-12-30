@@ -1,4 +1,5 @@
 import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties, type MouseEvent as ReactMouse, type Ref } from 'react';
+import { prefs } from './prefs.ts';
 import { Link } from 'react-router';
 import { avatar, calm, cssVars, faces, HUE, icons, initials, mark, pageHue, posterColors, STYLE, useApi, useSend, type FaceName, type IconName, type Style, type Who } from '@mako/core';
 
@@ -171,10 +172,7 @@ export function Toasts() {
 export const copy = (t: string) => { const done = () => toast('Copied'); if (navigator.clipboard) attempt(navigator.clipboard.writeText(t).then(done)); else { const a = Object.assign(document.createElement('textarea'), { value: t }); (document.querySelector('dialog[open]') ?? document.body).append(a); a.select(); document.execCommand('copy'); a.remove(); done(); } };
 export const attempt = (p: Promise<unknown>, ok?: string) => void p.then(() => ok && toast(ok), (e: Error) => toast(e.message));
 
-export const prefs = {
-  get<T>(k: string, or: T): T { try { const v = localStorage.getItem(`mako.${k}`); return v === null ? or : JSON.parse(v); } catch { return or; } },
-  set(k: string, v: unknown) { try { localStorage.setItem(`mako.${k}`, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
-};
+export { prefs };
 
 const KEYS: [string, [string, string][]][] = [
   ['Anywhere', [['/', 'Search'], ['?', 'This list'], ['Esc', 'Close or go back']]],

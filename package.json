@@ -3,7 +3,7 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "scripts": {
-    "build": "pnpm --filter @mako/web build && cargo build --release --manifest-path server/Cargo.toml",
+    "build": "pnpm --filter @mako/web build && pnpm --filter @mako/native tv && cargo build --release --manifest-path server/Cargo.toml",
     "dev:server": "cargo run --manifest-path server/Cargo.toml",
     "dev:web": "pnpm --filter @mako/web dev",
     "check": "pnpm -r check && pnpm --filter @mako/core test && cargo test --manifest-path server/Cargo.toml"

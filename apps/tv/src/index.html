@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Mako</title>
+<link rel="stylesheet" href="find.css">
+</head>
+<body>
+<header><img src="mark.svg" alt="">Mako</header>
+<main>
+<h1 id="title">Looking for your server</h1>
+<p id="text"></p>
+<div id="list"></div>
+<form id="form">
+<label for="address">Or enter the address</label>
+<input id="address" placeholder="192.168.1.20 or tv.example.com" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url">
+<p id="error" role="status"></p>
+<button type="submit" id="go">Connect</button>
+</form>
+</main>
+<script src="find.js"></script>
+</body>
+</html>

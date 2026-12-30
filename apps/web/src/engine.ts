@@ -1,6 +1,6 @@
 import type Hls from 'hls.js';
 import { Playback, type Api, type Caps, type Engaged, type Engine, type EngineEvents } from '@mako/core';
-import { prefs } from './ui.tsx';
+import { prefs } from './prefs.ts';
 
 type Most = NonNullable<Caps['most']>;
 const can = (type: string) => (typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(type)) || document.createElement('video').canPlayType(type) !== '';

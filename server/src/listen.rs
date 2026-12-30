@@ -393,6 +393,16 @@ pub async fn heard(State(app): S, u: User, from: Origin, P(id): P<String>, Json(
 }
 pub async fn close(State(app): S, u: User, P(id): P<String>) -> R<Json<Value>> { if app.listens.get(&id).is_ok_and(|k| k.user.id == u.id) { app.listens.map.lock().unwrap().remove(&id); } Ok(Json(json!({}))) }
 
+pub(crate) async fn stream_track(app: &Arc<App>, u: &User, id: i64, kbps: i64, req: Request) -> R<Response> {
+    let s: Song = sqlx::query_as(&format!("SELECT k.path, k.size, k.mtime, k.duration, k.format, k.kbps, k.title, k.artist, a.title AS album, a.cover FROM tracks k JOIN albums a ON a.id = k.album_id WHERE k.id = ? AND {}", sees_track(u))).bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let r = if kbps > 0 { made(app, id, &s, rung(kbps)).await?.send(&req)? } else {
+        if !std::path::Path::new(&s.path).is_file() { return Err(E::not_found()); }
+        ServeFile::new_with_mime(&s.path, &s.mime().parse()?).oneshot(req).await?.map(Body::new)
+    };
+    use futures::StreamExt;
+    let app = app.clone();
+    Ok(r.map(|b| Body::from_stream(b.into_data_stream().inspect(move |d| if let Ok(d) = d { app.health.sent.fetch_add(d.len() as u64, Relaxed); }))))
+}
 /// `12.flac` is the file itself, and `12-192.mp3` a copy at 192 kbps.
 pub async fn file(State(app): S, P((id, name)): P<(String, String)>, req: Request) -> R<Response> {
     let k = app.listens.get(&id)?; k.at.store(now(), Relaxed);

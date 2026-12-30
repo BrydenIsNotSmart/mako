@@ -1,0 +1,8 @@
+{
+  "name": "@mako/tv",
+  "version": "0.10.2",
+  "private": true,
+  "type": "module",
+  "scripts": { "package": "node build.mjs", "check": "node --check src/find.js" },
+  "devDependencies": { "@resvg/resvg-js": "^2.6.2" }
+}

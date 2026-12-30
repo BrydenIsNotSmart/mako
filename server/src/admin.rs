@@ -13,11 +13,11 @@ pub async fn status(State(app): S, _: Admin) -> R<Json<Value>> {
 pub async fn settings(State(app): S, _: Admin) -> R<Json<Value>> {
     let s = app.settings();
     Ok(Json(json!({ "name": s.name, "language": s.language, "tmdb": !app.tmdb_key().is_empty(), "tmdbOwn": !s.tmdb_key.is_empty(), "remote": s.remote, "upnp": s.upnp, "host": s.host, "duckdns": !s.duckdns_token.is_empty(), "externalPort": s.external_port, "publicUrl": s.public_url, "remoteKbps": s.remote_kbps,
-        "hardware": s.hardware, "recordDir": app.record_dir(), "padBefore": s.pad_before, "padAfter": s.pad_after, "timeshift": s.timeshift, "shareTvs": s.share_tvs, "showNames": s.show_names, "maxStreams": s.max_streams, "maxConverts": s.max_converts, "keepDays": s.keep_days, "recordShows": s.record_shows, "recordMovies": s.record_movies, "findAds": s.find_ads, "findsAds": !app.cfg.comskip.is_empty(), "findMarks": s.find_marks, "previews": s.previews, "guideHours": s.guide_hours, "scores": s.scores, "requestLimit": s.request_limit, "subs": !s.subs_key.is_empty(), "subsUser": s.subs_user, "alerts": s.alerts, "tlsPort": app.cfg.tls_port, "addresses": app.remote.addresses(&app) })))
+        "hardware": s.hardware, "recordDir": app.record_dir(), "padBefore": s.pad_before, "padAfter": s.pad_after, "timeshift": s.timeshift, "shareTvs": s.share_tvs, "showNames": s.show_names, "maxStreams": s.max_streams, "maxConverts": s.max_converts, "keepDays": s.keep_days, "recordShows": s.record_shows, "recordMovies": s.record_movies, "findAds": s.find_ads, "findsAds": !app.cfg.comskip.is_empty(), "findMarks": s.find_marks, "previews": s.previews, "guideHours": s.guide_hours, "scores": s.scores, "requestLimit": s.request_limit, "subs": !s.subs_key.is_empty(), "subsUser": s.subs_user, "alerts": s.alerts, "jellyfin": s.jellyfin, "jellyfinPort": s.jellyfin_port, "jellyfinError": app.jellyfin.error(), "tlsPort": app.cfg.tls_port, "addresses": app.remote.addresses(&app) })))
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Edit { name: Option<String>, language: Option<String>, tmdb_key: Option<String>, remote: Option<bool>, upnp: Option<bool>, host: Option<String>, duckdns_token: Option<String>, external_port: Option<u16>, public_url: Option<String>, remote_kbps: Option<u32>, hardware: Option<String>, record_dir: Option<String>, pad_before: Option<i64>, pad_after: Option<i64>, timeshift: Option<i64>, share_tvs: Option<bool>, show_names: Option<bool>, max_streams: Option<i64>, max_converts: Option<i64>, keep_days: Option<i64>, record_shows: Option<i64>, record_movies: Option<i64>, find_ads: Option<bool>, find_marks: Option<bool>, previews: Option<bool>, guide_hours: Option<i64>, scores: Option<bool>, request_limit: Option<i64>, alerts: Option<Vec<crate::alerts::Alert>> }
+pub struct Edit { name: Option<String>, language: Option<String>, tmdb_key: Option<String>, remote: Option<bool>, upnp: Option<bool>, host: Option<String>, duckdns_token: Option<String>, external_port: Option<u16>, public_url: Option<String>, remote_kbps: Option<u32>, hardware: Option<String>, record_dir: Option<String>, pad_before: Option<i64>, pad_after: Option<i64>, timeshift: Option<i64>, share_tvs: Option<bool>, show_names: Option<bool>, max_streams: Option<i64>, max_converts: Option<i64>, keep_days: Option<i64>, record_shows: Option<i64>, record_movies: Option<i64>, find_ads: Option<bool>, find_marks: Option<bool>, previews: Option<bool>, guide_hours: Option<i64>, scores: Option<bool>, request_limit: Option<i64>, alerts: Option<Vec<crate::alerts::Alert>>, jellyfin: Option<bool>, jellyfin_port: Option<u16> }
 pub async fn edit(State(app): S, _: Admin, Json(b): Json<Edit>) -> R<Json<Value>> {
     let old = app.settings(); let mut s = old.clone();
     if let Some(n) = b.name { let n: String = n.trim().chars().take(40).collect(); if n.is_empty() { return Err(E::bad("Enter a name for the server.")); } s.name = n; }
@@ -62,6 +62,11 @@ pub async fn edit(State(app): S, _: Admin, Json(b): Json<Edit>) -> R<Json<Value>
         for a in &mut x { crate::alerts::check(a)?; a.url = a.url.trim().into(); a.name = a.name.trim().chars().take(60).collect(); if a.id.is_empty() { a.id = crate::app::random_id(8); } }
         s.alerts = x;
     }
+    if let Some(x) = b.jellyfin { s.jellyfin = x; }
+    if let Some(x) = b.jellyfin_port {
+        if x != 0 && (x == app.cfg.port || x == app.cfg.tls_port) { return Err(E::bad("That port is already used by Mako itself.")); }
+        s.jellyfin_port = x;
+    }
     let keyed = b.tmdb_key.is_some();
     if let Some(k) = b.tmdb_key { s.tmdb_key = k.trim().into(); }
     app.save_settings(s.clone()).await?;
@@ -76,5 +81,6 @@ pub async fn edit(State(app): S, _: Admin, Json(b): Json<Edit>) -> R<Json<Value>
         if s.external_port != old.external_port { crate::remote::unmap(&app).await; }
         app.remote.retry();
     }
+    if (s.jellyfin, s.jellyfin_port) != (old.jellyfin, old.jellyfin_port) { app.jellyfin.wake.notify_one(); }
     Ok(Json(json!({})))
 }

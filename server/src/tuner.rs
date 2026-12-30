@@ -216,11 +216,21 @@ impl Tuner {
     pub async fn probe(&self, app: &App) -> R<Probe> {
         let mut known = self.probe.lock().await;
         if let Some(p) = &*known { return Ok(p.clone()); }
-        self.ready(1.5).await?;
+        self.ready(0.75).await?;
         let n = self.tape.lock().unwrap().chunks.back().map(|c| c.n).unwrap_or(0);
         // A chunk that was only just begun may not hold enough yet.
         let n = if n > 1 && self.tape.lock().unwrap().chunks.back().is_some_and(|c| c.len < 1 << 20) { n - 1 } else { n };
-        let p = probe::file(&app.cfg.ffprobe, &self.dir.join(format!("{n}.ts"))).await.map_err(|_| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
+        let path = self.dir.join(format!("{n}.ts"));
+        let early = probe::file(&app.cfg.ffprobe, &path).await;
+        // Audio can start later than the first picture. Never cache a partial early probe.
+        let p = match early {
+            Ok(p) if p.video.as_ref().is_some_and(|v| v.width > 0 && v.height > 0 && v.fps > 0.0)
+                && !p.audio.is_empty() && p.audio.iter().all(|a| a.channels > 0 && !a.codec.is_empty()) => p,
+            _ => {
+                self.ready(1.5).await?;
+                probe::file(&app.cfg.ffprobe, &path).await.map_err(|_| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?
+            }
+        };
         if p.video.is_some() { sqlx::query("UPDATE channels SET codecs = ? WHERE id = ?").bind(serde_json::to_string(&p)?).bind(&self.channel).execute(&app.db).await?; *known = Some(p.clone()); }
         Ok(p)
     }
@@ -238,7 +248,7 @@ impl Tuner {
             loop {
                 let log = self.dir.join("ffmpeg.log");
                 let c = match live::channel(&app, &self.channel).await { Ok(c) => c, Err(e) => { return e.1; } };
-                let got = self.pump(&app, &c, &mut w, &log).await.unwrap_or(0);
+                let got = self.pump(&app, &c, &mut w, &log, !ever && fails == 0).await.unwrap_or(0);
                 ever |= got > 0; self.drops.fetch_add(1, Relaxed);
                 if got > 500_000 { fails = 0; } else { fails += 1; }
                 let said = std::fs::read_to_string(&log).unwrap_or_default();
@@ -253,11 +263,11 @@ impl Tuner {
         self.news.send_modify(|n| *n += 1);
         // Anyone still catching up gets what is left; the files go with the tuner itself.
     }
-    async fn pump(&self, app: &App, c: &Channel, w: &mut Writer, log: &PathBuf) -> anyhow::Result<u64> {
+    async fn pump(&self, app: &App, c: &Channel, w: &mut Writer, log: &PathBuf, first: bool) -> anyhow::Result<u64> {
         let mut cmd = Command::new(&app.cfg.ffmpeg);
         // Damaged pictures are kept. Leaving one out breaks every picture made from it, up to the next keyframe, and many are only
         // called damaged because the provider switched between two feeds.
-        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-fflags", "+genpts", "-analyzeduration", "1500000", "-probesize", "3000000"]);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-fflags", "+genpts", "-analyzeduration", if first { "900000" } else { "1500000" }, "-probesize", "3000000"]);
         if c.url.starts_with("http") {
             cmd.args(probe::net_args(&c.ua, &c.referer));
             // ffmpeg must not reconnect by itself: only the writer can tell what was sent before.

@@ -4,15 +4,17 @@ RUN npm install -g pnpm@12.29.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/core packages/core
 COPY apps/web apps/web
-COPY apps/native/package.json apps/native/
+COPY apps/native apps/native
 COPY apps/roku/package.json apps/roku/
 COPY apps/desktop/package.json apps/desktop/
-RUN pnpm install --frozen-lockfile --filter "@mako/web..." && pnpm --filter @mako/web build
+COPY apps/tv/package.json apps/tv/
+RUN pnpm install --frozen-lockfile --filter "@mako/web..." --filter "@mako/native..." && pnpm --filter @mako/web build && pnpm --filter @mako/native tv
 
 FROM rust:1-trixie AS server
 WORKDIR /src
 COPY server server
 COPY --from=web /src/apps/web/dist apps/web/dist
+COPY --from=web /src/apps/native/dist apps/native/dist
 RUN cargo build --release --locked --manifest-path server/Cargo.toml
 
 # Finds commercials in recordings. Debian does not have it.

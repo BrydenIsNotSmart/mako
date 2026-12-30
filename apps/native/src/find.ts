@@ -1,6 +1,8 @@
 import * as Network from 'expo-network';
 import type { ServerInfo } from '@mako/core';
 
+/** On a TV with a browser the server brings the app along, so there is nothing to look for: this is its address, and `another` goes back to where servers are chosen. */
+export const own: string | null = null, another = () => {};
 export const PORT = 8470;
 export interface Found { base: string; info: ServerInfo }
 export async function ask(base: string, ms = 1500): Promise<Found | null> {

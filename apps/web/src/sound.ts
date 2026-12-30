@@ -1,5 +1,5 @@
 import type { Deck, DeckEvents, Song } from '@mako/core';
-import { prefs } from './ui.tsx';
+import { prefs } from './prefs.ts';
 
 /** What the pages need from whatever makes the sound of music, on top of what the player asks of it. */
 export interface Sound extends Deck { readonly volume: number; readonly muted: boolean; setVolume(v: number): void; toggleMute(): void; onSound(fn: () => void): () => void }

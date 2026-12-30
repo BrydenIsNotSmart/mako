@@ -20,6 +20,7 @@ The pictures show open films by the [Blender Foundation and Blender Studio](http
 | `apps/native/` | One app for Android phones, tablets and Android TV (React Native, Expo) |
 | `apps/desktop/` | Desktop app for Linux, Windows and macOS: the web app in its own window, with mpv behind it (Tauri) |
 | `apps/roku/` | Roku app, with the look of the Android TV app (BrighterScript, SceneGraph) |
+| `apps/tv/` | Small apps for Samsung and LG TVs. They find the server and open the Android TV app's screens, which the server hands out as a web page under `/tv` |
 | `packages/core/` | Shared by all of them: API, playback rules, live TV timeline, colours, icons |
 
 ## Download the apps
@@ -30,6 +31,9 @@ The [latest release](https://github.com/BrydenIsNotSmart/mako/releases/latest) h
 | --- | --- |
 | Android phones, tablets and Android TV | `_android.apk` |
 | Roku | `_roku.zip`, put on [as described below](#the-roku-app) |
+| LG TVs from 2022 | `_lg.ipk`, put on [as described below](#samsung-lg-and-other-tvs) |
+| Samsung TVs from 2022 | `_samsung.wgt`, put on [as described below](#samsung-lg-and-other-tvs) |
+| Other TVs with a browser | Nothing to install: open `http://<your server>:8470/tv` |
 | Windows | `_x64-setup.exe` |
 | macOS, Apple chips | `_aarch64.dmg` |
 | Debian and Ubuntu, Fedora, Arch | `.deb`, `.rpm`, `.pkg.tar.zst` |
@@ -58,7 +62,7 @@ You need [Rust](https://rustup.rs) 1.90, Node 24 with pnpm, and `ffmpeg` with `f
 
 ```sh
 pnpm install
-pnpm build                    # web app, then the server with the web app inside
+pnpm build                    # web app and TV app, then the server with both inside
 ./server/target/release/mako  # open http://localhost:8470
 ```
 
@@ -298,11 +302,34 @@ curl -d '' "http://192.168.1.30:8060/launch/dev?contentId=movie-12&mediaType=mov
 
 The server has to be at least as new as the app. Roku only plays converted video in MPEG-TS pieces, which older servers do not make.
 
+## Samsung, LG and other TVs
+
+These TVs run the same screens as the Android TV app, as a web page that comes from your server. So they always fit the server, and only the server has to be updated.
+
+**Any TV with a web browser,** such as Hisense, Vizio or Philips, or an Xbox: open `http://<your server>:8470/tv` and bookmark it. The browser has to be about as new as Chrome 85, from 2020.
+
+**LG, webOS 22 and newer.** The app is not in LG's store. It goes on over the network:
+
+1. Make a free account at [webostv.developer.lge.com](https://webostv.developer.lge.com), install the app "Developer Mode" on the TV, sign in and turn it on. LG turns it off again after a while unless you extend the time in that app, and Mako goes with it.
+2. On a computer with Node.js, run `npm install -g @webos-tools/cli`, then `ares-setup-device` to add the TV. `ares-novacom --device <name> --getkey` asks for the passphrase the TV shows.
+3. Run `ares-install --device <name> Mako_<version>_lg.ipk`.
+
+**Samsung, 2022 and newer.** Samsung TVs only take apps that are signed for that very TV, with a certificate only you can make:
+
+1. On the TV, open Apps, press 1 2 3 4 5, turn on Developer mode, enter the address of your computer and restart the TV.
+2. Install [Tizen Studio](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html) with its TV extension, and make a Samsung certificate in its Certificate Manager while the TV is connected.
+3. Sign and install: `tizen package -t wgt -s <certificate profile> -- Mako_<version>_samsung.wgt`, then `tizen install -n Mako_<version>_samsung.wgt -t <TV>`.
+
+The app looks for the server on your network, and an address can be typed too. Build both with `pnpm --filter @mako/tv package`.
+
+**Fire TV:** models with Fire OS are Android underneath, so the `_android.apk` should run there. The newest sticks have Vega OS, which cannot run Android apps.
+
 ## Working on it
 
 ```sh
 pnpm dev:server   # needs apps/web/dist once: pnpm --filter @mako/web build
 pnpm dev:web      # port 5173, talks to the server on 8470
+pnpm --filter @mako/native tv   # the screens for TVs with a browser, which the server has under /tv
 pnpm check        # types and tests
 ```
 
@@ -314,6 +341,9 @@ A release: `node scripts/version.mjs 0.3.0`, write what changed in `CHANGELOG.md
 - Skipping recaps, unless the file has a chapter for them.
 - Desktop: used for real on Linux with an AMD graphics card (Wayland and X11). On Windows and macOS only a short automatic test has run: open, play, pause, jump, full screen. The Mac build is for Apple chips.
 - Roku: mostly tested in a simulator, and on one TCL Roku TV so far.
+- Samsung, LG and other TVs with a browser: tested in the browser versions of those TVs on a computer, and never on a real TV yet. Whether HDR, surround sound and MKV files play depends on the TV; what it cannot play, the server converts.
+- Fire TV: never tried.
+- Apple TV: most of the code could be used, but building it needs a Mac.
 - Photos.
 - Music: used on a real Roku TV; the Android apps have only run in emulators so far. No downloads of songs yet, and the remote in the phone app does not control music on a TV. On Roku the loudness cannot be evened out, and music ends when the app closes.
 - A download on a phone keeps its own place: it does not know how far you got on another device.

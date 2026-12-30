@@ -1,1 +1,1 @@
-{ "extends": "../../tsconfig.base.json", "compilerOptions": { "jsx": "react-jsx", "lib": ["ES2023", "DOM"], "types": [] }, "include": ["src", "modules", "app.config.ts", ".expo/types/**/*.ts"] }
+{ "extends": "../../tsconfig.base.json", "compilerOptions": { "jsx": "react-jsx", "lib": ["ES2023", "DOM"], "types": [] }, "include": ["src", "modules", "web", "app.config.ts", ".expo/types/**/*.ts"] }

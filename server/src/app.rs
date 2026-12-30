@@ -84,13 +84,17 @@ pub struct Settings {
     pub subs_password: String,
     /// Where messages go: Discord, ntfy, other web hooks.
     pub alerts: Vec<crate::alerts::Alert>,
+    /// Optional Jellyfin-compatible API bridge for third-party Jellyfin clients.
+    pub jellyfin: bool,
+    /// Dedicated HTTP port for Jellyfin clients (0 disables the separate port and serves only at /jellyfin).
+    pub jellyfin_port: u16,
 }
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             id: random_id(12), name: "Mako".into(), language: "en-US".into(), tmdb_key: String::new(), remote: false, upnp: true, host: String::new(),
             duckdns_token: String::new(), external_port: 443, public_url: String::new(), remote_kbps: 8000, hardware: "auto".into(),
-            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, record_shows: 0, record_movies: 0, find_ads: false, find_marks: true, previews: true, guide_hours: 12, scores: true, radarr: Default::default(), sonarr: Default::default(), lidarr: Default::default(), request_limit: 0, subs_key: String::new(), subs_user: String::new(), subs_password: String::new(), alerts: vec![],
+            record_dir: String::new(), pad_before: 60, pad_after: 180, timeshift: 90, share_tvs: false, show_names: true, max_streams: 0, max_converts: 0, keep_days: 0, record_shows: 0, record_movies: 0, find_ads: false, find_marks: true, previews: true, guide_hours: 12, scores: true, radarr: Default::default(), sonarr: Default::default(), lidarr: Default::default(), request_limit: 0, subs_key: String::new(), subs_user: String::new(), subs_password: String::new(), alerts: vec![], jellyfin: false, jellyfin_port: 8096,
         }
     }
 }
@@ -122,6 +126,7 @@ pub struct App {
     pub subtitles: crate::subtitles::Subtitles,
     pub downloads: crate::downloads::Downloads,
     pub listens: crate::listen::Listens,
+    pub jellyfin: crate::jellyfin::Bridge,
     pub started: i64,
     /// Rings when the owner asks for a restart.
     pub again: tokio::sync::Notify,
@@ -178,7 +183,7 @@ impl App {
         let settings: Settings = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
         let plays = crate::stream::Plays::default();
-        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), parties: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), finds: Default::default(), signals: Default::default(), games: Default::default(), subtitles: Default::default(), downloads: Default::default(), listens: Default::default(), started: now(), again: Default::default() });
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), parties: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), finds: Default::default(), signals: Default::default(), games: Default::default(), subtitles: Default::default(), downloads: Default::default(), listens: Default::default(), jellyfin: Default::default(), started: now(), again: Default::default() });
         app.save_settings(settings).await?;
         Ok(app)
     }

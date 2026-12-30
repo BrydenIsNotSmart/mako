@@ -41,14 +41,14 @@ impl User {
     pub fn live(&self) -> R<()> { if self.live || self.admin { Ok(()) } else { Err(E::denied("Live TV is turned off for your account.")) } }
     pub fn may_record(&self) -> R<()> { self.live()?; if self.record || self.admin { Ok(()) } else { Err(E::denied("Recording is turned off for your account.")) } }
     pub fn may_download(&self) -> R<()> { if self.download || self.admin { Ok(()) } else { Err(E::denied("Downloads are turned off for your account.")) } }
-    fn welcome(&self, from: Origin) -> R<()> {
+    pub(crate) fn welcome(&self, from: Origin) -> R<()> {
         if self.admin { return Ok(()); }
         if self.paused { return Err(E::denied("Your account is paused. Ask the owner of this server.")); }
         if !self.remote && !from.local { return Err(E::denied("Your account only works at home.")); }
         Ok(())
     }
 }
-const COLS: &str = "u.id, u.name, u.admin, u.hue, u.face, u.look, u.max_age, u.live, u.libraries, u.remote, u.record, u.download, u.streams, u.request, u.paused, u.apart";
+pub(crate) const COLS: &str = "u.id, u.name, u.admin, u.hue, u.face, u.look, u.max_age, u.live, u.libraries, u.remote, u.record, u.download, u.streams, u.request, u.paused, u.apart";
 
 /// Whoever is signed in; extracting `Admin` also requires the admin role.
 pub struct Admin(#[allow(dead_code)] pub User);
@@ -75,19 +75,34 @@ fn token(h: &HeaderMap) -> Option<String> {
     if let Some(t) = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) { return Some(t.to_string()); }
     h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|c| c.trim().strip_prefix("mako=").map(str::to_string))
 }
+pub(crate) async fn session_user(app: &App, tok: &str, from: Origin) -> R<User> {
+    let no = || E(StatusCode::UNAUTHORIZED, "Sign in to continue.".into());
+    let u: User = sqlx::query_as(&format!("SELECT {COLS}, s.id AS session, s.device, s.platform FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?")).bind(sha(tok)).fetch_optional(&app.db).await?.ok_or_else(no)?;
+    let t = now();
+    u.welcome(from)?;
+    if app.auth.touch(u.session, t) {
+        let ip = from.ip.to_string();
+        sqlx::query("UPDATE sessions SET seen = ?, ip = ? WHERE id = ?").bind(t).bind(ip).bind(u.session).execute(&app.db).await?;
+    }
+    Ok(u)
+}
+pub(crate) async fn create_session(app: &App, user: i64, device: &str, platform: &str, from: Origin) -> R<(String, User)> {
+    let u: User = sqlx::query_as(&format!("SELECT {COLS} FROM users u WHERE id = ?")).bind(user).fetch_one(&app.db).await?;
+    u.welcome(from)?;
+    let token = random_id(43);
+    let short = |s: &str, or: &str| { let s: String = s.trim().chars().take(60).collect(); if s.is_empty() { or.to_string() } else { s } };
+    let sid = sqlx::query("INSERT INTO sessions (token, user_id, device, platform, ip, created, seen) VALUES (?,?,?,?,?,?,?)").bind(sha(&token)).bind(user)
+        .bind(short(device, "Jellyfin")).bind(short(platform, "jellyfin")).bind(from.ip.to_string()).bind(now()).bind(now()).execute(&app.db).await?.last_insert_rowid();
+    let mut u = u; u.session = sid; u.device = short(device, "Jellyfin"); u.platform = short(platform, "jellyfin");
+    Ok((token, u))
+}
 impl FromRequestParts<Arc<App>> for User {
     type Rejection = E;
     async fn from_request_parts(p: &mut Parts, app: &Arc<App>) -> R<Self> {
         let no = || E(StatusCode::UNAUTHORIZED, "Sign in to continue.".into());
-        let hash = sha(token(&p.headers).ok_or_else(no)?);
-        let u: User = sqlx::query_as(&format!("SELECT {COLS}, s.id AS session, s.device, s.platform FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?")).bind(hash).fetch_optional(&app.db).await?.ok_or_else(no)?;
-        let (t, from) = (now(), Origin::from_request_parts(p, app).await?);
-        u.welcome(from)?;
-        if app.auth.touch(u.session, t) {
-            let ip = from.ip.to_string();
-            sqlx::query("UPDATE sessions SET seen = ?, ip = ? WHERE id = ?").bind(t).bind(ip).bind(u.session).execute(&app.db).await?;
-        }
-        Ok(u)
+        let tok = token(&p.headers).ok_or_else(no)?;
+        let from = Origin::from_request_parts(p, app).await?;
+        session_user(app, &tok, from).await
     }
 }
 impl FromRequestParts<Arc<App>> for Admin {
@@ -109,7 +124,7 @@ impl Guards {
     }
     /// Five free tries, then a wait that doubles up to fifteen minutes.
     /// Counts a try before it is known to be wrong, so that many at once do not slip through together. `clear` takes it back.
-    fn attempt(&self, key: &str) -> R<()> {
+    pub(crate) fn attempt(&self, key: &str) -> R<()> {
         let mut m = self.fails.lock().unwrap();
         let t = now();
         if let Some((_, until)) = m.get(key).filter(|x| x.1 > t) { return Err(E(StatusCode::TOO_MANY_REQUESTS, format!("Too many tries. Wait {} seconds and try again.", until - t))); }
@@ -119,7 +134,7 @@ impl Guards {
         if e.0 >= 5 { e.1 = t + (15i64 << (e.0 - 5).min(6)).min(900); }
         Ok(())
     }
-    fn clear(&self, key: &str) { self.fails.lock().unwrap().remove(key); }
+    pub(crate) fn clear(&self, key: &str) { self.fails.lock().unwrap().remove(key); }
 }
 
 async fn hash_password(p: String) -> R<String> {
@@ -127,7 +142,7 @@ async fn hash_password(p: String) -> R<String> {
     Ok(tokio::task::spawn_blocking(move || Argon2::default().hash_password(p.as_bytes(), &SaltString::generate(&mut OsRng)).map(|h| h.to_string()).map_err(|e| anyhow::anyhow!("{e}"))).await??)
 }
 static DUMMY: LazyLock<String> = LazyLock::new(|| Argon2::default().hash_password(b"nobody", &SaltString::generate(&mut OsRng)).unwrap().to_string());
-async fn verify(p: String, hash: Option<String>) -> R<bool> {
+pub(crate) async fn verify(p: String, hash: Option<String>) -> R<bool> {
     // An unknown name costs the same time as a wrong password.
     Ok(tokio::task::spawn_blocking(move || {
         let known = hash.is_some();

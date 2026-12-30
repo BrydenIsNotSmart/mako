@@ -6,8 +6,8 @@ docs
 release
 apps/native/android
 apps/native/ios
-apps/native/src
-apps/native/assets
+**/.expo
+apps/tv/src
 .env
 media
 apps/roku/src
