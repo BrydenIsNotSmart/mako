@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Signing in on Roku asks once whether to fill in the email address of your Roku account.** Roku's store requires this question. Say no, and you type your name as before. The address only goes to your own server.
+
 ## 0.10.2
 
 - **The Roku app is ready for Roku's store.** It passes Roku's own check without a remark, gives memory back when the TV runs low, and has a new tile. With "Autoplay" off in the Roku's settings, Live TV waits until you press OK on a channel. There is now a [privacy page](https://makoserver.org/privacy) and [help](https://makoserver.org/support).

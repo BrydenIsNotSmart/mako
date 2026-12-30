@@ -13,7 +13,7 @@ What to enter at [developer.roku.com](https://developer.roku.com) under Develope
 | Language | English |
 | Countries | All that you want, but leave out Israel: a TV service there is already called mako |
 | Needs internet | Yes |
-| Customer sign-in | Yes, on the TV. No sign-up or payment with us |
+| Customer sign-in | Yes, on the TV. No sign-up or payment with us. The analysis then warns that there is no enrollment in the Partner Payouts Program: that is only for apps that take money |
 | Making money | I will not be monetizing |
 | Privacy policy | https://makoserver.org/privacy |
 | Terms, if required | https://makoserver.org/terms |
@@ -68,7 +68,8 @@ Mako plays media from a server the customer runs at home (like other personal me
 
 SIGN IN
 1. On "Find your server", choose "Enter the address" and type: <DEMO ADDRESS>
-2. Pick "Sam" and enter the password: <DEMO PASSWORD>
+2. Name: press OK. Roku offers your email; choose "Use different email" and type: Sam
+3. Password: <DEMO PASSWORD>
 
 TRY
 - Home: Continue watching, New movies

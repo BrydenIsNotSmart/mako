@@ -24,6 +24,7 @@ sub enter()
 end sub
 sub leave()
     m.gone = true
+    forgetRoku()
 end sub
 sub wipe()
     m.body.removeChildrenIndex(m.body.getChildCount(), 0)
@@ -154,9 +155,60 @@ function value(id as string) as string
 end function
 sub edit()
     f = m.fields[m.at]
+    if m.mode = "form" and f.id = "name" and f.v = "" and m.asked <> true
+        askRoku()
+        return
+    end if
     o = { title: f.label, start: f.v, secret: f.secret = true }
     if f.text <> invalid then o.text = f.text
     askFor(o, onField)
+end sub
+
+' Roku's own question whether to fill in the email address of the Roku account. The store asks for it in every app
+' where people sign in (RP 2.1). It comes once, and any other answer than yes opens the keyboard.
+sub askRoku()
+    m.asked = true
+    m.shop = CreateObject("roSGNode", "ChannelStore")
+    m.top.appendChild(m.shop)
+    about = CreateObject("roSGNode", "ContentNode")
+    about.addFields({ context: "signin" })
+    m.shop.observeFieldScoped("userData", "onRoku")
+    m.shop.observeFieldScoped("requestStatus", "onRokuStatus")
+    m.shop.requestedUserDataInfo = about
+    m.shop.requestedUserData = "email"
+    m.askedAt = CreateObject("roTimespan")
+    m.shop.command = "getUserData"
+end sub
+sub onRoku()
+    if m.shop = invalid then return
+    d = m.shop.userData
+    m.email = ""
+    if d <> invalid and d.email <> invalid then m.email = d.email.trim()
+    forgetRoku()
+    ' Roku's question has to be off the screen before the next one opens.
+    later("roku", 200, "afterRoku")
+end sub
+' 1 is a yes, and then the address comes by itself.
+sub onRokuStatus()
+    if m.shop = invalid then return
+    s = m.shop.requestStatus
+    if s = invalid or s.status = invalid or s.status = 1 then return
+    m.email = ""
+    forgetRoku()
+    later("roku", 200, "afterRoku")
+end sub
+sub afterRoku()
+    if m.gone = true or m.mode <> "form" then return
+    m.top.setFocus(true)
+    m.at = 0
+    if m.email = "" then edit() else onField(m.email)
+end sub
+sub forgetRoku()
+    if m.shop = invalid then return
+    m.shop.unobserveFieldScoped("userData")
+    m.shop.unobserveFieldScoped("requestStatus")
+    m.top.removeChild(m.shop)
+    m.shop = invalid
 end sub
 ' On to the next thing that is still empty, so nobody has to find their way there.
 sub onField(t as string)
@@ -240,6 +292,15 @@ sub onLit(on as boolean)
     if m.mode <> "" then paint()
 end sub
 function onKey(k as string, times as integer) as boolean
+    if m.shop <> invalid
+        ' Presses go to Roku's question while it is there. If they still come here, it never opened.
+        if m.askedAt.totalMilliseconds() > 1500
+            m.email = ""
+            forgetRoku()
+            afterRoku()
+        end if
+        return true
+    end if
     if m.mode = "people"
         if k = "left" or k = "right"
             d = pick(k = "left", -1, 1)
