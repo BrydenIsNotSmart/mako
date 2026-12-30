@@ -24,115 +24,131 @@ function teamColor(t as object, alpha as string) as string
     return "0xffffff14"
 end function
 
-' A team's logo, or the first letters for one that has none here.
+' The colour of a team's half of a card. An older server only has the team's own, which lies thinner on the slate below it.
+function teamBack(t as object) as string
+    if some(t.back) then return "0x" + t.back + "ff"
+    if some(t.color) then return "0x" + t.color + "b0"
+    return "0x00000000"
+end function
+
+' A team's logo, or the first letters for one that has none here. `bare` letters have no circle around them.
 class TeamLogo
     root as object
     img as object
     back as object
     name as object
-    function new(parent as object, x as dynamic, y as dynamic, s as integer)
+    bare as boolean
+    function new(parent as object, x as dynamic, y as dynamic, s as integer, bare = false as boolean)
+        m.bare = bare
         m.root = group(parent, x, y)
         m.back = slab(m.root, 0, 0, s, s, s / 2, "0xffffff22")
-        m.name = text(m.root, { s: s * 0.34, w: "700", width: s, h: s, align: "center" })
+        m.name = text(m.root, { s: s * pick(bare, 0.44, 0.34), w: pick(bare, "800", "700"), c: "0xffffffff", width: s, h: s, align: "center" })
         m.img = add(m.root, "Poster", { width: s * 2, height: s * 2, loadWidth: s * 2, loadHeight: s * 2, loadDisplayMode: "scaleToFit" })
         signed(m.img)
     end function
     sub set(t as object)
-        bare = not some(t.logo)
-        m.back.visible = bare
-        m.name.visible = bare
+        src = pick(some(t.mark), t.mark, t.logo)
+        none = not some(src)
+        m.back.visible = none and not m.bare
+        m.name.visible = none
         m.name.text = pick(some(t.abbr), t.abbr, initialsOf(t.name))
         u = ""
-        if not bare then u = imageUrl(t.logo, 200)
+        if not none then u = imageUrl(src, 200)
         if m.img.uri <> u then m.img.uri = u
     end sub
 end class
 
-' Two teams in their own colours, how it stands, and where to see it.
+' Two teams next to each other, each on its own colour. Below them how it stands and where to see it.
 class GameCard
     root as object
     art as object
-    label as object
+    halves as object
+    logos as object
+    tag as object
     when as object
     dot as object
-    a as object
-    b as object
     rows as object
-    logo as object
-    channel as object
-    count as object
+    line as object
     name as object
     ring as object
     item as object
     last as object
     w as float
-    function new(parent as object, w = 232 as dynamic)
-        h = 134
+    h as float
+    function new(parent as object, w = 209 as dynamic)
+        h = 118
         c = colors()
         m.w = w
+        m.h = h
         m.root = group(parent)
         m.root.scaleRotateCenter = [w, h]
         face = group(m.root)
         ' lastCard hides this for the card that leads to all of them.
         m.art = { root: face }
-        rect(face, 0, 0, w, h, "0x1e212cff")
-        m.a = image(face, "team-a", 0, 0, w, h)
-        m.b = image(face, "team-b", 0, 0, w, h)
-        cut(face, w, h, 14, c.bg)
-        m.label = text(face, { s: 12, c: "0xffffffc8", x: 13, y: 9, width: 100 })
-        m.when = text(face, { s: 12, w: "600", y: 9 })
-        m.dot = slab(face, 0, 14, 7, 7, 3.5, c.live)
+        rect(face, 0, 0, w, h, "0x2c3242ff")
+        m.halves = []
+        m.logos = []
+        for i = 0 to 1
+            m.halves.push(rect(face, i * w / 2, 0, w / 2, h, "0x00000000"))
+            m.logos.push(new TeamLogo(face, i * w / 2 + (w / 2 - 60) / 2, 25, 60, true))
+        end for
+        cut(face, w, h, 12, c.bg)
+        m.tag = slab(face, 7, h - 28, 60, 21, 6, "0xffffffff")
+        m.dot = slab(face, 15, h - 21, 7, 7, 3.5, c.live)
+        m.when = text(face, { s: 12, w: "600", y: h - 28, h: 21 })
         m.rows = []
         for i = 0 to 1
-            r = group(face, 13, 32 + i * 32)
-            m.rows.push({ root: r, logo: new TeamLogo(r, 0, 0, 26), name: text(r, { s: 14.5, w: "600", x: 36, h: 26, width: w - 112 }), heart: icon(r, "heart", 0, 7, 12, c.text), score: text(r, { s: 17, w: "700", x: w - 86, h: 26, width: 60, align: "right" }) })
+            r = group(face, 0, h + 7 + i * 18)
+            m.rows.push({ rank: text(r, { s: 12, w: "600", c: c.soft, h: 18 }), name: text(r, { s: 13.5, w: "600", h: 18, width: w }), heart: icon(r, "heart", 0, 3, 12, c.text), score: text(r, { s: 14.5, w: "700", h: 18, x: w - 60, width: 60, align: "right" }) })
         end for
-        rect(face, 13, 99, w - 26, 1, "0xffffff1c")
-        m.logo = new Logo(face, 13, 106, 32)
-        m.channel = text(face, { s: 12, c: "0xffffffc8", x: 53, y: 106, h: 21, width: w - 96 })
-        m.count = text(face, { s: 12, w: "600", c: "0xffffffc8", x: w - 43, y: 106, h: 21, width: 30, align: "right" })
-        ' Under the card. Only there because every card has one.
+        m.line = text(face, { s: 12.5, c: c.soft, y: h + 44, width: w })
+        ' Only there because every card has one.
         m.name = text(m.root, { s: 13, y: h })
-        m.ring = halo(m.root, w, h, 14)
+        m.ring = halo(m.root, w, h, 12)
     end function
     sub set(g as object)
         m.item = g
-        if lastCard(m, g, m.w, 134) then return
-        m.a.blendColor = teamColor(pick(some(g.away.color), g.away, g.home), "75")
-        m.b.blendColor = teamColor(pick(some(g.home.color), g.home, g.away), "75")
-        m.when.text = gameWhen(g)
-        x = m.w - 13 - widthOf(m.when)
-        endAt(m.when, m.w - 13, 9 + 0.262 * 6)
-        m.dot.visible = g.state = "live"
-        place(m.dot, x - 13, 14)
-        m.label.width = larger(20, x - 13 - pick(g.state = "live", 20, 8)) * 2
-        m.label.text = pick(some(g.note), g.note, g.leagueName)
+        if lastCard(m, g, m.w, m.h) then return
+        c = colors()
         sides = [g.away, g.home]
+        decided = g.state = "over" and (g.home.won = true or g.away.won = true)
         for i = 0 to 1
             t = sides[i]
             r = m.rows[i]
-            r.logo.set(t)
+            m.halves[i].color = teamBack(t)
+            m.logos[i].set(t)
+            ink = pick(decided and t.won <> true, c.soft, c.text)
+            r.score.text = pick(some(t.score), strOf(t.score), "")
+            r.score.color = ink
+            room = m.w - pick(some(t.score), 40, 0)
+            r.rank.text = pick(some(t.rank), strOf(t.rank), "")
+            x = 0
+            if some(t.rank) then x = widthOf(r.rank) + 5
+            place(r.name, x, r.name.translation[1] / 2)
             ' Its own width first, to put the heart right behind it.
             r.name.width = 0
-            r.name.text = pick(some(t.rank), strOf(t.rank) + "  ", "") + t.short
+            r.name.text = t.short
+            r.name.color = ink
             r.heart.visible = t.mine = true
-            place(r.heart, 43 + smaller(widthOf(r.name), m.w - 112), 7)
-            r.name.width = (m.w - 112) * 2
-            r.score.text = pick(some(t.score), strOf(t.score), "")
-            lost = g.state = "over" and t.won <> true and (g.home.won = true or g.away.won = true)
-            r.root.opacity = pick(lost, 0.62, 1.0)
+            if t.mine = true then room -= 18
+            place(r.heart, x + smaller(widthOf(r.name), room - x) + 6, 3)
+            r.name.width = (room - x) * 2
         end for
-        m.logo.root.visible = g.on.count() > 0
-        m.channel.text = ""
-        if g.on.count() > 0
-            m.logo.set(g.on[0].id, g.on[0].name, g.on[0].logo)
-            m.channel.text = g.on[0].name
-        end if
-        m.count.text = pick(g.on.count() > 1, "+" + (g.on.count() - 1).toStr(), "")
+        live = g.state = "live"
+        m.when.text = gameWhen(g)
+        m.when.color = pick(g.state = "next", "0x141826ff", "0xffffffff")
+        place(m.when, pick(live, 28, 15), m.when.translation[1] / 2)
+        m.dot.visible = live
+        m.tag.blendColor = pick(g.state = "next", "0xe9ebf2ff", "0x0d111bff")
+        resize(m.tag, widthOf(m.when) + pick(live, 29, 16), 21)
+        where = ""
+        if g.on.count() > 0 then where = g.on[0].name
+        if g.on.count() > 1 then where += " and " + (g.on.count() - 1).toStr() + " more"
+        m.line.text = joined([pick(some(g.note), g.note, g.leagueName), where])
     end sub
     sub focus(on as boolean)
         m.ring.visible = on
-        m.root.scale = pick(on, [1.04, 1.04], [1, 1])
+        m.root.scale = pick(on, [1.05, 1.05], [1, 1])
     end sub
 end class
 

@@ -93,25 +93,40 @@ const person = (face, hue) => `<span class="av" style="--h:${hue}"><svg><use hre
   });
 }
 
-/* ---------- Game day. Every team here is made up. ---------- */
+/* ---------- Game day. Every team here is made up, and so is its emblem. ---------- */
 {
-  const T = { gul: ['Gulls', 'GUL', '#2b6fb8'], fox: ['Foxes', 'FOX', '#c65a22'], pin: ['Pines', 'PIN', '#1f7a4d'], com: ['Comets', 'COM', '#7a4fc4'], ott: ['Otters', 'OTT', '#8a5a34'], lyn: ['Lynx', 'LYN', '#b98a12'], owl: ['Night Owls', 'OWL', '#3a4a8c'], ram: ['Ramblers', 'RAM', '#b3273e'], tid: ['Tides', 'TID', '#12808c'], elk: ['Elks', 'ELK', '#5d7a1f'], sol: ['Solar', 'SOL', '#cf7a10'], whl: ['Whalers', 'WHL', '#2a5fa8'] };
+  /** Name, colour, emblem */
+  const T = {
+    arr: ['Arrows', '#b0233b', '<path fill="#fff" d="M32 4 56 27v13L32 17 8 40V27z"/><path fill="#ffc247" d="M32 25 56 48v13L32 38 8 61V48z"/>'],
+    pin: ['Pines', '#175c3b', '<path fill="#fff" d="M32 3 47 21h-7l12 15h-8l13 17H7l13-17h-8l12-15h-7zM28 53h8v8h-8z"/><path fill="#a6dcbb" d="M32 3 47 21h-7l12 15h-8l13 17H36v8h-4z"/>'],
+    com: ['Comets', '#4a2b8f', '<path fill="#ffc247" d="M3 5 53 29 29 53z"/><path fill="#4a2b8f" d="M3 5 47 32l-4 5zM3 5 32 47l5-4z"/><circle cx="43" cy="43" r="17" fill="#fff"/><path fill="#4a2b8f" d="m43 31 3.5 8.3 9 .7-6.9 5.8 2.2 8.7-7.8-4.7-7.8 4.7 2.2-8.7-6.9-5.8 9-.7z"/>'],
+    sol: ['Solar', '#d2620f', '<path fill="#ffd65c" d="m32 3 4 13h-8zM12 10l12 8-6 6zM52 10l-6 14-6-6zM2 29l14 0-2 8zM62 29l-12 8-2-8z"/><path fill="#fff" d="M14 41a18 18 0 0 1 36 0zM8 45h48v5H8zM16 54h32v5H16z"/>'],
+    fox: ['Foxes', '#c04d17', '<path fill="#2a1108" stroke="#2a1108" stroke-width="6" stroke-linejoin="round" d="M8 7 23 17h18L56 7l-2 27-22 24-22-24z"/><path fill="#ff9d52" d="M8 7 23 17h18L56 7l-2 27H10z"/><path fill="#fff" d="m10 34 14-3 8 13 8-13 14 3-22 24z"/><path fill="#2a1108" d="m13 14 6 5-5 7zM51 14l-6 5 5 7zM17 27l10 4-7 2zM47 27l-10 4 7 2zM26 51h12l-6 7z"/>'],
+    anc: ['Anchors', '#14294d', '<g fill="none" stroke="#fff" stroke-width="6.5"><circle cx="32" cy="11" r="6.5"/><path d="M32 18v40M19 27h26"/><path d="M9 38c2 13 11 20 23 20s21-7 23-20"/></g><path fill="#ff5a4a" d="M2 45 10 31l10 12zM62 45 54 31 44 43z"/>'],
+    gul: ['Gulls', '#1d63ad', '<path fill="#fff" d="M1 27C12 11 27 13 32 30c5-17 20-19 31-3-13-4-23 4-31 24C24 31 14 23 1 27z"/><path fill="#a9d0f5" d="M32 30c5-17 20-19 31-3-13-4-23 4-31 24z"/>'],
+    mon: ['Monarchs', '#25272e', '<path fill="#ffc247" d="M9 45 4 17l16 13L32 8l12 22 16-13-5 28zM9 49h46v7H9z"/><path fill="#d99518" d="M32 8l12 22 16-13-5 28H32zM32 49h23v7H32z"/><circle cx="32" cy="37" r="4" fill="#fff"/>'],
+    owl: ['Night Owls', '#2c3877', '<path fill="#fff" d="M9 6 22 14h20L55 6l2 25c0 14-10 24-25 29C17 55 7 45 7 31z"/><path fill="#131a40" d="m9 6 13 8 10 11 10-11 13-8 1 13-24 14L8 19z"/><circle cx="21" cy="33" r="8.5" fill="#ffc247"/><circle cx="43" cy="33" r="8.5" fill="#ffc247"/><circle cx="21" cy="33" r="4" fill="#131a40"/><circle cx="43" cy="33" r="4" fill="#131a40"/><path fill="#ffc247" d="M27.5 40h9L32 50z"/>'],
+    sta: ['Stags', '#2c5a35', '<g fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M27 29C18 25 13 17 13 4M14 13 5 8M17 20 6 21M37 29c9-4 14-12 14-25M50 13l9-5M47 20l11 1"/></g><path fill="#fff" d="m24 33 8-4 8 4 12-3-8 10-5-.5L36 53l-4 8-4-8-3-13.5-5 .5-8-10z"/>'],
+    sum: ['Summits', '#7c1e3d', '<path fill="#f3b7a6" d="M2 55 25 11l12 22 6-9 19 31z"/><path fill="#fff" d="m25 11 12 22-6-3-5 6-5-6-7 2zM43 24l9 15-6-2-4 4-6-6z"/>'],
+    tid: ['Tides', '#0c6a78', '<g fill="none" stroke-width="7.5" stroke-linecap="round"><path stroke="#fff" d="M5 20c6-8 12-8 18 0s12 8 18 0 12-8 18 0"/><path stroke="#8be3e4" d="M5 34c6-8 12-8 18 0s12 8 18 0 12-8 18 0"/><path stroke="#fff" d="M5 48c6-8 12-8 18 0s12 8 18 0 12-8 18 0"/></g>'],
+  };
   const G = [
-    { a: 'ram', b: 'pin', s: [17, 20], league: 'Football', when: '3rd', left: 512, step: [3, 7], on: 'Harbor One', live: true }, { a: 'com', b: 'lyn', s: [64, 58], league: 'Basketball', when: '3rd', left: 247, step: [2, 3], on: 'Northlight', more: 1, live: true },
-    { a: 'ott', b: 'whl', s: [2, 1], league: 'Hockey', when: '2nd', left: 731, step: [1, 1], on: 'Short Stack', live: true }, { a: 'gul', b: 'tid', s: [1, 1], league: 'Soccer', min: 71, step: [1, 1], on: 'Open Cinema', live: true },
-    { a: 'fox', b: 'elk', league: 'Football', at: '7:15 PM', on: 'Harbor One' }, { a: 'owl', b: 'sol', league: 'Basketball', at: '8:30 PM', on: 'Night Owl', more: 2 },
+    { a: 'arr', b: 'pin', s: [17, 20], league: 'Football', when: '3rd', left: 512, step: [3, 7], on: 'Harbor One', live: true }, { a: 'com', b: 'sol', s: [64, 58], league: 'Basketball', when: '3rd', left: 247, step: [2, 3], on: 'Northlight', more: 1, live: true },
+    { a: 'fox', b: 'anc', s: [2, 1], league: 'Hockey', when: '2nd', left: 731, step: [1, 1], on: 'Short Stack', live: true }, { a: 'gul', b: 'mon', s: [1, 1], league: 'Soccer', min: 71, step: [1, 1], on: 'Open Cinema', live: true },
+    { a: 'owl', b: 'sta', league: 'Football', at: '7:15 PM', on: 'Harbor One' }, { a: 'sum', b: 'tid', league: 'Basketball', at: '8:30 PM', on: 'Night Owl', more: 2 },
   ];
   const list = $('gamelist'), mine = new Set();
-  const heart = (on) => `<svg class="${on ? 'full' : ''}"><use href="#i-heart"/></svg>`;
+  const heart = '<svg><use href="#i-heart"/></svg>';
   const clockOf = (g) => (g.live ? `<i></i>${g.min ? `${g.min}’` : `${g.when} ${clock(g.left)}`}` : g.at);
   G.forEach((g, i) => {
-    const li = document.createElement('li'); g.el = li; g.i = i; li.style.cssText = `--a:${T[g.a][2]};--b:${T[g.b][2]}`;
-    const side = (k, n) => `<button type="button" class="team" data-t="${k}" aria-pressed="false" aria-label="Follow the ${T[k][0]}"><span class="badge" style="--c:${T[k][2]}">${T[k][1]}</span><b>${T[k][0]}</b>${heart(false)}<em>${g.s ? g.s[n] : ''}</em></button>`;
-    li.innerHTML = `<p class="g-top"><span>${g.league}</span><span class="g-when">${clockOf(g)}</span></p>${side(g.a, 0)}${side(g.b, 1)}<p class="g-on">${g.on}${g.more ? `<span>+${g.more}</span>` : ''}</p>`; list.append(li);
+    const li = document.createElement('li'); g.el = li; g.i = i;
+    const half = (k) => `<span aria-hidden="true" style="background:${T[k][1]}"><svg viewBox="0 0 64 64">${T[k][2]}</svg></span>`;
+    const side = (k, n) => `<button type="button" class="team" data-t="${k}" aria-pressed="false" aria-label="Follow the ${T[k][0]}"><b>${T[k][0]}</b>${heart}<em>${g.s ? g.s[n] : ''}</em></button>`;
+    li.innerHTML = `<div class="duel">${half(g.a)}${half(g.b)}<p class="g-when${g.live ? '' : ' next'}">${clockOf(g)}</p></div>${side(g.a, 0)}${side(g.b, 1)}<p class="g-on">${g.league} · ${g.on}${g.more ? ` and ${g.more} more` : ''}</p>`; list.append(li);
   });
   list.addEventListener('click', (e) => {
     const b = e.target.closest('.team'); if (!b) return; const k = b.dataset.t; if (mine.has(k)) mine.delete(k); else mine.add(k);
-    b.setAttribute('aria-pressed', mine.has(k)); b.querySelector('svg').classList.toggle('full', mine.has(k)); b.setAttribute('aria-label', `${mine.has(k) ? 'Stop following' : 'Follow'} the ${T[k][0]}`);
+    b.setAttribute('aria-pressed', mine.has(k)); b.setAttribute('aria-label', `${mine.has(k) ? 'Stop following' : 'Follow'} the ${T[k][0]}`);
     const was = new Map(G.map((g) => [g, g.el.getBoundingClientRect()])), own = (g) => (mine.has(g.a) || mine.has(g.b) ? 0 : 1);
     [...G].sort((x, y) => own(x) - own(y) || x.i - y.i).forEach((g) => { g.el.classList.toggle('mine', !own(g)); list.append(g.el); }); b.focus({ preventScroll: true });
     if (!still.matches) G.forEach((g) => { const o = was.get(g), n = g.el.getBoundingClientRect(); if (o.left !== n.left || o.top !== n.top) g.el.animate([{ transform: `translate(${o.left - n.left}px, ${o.top - n.top}px)` }, { transform: 'none' }], { duration: 480, easing: 'cubic-bezier(.23, 1, .32, 1)' }); });

@@ -10,7 +10,7 @@ use crate::{app::{App, E, R, S, sha}, auth::User};
 
 static WORK: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(6));
 static FRAMES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
-const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/", "https://i.ytimg.com/vi/", "https://cdn-images.dzcdn.net/", "https://e-cdns-images.dzcdn.net/", "https://coverartarchive.org/", "https://images.lidarr.audio/", "https://imagecache.lidarr.audio/", "https://assets.fanart.tv/", "https://a.espncdn.com/i/teamlogos/"];
+const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/", "https://i.ytimg.com/vi/", "https://cdn-images.dzcdn.net/", "https://e-cdns-images.dzcdn.net/", "https://coverartarchive.org/", "https://images.lidarr.audio/", "https://imagecache.lidarr.audio/", "https://assets.fanart.tv/", "https://a.espncdn.com/i/teamlogos/", "https://a.espncdn.com/combiner/i?img=/guid/"];
 const WIDTHS: &[u32] = &[96, 200, 400, 780, 1280, 1920];
 /// Waits for its turn, so many pictures at once do not take all the memory.
 pub async fn busy() -> R<tokio::sync::SemaphorePermit<'static>> { Ok(WORK.acquire().await?) }
@@ -161,6 +161,17 @@ fn encode(img: &DynamicImage) -> anyhow::Result<(Vec<u8>, bool)> {
     Ok((out.into_inner(), alpha))
 }
 
+/// How much of a logo can be seen on a colour, in hundredths of its whole square. A thin outline has about five, and a good logo more than fifteen. Nothing if it cannot be loaded.
+pub async fn stands_out(app: &App, src: &str, back: [u8; 3]) -> Option<f32> {
+    let path = original(app, src).await.ok()?; let _p = WORK.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || Some(seen_on(&open(&path).ok()?, back))).await.ok()?
+}
+fn seen_on(img: &DynamicImage, back: [u8; 3]) -> f32 {
+    let img = img.resize(100, 100, FilterType::Triangle).to_rgba8();
+    let far = |p: &image::Rgba<u8>| [0.3, 0.59, 0.11].iter().enumerate().map(|(i, w)| (p[i] as f32 - back[i] as f32).powi(2) * w).sum::<f32>().sqrt() > 55.0;
+    img.pixels().filter(|p| far(p)).map(|p| p[3] as f32 / 255.0).sum::<f32>() / 100.0
+}
+
 /// The hue (0-359, OKLab) a picture leans towards. Every client tints the page with it.
 pub async fn hue(app: &App, src: &str) -> Option<i64> {
     let path = original(app, src).await.ok()?;
@@ -241,5 +252,9 @@ mod tests {
         let of = |f: fn(u32) -> [u8; 3]| leaning(&DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 36, |x, _| image::Rgb(f(x)))));
         assert!(of(|x| if x < 16 { [200, 30, 40] } else { [120, 120, 120] }).is_some_and(|h| !(40..350).contains(&h)), "a little red beats a lot of grey");
         assert_eq!(of(|_| [128, 128, 128]), None);
+    }
+    #[test] fn sees_a_logo_only_on_another_colour() {
+        let half = DynamicImage::ImageRgba8(image::RgbaImage::from_fn(100, 100, |x, _| image::Rgba([200, 20, 40, if x < 50 { 255 } else { 0 }])));
+        assert_eq!((seen_on(&half, [0, 30, 90]).round(), seen_on(&half, [210, 25, 45])), (50.0, 0.0));
     }
 }

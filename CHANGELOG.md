@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **New cards for games on the On now page.** Each team has its own half in its own color, with a large logo that was drawn for that color, and the clock or the start time in the corner. The teams, the score and the channel are below. When both teams wear the same color, the guests change, as they would on the field. In the browser, on phones, computers and TVs. The colors and logos come from the server, so update it too.
+
 ## 0.11.0
 
 - **Jellyfin compatibility bridge.** Turn it on under Settings, General to connect Jellyfin clients and third-party apps such as Infuse, Swiftfin, Findroid, Finamp, and Symfonium using your Mako account. Serves on the standard Jellyfin port (8096, with local network discovery) or at `/jellyfin` on Mako's own port, with support for movies, shows, music with lyrics, playlists, live TV, progress sync, direct play, and transcoding.

@@ -3,6 +3,7 @@
 use std::{collections::{BTreeSet, HashMap, HashSet}, sync::{Arc, LazyLock, Mutex}, time::Duration};
 
 use axum::{Json, extract::{Path, State}};
+use futures::StreamExt;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,7 +38,9 @@ fn league(id: &str) -> Option<&'static League> { LEAGUES.iter().find(|l| l.id ==
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Team { /// Empty for a team no league here knows. It can be shown, not followed.
-    id: String, league: String, name: String, short: String, abbr: String, color: String, logo: Option<String> }
+    id: String, league: String, name: String, short: String, abbr: String, color: String, logo: Option<String>,
+    /// What its half of a card can look like, the best first: a colour, and the logo that was drawn for it.
+    #[serde(skip)] looks: Vec<(String, String)> }
 #[derive(Default)]
 struct Roster { teams: Vec<Arc<Team>>, by: HashMap<String, usize> }
 /// "#11 Arizona Wildcats", "No. 11 Arizona Wildcats" and "Arizona Wildcats" are the same.
@@ -55,7 +58,7 @@ impl Roster {
             let logos = t["logos"].as_array(); let of = |rel: &str| logos.and_then(|l| l.iter().find(|x| x["rel"].as_array().is_some_and(|r| r.iter().any(|r| r == rel)))).and_then(|x| x["href"].as_str()).map(String::from);
             let short = Some(s(t, "shortDisplayName")).filter(|x| !x.is_empty()).unwrap_or(name.clone());
             names.push([plain(&name), plain(&short), plain(&s(t, "location")), plain(&s(t, "name")), plain(&s(t, "abbreviation"))]);
-            r.teams.push(Arc::new(Team { id: format!("{}:{id}", l.family), league: l.id.into(), name, short, abbr: s(t, "abbreviation"), color: s(t, "color"), logo: of("dark").or_else(|| of("default")) }));
+            r.teams.push(Arc::new(Team { id: format!("{}:{id}", l.family), league: l.id.into(), name, short, abbr: s(t, "abbreviation"), color: s(t, "color"), logo: of("dark").or_else(|| of("default")), looks: looks(&s(t, "color"), &s(t, "alternateColor"), of("primary_logo_on_primary_color"), of("primary_logo_on_secondary_color"), of("dark").or_else(|| of("default"))) }));
         }
         // The full name counts most. A shorter one that two teams have stands for neither.
         for k in 0..5 {
@@ -66,6 +69,27 @@ impl Roster {
     }
     fn find(&self, name: &str) -> Option<&Arc<Team>> { self.by.get(&plain(name)).map(|i| &self.teams[*i]) }
 }
+fn rgb(hex: &str) -> Option<[u8; 3]> { let n = u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6)?; Some([(n >> 16) as u8, (n >> 8) as u8, n as u8]) }
+fn bright(c: [u8; 3]) -> f32 { c[0] as f32 * 0.299 + c[1] as f32 * 0.587 + c[2] as f32 * 0.114 }
+/// The ways to show a team. White and yellow halves would outshine everything around them, so a team in those gets its second colour, and slate if that is as bright.
+fn looks(own: &str, second: &str, on_own: Option<String>, on_second: Option<String>, logo: Option<String>) -> Vec<(String, String)> {
+    // Those drawn for a colour are 4096 pixels wide.
+    let small = |u: String| u.strip_prefix("https://a.espncdn.com/guid/").map(|p| format!("https://a.espncdn.com/combiner/i?img=/guid/{p}&w=500&h=500")).unwrap_or(u);
+    let mut out = vec![]; let Some(logo) = logo else { return out };
+    for (c, drawn) in [(own, on_own), (second, on_second)] {
+        let Some(c) = rgb(c).filter(|c| bright(*c) < 170.0) else { continue }; let c = settled(c);
+        if let Some(u) = drawn { out.push((c.clone(), small(u))); } out.push((c, logo.clone()));
+    }
+    // Sky blue and gold are still theirs when they are darker, but only if nothing above is left.
+    if let Some(c) = rgb(own).filter(|c| bright(*c) >= 170.0 && c.iter().max().unwrap() - c.iter().min().unwrap() > 40) { out.push((settled(c.map(|v| (v as f32 * 110.0 / bright(c)) as u8)), logo.clone())); }
+    out.push((SLATE.into(), logo)); out
+}
+const SLATE: &str = "2c3242";
+/// Screen colours as they come are loud next to each other, and black is a hole in the page.
+fn settled(c: [u8; 3]) -> String { let [r, g, b] = { let dark = bright(c) < 24.0; [(c[0], 38.0), (c[1], 40.0), (c[2], 47.0)].map(|(v, to)| (v as f32 * 0.88 + if dark { to } else { to * 0.12 }).round() as u8) }; format!("{r:02x}{g:02x}{b:02x}") }
+/// A team nobody knows gets a colour that goes by its name.
+fn own_colour(name: &str) -> &'static str { const C: [&str; 8] = ["7a2e3a", "2d4f86", "2f6650", "6a4a24", "5a3a80", "1f6472", "7c3f22", "46547a"]; C[plain(name).bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % C.len()] }
+fn alike(a: &str, b: &str) -> bool { let (Some(a), Some(b)) = (rgb(a), rgb(b)) else { return false }; (0..3).map(|i| (a[i] as f32 - b[i] as f32).powi(2)).sum::<f32>().sqrt() < 46.0 }
 #[derive(Clone, Debug)]
 struct Side { id: String, score: String, rank: i64, won: bool }
 #[derive(Clone, Debug)]
@@ -83,7 +107,7 @@ fn events(l: &League, v: &Value) -> Vec<Event> {
 
 type Kept<T> = Mutex<HashMap<String, (i64, Arc<T>)>>;
 #[derive(Default)]
-pub struct Games { rosters: Kept<Roster>, boards: Kept<Vec<Event>>, list: tokio::sync::Mutex<Option<(i64, Arc<Vec<Game>>)>> }
+pub struct Games { rosters: Kept<Roster>, boards: Kept<Vec<Event>>, list: tokio::sync::Mutex<Option<(i64, Arc<Vec<Game>>)>>, /** How well a logo can be seen on a colour */ seen: Mutex<HashMap<String, (i64, f32)>> }
 fn base() -> String { std::env::var("MAKO_SCORES_URL").unwrap_or_else(|_| "https://site.api.espn.com/apis/site/v2/sports".into()) }
 async fn ask(app: &App, path: &str) -> anyhow::Result<Value> { Ok(app.http.get(format!("{}/{path}", base())).timeout(Duration::from_secs(12)).send().await?.error_for_status()?.json().await?) }
 /// Out of date is better than nothing, so what was there stays when nobody answers.
@@ -134,7 +158,7 @@ fn pairing(r: &Row) -> Option<Pairing> {
 #[derive(Clone, Serialize)]
 struct Place { id: String, num: i64, name: String, quality: String, logo: bool, programme: i64, start: i64, stop: i64, title: String, /** What is different about this one, like another commentary */ note: String }
 #[derive(Clone, Serialize)]
-struct Player { #[serde(flatten)] team: Team, score: Option<String>, rank: i64, won: bool, mine: bool }
+struct Player { #[serde(flatten)] team: Team, score: Option<String>, rank: i64, won: bool, mine: bool, /** The colour of its half of a card, and the logo that goes on it */ back: String, mark: Option<String> }
 #[derive(Clone, Serialize)]
 struct Game { id: String, league: String, #[serde(skip)] league_name: String, state: &'static str, start: i64, stop: i64, detail: String, note: String, away: Player, home: Player, on: Vec<Place>, #[serde(skip)] guides: HashSet<i64> }
 const LONG: i64 = 7 * 86400;
@@ -155,7 +179,35 @@ async fn gather(app: &App) -> anyhow::Result<Vec<Game>> {
     let boards = futures::future::join_all(LEAGUES.iter().filter(|l| near.contains(l.id)).flat_map(|l| days.iter().map(move |d| async move { (l.id, board(app, l, d).await) })));
     let (rosters, boards) = futures::join!(rosters, boards);
     let rosters: HashMap<&str, Arc<Roster>> = rosters.into_iter().collect(); let mut on: HashMap<&str, Vec<Event>> = HashMap::new(); for (l, b) in boards { on.entry(l).or_default().extend(b.iter().cloned()); }
-    Ok(merge(found, &rosters, &on, t))
+    let mut out = merge(found, &rosters, &on, t); dress(app, &mut out).await; Ok(out)
+}
+/// Gives every team of these games a colour and a logo that can be seen on it, and two teams that meet different colours where they have any.
+async fn dress(app: &App, games: &mut [Game]) {
+    let teams: HashMap<String, Vec<(String, String)>> = games.iter().flat_map(|g| [&g.away, &g.home]).filter(|p| !p.team.looks.is_empty()).map(|p| (p.team.id.clone(), p.team.looks.clone())).collect();
+    // Every logo is looked at once. Those that are late are there the next time, and until then the team has the one it always had.
+    let look = |l: &(String, String)| { let (back, url) = l.clone(); async move {
+        let (key, t) = (format!("{back} {url}"), now()); if let Some((until, v)) = app.games.seen.lock().unwrap().get(&key) && *until > t { return *v; }
+        let v = match rgb(&back) { Some(c) => tokio::time::timeout(Duration::from_secs(6), crate::images::stands_out(app, &url, c)).await.ok().flatten(), None => None };
+        app.games.seen.lock().unwrap().insert(key, (if v.is_some() { i64::MAX } else { t + 900 }, v.unwrap_or(0.0))); v.unwrap_or(0.0)
+    } };
+    let good = futures::stream::iter(teams).map(|(id, looks)| async move {
+        // The first that is easy to see, and one in another colour for when both teams wear the same.
+        let mut out: Vec<(String, String)> = vec![];
+        for l in &looks { if out.len() < 2 && !out.iter().any(|o| o.0 == l.0) && look(l).await >= 9.0 { out.push(l.clone()); } if out.len() == 2 { break; } }
+        (id, out)
+    }).buffer_unordered(16);
+    let mut done: HashMap<String, Vec<(String, String)>> = HashMap::new(); futures::pin_mut!(good); let end = tokio::time::Instant::now() + Duration::from_secs(8);
+    while let Ok(Some((id, l))) = tokio::time::timeout_at(end, good.next()).await { done.insert(id, l); }
+    for g in games { let of = |p: &Player| done.get(&p.team.id).cloned().unwrap_or_default(); let (a, h) = (of(&g.away), of(&g.home)); wear(g, &a, &h); }
+}
+fn wear(g: &mut Game, away: &[(String, String)], home: &[(String, String)]) {
+    let first = |p: &Player, l: &[(String, String)]| l.first().cloned().map(|(c, u)| (c, Some(u))).unwrap_or_else(|| (rgb(&p.team.color).filter(|c| bright(*c) < 170.0).map(settled).unwrap_or_else(|| if p.team.logo.is_some() { SLATE.into() } else { own_colour(&p.team.name).into() }), p.team.logo.clone()));
+    let (mut a, mut h) = (first(&g.away, away), first(&g.home, home));
+    if alike(&a.0, &h.0) {
+        // The guests change, as they would on the field. If they have nothing else, the hosts do.
+        if let Some(l) = away.get(1).filter(|l| !alike(&l.0, &h.0)) { a = (l.0.clone(), Some(l.1.clone())); } else if let Some(l) = home.get(1).filter(|l| !alike(&l.0, &a.0)) { h = (l.0.clone(), Some(l.1.clone())); }
+    }
+    (g.away.back, g.away.mark) = a; (g.home.back, g.home.mark) = h;
 }
 static EVENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(bowl|cup|(quarter|semi)?finals?|round|championship|classic|playoffs?|tournament|day \d|test|series|game \d|match(day)? \d+)\b").unwrap());
 /// "6:52 - 2nd" reads better the other way around.
@@ -164,7 +216,7 @@ fn turned(s: &str) -> String { match s.split_once(" - ") { Some((clock, part)) i
 fn merge(found: Vec<(Row, Pairing)>, rosters: &HashMap<&str, Arc<Roster>>, boards: &HashMap<&str, Vec<Event>>, t: i64) -> Vec<Game> {
     let mut out: Vec<Game> = vec![]; let mut at: HashMap<(String, [String; 2]), Vec<usize>> = HashMap::new();
     for (r, p) in found {
-        let team = |name: &str| rosters.get(p.league.as_str()).and_then(|x| x.find(name)).map(|t| (**t).clone()).unwrap_or_else(|| Team { id: String::new(), league: p.league.clone(), name: name.into(), short: name.into(), abbr: String::new(), color: String::new(), logo: None });
+        let team = |name: &str| rosters.get(p.league.as_str()).and_then(|x| x.find(name)).map(|t| (**t).clone()).unwrap_or_else(|| Team { id: String::new(), league: p.league.clone(), name: name.into(), short: name.into(), abbr: String::new(), color: String::new(), logo: None, looks: vec![] });
         let (away, home) = (team(&p.away), team(&p.home)); let key = |t: &Team| if t.id.is_empty() { plain(&t.name) } else { t.id.clone() };
         let mut two = [key(&away), key(&home)]; two.sort(); if two[0] == two[1] { continue; }
         let e = boards.get(p.league.as_str()).and_then(|b| b.iter().find(|e| (e.start - r.start).abs() < 100 * 60 && ((e.away.id == away.id && e.home.id == home.id) || (e.away.id == home.id && e.home.id == away.id))));
@@ -178,7 +230,7 @@ fn merge(found: Vec<(Row, Pairing)>, rosters: &HashMap<&str, Arc<Roster>>, board
         }
         let (away, home) = match e { Some(e) if e.away.id == home.id => (home, away), _ => (away, home) };
         let (state, detail) = match e { Some(e) => (e.state, turned(&e.detail)), None => (if r.start > t { "next" } else if r.stop > t { "live" } else { "over" }, String::new()) };
-        let side = |team: Team, s: Option<&Side>| Player { team, score: s.filter(|s| state != "next" && !s.score.is_empty()).map(|s| s.score.clone()), rank: s.map_or(0, |s| s.rank), won: s.is_some_and(|s| s.won), mine: false };
+        let side = |team: Team, s: Option<&Side>| Player { team, score: s.filter(|s| state != "next" && !s.score.is_empty()).map(|s| s.score.clone()), rank: s.map_or(0, |s| s.rank), won: s.is_some_and(|s| s.won), mine: false, back: String::new(), mark: None };
         same.push(out.len());
         out.push(Game { id: format!("{}:{}:{}:{}", p.league, plain(&away.name), plain(&home.name), r.start).replace(' ', "-"), league: p.league.clone(), league_name: p.title.clone(), state, start: e.map_or(r.start, |e| e.start), stop: r.stop, detail: if state == "next" { String::new() } else { detail }, note: p.note.clone(), away: side(away, e.map(|e| &e.away)), home: side(home, e.map(|e| &e.home)), on: vec![place(p.note)], guides: [r.guide].into() });
     }
@@ -204,7 +256,7 @@ pub async fn forget(app: &App) { *app.games.list.lock().await = None; }
 struct Followed { team: String, league: String, name: String, short: String, abbr: String, color: String, logo: Option<String> }
 async fn followed(app: &App, u: &User) -> R<Vec<Team>> {
     let f: Vec<Followed> = sqlx::query_as("SELECT team, league, name, short, abbr, color, logo FROM teams WHERE user_id = ? ORDER BY added").bind(u.id).fetch_all(&app.db).await?;
-    Ok(f.into_iter().map(|f| Team { id: f.team, league: f.league, name: f.name, short: f.short, abbr: f.abbr, color: f.color, logo: f.logo }).collect())
+    Ok(f.into_iter().map(|f| Team { id: f.team, league: f.league, name: f.name, short: f.short, abbr: f.abbr, color: f.color, logo: f.logo, looks: vec![] }).collect())
 }
 #[derive(FromRow)]
 struct Airing { id: i64, start: i64, stop: i64, title: String, sub: String, genre: String, season: Option<i64>, episode: Option<i64>, fresh: Option<bool>, movie: bool, tag: i64, date: String, icon: String, channel: String, num: i64, name: String, logo: bool, guide: i64 }
@@ -284,6 +336,16 @@ mod tests {
         let (r, _) = league_of("nba"); let id = |n: &str| r.find(n).map(|t| t.id.clone());
         assert_eq!((id("Los Angeles Clippers"), id("Lakers"), id("#3 Phoenix Suns"), id("Golden State")), (Some("nba:12".into()), Some("nba:13".into()), Some("nba:21".into()), Some("nba:9".into())));
         assert_eq!(id("Los Angeles"), None); assert_eq!(r.teams[0].logo.as_deref(), Some("https://a/d.png"));
+    }
+    #[test] fn dresses_the_teams() {
+        let l = looks("ffc72c", "041e42", Some("https://a.espncdn.com/guid/1/on_gold.png".into()), Some("https://a.espncdn.com/guid/1/on_navy.png".into()), Some("dark".into()));
+        assert_eq!(l.iter().map(|l| (l.0.as_str(), l.1.as_str())).collect::<Vec<_>>(), [("081f40", "https://a.espncdn.com/combiner/i?img=/guid/1/on_navy.png&w=500&h=500"), ("081f40", "dark"), ("81661b", "dark"), (SLATE, "dark")], "gold is too bright, navy is not");
+        assert_eq!(settled([0, 0, 0]), "26282f"); assert!(looks("aa0000", "", None, None, None).is_empty());
+        let (r, _) = league_of("nba"); let rows = [row("NBA Basketball", "Golden State Warriors at Phoenix Suns", 1, "ESPN", "", 0)];
+        let mut g = merge(rows.into_iter().map(|r| { let p = pairing(&r).unwrap(); (r, p) }).collect(), &[("nba", r)].into(), &Default::default(), 100).remove(0); let is = |c: &str| (c.to_string(), format!("on {c}"));
+        wear(&mut g, &[is("aa1020"), is("101010")], &[is("a81424"), is("f0f0f0")]); assert_eq!((g.away.back.as_str(), g.away.mark.as_deref(), g.home.back.as_str()), ("101010", Some("on 101010"), "a81424"), "the guests change");
+        wear(&mut g, &[is("aa1020")], &[is("a81424"), is("103060")]); assert_eq!((g.away.back.as_str(), g.home.back.as_str()), ("aa1020", "103060"));
+        wear(&mut g, &[], &[]); assert_eq!((g.away.back.as_str(), g.away.mark.as_deref()), ("142333", Some("https://a/d.png")));
     }
     #[test] fn one_game_on_many_channels() {
         let (r, l) = league_of("nba"); let t = 1_798_510_000; let s = 1_798_509_600;

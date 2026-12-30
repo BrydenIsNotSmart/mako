@@ -60,7 +60,7 @@ export interface Programme { id: number; guide: number; start: number; stop: num
 export interface OnNow { id: string; num: number; name: string; logo: boolean; genre: string; programme: { id: number; start: number; stop: number; title: string; sub: string } | null }
 /** `id` is empty for a team no league knows: it can be shown, not followed. A college has one for all its sports, and a club one for all its cups. */
 export interface Team { id: string; league: string; name: string; short: string; abbr: string; /** Six digits, or empty */ color: string; logo: string | null }
-export interface Player extends Team { score: string | null; /** Among the best 25 colleges, or 0 */ rank: number; won: boolean; /** Followed by this person */ mine: boolean }
+export interface Player extends Team { score: string | null; /** Among the best 25 colleges, or 0 */ rank: number; won: boolean; /** Followed by this person */ mine: boolean; /** Six digits: the colour of its half of a card, and the logo that can be seen on it. Older servers have neither */ back?: string; mark?: string | null }
 /** A channel that has a game. */
 export interface GamePlace { id: string; num: number; name: string; quality: string; logo: boolean; programme: number; start: number; stop: number; title: string; /** What is different here, like another commentary */ note: string }
 export interface Game { id: string; league: string; state: 'live' | 'next' | 'over'; start: number; stop: number; /** "2nd 6:52" or "Final" */ detail: string; /** "Pop-Tarts Bowl" */ note: string; away: Player; home: Player; on: GamePlace[]; /** Not within the next day. Only there because of a followed team */ far: boolean }

@@ -4,7 +4,7 @@ import { ApiError, type Api } from '../src/api.ts';
 import { airline, stepAir } from '../src/live.ts';
 import { airedOn, clock, date, facts, midnight, span } from '../src/format.ts';
 import { episodeOf, finished, moved, playOf, recordForm, ruleLine, schedule, startWith, tagOf, turn } from '../src/recording.ts';
-import { findTeams, gameTint, onSections, onViews } from '../src/onnow.ts';
+import { findTeams, onSections, teamBack, onViews } from '../src/onnow.ts';
 import { details, dropped } from '../src/details.ts';
 import type { Airing, Game, OnPage, Player, Find, FindFull, Look, Recording, Recordings, Rule, Signal } from '../src/types.ts';
 import { Playback, type Engine } from '../src/playback.ts';
@@ -309,5 +309,5 @@ test('what the On now page shows', () => {
   const look = (view: string) => onSections(d, view).map((s) => `${s.id}:${s.kind === 'games' ? s.items.map((g) => g.id).join('') : s.items.length}`);
   assert.deepEqual(look(''), ['mine:24', 'live:1', 'movies:1', 'next:3', 'sports:1', 'factual:1']); assert.deepEqual(look('sports'), ['mine:24', 'nfl:3', 'nba:12', 'sports:1']); assert.deepEqual(look('movies'), ['movies:1']);
   assert.deepEqual(onViews(d).map((v) => v.id), ['', 'sports', 'movies', 'factual']); assert.deepEqual(onViews({ ...d, games: [], rows: [] }).map((v) => v.id), ['']);
-  assert.deepEqual(findTeams([team('ab'), team('cd')], ' AB ').map((t) => t.id), ['ab']); assert.equal(gameTint(d.games[0])[0], '#861218'); assert.equal(gameTint({ ...d.games[0], away: team('x'), home: team('x') })[0], '#262a38');
+  assert.deepEqual(findTeams([team('ab'), team('cd')], ' AB ').map((t) => t.id), ['ab']); assert.equal(teamBack({ ...team('ab'), color: 'ff0000', back: '102030' }), '#102030'); assert.equal(teamBack({ ...team('ab'), color: 'ffffff' }), '#606060'); assert.equal(teamBack({ ...team('ab'), color: '' }), '#2c3242');
 });

@@ -687,7 +687,7 @@ class Rail
         m.kind = kind
         m.items = items
         m.title = title
-        sizes = { poster: [112, 262], going: [216, 217], wide: [216, 217], now: [216, 186], asked: [260, 152], season: [184, 124], person: [104, 188], extra: [216, 217], album: [126, 226], artist: [104, 188], genre: [165, 146], game: [232, 194], tv: [168, 230] }
+        sizes = { poster: [112, 262], going: [216, 217], wide: [216, 217], now: [216, 186], asked: [260, 152], season: [184, 124], person: [104, 188], extra: [216, 217], album: [126, 226], artist: [104, 188], genre: [165, 146], game: [209, 238], tv: [168, 230] }
         m.w = sizes[kind][0]
         m.h = sizes[kind][1]
         m.root = group(parent, 0, y)

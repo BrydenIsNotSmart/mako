@@ -1,6 +1,6 @@
 /** The On now page of Live TV: games with their teams, and movies and shows by kind. */
 import { day, nowS, span, time } from './format.ts';
-import type { Airing, Game, OnPage, ShowRow, Team } from './types.ts';
+import type { Airing, Game, OnPage, Player, ShowRow, Team } from './types.ts';
 
 export type OnSection = { id: string; title: string } & ({ kind: 'games'; items: Game[]; /** The page with all of them */ more?: string } | { kind: 'airings'; items: Airing[]; posters: boolean; more?: string });
 /** "2nd 6:52", "Final", "7:00 PM" or "Tomorrow, 7:00 PM". */
@@ -15,8 +15,18 @@ export const gameName = (g: Game) => `${g.away.short} ${g.away.score !== null ? 
 export const airingLine = (a: Airing) => `${a.name} · ${span(Math.max(0, a.stop - nowS()))} left`;
 /** The same programme the way the guide has it. */
 export const airingRow = (a: Airing): ShowRow => [a.programme, a.start, a.stop, a.title, a.sub, '', a.season, a.episode, a.fresh === null ? null : a.fresh ? 1 : 0, a.movie ? 1 : 0, a.tag];
-/** Two colours for a card, dark enough for white text. Teams nobody knows get none. */
-export const gameColors = (g: Game): [string, string] | null => (g.away.color || g.home.color ? [`#${g.away.color || g.home.color}`, `#${g.home.color || g.away.color}`] : null);
+/** The colour of a team's half of a card. An older server only has the team's own colour, which can be too bright for white text and logos. */
+export function teamBack(t: Player): string {
+  if (t.back) return `#${t.back}`; if (!/^[0-9a-f]{6}$/i.test(t.color)) return '#2c3242';
+  const c = [0, 2, 4].map((i) => parseInt(t.color.slice(i, i + 2), 16)), k = Math.min(1, 96 / Math.max(1, c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114));
+  return `#${c.map((v, i) => Math.max([38, 40, 47][i], Math.round(v * k)).toString(16).padStart(2, '0')).join('')}`;
+}
+/** The logo that goes on it. */
+export const teamMark = (t: Team | Player) => ('mark' in t && t.mark) || t.logo;
+/** A team that lost, once that is certain. */
+export const gameLost = (g: Game, t: Player) => g.state === 'over' && t.score !== null && !t.won && (g.home.won || g.away.won);
+/** Under the teams: "NHL · ESPN and 1 more". */
+export const gameLine = (g: Game, league: string) => [g.note || league, gameWhere(g)].filter(Boolean).join(' · ');
 
 /** The choices on top: everything, sports, and each kind that has something on. */
 export function onViews(d: OnPage): { id: string; name: string }[] {
@@ -36,8 +46,3 @@ export function onSections(d: OnPage, view: string): OnSection[] {
 }
 /** Teams that fit what somebody typed. */
 export const findTeams = <X extends Team>(l: X[], q: string) => { const s = q.trim().toLowerCase(); return s ? l.filter((t) => t.name.toLowerCase().includes(s) || t.abbr.toLowerCase() === s) : l; };
-/** The same colours as three stops, mixed into a dark grey, for apps that cannot mix colours themselves. */
-export function gameTint(g: Game): [string, string, string] {
-  const base = [30, 33, 44], c = gameColors(g), mix = (h: string) => `#${base.map((b, i) => Math.round(b + (parseInt(h.slice(1 + i * 2, 3 + i * 2), 16) - b) * 0.46).toString(16).padStart(2, '0')).join('')}`;
-  return c ? [mix(c[0]), '#1e212c', mix(c[1])] : ['#262a38', '#262a38', '#262a38'];
-}
