@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
 - **A home page that knows what you like.** "Top picks for you" and "Because you watched" come from what you watched, saved and rated, and there are rows for highly rated titles, for short films and for things worth seeing again. "More like this" on every movie and show now goes by the people who made it, the actors and the subject, not only the genre. All of it is worked out on your own server.
 - **Thumbs up and down** on every movie and show, in all apps. They only change what you are offered, and nobody else sees them.
@@ -19,6 +19,11 @@
 - **Fixed: on Linux, the blurred artwork behind a page could be missing in places,** with hard edges around the text. The web and desktop apps now blur the artwork once instead of every time a part of the page is drawn, which is also easier on the graphics card.
 - **Live TV goes on with a backup when a channel is down.** Providers take channels away for minutes at a time. If your playlist comes from Dispatcharr with direct links, Mako can now use the other streams a channel has there: a channel that does not answer opens from the next one, usually without a delay you notice, and one that dies halfway starts again from a backup. Turn it on under Settings, Live TV, "Use backups", with an API key from Dispatcharr.
 - **A clearer message when a channel is down.** "This channel is no longer at its address" sounded as if it was gone for good. The server's log now says which channels failed and why.
+- **Libraries with movies and TV shows together.** Choose "Movies and shows" when you add a library, and one folder can hold both. Mako tells them apart by their names and folders. In Browse, all apps show everything or only the movies or the shows. A library of movies or of shows can become a mixed one under Edit, and recordings can go there too. The server has to be updated. Apps from before this show the two kinds separately.
+- **Fixed: on Roku, a movie's poster could show a number left over from a show** after a list changed.
+- **Fixed: the Android app could close by itself when you pressed "Try again"** after a channel or a video did not start, on TVs and phones.
+- **Fixed: trailers from YouTube did not play in the browser.** The window opened and said "This content is blocked", because the server's own security rules did not allow YouTube. Update the server to get this.
+- **Fixed: links to other sites did nothing in the desktop app,** such as "Trailer". They open in your browser again.
 
 ## 0.11.0
 
