@@ -115,7 +115,10 @@ pub fn named_guid(ns: &str, name: &str) -> String {
     sha(format!("mako:{ns}:{}", name.to_lowercase()))[..32].to_string()
 }
 
-/// Short cache-busting tag for an image reference.
+/// Something only this server knows, so that a tag cannot be worked out from the number of an item.
+static SALT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+pub fn salt(s: String) { let _ = SALT.set(s); }
+/// Short cache-busting tag for an image reference. It also opens the picture for players that fetch it without a sign-in.
 pub fn image_tag(src: &str) -> String {
-    sha(src)[..16].to_string()
+    sha(format!("{}|{src}", SALT.get().map_or("", |s| s)))[..32].to_string()
 }

@@ -233,6 +233,8 @@ sub signedIn(token as string)
     api("GET", "/me", invalid, onMe)
 end sub
 sub signOut()
+    ' While the server still knows who this is: it hears where the video stopped, and that the stream is done.
+    m.global.player.callFunc("shut")
     api("POST", "/logout", {}, invalid)
     onSignedOut()
 end sub
@@ -245,17 +247,18 @@ sub onSignedOut()
         saveServer(s)
     end if
     m.global.music.callFunc("wipe")
-    setToken("")
     m.global.player.callFunc("shut")
+    setToken("")
     reset("SignIn")
 end sub
 sub forgetServer()
     linkStop()
     saveServer(invalid)
     m.global.music.callFunc("wipe")
+    m.global.player.callFunc("shut")
+    if m.global.token <> "" then api("POST", "/logout", {}, invalid)
     setToken("")
     m.global.server = {}
-    m.global.player.callFunc("shut")
     reset("Connect")
 end sub
 

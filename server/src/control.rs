@@ -143,7 +143,9 @@ pub async fn order(State(app): S, u: User, from: Origin, Path(id): Path<i64>, Js
     if b["do"] == "open" && r.1 != u.id {
         let item = b["id"].as_i64();
         let ok = match b["kind"].as_str() {
-            Some("channel" | "recording") => u.live().is_ok(),
+            Some("channel") => u.live().is_ok(),
+            // A recording that went into a library is seen by those who may open that library.
+            Some("recording") => u.live().is_ok() && sqlx::query_scalar::<_, Option<i64>>("SELECT library_id FROM recordings WHERE id = ?").bind(item).fetch_optional(&app.db).await?.is_some_and(|l| u.may_open(l.unwrap_or(0))),
             Some("movie") => sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM titles t WHERE t.id = ? AND {}", u.sees())).bind(item).fetch_one(&app.db).await? > 0,
             Some("episode") => sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM episodes e JOIN titles t ON t.id = e.title_id WHERE e.id = ? AND {}", u.sees())).bind(item).fetch_one(&app.db).await? > 0,
             _ => false,

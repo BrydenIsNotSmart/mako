@@ -266,7 +266,7 @@ pub async fn find(State(app): S, _: Admin) -> R<Json<Value>> {
 #[derive(Deserialize)]
 pub struct Edit { url: Option<String>, key: Option<String>, profile: Option<i64>, releases: Option<i64>, folder: Option<String> }
 fn which(n: &str) -> R<Which> { EVERY.into_iter().find(|w| w.name().to_lowercase() == n).ok_or_else(E::not_found) }
-async fn store(app: &App, w: Which, c: Arr) -> R<()> { let mut s = app.settings(); match w { Which::Radarr => s.radarr = c, Which::Sonarr => s.sonarr = c, Which::Lidarr => s.lidarr = c } app.save_settings(s).await?; app.arr.look.notify_one(); Ok(()) }
+async fn store(app: &App, w: Which, c: Arr) -> R<()> { let _one = app.saving.lock().await; let mut s = app.settings(); match w { Which::Radarr => s.radarr = c, Which::Sonarr => s.sonarr = c, Which::Lidarr => s.lidarr = c } app.save_settings(s).await?; app.arr.look.notify_one(); Ok(()) }
 pub async fn edit(State(app): S, _: Admin, Path(n): Path<String>, Json(b): Json<Edit>) -> R<Json<Value>> {
     let w = which(&n)?; let old = w.conf(&app); let mut c = old.clone();
     if let Some(u) = b.url {

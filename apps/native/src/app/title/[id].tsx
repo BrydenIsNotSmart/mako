@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 import { Linking, ScrollView, TVFocusGuideView, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { airedOn, bytes, episodeCode, episodeDay, facts, hueOf, nextOn, plural, quality, seasonName, span, useAct, useExtras, useTitle, type Episode, type Title } from '@mako/core';
@@ -65,13 +65,19 @@ function About({ t }: { t: Title }) {
       {take && <DownloadSheet title={`Download ${seasonName(season)}`} wishes={missing.map((e) => wishOf(t, e))} onClose={() => setTake(false)} />}
   </Stage>;
 }
-function Row({ e, t, next, able, keeps }: { e: Episode; t: Title; next: boolean; able: boolean; keeps: boolean }) {
-  const C = useC(), act = useAct(), tv = useOnTv(), [menu, setMenu] = useState<'menu' | 'take' | 'kept' | null>(null), w = TV ? 176 : 132, open = () => router.push(`/watch/episode/${e.id}`), shut = () => setMenu(null), then = (f: () => void) => () => { shut(); f(); }, k = keptOf(useKept(), 'episode', e.id), dated = !!episodeDay(e);
+/** A season can have hundreds of these, so what only a few of them ever show is made when it is asked for. */
+const Row = memo(function Row({ e, t, next, able, keeps }: { e: Episode; t: Title; next: boolean; able: boolean; keeps: boolean }) {
+  const C = useC(), [menu, setMenu] = useState<'menu' | 'take' | 'kept' | null>(null), w = TV ? 176 : 132, open = () => router.push(`/watch/episode/${e.id}`), shut = () => setMenu(null), k = keptOf(useKept(), 'episode', e.id), dated = !!episodeDay(e);
   return <><Tap scrollSnapAlign="center" onPress={open} onLongPress={() => setMenu('menu')} lit={{ backgroundColor: C.glassUp }} accessibilityLabel={`${episodeCode(e)}, ${e.name}`} style={[st.row, { gap: TV ? 20 : 14, padding: 8, marginHorizontal: PAD - 8, borderRadius: C.r(14), backgroundColor: next ? '#ffffff0d' : 'transparent' }]}>
     <Art title={t.title} src={e.still} wide width={w}>{e.watched && <View style={[st.badge, { backgroundColor: '#0d1424d8' }]}><Icon n="check" size={14} /></View>}{e.progress ? <Bar at={e.progress} style={st.under} /> : null}</Art>
     <View style={{ flex: 1 }}><T w={600} s={15.5} numberOfLines={2}>{!dated && <T w={500} s={15.5} soft>{e.number}  </T>}{e.name}</T><View style={[st.row, { gap: 6, marginTop: 2 }]}>{k && <Icon n={k.step === 'ready' ? 'phone' : 'save'} size={13} color={C.soft} />}<T soft s={13} style={{ flexShrink: 1 }}>{[e.runtime ? span(e.runtime * 60) : '', e.aired && !dated ? airedOn(e.aired) : ''].filter(Boolean).join(' · ')}</T></View>{TV && !!e.overview && <T soft s={13.5} numberOfLines={2} style={{ marginTop: 4, maxWidth: 560 }}>{e.overview}</T>}</View>
     {!TV && <Tap onPress={() => setMenu('menu')} accessibilityLabel={`Options for ${e.name}`} style={{ width: 44, height: 44, marginRight: -6, marginLeft: -8, alignItems: 'center', justifyContent: 'center' }}><Icon n="more" color={C.soft} /></Tap>}
-  </Tap><Sheet open={menu === 'menu'} title={`${episodeCode(e)} · ${e.name}`} onClose={shut}>{!!e.overview && <T soft style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{e.overview}</T>}<Line first icon="play" label={e.progress ? 'Resume' : 'Play'} onPress={then(open)} />{!!e.progress && <Line icon="replay" label="Start over" onPress={then(() => router.push(`/watch/episode/${e.id}?from=0`))} />}{tv.tvs.map((x) => <Line key={x.id} icon="tv" label={`Play on ${x.name}`} onPress={then(() => tv.open(x, { kind: 'episode', id: e.id }))} />)}<Line icon="check" label={e.watched ? 'Mark as not watched' : 'Mark as watched'} onPress={then(() => attempt(act.watched('episode', e.id, !e.watched)))} />
-      {able && <Line icon="queue" label="Add to a playlist" onPress={then(() => putIn({ kind: 'episode', id: e.id, name: e.name }))} />}{keeps && <Line icon="save" label={!k ? 'Download' : k.step === 'ready' ? 'On this phone' : 'Downloading'} onPress={() => setMenu(k ? 'kept' : 'take')} />}</Sheet>
+  </Tap>
+    {menu === 'menu' && <Menu e={e} able={able} keeps={keeps} k={k} open={open} shut={shut} turn={setMenu} />}
     {menu === 'take' && <DownloadSheet title={`Download ${e.name}`} wishes={[wishOf(t, e)]} onClose={shut} />}{menu === 'kept' && k && <KeptSheet k={k} onClose={shut} />}</>;
+});
+function Menu({ e, able, keeps, k, open, shut, turn }: { e: Episode; able: boolean; keeps: boolean; k: ReturnType<typeof keptOf>; open: () => void; shut: () => void; turn: (to: 'take' | 'kept') => void }) {
+  const act = useAct(), tv = useOnTv(), then = (f: () => void) => () => { shut(); f(); };
+  return <Sheet title={`${episodeCode(e)} · ${e.name}`} onClose={shut}>{!!e.overview && <T soft style={{ paddingHorizontal: 12, paddingBottom: 8 }}>{e.overview}</T>}<Line first icon="play" label={e.progress ? 'Resume' : 'Play'} onPress={then(open)} />{!!e.progress && <Line icon="replay" label="Start over" onPress={then(() => router.push(`/watch/episode/${e.id}?from=0`))} />}{tv.tvs.map((x) => <Line key={x.id} icon="tv" label={`Play on ${x.name}`} onPress={then(() => tv.open(x, { kind: 'episode', id: e.id }))} />)}<Line icon="check" label={e.watched ? 'Mark as not watched' : 'Mark as watched'} onPress={then(() => attempt(act.watched('episode', e.id, !e.watched)))} />
+      {able && <Line icon="queue" label="Add to a playlist" onPress={then(() => putIn({ kind: 'episode', id: e.id, name: e.name }))} />}{keeps && <Line icon="save" label={!k ? 'Download' : k.step === 'ready' ? 'On this phone' : 'Downloading'} onPress={() => turn(k ? 'kept' : 'take')} />}</Sheet>;
 }

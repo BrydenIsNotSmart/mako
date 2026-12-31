@@ -39,7 +39,8 @@ fn decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            // Counted in bytes: what follows a stray % can be half a letter.
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -545,7 +546,8 @@ pub async fn virtual_folders(State(app): S, u: JfUser) -> R<Json<Value>> {
             "Name": name,
             "ItemId": Id::Library(id).encode(),
             "CollectionType": match kind.as_str() { "movie" => "movies", "show" => "tvshows", "music" => "music", _ => "unknown" },
-            "Locations": locs
+            // Folder names can be private; only the owner sees them.
+            "Locations": if u.user.admin { locs } else { vec![] }
         })
     }).collect();
     Ok(Json(json!(out)))
@@ -1658,10 +1660,12 @@ pub async fn create_playlist(State(app): S, u: JfUser, RawQuery(raw): RawQuery, 
     if name.is_empty() { return Err(E::bad("Playlist name is required.")); }
     let media_type = b["MediaType"].as_str().or_else(|| p.get("mediatype")).unwrap_or("Video");
     let music = media_type.eq_ignore_ascii_case("audio");
+    let have: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM playlists WHERE user_id = ?").bind(u.user.id).fetch_one(&app.db).await?;
+    if have >= 200 { return Err(E::bad("That is a lot of playlists. Remove one first.")); }
     let pid = sqlx::query("INSERT INTO playlists (user_id, name, shared, created, updated, music) VALUES (?1,?2,0,?3,?3,?4)")
         .bind(u.user.id).bind(name).bind(now()).bind(music).execute(&app.db).await?.last_insert_rowid();
     let ids: Vec<String> = b["Ids"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_else(|| p.list("ids"));
-    add_to_playlist(&app, pid, &ids).await?;
+    add_to_playlist(&app, &u.user, pid, &ids).await?;
     Ok(Json(json!({ "Id": Id::Playlist(pid).encode() })))
 }
 
@@ -1670,7 +1674,7 @@ pub async fn playlist_add_items(State(app): S, u: JfUser, Path(id): Path<String>
     let owner: Option<i64> = sqlx::query_scalar("SELECT user_id FROM playlists WHERE id = ?").bind(pid).fetch_optional(&app.db).await?;
     if owner != Some(u.user.id) { return Err(E::denied("Only the playlist owner can edit it.")); }
     let ids = Params::parse(raw.as_deref()).list("ids");
-    add_to_playlist(&app, pid, &ids).await?;
+    add_to_playlist(&app, &u.user, pid, &ids).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1686,7 +1690,8 @@ pub async fn playlist_remove_items(State(app): S, u: JfUser, Path(id): Path<Stri
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn add_to_playlist(app: &App, pid: i64, ids: &[String]) -> R<()> {
+async fn add_to_playlist(app: &App, u: &User, pid: i64, ids: &[String]) -> R<()> {
+    let (music, mut have): (bool, i64) = sqlx::query_as("SELECT music, (SELECT COUNT(*) FROM playlist_items WHERE playlist_id = p.id) FROM playlists p WHERE id = ?").bind(pid).fetch_one(&app.db).await?;
     let mut ord: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(ord), 0) FROM playlist_items WHERE playlist_id = ?").bind(pid).fetch_one(&app.db).await?;
     for raw in ids {
         let pair = match Id::decode(raw) {
@@ -1695,7 +1700,10 @@ async fn add_to_playlist(app: &App, pid: i64, ids: &[String]) -> R<()> {
             Some(Id::Track(id)) => ("track", id),
             _ => continue,
         };
-        ord += 1;
+        // Only what they can open themselves, and songs only among songs.
+        let ok = match pair { ("track", id) => music && fetch_track_row(app, u, id).await?.is_some(), ("movie", id) => !music && crate::catalog::seen(app, u, "t.kind = 'movie' AND t.id", id).await.is_ok(), (_, id) => !music && crate::catalog::seen(app, u, "t.id = (SELECT title_id FROM episodes WHERE id = ?1) AND ?1", id).await.is_ok() };
+        if !ok || have >= if music { 5000 } else { 2000 } { continue; }
+        ord += 1; have += 1;
         sqlx::query("INSERT OR IGNORE INTO playlist_items (playlist_id, ord, kind, item_id) VALUES (?,?,?,?)")
             .bind(pid).bind(ord).bind(pair.0).bind(pair.1).execute(&app.db).await?;
     }

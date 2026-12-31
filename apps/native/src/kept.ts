@@ -52,7 +52,7 @@ let heard = () => {};
 export function attend(a: Api, user: number, then: () => void) {
   api = a; heard = then; const o = `${a.key}:${user}`; if (o !== owner) { owner = o; prefs.set('owner', o); } open(); told(); rest = 0; void send(); go();
   // The old way may never say that it is closed. What is here stays, and the rest comes the new way.
-  const off = a.onMove(() => { rest = 0; if (moving) stop(moving); go(); });
+  const off = a.onMove(() => { rest = 0; void send(); if (moving) stop(moving); go(); });
   return () => { off(); if (api === a) api = null; };
 }
 export function keep(w: Wish, quality: number) {
@@ -101,13 +101,15 @@ async function fetchIt(a: Api, k: Kept) {
   const d = k.d!, me: NonNullable<typeof moving> = (moving = { key: k.key }), to = video(k), on = () => get(k.key)?.step === 'coming';
   try {
     folder(k).create({ intermediates: true, idempotent: true }); let has = to.exists ? to.size : 0;
+    // More than the whole file is not that file: something on the way sent parts of it twice.
+    if (d.size && has > d.size) { to.delete(); has = 0; }
     if (free() < d.size - has + SPARE) { change(k.key, { step: 'failed', error: `There is not enough room on this phone. This needs ${bytes(d.size)}.` }); return; }
     const small = async (path: string, name: string) => { const f = file(k, name); if (f.exists && f.size || !on()) return; try { await File.downloadFileAsync(path, f, { headers: a.headers, idempotent: true }); } catch { try { f.delete(); } catch { /* nothing came */ } } };
     const extras = async () => { for (const [i, s] of d.subs.entries()) if (s.url) await small(a.url(s.url), `sub${i}.vtt`); if (d.poster) await small(a.image(d.poster, 400), 'poster.jpg'); const wide = d.still ?? d.backdrop; if (wide) await small(a.image(wide, 780), 'wide.jpg'); };
     await extras(); if (!on()) return;
     if (has < d.size || !d.size) {
       let last = 0; me.task = DownloadTask.fromSavable({ url: a.url(d.url), fileUri: to.uri, isDirectory: false, resumeData: String(has) }, { onProgress: ({ bytesWritten }) => { if (Date.now() - last > 400) { last = Date.now(); change(k.key, { got: bytesWritten }, false); } } });
-      const done = await me.task.resumeAsync(); has = to.size; if (!done || !on()) { if (get(k.key)) change(k.key, { got: has }); return; }
+      const done = await me.task.resumeAsync(); has = to.exists ? to.size : 0; if (!done || !on()) { if (get(k.key)) change(k.key, { got: has }); return; }
       if (d.size && has !== d.size) throw new Error('It is not all here');
     }
     // What did not come the first time gets another chance.

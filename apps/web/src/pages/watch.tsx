@@ -55,7 +55,7 @@ export default function Watch() {
     const v = player.engine, louder = (by: number) => { v.setVolume(v.volume + by); show(v.volume ? 'volume' : 'mute', `${Math.round(v.volume * 100)}%`); };
     const faster = (d: number) => { if (p.party) return; const r = RATES[Math.min(RATES.length - 1, Math.max(0, RATES.indexOf(p.state.rate) + d))]; p.setRate(r); show('clock', `${r}×`); };
     const key = (e: KeyboardEvent) => {
-      if (typing(e) && e.key !== 'Escape') return;
+      if (typing(e) && (e.key !== 'Escape' || document.querySelector('dialog[open]'))) return;
       const k = e.key.toLowerCase(), on = (e.target as HTMLElement).tagName === 'BUTTON';
       const run: Record<string, () => void> = { ' ': press, k: press, arrowleft: () => skip(-10), arrowright: () => skip(30), j: () => skip(-10), l: () => skip(30), arrowup: () => louder(0.05), arrowdown: () => louder(-0.05), m: () => { show(v.muted ? 'volume' : 'mute'); v.toggleMute(); }, e: () => { if (episodes) setListed(!listed); }, '<': () => faster(-1), '>': () => faster(1), f: () => fullscreen(box.current), n: () => playNext(), s: () => { if (marker) p.seek(marker.end); }, i: details[1], z: () => { toast(fill[0] ? 'The whole picture' : 'Fills the screen'); fill[1](); }, g: () => p.setDelay(p.state.delay - 0.2), h: () => p.setDelay(p.state.delay + 0.2), escape: listed ? () => setListed(false) : back, c: () => void p.setSubtitle(p.state.subtitle ? null : (p.state.session?.subs.find((x) => x.lang === prefs.get('subtitles', '')) ?? p.state.session?.subs[0])?.id ?? null) };
       if (/^\d$/.test(k) && p.state.duration) { e.preventDefault(); wake.poke(); p.seek((p.state.duration * Number(k)) / 10); return; }

@@ -24,7 +24,8 @@ export async function scan(found: (f: Found) => void, stopped: () => boolean) {
 export async function reach(text: string): Promise<Found | null> {
   const t = text.trim().replace(/\/+$/, ''); if (!t) return null;
   if (/^https?:\/\//i.test(t)) return ask(t, 6000);
-  const host = t.split('/')[0], tries = host.includes(':') ? [`http://${host}`, `https://${host}`] : [`http://${host}:${PORT}`, `https://${host}`];
-  for (const r of await Promise.all(tries.map((b) => ask(b, 6000)))) if (r) return r;
+  // Out on the internet the safe way is the one to take, and at home there usually is only the other. All are asked at once, and the first in this order that answers is taken.
+  const host = t.split('/')[0], plain = `http://${host}${host.includes(':') ? '' : `:${PORT}`}`, tries = home(`http://${host}`) ? [plain, `https://${t}`] : [`https://${t}`, plain];
+  for (const r of tries.map((b) => ask(b, 6000))) { const f = await r; if (f) return f; }
   return null;
 }

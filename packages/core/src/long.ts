@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query';
 import { query } from './api.ts';
 import { useApi, type Browse } from './hooks.ts';
@@ -18,6 +18,9 @@ function useLong<T, P extends { total: number; items: T[] }>(key: readonly unkno
   const held = useRef(want); if (!q.isPlaceholderData) held.current = want;
   const total = q.data?.total ?? 0, more: number[] = []; for (let n = Math.max(1, a); n <= z && n * PART < total; n++) more.push(n);
   const rest = useQueries({ queries: more.map((n) => part(held.current, n)) }), get = (n: number) => (n ? rest[more.indexOf(n)]?.data : q.data)?.items;
+  // A part further down that did not come leaves empty places, so it is asked for again for as long as somebody looks at them.
+  const lost = rest.filter((r) => r.error && !r.data && !r.isFetching), latest = useRef(lost); latest.current = lost;
+  useEffect(() => { if (!lost.length) return; const t = setTimeout(() => latest.current.forEach((r) => void r.refetch()), 4000); return () => clearTimeout(t); }, [lost.length, more.join()]);
   return {
     top: q.data, total, isPlaceholderData: q.isPlaceholderData, error: q.error, refetch: q.refetch,
     at: (i) => get(Math.floor(i / PART))?.[i % PART], where: (x) => { for (const n of [0, ...more]) { const i = get(n)?.indexOf(x) ?? -1; if (i >= 0) return n * PART + i; } return -1; },

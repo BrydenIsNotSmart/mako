@@ -12,20 +12,22 @@ static WORK: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(6));
 static FRAMES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
 const HOSTS: &[&str] = &["https://image.tmdb.org/", "https://static.tvmaze.com/", "https://artworks.thetvdb.com/", "https://i.ytimg.com/vi/", "https://cdn-images.dzcdn.net/", "https://e-cdns-images.dzcdn.net/", "https://coverartarchive.org/", "https://images.lidarr.audio/", "https://imagecache.lidarr.audio/", "https://assets.fanart.tv/", "https://a.espncdn.com/i/teamlogos/", "https://a.espncdn.com/combiner/i?img=/guid/"];
 const WIDTHS: &[u32] = &[96, 200, 400, 780, 1280, 1920];
-/// Waits for its turn, so many pictures at once do not take all the memory.
-pub async fn busy() -> R<tokio::sync::SemaphorePermit<'static>> { Ok(WORK.acquire().await?) }
+/// Waits for its turn, so many pictures at once do not take all the memory. Photos from a camera are large, so only two of those go at a time.
+pub async fn busy() -> R<tokio::sync::SemaphorePermit<'static>> { Ok(WORK.acquire_many(3).await?) }
 const MAX_BYTES: usize = 25_000_000;
 
 /// Added to the address of artwork for things that are not on this server. It is only kept for a while.
 pub const PASSING: &str = "#d";
-fn slot(app: &App, src: &str) -> PathBuf { let d = app.cfg.data.join("images"); if src.ends_with(PASSING) { d.join("passing") } else { d }.join(&sha(src)[..32]) }
-/// Once a day, artwork of things people only looked at goes.
+/// An address with something after a question mark is one of any number for the same picture, so those do not stay either.
+fn slot(app: &App, src: &str) -> PathBuf { let d = app.cfg.data.join("images"); if src.ends_with(PASSING) || src.starts_with("http") && src.contains('?') { d.join("passing") } else { d }.join(&sha(src)[..32]) }
+/// Once a day, artwork of things people only looked at goes, and so do sign-ins that nobody uses.
 pub async fn forget_passing(app: std::sync::Arc<App>) {
     loop {
         let d = app.cfg.data.join("images/passing");
         let _ = tokio::task::spawn_blocking(move || for f in std::fs::read_dir(d).into_iter().flatten().flatten() {
             if f.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() > 21 * 86400) { let _ = std::fs::remove_file(f.path()); }
         }).await;
+        let _ = crate::auth::forget_unused(&app).await;
         tokio::time::sleep(std::time::Duration::from_secs(86400)).await;
     }
 }
@@ -99,6 +101,7 @@ async fn original(app: &App, src: &str) -> R<PathBuf> {
     let path = still(app, src, None).await?;
     if path.exists() { return Ok(path); }
     if HOSTS.iter().any(|h| src.starts_with(h)) {
+        if crate::stream::disk(&app.cfg.data).is_some_and(|d| d.free < 1 << 30) { return Err(E(axum::http::StatusCode::INSUFFICIENT_STORAGE, "The server's disk is full.".into())); }
         let b = download(app, src).await.map_err(|_| E::not_found())?;
         write(&path, &b).await?;
         return Ok(path);
@@ -117,14 +120,23 @@ async fn original(app: &App, src: &str) -> R<PathBuf> {
     } else if let Some(id) = src.strip_prefix("rec:").and_then(|i| i.split('.').next()?.parse::<i64>().ok()) {
         sqlx::query_as("SELECT path, duration FROM recordings WHERE id = ? AND path IS NOT NULL").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?
     } else { return Err(E::not_found()); };
+    // One that gave nothing is left alone for a while: every look at the page would cost ffmpeg another try.
+    static NOTHING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+    let blank = || NOTHING.lock().unwrap().get(src).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(600));
+    if blank() { return Err(E::not_found()); }
     let _p = FRAMES.acquire().await?;
-    if path.exists() { return Ok(path); }
-    let tmp = path.with_extension("jpg");
+    if path.exists() { return Ok(path); } if blank() { return Err(E::not_found()); }
+    // A name of its own, because two may be at the same picture.
+    let tmp = path.with_extension(format!("{}.jpg", crate::app::random_id(6)));
     // `thumbnail` picks the most typical of a few frames, which avoids fades and black. Only keyframes are read, and they are
     // shrunk first: whole 4K frames take gigabytes, and a server may have a hundred films to do.
     let ok = tokio::process::Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin"]).args(crate::probe::quick(std::path::Path::new(&file)).await).args(["-threads", "2", "-skip_frame", "nokey", "-ss", &format!("{:.1}", duration * 0.22), "-i", &file, "-map", "0:V:0", "-vf", "scale=1280:-2,thumbnail=8", "-frames:v", "1", "-q:v", "4", "-y"]).arg(&tmp).kill_on_drop(true).status();
     let ok = tokio::time::timeout(std::time::Duration::from_secs(90), ok).await.is_ok_and(|s| s.is_ok_and(|s| s.success()));
-    if !ok || !tmp.exists() { return Err(E::not_found()); }
+    if !ok || !tmp.exists() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        let mut n = NOTHING.lock().unwrap(); if n.len() > 5000 { n.clear(); } n.insert(src.into(), std::time::Instant::now());
+        return Err(E::not_found());
+    }
     tokio::fs::rename(&tmp, &path).await?;
     Ok(path)
 }

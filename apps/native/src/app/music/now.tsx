@@ -44,8 +44,13 @@ function Foot({ panel, pick, open }: { panel: Panel; pick: (p: Panel) => void; o
 }
 /** Where the song is. Fingers drag it; a remote moves it with left and right. */
 function Where() {
-  const C = useC(), m = useMusic(), at = useMusicSecond(), len = m.duration || 1, [f, setF] = useState(false), lit = useRef(false);
-  useRemote((k, n) => { if (TV && lit.current && (k === 'left' || k === 'right')) m.skip((k === 'left' ? -10 : 10) * (n > 8 ? 3 : 1)); });
+  const C = useC(), m = useMusic(), second = useMusicSecond(), len = m.duration || 1, [f, setF] = useState(false), lit = useRef(false), [to, setTo] = useState<number | null>(null), aim = useRef<number | null>(null), wait = useRef<ReturnType<typeof setTimeout>>(undefined), at = to ?? second;
+  // Presses add up, and the music moves once they stop.
+  useRemote((k, n) => {
+    if (!TV || !lit.current || k !== 'left' && k !== 'right') return;
+    aim.current = Math.max(0, Math.min(len - 0.5, (aim.current ?? m.position) + (k === 'left' ? -10 : 10) * (n > 8 ? 3 : 1))); setTo(aim.current); clearTimeout(wait.current); wait.current = setTimeout(() => { m.seek(aim.current!); aim.current = null; setTo(null); }, 400);
+  });
+  const song = m.track?.id; useEffect(() => () => { clearTimeout(wait.current); aim.current = null; setTo(null); }, [song]);
   if (!TV) return <View><Slide at={at / len} go={(x) => m.seek(x * len)} label="Position in the song" text={(x) => clock(x * len)} /><View style={[st.row, { justifyContent: 'space-between', marginTop: -8 }]}><T soft s={12.5}>{clock(at)}</T><T soft s={12.5}>{clock(len)}</T></View></View>;
   return <TVFocusGuideView trapFocusLeft trapFocusRight style={[st.row, { gap: 12 }]}><T w={600} s={13} style={{ minWidth: 36 }}>{clock(at)}</T><Tap onFocus={() => { lit.current = true; setF(true); }} onBlur={() => { lit.current = false; setF(false); }} onPress={() => m.toggle()} accessibilityRole="adjustable" accessibilityLabel="Position in the song" accessibilityValue={{ text: clock(at) }} style={{ flex: 1, height: 26, justifyContent: 'center' }}><View style={{ height: f ? 7 : 5, borderRadius: 9, backgroundColor: '#ffffff2b' }}><View style={{ height: '100%', borderRadius: 9, width: `${Math.min(100, (at / len) * 100)}%`, backgroundColor: C.main }} />{f && <View style={{ position: 'absolute', left: `${Math.min(100, (at / len) * 100)}%`, marginLeft: -9, top: -5.5, width: 18, height: 18, borderRadius: 99, backgroundColor: '#fff' }} />}</View></Tap><T w={600} s={13} soft>{clock(len)}</T></TVFocusGuideView>;
 }

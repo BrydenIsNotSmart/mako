@@ -133,7 +133,8 @@ export function useMini() { const at = usePathname(), t = useMusicState().index 
 export function Around({ children }: { children: ReactNode }) {
   const at = usePathname(), tabs = (useSegments() as string[])[0] === '(tabs)', mini = useMini() && !tabs, safe = useSafeAreaInsets(), floor = mini ? MINI : 0, s = useMusicState(), m = useMusic(), C = useC(); here = at;
   // Leaving with Back would close the app, and the music with it. Asked last of all, so it is set up before any page is there.
-  const [back] = useState(() => BackHandler.addEventListener('hardwareBackPress', () => { const on = m.state.status; if (router.canGoBack() || on !== 'playing' && on !== 'loading') return false; void sound?.aside(); return true; })); useEffect(() => () => back.remove(), []);
+  const player = useRef(m); player.current = m;
+  const [back] = useState(() => BackHandler.addEventListener('hardwareBackPress', () => { const on = player.current.state.status; if (!sound?.aside || router.canGoBack() || on !== 'playing' && on !== 'loading') return false; void sound.aside(); return true; })); useEffect(() => () => back.remove(), []);
   useEffect(() => { if (s.error) toast(s.error); }, [s.error]);
   return <><SafeAreaInsetsContext.Provider value={{ ...safe, bottom: safe.bottom + floor }}><Floor.Provider value={floor}>{children}</Floor.Provider></SafeAreaInsetsContext.Provider>{mini && <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: safe.bottom + 6, backgroundColor: C.deep }}><Mini /></View>}</>;
 }

@@ -112,16 +112,25 @@ function onKey(k as string, times as integer) as boolean
     return k = "OK"
 end function
 sub turn(t as object)
-    t.mine = not t.mine
-    m.grid.slots[m.grid.ix mod m.grid.slots.count()].set(t)
+    mark(t, not t.mine)
+    api("POST", "/live/teams", { "id": t.id, "league": t.league, "follow": t.mine }, onTurned, t)
+end sub
+sub mark(t as object, on as boolean)
+    t.mine = on
+    for i = 0 to m.grid.items.count() - 1
+        s = i mod m.grid.slots.count()
+        if m.grid.items[i].id = t.id and m.grid.shown[s] = i then m.grid.slots[s].set(t)
+    end for
     list = []
     for each x in m.mine
         if x.id <> t.id then list.push(x)
     end for
     if t.mine then list.push(t)
     m.mine = list
-    api("POST", "/live/teams", { "id": t.id, "league": t.league, "follow": t.mine }, onTurned, t)
 end sub
 sub onTurned(res as object, t as object)
-    if not res.ok then toast(res.error)
+    if res.ok then return
+    ' It stays as it was.
+    mark(t, not t.mine)
+    toast(res.error)
 end sub

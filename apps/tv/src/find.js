@@ -37,11 +37,18 @@
       step();
     });
   }
+  /** Whether a name or number only means something at home. */
+  var home = function (h) { return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|[^/]*\.(local|lan|home)(:|$)|[^./:]+(:|$))/i.test(h); };
   function typed() {
-    var t = $('address').value.trim().replace(/\/+$/, ''); if (!t) { $('address').focus(); return; } var host = t.split('/')[0], tries = /^https?:\/\//i.test(t) ? [t] : host.indexOf(':') > 0 ? ['http://' + host, 'https://' + host] : ['http://' + host + ':' + PORT, 'https://' + host];
+    var t = $('address').value.trim().replace(/\/+$/, ''); if (!t) { $('address').focus(); return; }
+    // Out on the internet the safe way comes first, at home the plain one.
+    var host = t.split('/')[0], plain = 'http://' + host + (host.indexOf(':') > 0 ? '' : ':' + PORT), tries = /^https?:\/\//i.test(t) ? [t] : home(host) ? [plain, 'https://' + t] : ['https://' + t, plain];
     $('error').textContent = ''; $('go').textContent = 'Connecting';
-    Promise.all(tries.map(function (b) { return page(b, 7000).then(function (ok) { return ok ? b : about(b, 4000).then(function (i) { return i ? 'old' : ''; }); }); })).then(function (l) {
-      $('go').textContent = 'Connect'; var hit = l.filter(function (b) { return b && b !== 'old'; })[0]; if (hit) { ran++; open(hit); return; }
+    var run = ++ran, asked = tries.map(function (b) { return page(b, 7000).then(function (ok) { return ok ? b : about(b, 4000).then(function (i) { return i ? 'old' : ''; }); }); });
+    // The first in that order that answers is taken, without waiting for the rest.
+    var next = function (i, l) { return i < asked.length ? asked[i].then(function (b) { return b && b !== 'old' ? [b] : next(i + 1, l.concat(b)); }) : l; };
+    Promise.resolve(next(0, [])).then(function (l) {
+      if (run !== ran) return; $('go').textContent = 'Connect'; var hit = l.filter(function (b) { return b && b !== 'old'; })[0]; if (hit) { ran++; open(hit); return; }
       $('error').textContent = l.indexOf('old') >= 0 ? 'That server is too old for this app. Update Mako on it first.' : 'No Mako server answered there. Check the address and try again.';
     });
   }

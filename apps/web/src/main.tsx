@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createBrowserRouter, NavLink, Navigate, Outlet, ScrollRestoration, useLocation, useNavigate, useRouteError, Link } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
-import { Api, ApiError, ApiProvider, MusicProvider, newQueryClient, STYLE, styleOf, useAct, useApi, useMe, useMusic, useServer } from '@mako/core';
+import { Api, ApiError, ApiProvider, forgetAll, MusicProvider, newQueryClient, STYLE, styleOf, useAct, useApi, useMe, useMusic, useServer } from '@mako/core';
 import { Avatar, Bones, Brand, Empty, I, Keys, Loading, Pop, prefs, Problem, Toasts, attempt, wear } from './ui.tsx';
 import { Join, Setup, SignIn } from './pages/gate.tsx';
 import { createMusic, Door, UpdateNote, who } from './platform.tsx';
@@ -37,7 +37,7 @@ const music = createMusic(api);
 /** Signed in or not decides everything, so it is settled before any page is drawn. */
 function Gate() {
   const server = useServer(), me = useMe(), at = useLocation(), [, again] = useState(0), look = me.data?.look, out = me.error instanceof ApiError && me.error.status === 401;
-  useEffect(() => { if (me.data) { wear(styleOf(look)); prefs.set('look', look ?? null); } else if (out) { music.clear(); wear(STYLE); prefs.set('look', null); } }, [!!me.data, look, out]);
+  useEffect(() => { if (me.data) { wear(styleOf(look)); prefs.set('look', look ?? null); } else if (out) { music.leave(); forgetAll(queries); wear(STYLE); prefs.set('look', null); } }, [!!me.data, look, out]);
   if (server.error) return <Problem error={server.error} retry={() => void server.refetch()} />;
   if (!server.data || me.isLoading) return <Loading />;
   if (server.data.setup || prefs.get('setup', 0)) return <Setup server={server.data} done={() => again((n) => n + 1)} />;
@@ -79,7 +79,7 @@ function Shell() {
           <Link to="/link" onClick={close}><I n="tv" />Sign in a TV</Link>
           {me.admin && <Link to="/settings" onClick={close}><I n="gear" />Server settings</Link>}
           <button className="mouse-only" onClick={() => { close(); setKeys(true); }}><I n="keyboard" />Keyboard shortcuts</button>
-          <button onClick={() => { tunes.clear(); attempt(a.post('/logout').then(async () => { queries.clear(); go('/'); await fresh('me'); })); }}><I n="out" />Sign out</button>
+          <button onClick={() => { tunes.leave(); attempt(a.post('/logout').then(async () => { queries.clear(); go('/'); await fresh('me'); })); }}><I n="out" />Sign out</button>
         </>}</Pop>
       </div>
     </header>

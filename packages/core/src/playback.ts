@@ -49,6 +49,7 @@ export class Playback implements EngineEvents {
   private api: Api; private caps: Caps; private prefs: Prefs;
   private listeners = new Set<() => void>(); private run = 0; private mode = ''; private burn?: number; /** The picture subtitle has to be drawn in by the server after all */ private drawn = false; private audio?: number; private cues: Cue[] = [];
   private win: (AirWindow & { at: number }) | null = null; /** How far behind the newest moment a player sits when it is as live as it gets. */ private rest = 10; /** Watching live: nobody paused or went back since. */ private follow = false; private ticker?: ReturnType<typeof setInterval>; private since = 0;
+  /** Where it was asked to begin, and whether it ever did. Until then nobody knows where this person stopped. */ private from?: number; private begun = false; /** Counts the subtitles that were asked for: only the last ones count. */ private asksub = 0;
   private pinger?: ReturnType<typeof setInterval>; private seeker?: ReturnType<typeof setTimeout>; private guard?: ReturnType<typeof setTimeout>; private retries = 0; private started = false; private want = true;
   constructor(api: Api, caps: Caps, prefs: Prefs) { this.api = api; this.caps = caps; this.prefs = prefs; this.state = { ...IDLE, quality: prefs.get('quality', 0) }; }
   /* How well it goes. Counted anew for every stream the server makes. */
@@ -64,14 +65,14 @@ export class Playback implements EngineEvents {
   private set(p: Partial<PlayState>) { this.state = { ...this.state, ...p }; for (const l of this.listeners) l(); }
 
   /** `start` undefined resumes where this person stopped. */
-  open(item: Item, start?: number) { if (vigil.led) { vigil.led = false; vigil.alone++; } else woken(); void this.close(); this.mode = ''; this.off ??= this.api.onMove?.(() => this.moveOn()); this.burn = undefined; this.drawn = false; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = this.cut = 0; this.plain = false; this.want = true; this.set({ ...IDLE, quality: this.state.quality, sleep: this.state.sleep, /* Whoever watches a show faster wants the next one like that too. */ rate: item.kind === 'channel' || this.party ? 1 : this.state.rate, item, position: start ?? 0 }); return this.begin(start); }
+  open(item: Item, start?: number) { if (vigil.led) { vigil.led = false; vigil.alone++; } else woken(); void this.close(); this.mode = ''; this.off ??= this.api.onMove?.(() => this.moveOn()); this.burn = undefined; this.drawn = false; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = this.cut = 0; this.plain = false; this.want = true; this.begun = false; this.from = start; this.set({ ...IDLE, quality: this.state.quality, sleep: this.state.sleep, /* Whoever watches a show faster wants the next one like that too. */ rate: item.kind === 'channel' || this.party ? 1 : this.state.rate, item, position: start ?? 0 }); return this.begin(start); }
   private async begin(start?: number, /** Live only: what was shown already and should not come again. */ seen?: number): Promise<void> {
-    const run = ++this.run, item = this.state.item; clearTimeout(this.seeker); this.stray = null; this.target = null; if (!item) return;
+    const run = ++this.run, item = this.state.item; clearTimeout(this.seeker); this.unwind(); this.asksub++; this.stray = null; this.target = null; if (!item) return;
     const old = this.state.session, { stalls, errors } = this.measured;
     // What this stream still has to say has to arrive before it is gone.
     const said = old && `${stalls} ${errors}` !== this.told ? this.ping() : null;
     this.stalls = this.stalled = this.stuck = 0; this.errors = this.carried; this.carried = 0; this.startup = null; this.asked = Date.now(); this.told = '0 0';
-    this.started = false; this.engine.stop(); this.set({ status: 'loading', error: '' });
+    this.started = false; this.engine.stop(); this.set({ status: 'loading', error: '', loadingSubs: false });
     // The old stream goes first: some TV providers allow only one connection.
     await Promise.race([this.leaving, new Promise((r) => setTimeout(r, 2000))]);
     if (said) await Promise.race([said, new Promise((r) => setTimeout(r, 1500))]);
@@ -81,8 +82,8 @@ export class Playback implements EngineEvents {
       const s = await this.api.play({ ...item, start, seen: item.kind === 'channel' ? seen ?? 0 : undefined, caps: this.prefs.get(STEREO, false) || this.plain ? { ...this.caps, surround: false } : this.caps, mode: this.mode, audio: this.audio, lang: this.prefs.get('audio', ''), burn: this.engine.picture && !this.drawn ? undefined : this.burn, quality: this.state.quality });
       if (run !== this.run) { void this.api.delete(`/play/${s.id}`).catch(() => {}); return; }
       if (this.burn !== undefined && !this.drawn && this.engine.picture && s.mode !== 'direct') { this.drawn = true; this.state.session = s; return this.begin(start, seen); }
-      this.set({ session: s, duration: s.duration, position: s.start, seeking: null, behind: 0 });
-      this.since = s.start; clearInterval(this.ticker); this.follow = !!s.live && start === undefined;
+      this.begun = true; this.set({ session: s, duration: s.duration, position: s.start, seeking: null, behind: 0 });
+      this.since = s.start; this.follow = !!s.live && start === undefined;
       // The tuner needs a few seconds before it knows how good the signal is.
       if (s.live) { this.set({ signal: s.signal ?? null }); setTimeout(() => { if (run === this.run && !s.signal) void this.ping(); }, 5_000); }
       if (s.window) { this.heard(s.window); this.ticker = setInterval(() => this.tick(), 1000); }
@@ -90,10 +91,11 @@ export class Playback implements EngineEvents {
       if (this.burn !== undefined && !this.drawn) this.engine.picture?.(this.burn);
       if (this.want) this.engine.play();
       this.engine.rate(this.state.rate);
-      clearInterval(this.pinger); this.pinger = setInterval(() => this.ping(), 10_000);
-      this.steps = this.still = 0; this.spot = NaN; clearInterval(this.watcher); this.watcher = setInterval(() => this.watch(), 1000);
-      clearTimeout(this.guard); this.guard = setTimeout(() => { if (run === this.run && !this.started && this.state.status === 'loading') this.failed(false); }, 45_000);
-      if (this.burn === undefined && !this.cues.length) this.autoSubtitle(s);
+      this.pinger = setInterval(() => this.ping(), 10_000);
+      this.steps = this.still = 0; this.spot = NaN; this.watcher = setInterval(() => this.watch(), 1000);
+      this.guard = setTimeout(() => { if (run === this.run && !this.started && this.state.status === 'loading') this.failed(false); }, 45_000);
+      // What somebody chose while this was on its way is read from the new stream: the old one is gone, and its subtitles with it.
+      if (this.burn === undefined && !this.cues.length) { const on = this.state.subtitle; if (on && s.subs.some((x) => x.id === on && x.text)) void this.setSubtitle(on, false); else { if (on) this.set({ subtitle: null }); this.autoSubtitle(s); } }
     } catch (e) {
       if (run !== this.run) return;
       // A server that restarts is back in a moment, and so is a phone between two networks.
@@ -104,12 +106,14 @@ export class Playback implements EngineEvents {
       this.set({ status: 'error', session: null, seeking: null, error: e instanceof ApiError ? e.message : 'Playback could not start.' });
     }
   }
+  /** What runs by the clock belongs to one stream, and stops with it. */
+  private unwind() { clearInterval(this.watcher); clearInterval(this.pinger); clearInterval(this.ticker); clearTimeout(this.guard); }
   /** The stream before this one, on its way out. */ private leaving: Promise<unknown> = Promise.resolve();
   /** Resolves once the server knows where this stopped. */
   close(): Promise<unknown> {
     // Kept until here, or the next one would start by itself after all.
     const sleep = this.state.sleep === 'end' && this.state.status === 'ended' ? null : this.state.sleep;
-    this.run++; this.off?.(); this.off = undefined; this.stray = null; clearInterval(this.watcher); clearInterval(this.pinger); clearInterval(this.ticker); clearTimeout(this.seeker); clearTimeout(this.guard);
+    this.run++; this.off?.(); this.off = undefined; this.asksub++; this.stray = null; this.unwind(); clearTimeout(this.seeker);
     const s = this.state.session;
     // Before the engine stops, because it forgets what it counted.
     const told = this.ping(); this.engine?.stop(); this.stuck = 0;
@@ -246,7 +250,7 @@ export class Playback implements EngineEvents {
   get wants() { return this.want; }
 
   /* What people do */
-  toggle() { woken(); if (this.state.asking) this.set({ asking: false }); if (this.state.status === 'error') { this.mode = ''; this.retries = 0; void this.begin(this.state.item?.kind === 'channel' ? undefined : this.state.position); } else if (this.state.status === 'ended') this.seek(0); else if (this.state.status === 'paused' || !this.want) this.play(); else this.pause(); }
+  toggle() { woken(); if (this.state.asking) this.set({ asking: false }); if (this.state.status === 'error') { this.mode = ''; this.retries = 0; void this.begin(this.state.item?.kind === 'channel' ? undefined : this.begun ? this.state.position : this.from); } else if (this.state.status === 'ended') this.seek(0); else if (this.state.status === 'paused' || !this.want) this.play(); else this.pause(); }
   play() { this.want = true; this.engine.play(); this.did('play'); }
   pause() { this.settle(); this.want = false; this.follow = false; this.engine.pause(); if (this.state.status !== 'error') this.set({ status: 'paused' }); this.did('pause'); }
   skip(by: number) {
@@ -308,22 +312,22 @@ export class Playback implements EngineEvents {
     if (pick) void this.setSubtitle(pick.id, false);
   }
   async setSubtitle(id: string | null, remember = true) {
-    const s = this.state.session; if (!s) return;
+    const s = this.state.session; if (!s) return; const n = ++this.asksub, mine = () => n === this.asksub;
     const sub: SubTrack | undefined = s.subs.find((x) => x.id === id);
     if (remember) this.prefs.set('subtitles', sub?.lang ?? null);
     const own = s.mode === 'direct' && !!this.engine.picture, wasBurned = this.burn !== undefined && !own;
     this.cues = []; this.burn = sub && !sub.text ? sub.index : undefined;
-    this.set({ subtitle: sub ? sub.id : null });
+    this.set({ subtitle: sub ? sub.id : null, loadingSubs: false });
     if (own) this.engine.picture!(this.burn ?? null); else this.drawn = false;
-    if (wasBurned || (this.burn !== undefined && !own)) { this.again(); if (!sub?.text) return; }
+    if (wasBurned || (this.burn !== undefined && !own)) { this.again(); return; }
     if (!sub?.url) return;
     this.set({ loadingSubs: true });
     try {
       const r = await fetch(this.api.url(sub.url)); if (!r.ok) throw new Error();
       const cues = parseVtt(await r.text());
-      if (this.state.subtitle === id) this.cues = cues;
-    } catch { if (this.state.subtitle === id) this.set({ subtitle: null }); }
-    finally { this.set({ loadingSubs: false }); }
+      if (mine()) this.cues = cues;
+    } catch { if (mine()) this.set({ subtitle: null }); }
+    finally { if (mine()) this.set({ loadingSubs: false }); }
   }
   get captions(): Cue[] { return this.cues.length ? cuesAt(this.cues, this.state.position - this.state.delay) : []; }
   setDelay(s: number) { this.set({ delay: Math.max(-30, Math.min(30, Math.round(s * 10) / 10)) }); }

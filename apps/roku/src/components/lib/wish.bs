@@ -15,7 +15,7 @@ sub fulfil()
     opened()
     if m.top.dialog <> invalid then m.top.dialog.close = true
     media = lcase(w.media)
-    kinds = { movie: "movie", shortformvideo: "movie", tvspecial: "movie", episode: "episode", series: "show", season: "show", livefeed: "channel", sportsevent: "channel" }
+    kinds = { movie: "movie", shortformvideo: "movie", tvspecial: "movie", episode: "episode", series: "show", season: "show", live: "channel", livefeed: "channel", sportsevent: "channel" }
     kind = kinds[media]
     id = w.id
     at = instr(1, id, "-")
@@ -26,7 +26,8 @@ sub fulfil()
     if kind = invalid or id = "" or (kind <> "channel" and val(id, 10) <= 0)
         lost()
     else if kind = "channel"
-        if m.global.me.hasLive = true then showPage("Live", { ch: id, linked: true }) else lost()
+        me = m.global.me
+        if me.hasLive = true and (me.live = true or me.admin = true) then showPage("Live", { ch: id, linked: true }) else lost()
     else if kind = "episode" or kind = "recording"
         watch(kind, id)
     else

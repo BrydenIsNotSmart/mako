@@ -12,12 +12,12 @@ export function useNear(name: string, count: number, on = true, ways?: Ref<Ways>
   const box = useRef<HTMLDivElement>(null), list = useRef<HTMLElement>(null), [size, setSize] = useState<Size | null>(() => { const k = known.get(name); return k?.wide === innerWidth ? k : null; }), all = !on || count <= 60;
   const [range, setRange] = useState<[number, number]>([0, 60]), a = all ? 0 : Math.min(range[0], Math.max(0, count - 1)), b = all ? count : Math.min(count, range[1]);
   const now = useRef({ size, a, b, count }), /** What is at the top of the screen, and which part of its row is above it */ place = useRef<[number, number] | null>(null); now.current = { size, a, b, count };
-  const look = () => {
+  const look = (/** Not while React is drawing: it does the same by itself then. */ early = false) => {
     const { size: s, a, b, count } = now.current, e = box.current; if (!s || !e) return;
     const top = -e.getBoundingClientRect().top, row = (y: number) => Math.floor(y / s.high); place.current = top > s.high / 2 ? [row(top) * s.cols, top / s.high - row(top)] : null; const first = Math.max(0, row(top - AHEAD) & ~1) * s.cols, last = Math.min(count, ((row(top + innerHeight + AHEAD) | 1) + 1) * s.cols); if (first === a && last === b) return;
     const bare = Math.max(0, row(top)) * s.cols < a || Math.min(count, (row(top + innerHeight) + 1) * s.cols) > b, set = () => setRange([Math.min(first, Math.max(0, count - 1)), Math.max(last, first + s.cols)]);
     // After a jump there would be nothing on the screen for a moment.
-    if (bare) flushSync(set); else set();
+    if (bare && !early) flushSync(set); else set();
   };
   useLayoutEffect(() => {
     if (all) return; const e = list.current!, wrap = box.current!;
@@ -31,7 +31,7 @@ export function useNear(name: string, count: number, on = true, ways?: Ref<Ways>
     measure(); let raf = 0; const roll = () => look(), sized = new ResizeObserver(() => { const keep = place.current; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { measure(keep); look(); }); }); sized.observe(wrap);
     addEventListener('scroll', roll, { passive: true }); return () => { cancelAnimationFrame(raf); sized.disconnect(); removeEventListener('scroll', roll); };
   }, [all, name]);
-  useLayoutEffect(() => { if (!all) look(); }, [all, count, size]);
+  useLayoutEffect(() => { if (!all) look(true); }, [all, count, size]);
   const node = (i: number) => (list.current?.children[i - now.current.a] as HTMLElement | undefined);
   useImperativeHandle(ways, () => ({
     top() { const e = box.current, s = now.current.size ?? known.get(name); if (!e || !s) return 0; return Math.max(0, Math.floor((90 - e.getBoundingClientRect().top + s.high * 0.1) / s.high)) * s.cols + s.cols - 1; },

@@ -71,14 +71,20 @@ pub struct Holds { #[serde(default)] kind: String, #[serde(default)] id: i64 }
 /// Your own first, then those of others here. With a film or an episode, says which of yours have it.
 pub async fn list(State(app): S, u: User, Query(q): Query<Holds>) -> R<Json<Value>> {
     let all: Vec<List> = sqlx::query_as(&format!("{LISTS} WHERE l.music = 0 AND (l.user_id = ?1 OR l.shared) ORDER BY l.user_id != ?1, l.updated DESC")).bind(u.id).fetch_all(&app.db).await?;
+    // Only what the list of lists shows. Reading everything about thousands of films and episodes would take most of a second.
+    let rows: Vec<(i64, String, i64, Option<String>, i64)> = sqlx::query_as(&format!("SELECT i.playlist_id, i.kind, i.item_id, t.poster, CASE WHEN COALESCE(e.runtime, t.runtime, 0) > 0 THEN COALESCE(e.runtime, t.runtime)
+            ELSE CAST(ROUND(COALESCE((SELECT duration FROM files WHERE i.kind = 'episode' AND episode_id = e.id LIMIT 1), (SELECT duration FROM files WHERE i.kind = 'movie' AND title_id = t.id LIMIT 1), 0) / 60.0) AS INTEGER) END
+        FROM playlist_items i LEFT JOIN episodes e ON i.kind = 'episode' AND e.id = i.item_id JOIN titles t ON t.id = CASE i.kind WHEN 'movie' THEN i.item_id ELSE e.title_id END
+        WHERE i.playlist_id IN (SELECT id FROM playlists l WHERE l.music = 0 AND (l.user_id = {} OR l.shared)) AND {} ORDER BY i.playlist_id, i.ord, i.id", u.id, u.sees())).fetch_all(&app.db).await?;
+    let mut by: std::collections::HashMap<i64, Vec<_>> = Default::default(); for r in rows { by.entry(r.0).or_default().push(r); }
     let mut out = vec![];
     for l in all {
-        let items = items(&app, &u, &format!("p{}", l.id)).await?;
+        let items = by.remove(&l.id).unwrap_or_default();
         // A list of which this person may see nothing is not worth a place.
         if items.is_empty() && l.user_id != u.id { continue; }
-        let mut art: Vec<&String> = vec![]; for i in &items { if let Some(p) = &i.poster && !art.contains(&p) { art.push(p); } if art.len() == 4 { break; } }
-        let mut v = l.json(&u); v["count"] = json!(items.len()); v["minutes"] = json!(items.iter().map(Item::mins).sum::<i64>()); v["art"] = json!(art);
-        v["holds"] = json!(items.iter().any(|i| i.kind == q.kind && i.item_id == q.id)); out.push(v);
+        let mut art: Vec<&String> = vec![]; for i in &items { if let Some(p) = &i.3 && !art.contains(&p) { art.push(p); } if art.len() == 4 { break; } }
+        let mut v = l.json(&u); v["count"] = json!(items.len()); v["minutes"] = json!(items.iter().map(|i| i.4).sum::<i64>()); v["art"] = json!(art);
+        v["holds"] = json!(items.iter().any(|i| i.1 == q.kind && i.2 == q.id)); out.push(v);
     }
     Ok(Json(json!(out)))
 }

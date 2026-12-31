@@ -71,6 +71,9 @@ pub struct News { pub n: u64, /// loaded, playing, paused, waiting, ended, faile
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Stats { buffer: f64, bandwidth: f64, dropped: u64, frames: u64, width: u32, height: u32, fps: f64, decoder: String }
 
+/// mpv refuses to start when numbers have a comma in them. GTK sets what the person uses while it starts, so this comes after that, and only once:
+/// later on other threads read it.
+pub fn points() { static ONCE: std::sync::Once = std::sync::Once::new(); ONCE.call_once(|| { /* SAFETY: `main` calls this on the window's thread, before there is a page or a player. */ #[cfg(unix)] unsafe { libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr()); } }); }
 /// One mpv. The video has one, and the music has another.
 pub struct Core { pub lib: &'static Lib, pub h: Handle }
 // SAFETY: mpv's handle may be used from any thread.
@@ -80,8 +83,7 @@ impl Core {
     /// `watch` are the properties whose changes wake up `wait_event`.
     pub fn new(options: &[(&str, &str)], watch: &[&str]) -> Option<Core> {
         let lib = lib()?;
-        // SAFETY: called before other threads use the locale. mpv refuses to start when numbers have a comma in them.
-        #[cfg(unix)] unsafe { libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr()); }
+        points();
         let h = unsafe { (lib.create)() }; if h.is_null() { return None; }
         // An option this version does not know is not worth failing for.
         for (k, v) in BASE.iter().chain(options).chain(if cfg!(feature = "drive") { &[("ao", "null")][..] } else { &[] }) { unsafe { (lib.set_option_string)(h, c(k).as_ptr(), c(v).as_ptr()); } }
@@ -144,14 +146,15 @@ impl Player {
     fn obey(&self, o: Order) {
         match o {
             Order::Load { n, url, hls, live, start, track, paused } => {
-                { let mut x = self.now.lock().unwrap(); *x = Now { n, ..Default::default() }; }
+                // The lock is held until mpv's own number is known, or news about the one before would pass for news about this one.
+                let mut x = self.now.lock().unwrap(); *x = Now { n, ..Default::default() };
                 // The list of a stream that is still being made looks like a live one, which players join near its end.
                 self.set("demuxer-lavf-o", if hls { "live_start_index=0,http_persistent=1" } else { "" });
                 self.set("start", &if live || start < 0.1 { "none".into() } else { format!("{start:.3}") });
                 self.set("aid", &track.map(|t| (t + 1).to_string()).unwrap_or("auto".into())); self.set("sid", "no");
                 self.set("pause", if paused { "yes" } else { "no" }); self.set("speed", "1");
                 self.run(&["loadfile", &url, "replace"]);
-                if let Some(e) = self.num("playlist/0/id") { self.now.lock().unwrap().entry = e as i64; }
+                if let Some(e) = self.num("playlist/0/id") { x.entry = e as i64; }
             }
             Order::Stop => { *self.now.lock().unwrap() = Now::default(); self.run(&["stop"]); }
             Order::Play => self.set("pause", "no"), Order::Pause => self.set("pause", "yes"),
@@ -171,10 +174,12 @@ impl Player {
             let (id, entry, reason, why) = self.wait(if self.now.lock().unwrap().n == 0 { 30.0 } else { 0.2 }); let mut look = id == 0;
             match id {
                 1 => return,
-                6 => { let mut x = self.now.lock().unwrap(); x.on = true; if x.entry == 0 { x.entry = entry; } }
-                8 => { let n = { let mut x = self.now.lock().unwrap(); x.loaded = true; x.n }; news(News { n, what: "loaded", length: self.num("duration").unwrap_or(0.0), ..Default::default() }); look = true; }
+                6 => { let mut x = self.now.lock().unwrap(); if x.entry == 0 { x.entry = entry; } if x.entry == entry { x.on = true; } }
+                8 => { let n = { let mut x = self.now.lock().unwrap(); if !x.on { continue; } x.loaded = true; x.n }; news(News { n, what: "loaded", length: self.num("duration").unwrap_or(0.0), ..Default::default() }); look = true; }
                 7 => {
-                    let x = self.now.lock().unwrap();
+                    let mut x = self.now.lock().unwrap();
+                    // It led somewhere else, which gets a number of its own.
+                    if reason == 5 && x.entry == entry { x.entry = 0; }
                     if reason == 4 && x.entry == entry && x.n > 0 {
                         let (n, gone) = (x.n, x.loaded); drop(x); *self.now.lock().unwrap() = Now::default(); news(News { n, what: "failed", gone, why, ..Default::default() });
                     }

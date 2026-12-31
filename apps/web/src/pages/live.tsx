@@ -34,9 +34,9 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const air = useAir(p, epg, item?.id === ch?.id ? ch?.guide ?? 0 : 0); useHue(useAirHue(epg, ch?.guide ?? 0, air)); useWeakSignal(p, toast);
   const tune = (c: Channel) => { if (c.id === p.state.item?.id && p.state.status !== 'error') { if (p.state.behind > 6) p.goLive(); return; } back.current = id; setId(c.id); void p.open({ kind: 'channel', id: c.id }); const r = [c.id, ...recents.filter((x) => x !== c.id)].slice(0, 30); setRecents(r); prefs.set('recents', r); };
   const zap = (d: number) => { const at = list.findIndex((c) => c.id === id); if (list.length) tune(list[(at + d + list.length) % list.length]); };
-  useEffect(() => { const c = q.get('ch') && lineup.byId.get(q.get('ch')!); if (c) { tune(c); guide.current?.reveal(c.id, false); setQ({}, { replace: true }); } }, [q]);
+  useEffect(() => { const c = q.get('ch') && lineup.byId.get(q.get('ch')!); if (c) { tune(c); guide.current?.reveal(c.id, false); } if (q.get('ch')) setQ({}, { replace: true }); }, [q]);
   const left = useRef({ ch, epg }); left.current = { ch, epg };
-  useEffect(() => { taken(); const on = p.state.item?.id === ch?.id && p.state.status !== 'idle'; if (on) { if (player.engine.paused && p.wants) player.engine.play(); } else if (ch && !q.get('ch')) void p.open({ kind: 'channel', id: ch.id }); return () => { if (!left.current.ch || !keepOn({ player, ...left.current })) void p.close(); }; }, []);
+  useEffect(() => { taken(); const on = p.state.item?.id === ch?.id && p.state.status !== 'idle'; if (on) { if (player.engine.paused && p.wants) player.engine.play(); } else if (ch && !lineup.byId.has(q.get('ch') ?? '')) void p.open({ kind: 'channel', id: ch.id }); return () => { if (!left.current.ch || !keepOn({ player, ...left.current })) void p.close(); }; }, []);
   // A number typed on the keyboard is a channel, once nothing more comes.
   const typed = digits ? lineup.channels.find((c) => c.num === Number(digits)) : undefined;
   useEffect(() => { if (!digits) return; const t = setTimeout(() => { setDigits(''); if (typed) { tune(typed); guide.current?.reveal(typed.id, false); } }, 1500); return () => clearTimeout(t); }, [digits]);
@@ -60,9 +60,13 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   });
   const late = !!air?.behind;
   useEffect(() => { const g = guide.current; if (g) { g.air = air && late ? { from: air.from, edge: air.edge, position: air.position } : null; g.refresh(); } }, [late, air && Math.floor(air.position / 15)]);
+  // There can be hundreds of these, and the rest of the page is drawn every second.
+  const chips = useMemo(() => {
+    const isF = (f: Filter) => filter.type === f.type && (f.type !== 'group' || filter.type !== 'group' || f.group === filter.group), pick = (f: Filter) => { setFilter(f); prefs.set('filter', f); };
+    const chip = (f: Filter, name: string, n?: number) => <button key={f.type === 'group' ? `group:${name}` : f.type} className="chip" aria-pressed={isF(f)} onClick={() => pick(f)}>{name}{n !== undefined && <small>{n}</small>}</button>;
+    return <Chips label="Channels">{chip({ type: 'all' }, 'All', lineup.channels.length)}{favorites.length > 0 && chip({ type: 'favorites' }, 'Favorites', favorites.length)}{recents.length > 0 && chip({ type: 'recent' }, 'Recent')}{lineup.groups.length > 1 && lineup.groups.map((g) => chip({ type: 'group', group: g.name }, g.name, g.count))}</Chips>;
+  }, [lineup, favorites.length, recents.length > 0, filter]);
   if (!ch) return <Empty title="No channels"><p>The sources that are connected have no channels in them.</p></Empty>;
-  const isF = (f: Filter) => filter.type === f.type && (f.type !== 'group' || filter.type !== 'group' || f.group === filter.group), pick = (f: Filter) => { setFilter(f); prefs.set('filter', f); };
-  const chip = (f: Filter, name: string, n?: number) => <button key={name} className="chip" aria-pressed={isF(f)} onClick={() => pick(f)}>{name}{n !== undefined && <small>{n}</small>}</button>;
   const playing = status === 'playing' || (status === 'loading' && !held) || seeking !== null;
   return <div ref={page} className={`live-page${theater ? ' theater' : ''}${tall && !theater ? ' full-guide' : ''}`}>
     {!theater && <LiveTabs now="guide" />}
@@ -85,7 +89,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
       <OnAir ch={ch} epg={epg} air={air} favorite={favorites.includes(ch.id)} recorded={recorded} open={(x) => setInfo({ c: ch, p: x })} />
     </div>
     <div className={`guide${over ? ' shown' : ''}`}>
-      <div className="filters"><Chips label="Channels">{chip({ type: 'all' }, 'All', lineup.channels.length)}{favorites.length > 0 && chip({ type: 'favorites' }, 'Favorites', favorites.length)}{recents.length > 0 && chip({ type: 'recent' }, 'Recent')}{lineup.groups.length > 1 && lineup.groups.map((g) => chip({ type: 'group', group: g.name }, g.name, g.count))}</Chips>
+      <div className="filters">{chips}
         {lineup.guided < lineup.channels.length && lineup.guided > 0 && <label className="check wide" title="Only channels that have a schedule"><input type="checkbox" className="tick" checked={guided} onChange={(e) => { setGuided(e.target.checked); prefs.set('guided', e.target.checked); }} />With guide</label>}
         <button className="icon-btn wide" onClick={() => { setTall(!tall); prefs.set('tall', !tall); }} aria-pressed={tall} aria-label="Taller guide" title="Taller guide (G)"><I n="expand" /></button></div>
       {!list.length && <div className="none"><h3>Nothing here</h3><p>{filter.type === 'favorites' ? 'Press the heart on a channel to keep it here.' : 'No channels match.'}</p></div>}

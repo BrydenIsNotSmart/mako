@@ -89,8 +89,8 @@ sub obey(o as object)
         end if
         p.callFunc("seekTo", at)
     end if
-    if what = "sub" then p.callFunc("setSubtitle", pick(o.id = invalid, "", o.id), true)
-    if what = "audio" then p.callFunc("setAudio", o.id)
+    if what = "sub" and p.session <> invalid then p.callFunc("setSubtitle", pick(o.id = invalid, "", o.id), true)
+    if what = "audio" and p.session <> invalid then p.callFunc("setAudio", o.id)
 end sub
 ' A press goes the way it would from the real remote: panel, tabs, screen, and then the app.
 sub touch(k as string)

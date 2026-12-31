@@ -54,8 +54,13 @@ object Light : ViewTreeObserver.OnGlobalFocusChangeListener, ViewTreeObserver.On
   var wanted = false
   fun start(a: Activity) {
     val v = a.window.decorView; if (root.get() === v) return
-    root.get()?.viewTreeObserver?.let { if (it.isAlive) { it.removeOnGlobalFocusChangeListener(this); it.removeOnPreDrawListener(this) } }
+    stop()
     root = WeakReference(v); v.viewTreeObserver.addOnGlobalFocusChangeListener(this); v.viewTreeObserver.addOnPreDrawListener(this); onGlobalFocusChanged(null, v.findFocus())
+  }
+  /** Lets go of the screen it was on, which would stay in memory otherwise. */
+  fun stop() {
+    root.get()?.viewTreeObserver?.let { if (it.isAlive) { it.removeOnGlobalFocusChangeListener(this); it.removeOnPreDrawListener(this) } }
+    off(); landed = null; root = WeakReference(null)
   }
   fun nowAt(x: Float) { if (x != now) { now = x; landed = null } }
 

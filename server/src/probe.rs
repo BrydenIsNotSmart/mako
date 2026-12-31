@@ -76,7 +76,7 @@ async fn index(path: &Path) -> std::io::Result<(bool, bool)> {
 pub const NET: &str = "http,https,tcp,tls,crypto,udp,rtp,rtsp,hls,data";
 pub fn net_args(ua: &str, referer: &str) -> Vec<String> {
     let mut a: Vec<String> = ["-protocol_whitelist", NET].map(String::from).into();
-    if !ua.is_empty() { a.extend(["-user_agent".into(), ua.into()]); }
+    if !ua.is_empty() { a.extend(["-user_agent".into(), ua.replace(['\r', '\n'], "")]); }
     if !referer.is_empty() { a.extend(["-headers".into(), format!("Referer: {}\r\n", referer.replace(['\r', '\n'], ""))]); }
     a
 }

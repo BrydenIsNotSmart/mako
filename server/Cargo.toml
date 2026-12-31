@@ -1,6 +1,6 @@
 [package]
 name = "mako-server"
-version = "0.13.0"
+version = "0.13.1"
 edition = "2024"
 license = "AGPL-3.0-only"
 rust-version = "1.90"
@@ -26,7 +26,7 @@ instant-acme = { version = "0.8", default-features = false, features = ["hyper-r
 mdns-sd = "0.23"
 mime_guess = "2"
 notify = "8"
-quick-xml = "0.38"
+quick-xml = "0.41"
 rand = "0.9"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 regex = "1"

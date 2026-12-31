@@ -122,13 +122,15 @@ pub async fn remove(State(app): S, u: User, P(id): P<i64>) -> R<Json<Value>> {
 pub struct Account { key: String, #[serde(default)] user: String, #[serde(default)] password: String }
 /// Tries a key and an account before they are kept. An empty key turns it off.
 pub async fn check(State(app): S, _: Admin, Json(b): Json<Account>) -> R<Json<Value>> {
-    let mut c = app.settings(); let (key, user) = (b.key.trim().to_string(), b.user.trim().to_string());
+    let c = app.settings(); let (key, user) = (b.key.trim().to_string(), b.user.trim().to_string());
     // The key is never shown again, so leaving it empty next to a name means the one that is there.
     let key = if key.is_empty() && !user.is_empty() { c.subs_key.clone() } else { key };
     if !key.is_empty() {
         ask(&app, &key, Method::GET, &base(), "/subtitles", &[("languages", "en".into()), ("tmdb_id", "603".into())], None, None).await?;
         if !user.is_empty() { login(&app, &key, &user, &b.password).await?; }
     }
+    // Read again: asking took a while, and something else may have been changed since.
+    let _one = app.saving.lock().await; let mut c = app.settings();
     c.subs_user = if key.is_empty() { String::new() } else { user }; c.subs_password = if c.subs_user.is_empty() { String::new() } else { b.password }; c.subs_key = key;
     app.save_settings(c).await?; *app.subtitles.token.lock().unwrap() = None;
     Ok(Json(json!({})))

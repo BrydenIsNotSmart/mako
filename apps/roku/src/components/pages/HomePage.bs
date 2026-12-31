@@ -25,6 +25,7 @@ sub reload()
     load()
 end sub
 sub load()
+    if m.home <> invalid then m.before = m.home
     m.home = invalid
     me = m.global.me
     m.live = me.hasLive = true and (me.live = true or me.admin = true)
@@ -39,6 +40,8 @@ sub onHome(res as object, ctx as dynamic)
             m.top.getScene().callFunc("opened")
             middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
         end if
+        ' What is on the screen stays, and what is on now goes on changing in it.
+        if m.home = invalid then m.home = m.before
         return
     end if
     m.home = res.data

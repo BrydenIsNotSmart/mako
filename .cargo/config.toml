@@ -1,0 +1,5 @@
+# SQLite comes with one lock around the pages it keeps in memory, shared by every connection, and another one around counting what
+# it uses. With a few people looking at the same time they all wait for each other: without these, pages come three to ten times
+# as fast then. A test in server/src/app.rs says so when a build does without this file.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS=0"

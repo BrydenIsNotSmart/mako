@@ -107,6 +107,8 @@ pub struct App {
     pub cfg: Config,
     pub http: reqwest::Client,
     settings: RwLock<Settings>,
+    /// Held while settings are read, changed and written, so that two changes at once do not undo each other.
+    pub saving: tokio::sync::Mutex<()>,
     pub auth: crate::auth::Guards,
     pub tasks: crate::library::Tasks,
     pub plays: crate::stream::Plays,
@@ -147,9 +149,11 @@ impl App {
         let _ = std::fs::remove_dir_all(cfg.data.join("cache"));
         std::fs::create_dir_all(cfg.data.join("cache"))?;
         crate::stream::tables(&cfg.data.join("cache"))?;
+        // Password hashes and keys are in it. One that is there already stays as the owner has it.
+        #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; let _ = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(cfg.data.join("mako.db")); }
         let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(cfg.data.join("mako.db")).create_if_missing(true)
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal).synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
-            .busy_timeout(std::time::Duration::from_secs(20)).foreign_keys(true);
+            .busy_timeout(std::time::Duration::from_secs(20)).foreign_keys(true).pragma("cache_size", "-8000");
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(12).connect_with(opts).await?;
         sqlx::raw_sql(include_str!("schema.sql")).execute(&db).await?;
         for (table, column, kind) in [
@@ -172,7 +176,7 @@ impl App {
         }
         rebuild_rules(&db).await?;
         // What was matched by hand before the choice itself was kept, and what is left of titles that went before the triggers were there.
-        sqlx::raw_sql("CREATE INDEX IF NOT EXISTS titles_set ON titles(set_key); CREATE INDEX IF NOT EXISTS titles_added ON titles(kind, added); CREATE INDEX IF NOT EXISTS titles_year ON titles(kind, year);
+        sqlx::raw_sql("CREATE INDEX IF NOT EXISTS titles_set ON titles(set_key); CREATE INDEX IF NOT EXISTS titles_added ON titles(kind, added); CREATE INDEX IF NOT EXISTS titles_year ON titles(kind, year); CREATE INDEX IF NOT EXISTS files_stamp ON files(size, mtime);
             UPDATE titles SET pick = provider || ':' || provider_id WHERE state = 'fixed' AND pick IS NULL AND provider IS NOT NULL AND provider_id IS NOT NULL;
             DELETE FROM progress WHERE (kind = 'movie' AND item_id NOT IN (SELECT id FROM titles)) OR (kind = 'episode' AND item_id NOT IN (SELECT id FROM episodes))").execute(&db).await?;
         // Episodes known by their date were once stored with the time of day and the name of the show.
@@ -180,10 +184,15 @@ impl App {
             sqlx::query("UPDATE episodes SET name = ?, aired = ? WHERE id = ?").bind(crate::parse::own_name(&name, &show, season)).bind(crate::parse::day_of(season, number).map(|d| d.to_string())).bind(id).execute(&db).await?;
         }
         let saved: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'settings'").fetch_optional(&db).await?;
-        let settings: Settings = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let settings: Settings = match saved.as_deref().map(serde_json::from_str) {
+            Some(Ok(s)) => s, None => Settings::default(),
+            // Nothing is thrown away over one field this version does not understand: what can be read stays, and the rest is kept as it was.
+            Some(Err(e)) => { let was = saved.unwrap_or_default(); tracing::error!("some settings could not be read ({e}). They are kept in the database as settings.unread."); sqlx::query("INSERT INTO settings VALUES ('settings.unread', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(&was).execute(&db).await?; salvage(&was) }
+        };
         let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
         let plays = crate::stream::Plays::default();
-        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), picks: Default::default(), finds: Default::default(), signals: Default::default(), games: Default::default(), subtitles: Default::default(), downloads: Default::default(), listens: Default::default(), jellyfin: Default::default(), started: now(), again: Default::default() });
+        crate::jellyfin::prepare(&db).await?;
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), saving: Default::default(), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), picks: Default::default(), finds: Default::default(), signals: Default::default(), games: Default::default(), subtitles: Default::default(), downloads: Default::default(), listens: Default::default(), jellyfin: Default::default(), started: now(), again: Default::default() });
         app.save_settings(settings).await?;
         Ok(app)
     }
@@ -211,6 +220,16 @@ async fn rebuild_rules(db: &Db) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Every setting that still means something, and the usual value for the others.
+fn salvage(was: &str) -> Settings {
+    let mut good = serde_json::to_value(Settings::default()).unwrap_or_default();
+    if let Ok(serde_json::Value::Object(old)) = serde_json::from_str(was) { for (k, v) in old {
+        let mut next = good.clone(); next[&k] = v;
+        if serde_json::from_value::<Settings>(next.clone()).is_ok() { good = next; }
+    } }
+    serde_json::from_value(good).unwrap_or_default()
+}
+
 pub fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64 }
 
 /// Letters and digits only, from the operating system's random source.
@@ -226,5 +245,15 @@ pub fn is_private(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
         IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn one_odd_setting_does_not_cost_the_others() {
+        let s = salvage(r#"{ "id": "abc", "name": "Home", "timeshift": "long", "remote_kbps": 5000, "from_the_future": [1] }"#);
+        assert_eq!((s.id.as_str(), s.name.as_str(), s.timeshift, s.remote_kbps), ("abc", "Home", 90, 5000));
+        assert_eq!(salvage("not json").timeshift, 90);
     }
 }

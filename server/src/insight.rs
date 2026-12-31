@@ -154,8 +154,9 @@ pub async fn stats(State(app): S, _: Admin, Query(q): Query<Period>) -> R<Json<V
     let reasons: Vec<(String, f64, i64)> = sqlx::query_as(&why_sql).bind(from).bind(u).fetch_all(&app.db).await?;
     let modes: Vec<(String, f64, i64)> = sqlx::query_as(&format!("SELECT w.mode, SUM(w.secs) s, COUNT(*) FROM watches w WHERE {w} GROUP BY 1 ORDER BY s DESC")).bind(from).bind(u).fetch_all(&app.db).await?;
     let sums = |x: Sum| json!({ "secs": x.0, "plays": x.1, "people": x.2, "converted": x.3, "away": x.4, "bytes": x.5 });
+    let today: String = sqlx::query_scalar("SELECT date('now', 'localtime')").fetch_one(&app.db).await?;
     let since: Option<i64> = sqlx::query_scalar("SELECT MIN(started) FROM watches").fetch_one(&app.db).await?;
-    Ok(Json(json!({ "from": from, "days": days, "since": since, "total": sums(t), "before": sums(before), "byDay": by_day, "hours": hours, "quality": quality, "codecs": codecs, "reasons": reasons, "modes": modes,
+    Ok(Json(json!({ "from": from, "days": days, "today": today, "since": since, "total": sums(t), "before": sums(before), "byDay": by_day, "hours": hours, "quality": quality, "codecs": codecs, "reasons": reasons, "modes": modes,
         "titles": titles.iter().map(|x| json!({ "kind": x.0, "title": x.1, "titleId": x.2, "art": x.3, "secs": x.4, "plays": x.5, "people": x.6 })).collect::<Vec<_>>(),
         "channels": channels.iter().map(|x| json!({ "id": x.0, "title": x.1, "secs": x.2, "plays": x.3, "people": x.4 })).collect::<Vec<_>>(),
         "people": people.iter().map(|x| json!({ "id": x.0, "name": x.1, "hue": x.2, "face": x.6, "secs": x.3, "plays": x.4, "last": x.5 })).collect::<Vec<_>>(),

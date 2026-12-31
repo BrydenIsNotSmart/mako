@@ -46,6 +46,11 @@ sub onRows(res as object, n as integer)
     show()
 end sub
 sub onRequests(res as object, ctx as dynamic)
+    ' One missed answer: what is known stays.
+    if not res.ok and m.going <> invalid
+        if m.top.visible and m.going.count() > 0 then later("asks", 15000, "askRequests")
+        return
+    end if
     going = []
     m.waiting = 0
     states = ""

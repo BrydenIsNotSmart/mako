@@ -8,8 +8,11 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-use crate::{app::{App, E, R, S, now, random_id}, auth::User, catalog, images, listen, probe::Probe, stream, subtitles as online};
-use super::{auth::{JfUser, JfUserOpt}, ids::{Id, secs_to_ticks, ticks_to_secs}, items::Params};
+use crate::{app::{App, E, R, S, now, random_id}, auth::{Origin, User}, catalog, images, listen, probe::Probe, stream, subtitles as online};
+use super::{auth::{JfUser, JfUserOpt}, ids::{Id, image_tag, secs_to_ticks, ticks_to_secs}, items::Params};
+
+/// Folder names can be private; only the owner sees them.
+fn place(u: &User, p: &std::path::Path) -> String { if u.admin { p.to_string_lossy() } else { p.file_name().unwrap_or_default().to_string_lossy() }.into_owned() }
 
 fn container_of(path: &std::path::Path, p: &Probe) -> String {
     if let Some(e) = path.extension().and_then(|e| e.to_str()) {
@@ -185,7 +188,7 @@ pub async fn media_sources_for_video(app: &App, u: &User, kind: &str, id: i64) -
     let ms = json!({
         "Protocol": "File",
         "Id": source_id,
-        "Path": path.to_string_lossy(),
+        "Path": place(u, &path),
         "Type": "Default",
         "Container": ext,
         "Size": size,
@@ -217,7 +220,7 @@ pub async fn media_sources_for_audio(app: &App, u: &User, kid: i64) -> R<Vec<Val
     Ok(vec![media_source(json!({
         "Protocol": "File",
         "Id": id_str,
-        "Path": path,
+        "Path": place(u, std::path::Path::new(&path)),
         "Type": "Default",
         "Container": container,
         "Size": t.size,
@@ -430,7 +433,7 @@ async fn ensure_mako_stream(app: &Arc<App>, u: &JfUser, raw_id: &str, ps_id: &st
             (s.playlist(key), s.mako_id.clone(), reuse)
         });
     if let Some((path, old, reuse)) = previous {
-        if reuse { return Ok(path); }
+        if reuse && app.plays.on(&old) { return Ok(path); }
         stream::end(app, &old).await;
     }
     let (kind, item_val) = match &item {
@@ -540,19 +543,25 @@ async fn serve_subtitle(app: &App, u: &User, raw_id: &str, index: usize) -> R<Re
 
 /* ---------- Images ---------- */
 
-pub async fn item_image(State(app): S, u: JfUserOpt, Path((id, kind)): Path<(String, String)>, RawQuery(raw): RawQuery) -> R<Response> {
-    serve_item_image(&app, u.0.as_ref().map(|x| &x.user), &id, &kind, &Params::parse(raw.as_deref())).await
+/// Who asks for a picture. Many players do so without a sign-in, so at home that is fine, and away the tag from the item's own page opens it.
+enum Asks<'a> { Someone(&'a User), Home, Away }
+impl<'a> Asks<'a> { fn new(u: &'a JfUserOpt, from: Origin) -> Self { match &u.0 { Some(u) => Asks::Someone(&u.user), None if from.local => Asks::Home, None => Asks::Away } } }
+
+pub async fn item_image(State(app): S, u: JfUserOpt, from: Origin, Path((id, kind)): Path<(String, String)>, RawQuery(raw): RawQuery) -> R<Response> {
+    serve_item_image(&app, Asks::new(&u, from), &id, &kind, &Params::parse(raw.as_deref())).await
 }
-pub async fn item_image_idx(State(app): S, u: JfUserOpt, Path((id, kind, _idx)): Path<(String, String, usize)>, RawQuery(raw): RawQuery) -> R<Response> {
-    serve_item_image(&app, u.0.as_ref().map(|x| &x.user), &id, &kind, &Params::parse(raw.as_deref())).await
+pub async fn item_image_idx(State(app): S, u: JfUserOpt, from: Origin, Path((id, kind, _idx)): Path<(String, String, usize)>, RawQuery(raw): RawQuery) -> R<Response> {
+    serve_item_image(&app, Asks::new(&u, from), &id, &kind, &Params::parse(raw.as_deref())).await
 }
 
-async fn serve_item_image(app: &App, u: Option<&User>, raw_id: &str, kind: &str, p: &Params) -> R<Response> {
+async fn serve_item_image(app: &App, by: Asks<'_>, raw_id: &str, kind: &str, p: &Params) -> R<Response> {
     let want = p.i64("maxwidth").or_else(|| p.i64("width")).or_else(|| p.i64("fillwidth")).unwrap_or(600).clamp(64, 1920) as u32;
     let k = kind.to_ascii_lowercase();
+    let u = match by { Asks::Someone(u) => Some(u), _ => None };
+    let sees = |f: fn(&User) -> String| u.map_or("1".to_string(), f);
     let src: Option<String> = match Id::decode(raw_id) {
         Some(Id::Movie(tid) | Id::Series(tid) | Id::Season(tid, _)) => {
-            let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as("SELECT poster, backdrop, logo FROM titles WHERE id = ?").bind(tid).fetch_optional(&app.db).await?;
+            let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(&format!("SELECT t.poster, t.backdrop, t.logo FROM titles t WHERE t.id = ? AND {}", sees(User::sees))).bind(tid).fetch_optional(&app.db).await?;
             let Some((poster, backdrop, logo)) = row else { return Err(E::not_found()); };
             match k.as_str() {
                 "backdrop" | "thumb" | "art" => backdrop.or(poster),
@@ -561,20 +570,20 @@ async fn serve_item_image(app: &App, u: Option<&User>, raw_id: &str, kind: &str,
             }
         }
         Some(Id::Episode(eid)) => {
-            let row: Option<(Option<String>, Option<i64>, Option<String>)> = sqlx::query_as(
-                "SELECT e.still, (SELECT id FROM files WHERE episode_id = e.id ORDER BY size DESC LIMIT 1), t.backdrop FROM episodes e JOIN titles t ON t.id = e.title_id WHERE e.id = ?"
-            ).bind(eid).fetch_optional(&app.db).await?;
+            let row: Option<(Option<String>, Option<i64>, Option<String>)> = sqlx::query_as(&format!(
+                "SELECT e.still, (SELECT id FROM files WHERE episode_id = e.id ORDER BY size DESC LIMIT 1), t.backdrop FROM episodes e JOIN titles t ON t.id = e.title_id WHERE e.id = ? AND {}", sees(User::sees)
+            )).bind(eid).fetch_optional(&app.db).await?;
             let Some((still, file_id, backdrop)) = row else { return Err(E::not_found()); };
             match k.as_str() {
                 "backdrop" => backdrop.or(still),
                 _ => still.or_else(|| file_id.map(|f| format!("frame:{f}"))).or(backdrop),
             }
         }
-        Some(Id::Artist(aid)) => sqlx::query_scalar::<_, Option<String>>("SELECT image FROM music_artists WHERE id = ?").bind(aid).fetch_optional(&app.db).await?.flatten(),
-        Some(Id::Album(aid)) => sqlx::query_scalar::<_, Option<String>>("SELECT cover FROM albums WHERE id = ?").bind(aid).fetch_optional(&app.db).await?.flatten(),
-        Some(Id::Track(kid)) => sqlx::query_scalar::<_, Option<String>>("SELECT a.cover FROM tracks k JOIN albums a ON a.id = k.album_id WHERE k.id = ?").bind(kid).fetch_optional(&app.db).await?.flatten(),
+        Some(Id::Artist(aid)) => sqlx::query_scalar::<_, Option<String>>(&format!("SELECT m.image FROM music_artists m WHERE m.id = ? AND {}", sees(listen::sees_artist))).bind(aid).fetch_optional(&app.db).await?.flatten(),
+        Some(Id::Album(aid)) => sqlx::query_scalar::<_, Option<String>>(&format!("SELECT a.cover FROM albums a WHERE a.id = ? AND {}", sees(listen::sees_album))).bind(aid).fetch_optional(&app.db).await?.flatten(),
+        Some(Id::Track(kid)) => sqlx::query_scalar::<_, Option<String>>(&format!("SELECT a.cover FROM tracks k JOIN albums a ON a.id = k.album_id WHERE k.id = ? AND {}", sees(listen::sees_album))).bind(kid).fetch_optional(&app.db).await?.flatten(),
         Some(Id::BoxSet(cid)) => {
-            let row: Option<(Option<String>, Option<String>)> = sqlx::query_as("SELECT poster, backdrop FROM collections WHERE id = ?").bind(cid).fetch_optional(&app.db).await?;
+            let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(&format!("SELECT c.poster, c.backdrop FROM collections c WHERE c.id = ? AND EXISTS (SELECT 1 FROM titles t WHERE t.set_key = c.key AND {})", sees(User::sees))).bind(cid).fetch_optional(&app.db).await?;
             row.and_then(|(po, ba)| if k == "backdrop" { ba.or(po) } else { po.or(ba) })
         }
         Some(Id::Recording(rid)) => {
@@ -584,19 +593,26 @@ async fn serve_item_image(app: &App, u: Option<&User>, raw_id: &str, kind: &str,
         Some(Id::Channel(ch)) => {
             let logo: Option<String> = sqlx::query_scalar("SELECT logo FROM channels WHERE id = ? AND stale = 0 LIMIT 1").bind(ch).fetch_optional(&app.db).await?;
             let Some(logo) = logo.filter(|l| l.starts_with("http")) else { return Err(E::not_found()); };
-            let bytes = images::download(app, &logo).await.map_err(|_| E::not_found())?;
-            return Ok(images::send(bytes, "image/png"));
+            if let Some(u) = u { u.live()?; }
+            if !tagged(&by, p, &logo) { return Err(E::not_found()); }
+            // Made into a picture of Mako's own and kept, rather than passing on whatever that address answers.
+            return Ok(images::send(images::logo_tile(app, &logo).await?, "image/png"));
         }
         _ => None,
     };
     let Some(src) = src.filter(|s| !s.is_empty()) else { return Err(E::not_found()); };
+    if !tagged(&by, p, &src) { return Err(E::not_found()); }
     images::render(app, &src, want, u).await
 }
+/// Whether somebody away from home without a sign-in was given this picture's tag.
+fn tagged(by: &Asks, p: &Params, src: &str) -> bool { !matches!(by, Asks::Away) || p.get("tag").is_some_and(|t| t == image_tag(src)) }
 
-pub async fn user_image(State(app): S, Path(id): Path<String>) -> R<Response> {
-    let Some(Id::User(uid)) = Id::decode(&id) else { return Err(E::not_found()); };
+pub async fn user_image(State(app): S, u: JfUserOpt, from: Origin, Path(way): Path<Vec<(String, String)>>, RawQuery(raw): RawQuery) -> R<Response> {
+    let Some(Id::User(uid)) = way.first().and_then(|w| Id::decode(&w.1)) else { return Err(E::not_found()); };
     let face: Option<String> = sqlx::query_scalar("SELECT face FROM users WHERE id = ?").bind(uid).fetch_optional(&app.db).await?;
     let Some(fid) = face.as_deref().and_then(|f| f.strip_prefix("photo:")) else { return Err(E::not_found()); };
+    // As in Mako itself, who has an account here is only shown at home, if the owner wants that.
+    if u.0.is_none() && !(from.local && app.settings().show_names) && Params::parse(raw.as_deref()).get("tag").is_none_or(|t| t != image_tag(face.as_deref().unwrap_or(""))) { return Err(E::not_found()); }
     let pic: Vec<u8> = sqlx::query_scalar("SELECT picture FROM faces WHERE id = ?").bind(fid).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
     Ok(images::send(pic, "image/jpeg"))
 }
@@ -714,7 +730,7 @@ async fn save_report(app: &App, client: &JfUser, r: &PlayReport, stopped: bool) 
             let duration: Option<f64> = sqlx::query_scalar(&format!(
                 "SELECT COALESCE(f.duration, 0) FROM files f JOIN titles t ON t.id = f.title_id WHERE {filter} AND {} ORDER BY f.size DESC LIMIT 1", u.sees()
             )).bind(key).fetch_optional(&app.db).await?;
-            if let Some(dur) = duration { catalog::save_progress(app, u.id, kind, key, pos, dur, None).await?; }
+            if let Some(dur) = duration.filter(|d| *d > 0.0) { catalog::save_progress(app, u.id, kind, key, pos, dur, None).await?; }
         }
         Some(Id::Track(kid)) if stopped => {
             if let Some(track) = super::items::fetch_track_row(app, u, kid).await?

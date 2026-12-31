@@ -64,7 +64,7 @@ end sub
 sub leave()
     m.here = false
     m.p.unobserveFieldScoped("tick")
-    for each n in ["clock", "rest", "note", "hue"]
+    for each n in ["clock", "rest", "note", "hue", "busy"]
         never(n)
     end for
     m.huedFor = ""
@@ -704,7 +704,7 @@ sub drawHud()
 
     playing = st = "playing" or st = "loading"
     show = m.show
-    can = show <> invalid and show[2] > nowS() and m.g.recorded[m.ch[0] + ":" + show[1].toStr()] <> true
+    can = m.global.me.record <> false and show <> invalid and show[2] > nowS() and m.g.recorded[m.ch[0] + ":" + show[1].toStr()] <> true
     over = a <> invalid and a.restart <> invalid
     k = FormatJson([playing, late > 0, over, can])
     if k <> m.made

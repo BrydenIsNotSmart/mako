@@ -187,6 +187,12 @@ sub layoutBelow()
         place(m.air.root, 32, m.airY + 36)
         m.air.set(airs)
         y = m.airY + 36 + airs.count() * 58
+    else if m.air <> invalid
+        m.page.removeChild(m.airHead)
+        m.page.removeChild(m.air.root)
+        m.airHead = invalid
+        m.air = invalid
+        if m.on = "air" then m.on = "row"
     end if
     if some(t.people)
         m.peopleY = y + 14

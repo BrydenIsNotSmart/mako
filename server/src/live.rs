@@ -63,6 +63,8 @@ pub fn genre(s: &str) -> &'static str {
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct Entry { pub name: String, pub tvg: String, pub alt: String, pub logo: String, pub group: String, pub num: i64, pub url: String, pub ua: String, pub referer: String }
 
+/// The longest line that is read in one piece.
+const LINE: u64 = 1 << 20;
 /// Streams an M3U playlist. `guides` collects the guide addresses named in its header.
 pub fn m3u(r: impl BufRead, guides: &mut Vec<String>, mut each: impl FnMut(Entry)) -> std::io::Result<()> {
     let (mut cur, mut group): (Option<Entry>, String) = (None, String::new());
@@ -70,7 +72,7 @@ pub fn m3u(r: impl BufRead, guides: &mut Vec<String>, mut each: impl FnMut(Entry
     let mut r = r; let mut raw = vec![];
     loop {
         raw.clear();
-        if r.read_until(b'\n', &mut raw)? == 0 { break; }
+        if r.by_ref().take(LINE).read_until(b'\n', &mut raw)? == 0 { break; }
         let line = String::from_utf8_lossy(&raw); let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() { continue; }
         if let Some(rest) = line.strip_prefix("#EXTINF:") {
@@ -126,7 +128,7 @@ pub fn xmltv(r: impl BufRead, mut each: impl FnMut(Xml) -> bool) -> anyhow::Resu
     use quick_xml::events::{BytesStart, Event::*};
     let mut r = quick_xml::Reader::from_reader(r);
     r.config_mut().check_end_names = false;
-    let attr = |e: &BytesStart, k: &str| e.try_get_attribute(k).ok().flatten().map(|a| a.unescape_value().map(|v| v.into_owned()).unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned())).unwrap_or_default();
+    let attr = |e: &BytesStart, k: &str| e.try_get_attribute(k).ok().flatten().map(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).map(|v| v.into_owned()).unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned())).unwrap_or_default();
     let (mut buf, mut text, mut system) = (vec![], String::new(), String::new());
     // Being on for the first time wins from having been shown before: some guides say both.
     let said = |s: &mut Option<Show>, tag: &[u8]| if let Some(s) = s.as_mut() { match tag { b"new" => s.fresh = Some(true), b"live" => (s.fresh, s.tag) = (Some(true), 1), b"premiere" => (s.fresh, s.tag) = (Some(true), if s.tag == 1 { 1 } else { 2 }), b"previously-shown" => s.fresh = s.fresh.or(Some(false)), _ => {} } };
@@ -173,23 +175,30 @@ pub fn xmltv(r: impl BufRead, mut each: impl FnMut(Xml) -> bool) -> anyhow::Resu
 /* ---------- Importing ---------- */
 
 async fn download(app: &App, url: &str) -> anyhow::Result<PathBuf> {
-    use tokio::io::AsyncWriteExt;
     let mut r = app.http.get(url).header("user-agent", UA).send().await.map_err(|e| anyhow::anyhow!(if e.is_timeout() { "The server took too long to answer." } else if e.is_builder() { "That address is not valid." } else { "Could not reach that server." }))?;
     if !r.status().is_success() { bail!("The server answered {}.", r.status()); }
     let p = app.cfg.data.join("cache").join(format!("import-{}", random_id(10)));
-    let mut f = tokio::io::BufWriter::new(tokio::fs::File::create(&p).await?);
+    // Half a guide is of no use to anyone, and can be gigabytes.
+    let done = save(&mut r, &p).await; if done.is_err() { let _ = tokio::fs::remove_file(&p).await; }
+    done.map(|_| p)
+}
+async fn save(r: &mut reqwest::Response, p: &std::path::Path) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut f = tokio::io::BufWriter::new(tokio::fs::File::create(p).await?);
     let mut n = 0usize;
     while let Some(c) = tokio::time::timeout(Duration::from_secs(60), r.chunk()).await.map_err(|_| anyhow::anyhow!("The download stalled."))?.map_err(|e| e.without_url())? {
         n += c.len(); if n > 3_000_000_000 { bail!("That file is too large."); }
         f.write_all(&c).await?;
     }
     f.flush().await?;
-    Ok(p)
+    Ok(())
 }
+/// More than any real guide. A small file can unpack to far more than fits in memory or on the disk.
+const UNPACKED: u64 = 6 << 30;
 fn open(p: &std::path::Path) -> std::io::Result<Box<dyn BufRead + Send>> {
     let mut f = BufReader::with_capacity(1 << 20, std::fs::File::open(p)?);
     let gz = f.fill_buf()?.starts_with(&[0x1f, 0x8b]);
-    Ok(if gz { Box::new(BufReader::with_capacity(1 << 18, flate2::bufread::MultiGzDecoder::new(f))) } else { Box::new(f) })
+    Ok(if gz { Box::new(BufReader::with_capacity(1 << 18, flate2::bufread::MultiGzDecoder::new(f).take(UNPACKED))) } else { Box::new(f) })
 }
 
 pub fn refresh(app: &Arc<App>, id: i64) -> futures::future::BoxFuture<'_, ()> { Box::pin(async move {
@@ -352,11 +361,11 @@ async fn store(app: &App, id: i64, list: Vec<Entry>) -> anyhow::Result<()> {
     Ok(())
 }
 async fn guide(app: &App, s: &Source, path: PathBuf) -> anyhow::Result<()> {
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<Xml>>(4);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<anyhow::Result<Vec<Xml>>>(4);
     let (t, shift) = (now(), (s.shift * 3600.0) as i64);
-    let parser = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+    let parser = tokio::task::spawn_blocking(move || {
         let mut batch = vec![];
-        xmltv(open(&path)?, |x| {
+        let r = open(&path).map_err(Into::into).and_then(|f| xmltv(f, |x| {
             match x {
                 Xml::Show(mut p) => {
                     if p.start == 0 || p.ch.is_empty() { return true; }
@@ -366,32 +375,43 @@ async fn guide(app: &App, s: &Source, path: PathBuf) -> anyhow::Result<()> {
                 }
                 c => batch.push(c),
             }
-            batch.len() < 1000 || tx.blocking_send(std::mem::take(&mut batch)).is_ok()
-        })?;
-        let _ = tx.blocking_send(batch);
-        Ok(())
+            batch.len() < 1000 || tx.blocking_send(Ok(std::mem::take(&mut batch))).is_ok()
+        }));
+        // An empty one says that this was all of it.
+        let _ = match r { Ok(()) => tx.blocking_send(Ok(batch)).and_then(|_| tx.blocking_send(Ok(vec![]))), Err(e) => tx.blocking_send(Err(e)) };
     });
-    let mut chans: HashMap<String, i64> = HashMap::new(); let mut n = 0usize;
-    let mut db = app.db.begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query("DELETE FROM programmes WHERE ch IN (SELECT id FROM guide_channels WHERE source_id = ?)").bind(s.id).execute(&mut *db).await?;
+    // First into tables of its own that only this connection sees, which locks nothing. Taking them over is then a matter of a moment,
+    // while reading a large guide takes so long that everything else that is saved, like where someone is in a film, would have to wait.
+    let mut db = app.db.begin().await?;
+    sqlx::query("CREATE TEMP TABLE new_channels (id INTEGER PRIMARY KEY, xid TEXT NOT NULL UNIQUE, names TEXT NOT NULL)").execute(&mut *db).await?;
+    sqlx::query("CREATE TEMP TABLE new_shows (id INTEGER PRIMARY KEY, ch INTEGER, start INTEGER, stop INTEGER, title TEXT, sub TEXT, descr TEXT, genre TEXT, icon TEXT, season INTEGER, episode INTEGER, fresh INTEGER, movie INTEGER, date TEXT, pid TEXT, tag INTEGER)").execute(&mut *db).await?;
+    let mut chans: HashMap<String, i64> = HashMap::new(); let (mut n, mut whole) = (0usize, false);
     while let Some(b) = rx.recv().await {
+        let b = b?; whole = b.is_empty();
         for x in b {
             let (id, names) = match &x { Xml::Channel { id, names } => (id.clone(), Some(json!(names).to_string())), Xml::Show(p) => (p.ch.clone(), None) };
             let ch = match (chans.get(&id), &names) { (Some(c), None) => *c, _ => {
-                let c: i64 = sqlx::query_scalar("INSERT INTO guide_channels (source_id, xid, names) VALUES (?,?,?) ON CONFLICT(source_id, xid) DO UPDATE SET names = CASE WHEN excluded.names = '[]' THEN names ELSE excluded.names END RETURNING id").bind(s.id).bind(&id).bind(names.unwrap_or("[]".into())).fetch_one(&mut *db).await?;
+                let c: i64 = sqlx::query_scalar("INSERT INTO temp.new_channels (xid, names) VALUES (?,?) ON CONFLICT(xid) DO UPDATE SET names = CASE WHEN excluded.names = '[]' THEN names ELSE excluded.names END RETURNING id").bind(&id).bind(names.unwrap_or("[]".into())).fetch_one(&mut *db).await?;
                 chans.insert(id, c); c
             } };
             if let Xml::Show(p) = x {
                 let movie = p.movie(); let title = if p.title.is_empty() { "Untitled".to_string() } else { p.title };
-                sqlx::query("INSERT INTO programmes (ch, start, stop, title, sub, descr, genre, icon, season, episode, fresh, movie, date, pid, tag) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(ch).bind(p.start).bind(p.stop).bind(title).bind(p.sub).bind(p.desc).bind(genre(&p.cats.join(" | "))).bind(p.icon).bind(p.season).bind(p.episode).bind(p.fresh).bind(movie).bind(p.date).bind(p.pid).bind(p.tag).execute(&mut *db).await?;
+                sqlx::query("INSERT INTO temp.new_shows (ch, start, stop, title, sub, descr, genre, icon, season, episode, fresh, movie, date, pid, tag) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(ch).bind(p.start).bind(p.stop).bind(title).bind(p.sub).bind(p.desc).bind(genre(&p.cats.join(" | "))).bind(p.icon).bind(p.season).bind(p.episode).bind(p.fresh).bind(movie).bind(p.date).bind(p.pid).bind(p.tag).execute(&mut *db).await?;
                 n += 1; if n % 1000 == 0 { count(app, s.id, n); }
             }
         }
     }
-    parser.await??;
+    parser.await?;
+    if !whole { bail!("The guide could not be read to its end."); }
     if chans.is_empty() { bail!("No channels were found in this guide."); }
     // Some guides leave out stop times: run each show until the next one.
-    sqlx::query("UPDATE programmes SET stop = COALESCE((SELECT MIN(p.start) FROM programmes p WHERE p.ch = programmes.ch AND p.start > programmes.start), start + 3600) WHERE stop <= start AND ch IN (SELECT id FROM guide_channels WHERE source_id = ?)").bind(s.id).execute(&mut *db).await?;
+    sqlx::query("CREATE INDEX temp.new_shows_at ON new_shows(ch, start)").execute(&mut *db).await?;
+    sqlx::query("UPDATE temp.new_shows AS a SET stop = COALESCE((SELECT MIN(p.start) FROM temp.new_shows p WHERE p.ch = a.ch AND p.start > a.start), a.start + 3600) WHERE a.stop <= a.start").execute(&mut *db).await?;
+    sqlx::query("DELETE FROM programmes WHERE ch IN (SELECT id FROM guide_channels WHERE source_id = ?)").bind(s.id).execute(&mut *db).await?;
+    sqlx::query("INSERT INTO guide_channels (source_id, xid, names) SELECT ?, xid, names FROM temp.new_channels WHERE id IN (SELECT ch FROM temp.new_shows) ON CONFLICT(source_id, xid) DO UPDATE SET names = CASE WHEN excluded.names = '[]' THEN names ELSE excluded.names END").bind(s.id).execute(&mut *db).await?;
+    sqlx::query("INSERT INTO programmes (ch, start, stop, title, sub, descr, genre, icon, season, episode, fresh, movie, date, pid, tag) SELECT g.id, n.start, n.stop, n.title, n.sub, n.descr, n.genre, n.icon, n.season, n.episode, n.fresh, n.movie, n.date, n.pid, n.tag FROM temp.new_shows n JOIN temp.new_channels c ON c.id = n.ch JOIN guide_channels g ON g.source_id = ? AND g.xid = c.xid ORDER BY n.id").bind(s.id).execute(&mut *db).await?;
+    sqlx::query("DROP TABLE temp.new_shows").execute(&mut *db).await?;
+    sqlx::query("DROP TABLE temp.new_channels").execute(&mut *db).await?;
     sqlx::query("DELETE FROM guide_channels WHERE source_id = ? AND id NOT IN (SELECT ch FROM programmes)").bind(s.id).execute(&mut *db).await?;
     sqlx::query("UPDATE sources SET count = ? WHERE id = ?").bind(n as i64).bind(s.id).execute(&mut *db).await?;
     db.commit().await?;
@@ -509,7 +529,7 @@ pub async fn epg(State(app): S, u: User, Query(q): Query<Range>) -> R<Json<Value
     let mut out: HashMap<i64, Vec<Value>> = ids.iter().map(|i| (*i, vec![])).collect();
     if !ids.is_empty() {
         let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        let p: Vec<Prog> = sqlx::query_as(&format!("SELECT id, ch, start, stop, title, sub, genre, season, episode, fresh, movie, tag FROM programmes WHERE ch IN ({list}) AND start < ? AND stop > ? ORDER BY ch, start")).bind(q.to.min(q.from + 2 * 86400)).bind(q.from).fetch_all(&app.db).await?;
+        let p: Vec<Prog> = sqlx::query_as(&format!("SELECT id, ch, start, stop, title, sub, genre, season, episode, fresh, movie, tag FROM programmes WHERE ch IN ({list}) AND start < ? AND stop > ? ORDER BY ch, start")).bind(q.to.min(q.from.saturating_add(2 * 86400))).bind(q.from).fetch_all(&app.db).await?;
         for x in p { out.entry(x.ch).or_default().push(x.row()); }
     }
     Ok(Json(json!(out)))
@@ -552,7 +572,7 @@ pub async fn on_now(State(app): S, u: User) -> R<Json<Value>> {
 #[derive(Deserialize)]
 pub struct Fav { favorite: bool }
 pub async fn set_favorite(State(app): S, u: User, Path(id): Path<String>, Json(b): Json<Fav>) -> R<Json<Value>> {
-    if b.favorite { sqlx::query("INSERT OR IGNORE INTO favorites VALUES (?,?,?)").bind(u.id).bind(id).bind(now()).execute(&app.db).await?; }
+    if b.favorite { u.live()?; let id = channel(&app, &id).await?.id; sqlx::query("INSERT OR IGNORE INTO favorites VALUES (?,?,?)").bind(u.id).bind(id).bind(now()).execute(&app.db).await?; }
     else { sqlx::query("DELETE FROM favorites WHERE user_id = ? AND channel_id = ?").bind(u.id).bind(id).execute(&app.db).await?; }
     Ok(Json(json!({})))
 }

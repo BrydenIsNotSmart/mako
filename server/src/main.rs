@@ -1,4 +1,6 @@
 mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod games; mod images; mod insight; mod jellyfin; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod picks; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod remind; mod requests; mod signal; mod soon; mod stream; mod subtitles; mod tunes; mod together; mod tuner;
+#[cfg(test)]
+mod checks;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -33,20 +35,22 @@ fn page(name: &str, f: rust_embed::EmbeddedFile, kept: bool) -> Response {
     ([(header::CONTENT_TYPE, mime_guess::from_path(name).first_or_octet_stream().to_string()), (header::CACHE_CONTROL, cache.into())], f.data).into_response()
 }
 
+/// Room for a picture. Everything else that comes in is small.
+fn pictures() -> DefaultBodyLimit { DefaultBodyLimit::max(64 << 20) }
 fn router(app: Arc<app::App>) -> Router {
     let api = Router::new()
         .route("/server", get(auth::server)).route("/setup", post(auth::setup)).route("/login", post(auth::login)).route("/logout", post(auth::logout))
-        .route("/me", get(auth::me).patch(auth::edit_me)).route("/me/face", post(look::photo)).route("/me/recap", get(recap::mine)).route("/me/history", get(insight::mine)).route("/face/{id}", get(look::picture)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
+        .route("/me", get(auth::me).patch(auth::edit_me)).route("/me/face", post(look::photo).layer(pictures())).route("/me/recap", get(recap::mine)).route("/me/history", get(insight::mine)).route("/face/{id}", get(look::picture)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
         .route("/tv/listen", post(control::listen)).route("/tv/state", post(control::report)).route("/tvs", get(control::list)).route("/tvs/{id}", get(control::watch).post(control::order)).route("/announce", post(control::announce))
         .route("/together", get(together::list).post(together::start)).route("/together/{code}", post(together::tell)).route("/together/{code}/listen", post(together::listen)).route("/together/{code}/leave", post(together::leave))
         .route("/link/start", post(auth::link_start)).route("/link/poll", post(auth::link_poll)).route("/link/approve", post(auth::link_approve))
         .route("/invites", get(auth::invites).post(auth::invite)).route("/invites/{code}", delete(auth::drop_invite)).route("/invite/{code}", get(auth::see_invite).post(auth::accept_invite))
         .route("/users", get(auth::users)).route("/users/{id}", patch(auth::edit_user).delete(auth::drop_user))
         .route("/libraries", get(library::list).post(library::create)).route("/libraries/{id}", patch(library::edit).delete(library::remove)).route("/libraries/{id}/scan", post(library::rescan)).route("/folders", get(library::browse))
-        .route("/home", get(catalog::home)).route("/browse", get(catalog::shelves)).route("/titles", get(catalog::titles)).route("/titles/{id}", get(catalog::title).patch(library::edit_title)).route("/titles/{id}/art", get(library::art)).route("/titles/{id}/extras", get(extras::list)).route("/titles/{id}/pass", post(catalog::pass)).route("/people", get(people::one))
+        .route("/home", get(catalog::home)).route("/browse", get(catalog::shelves)).route("/titles", get(catalog::titles)).route("/titles/{id}", get(catalog::title).patch(library::edit_title).layer(pictures())).route("/titles/{id}/art", get(library::art)).route("/titles/{id}/extras", get(extras::list)).route("/titles/{id}/pass", post(catalog::pass)).route("/people", get(people::one))
         .route("/playlists", get(playlists::list).post(playlists::create)).route("/playlists/{id}", get(playlists::one).patch(playlists::edit).delete(playlists::remove)).route("/playlists/{id}/items", post(playlists::add)).route("/playlists/{id}/items/{item}", delete(playlists::take)).route("/playlists/{id}/order", post(playlists::order)).route("/queue", get(playlists::first))
         .route("/music", get(listen::front)).route("/music/albums", get(listen::all_albums)).route("/music/artists", get(listen::all_artists)).route("/music/tracks", get(listen::all_tracks)).route("/music/queue", get(listen::queue)).route("/music/like", post(listen::like))
-        .route("/music/albums/{id}", get(listen::album).patch(listen::edit_album)).route("/music/albums/{id}/again", post(listen::again_album)).route("/music/artists/{id}", get(listen::artist).patch(listen::edit_artist)).route("/music/artists/{id}/again", post(listen::again_artist)).route("/music/tracks/{id}/lyrics", get(listen::words))
+        .route("/music/albums/{id}", get(listen::album).patch(listen::edit_album).layer(pictures())).route("/music/albums/{id}/again", post(listen::again_album)).route("/music/artists/{id}", get(listen::artist).patch(listen::edit_artist).layer(pictures())).route("/music/artists/{id}/again", post(listen::again_artist)).route("/music/tracks/{id}/lyrics", get(listen::words))
         .route("/music/playlists", get(listen::lists)).route("/music/playlists/{id}", get(listen::one_list).post(listen::put)).route("/music/play", post(listen::open)).route("/music/play/{id}", post(listen::heard).delete(listen::close))
         .route("/subtitles", get(subtitles::search).post(subtitles::add)).route("/subtitles/check", post(subtitles::check)).route("/subtitles/{id}", delete(subtitles::remove))
         .route("/downloads", post(downloads::start)).route("/downloads/{id}", get(downloads::one).delete(downloads::stop)).route("/progress", post(catalog::late)).route("/titles/{id}/list", post(catalog::set_listed)).route("/titles/{id}/thumb", post(picks::thumb)).route("/coming", get(soon::list)).route("/live/reminders", get(remind::list)).route("/live/reminders/{id}", delete(remind::drop_one)).route("/live/programmes/{id}/reminder", post(remind::set)).route("/collections", get(collections::list)).route("/collections/{id}", get(collections::one))
@@ -54,14 +58,15 @@ fn router(app: Arc<app::App>) -> Router {
         .route("/play", post(stream::play)).route("/play/{id}", post(stream::ping).get(stream::look).delete(stream::stop)).route("/streams", get(stream::active)).route("/streams/{id}/end", post(stream::end_for))
         .route("/live", get(live::lineup)).route("/live/epg", get(live::epg)).route("/live/now", get(live::on_now)).route("/live/on", get(games::on)).route("/live/teams", get(games::leagues).post(games::follow)).route("/live/teams/{league}", get(games::teams)).route("/live/programmes/{id}", get(live::programme)).route("/live/programmes/{id}/hue", get(live::programme_hue))
         .route("/live/channels/{id}/favorite", post(live::set_favorite)).route("/live/channels/{id}/logo", get(live::logo))
-        .route("/live/signals", get(signal::list).post(signal::measure)).route("/live/sources", get(live::sources).post(live::add_source)).route("/live/sources/{id}", patch(live::edit_source).delete(live::drop_source)).route("/live/sources/{id}/refresh", post(live::refresh_source))
+        .route("/live/signals", get(signal::list).post(signal::measure)).route("/live/sources/{id}", patch(live::edit_source).delete(live::drop_source)).route("/live/sources/{id}/refresh", post(live::refresh_source))
         .route("/recordings", get(dvr::list).post(dvr::add)).route("/recordings/{id}", patch(dvr::edit).delete(dvr::remove)).route("/rules/order", post(dvr::order)).route("/rules/{id}", patch(dvr::edit_rule).delete(dvr::drop_rule))
         .route("/discover", get(discover::front)).route("/discover/list", get(discover::list)).route("/discover/search", get(discover::search)).route("/discover/{kind}/{id}", get(discover::about))
         .route("/requests", get(requests::list).post(requests::add)).route("/requests/{id}", post(requests::answer).delete(requests::remove))
         .route("/apps", get(arr::list)).route("/apps/find", get(arr::find)).route("/apps/{name}", post(arr::edit).delete(arr::remove))
         .route("/status", get(admin::status)).route("/settings", get(admin::settings).patch(admin::edit)).route("/remote/retry", post(remote::retry)).route("/alerts/test", post(alerts::test))
         .route("/health", get(insight::health)).route("/storage", get(insight::storage)).route("/stats", get(insight::stats)).route("/history", get(insight::history).delete(insight::clear)).route("/log", get(insight::log)).route("/backup", get(insight::backup)).route("/restart", post(insight::restart))
-        .layer(DefaultBodyLimit::max(64 << 20));
+        .route("/live/sources", get(live::sources).post(live::add_source).layer(DefaultBodyLimit::max(64 << 20)))
+        .layer(DefaultBodyLimit::max(1 << 20));
     let csp = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
     let h = |n, v: &'static str| SetResponseHeaderLayer::if_not_present(n, HeaderValue::from_static(v));
     // Video skips compression: it cannot shrink, and byte ranges must stay exact.

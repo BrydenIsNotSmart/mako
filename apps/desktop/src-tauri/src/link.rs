@@ -3,7 +3,7 @@
 use std::{collections::HashMap, io::Write, path::PathBuf, sync::Mutex, time::Duration};
 
 use anyhow::{Result, anyhow};
-use futures::{StreamExt, stream::FuturesUnordered};
+use futures::{StreamExt, stream::{FuturesOrdered, FuturesUnordered}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::http::{Method, Request, Response, StatusCode, header};
@@ -71,7 +71,9 @@ impl Link {
     }
     /// "tv.example.com", "192.168.1.5" or a full address, tried the ways people mean it.
     pub async fn reach(&self, text: &str) -> Option<Found> {
-        for t in ways(text) { if let Some(f) = self.ask(&t, 6000).await { return Some(f); } }
+        // All are asked at once, and the first in their order that answers is taken.
+        let all = ways(text); let mut asked: FuturesOrdered<_> = all.iter().map(|t| self.ask(t, 6000)).collect();
+        while let Some(f) = asked.next().await { if f.is_some() { return f; } }
         None
     }
 
@@ -100,13 +102,14 @@ impl Link {
         let mut out = Response::builder().status(status);
         for h in [header::CONTENT_TYPE, header::CONTENT_RANGE, header::ACCEPT_RANGES, header::CONTENT_DISPOSITION] { if let Some(v) = a.headers().get(&h) { out = out.header(h, v); } }
         let mut body = a.bytes().await?.to_vec();
-        if status == StatusCode::UNAUTHORIZED && path != "/api/login" || post && path == "/api/logout" { self.token(None); }
+        if status == StatusCode::UNAUTHORIZED && path != "/api/login" || post && path == "/api/logout" { self.token(None); /* Pictures of whoever was here */ *self.kept.lock().unwrap() = Kept::default(); }
         if status.is_success() && path == "/api/me" && let Ok(v) = serde_json::from_slice(&body) { self.learn(&v); }
         // Whoever signs in gets a key. It stays here.
         if status.is_success() && post && (["/api/login", "/api/setup", "/api/link/poll"].contains(&path) || path.starts_with("/api/invite/")) && let Ok(mut v) = serde_json::from_slice::<Value>(&body) && let Some(t) = v["token"].as_str() {
             self.token(Some(t.into())); v["token"] = json!(""); body = serde_json::to_vec(&v)?;
         }
-        Ok(out.header(header::CACHE_CONTROL, "no-store").body(body)?)
+        // The page and what the server sends share an address here. Should an answer ever be opened as a page, it can do nothing.
+        Ok(out.header(header::CACHE_CONTROL, "no-store").header(header::X_CONTENT_TYPE_OPTIONS, "nosniff").header(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox").body(body)?)
     }
     /// Writes a file of the server to where `at` says, piece by piece.
     pub async fn fetch(&self, what: &str, at: impl Fn(&str) -> PathBuf) -> Result<PathBuf> {
@@ -140,7 +143,14 @@ fn ways(text: &str) -> Vec<String> {
     let t = text.trim().trim_end_matches('/'); if t.is_empty() { return vec![]; }
     let low = t.to_lowercase(); if low.starts_with("http://") || low.starts_with("https://") { return vec![t.into()]; }
     let host = t.split('/').next().unwrap_or(t);
-    if host.contains(':') { vec![format!("http://{host}"), format!("https://{host}")] } else { vec![format!("http://{host}:{PORT}"), format!("https://{host}")] }
+    let plain = if host.contains(':') { format!("http://{host}") } else { format!("http://{host}:{PORT}") }; let safe = format!("https://{t}");
+    // Out on the internet the safe way comes first. At home there usually is only the other.
+    if home(host) { vec![plain, safe] } else { vec![safe, plain] }
+}
+/// Whether a name or a number only means something at home.
+fn home(host: &str) -> bool {
+    let h = host.rsplit_once(':').map_or(host, |(h, _)| h).to_lowercase();
+    match h.parse::<std::net::Ipv4Addr>() { Ok(a) => a.is_private() || a.is_link_local() || a.is_loopback(), Err(_) => !h.contains('.') || [".local", ".lan", ".home"].iter().any(|e| h.ends_with(e)) }
 }
 
 #[cfg(test)]
@@ -149,7 +159,7 @@ mod tests {
     fn link() -> Link { Link::new(std::env::temp_dir().join(format!("mako-test-{}-{:?}", std::process::id(), std::thread::current().id())).join("server.json")) }
     #[test] fn addresses_as_people_type_them() {
         assert_eq!(ways(" 192.168.1.20/ "), ["http://192.168.1.20:8470", "https://192.168.1.20"]);
-        assert_eq!(ways("tv.example.com:9000"), ["http://tv.example.com:9000", "https://tv.example.com:9000"]);
+        assert_eq!(ways("tv.example.com:9000"), ["https://tv.example.com:9000", "http://tv.example.com:9000"]);
         assert_eq!(ways("HTTPS://tv.example.com"), ["HTTPS://tv.example.com"]);
         assert!(ways("  ").is_empty());
     }

@@ -395,6 +395,8 @@ impl Drop for Tuner { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self
 struct Track { count: u8, /// Decoding time on our clock, 33 bits
     time: Option<i64>, /// Waiting for a new connection to get past what is already there
     behind: bool }
+/// The most of a channel that waits in memory for a picture to be complete.
+const MOST: usize = 48 << 20;
 /// The start of a new connection, held until its first keyframe is complete.
 #[derive(Default)]
 struct Lead { ts: Ts, all: Vec<u8>, frame: Vec<u8>, at: Option<i64>, /// Decoding time of that keyframe
@@ -465,6 +467,7 @@ impl Writer {
     /// a keyframe that is already in the buffer tells exactly how the two line up. Without one, it simply carries on.
     fn place(&mut self, p: &[u8]) -> bool {
         let l = self.lead.as_mut().unwrap();
+        if l.all.len() > MOST { *l = Lead::default(); }
         l.all.extend_from_slice(p);
         let pic = l.ts.packet(p);
         let video = l.ts.video == Some(((p[1] & 0x1f) as u16) << 8 | p[2] as u16);
@@ -496,6 +499,8 @@ impl Writer {
         if video {
             if let Some(pic) = pic { self.release(keep).await?; self.pic = Some((pic, time.unwrap_or(0))); }
             if self.pic.is_some() { self.held.extend_from_slice(&p); }
+            // No picture is this large. What comes in is damaged, and is not collected for ever.
+            if self.held.len() > MOST { self.held = vec![]; self.pic = None; self.gapped = true; }
         } else if self.file.is_some() { self.emit(p); }
         Ok(())
     }

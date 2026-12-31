@@ -10,8 +10,9 @@ async function follow(api: Api, d: Download) {
   set([...going, d]); let bad = 0;
   while (going.some((x) => x.id === d.id)) {
     await new Promise((r) => setTimeout(r, 1500));
-    try { const n = await api.get<Download>(`/downloads/${d.id}`); bad = 0; if (n.state === 'ready') { save(api, n); toast(`${d.title} is downloading`); break; } if (n.state === 'failed') { toast(n.error || `${d.title} could not be prepared`); break; } set(going.map((x) => (x.id === d.id ? n : x))); }
-    catch { if (++bad > 8) { toast(`${d.title} could not be prepared`); break; } }
+    const on = () => going.some((x) => x.id === d.id); if (!on()) break;
+    try { const n = await api.get<Download>(`/downloads/${d.id}`); bad = 0; if (!on()) break; if (n.state === 'ready') { save(api, n); toast(`${d.title} is downloading`); break; } if (n.state === 'failed') { toast(n.error || `${d.title} could not be prepared`); break; } set(going.map((x) => (x.id === d.id ? n : x))); }
+    catch { if (on() && ++bad > 8) { toast(`${d.title} could not be prepared`); break; } }
   }
   set(going.filter((x) => x.id !== d.id));
 }

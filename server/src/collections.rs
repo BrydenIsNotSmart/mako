@@ -21,9 +21,23 @@ pub fn in_order(mut p: Vec<Part>) -> Vec<Part> { p.sort_by(|a, b| (a.date.is_emp
 /// What a person sees of one collection: the films in order, and which to watch next.
 struct Seen { items: Vec<Value>, next: Option<Card>, have: usize, total: usize, watched: usize, first: Option<Card> }
 
-async fn look(app: &App, u: &User, c: &Coll) -> R<Seen> {
-    let owned = catalog::fetch(app, u, &format!("AND t.set_key = (SELECT key FROM collections WHERE id = {}) ORDER BY t.year, t.sort", c.id)).await?;
-    let ids: Vec<(i64, Option<String>)> = sqlx::query_as("SELECT id, provider_id FROM titles WHERE set_key = ? AND provider = 'tmdb'").bind(&c.key).fetch_all(&app.db).await?;
+async fn look(app: &App, u: &User, c: &Coll) -> R<Seen> { Ok(look_all(app, u, &[c], true).await?.remove(0)) }
+/// The same for many at once. With hundreds of collections, asking for each on its own takes far longer. Without `asked`, nothing
+/// says what was asked for, which only the page of a collection shows.
+async fn look_all(app: &App, u: &User, all: &[&Coll], asked: bool) -> R<Vec<Seen>> {
+    if all.is_empty() { return Ok(vec![]); }
+    let which = format!("IN (SELECT key FROM collections WHERE id IN ({}))", all.iter().map(|c| c.id.to_string()).collect::<Vec<_>>().join(","));
+    let cards = catalog::fetch(app, u, &format!("AND t.set_key {which} ORDER BY t.year, t.sort")).await?;
+    let ids: Vec<(i64, String, Option<String>, Option<String>)> = sqlx::query_as(&format!("SELECT id, set_key, provider, provider_id FROM titles WHERE set_key {which}")).fetch_all(&app.db).await?;
+    let set: HashMap<i64, &str> = ids.iter().map(|i| (i.0, i.1.as_str())).collect();
+    let mut owned: HashMap<&str, Vec<Card>> = HashMap::new(); let mut found: HashMap<&str, Vec<(i64, Option<String>)>> = HashMap::new();
+    for c in cards { if let Some(k) = set.get(&c.id) { owned.entry(k).or_default().push(c); } }
+    for i in &ids { if i.2.as_deref() == Some("tmdb") { found.entry(&i.1).or_default().push((i.0, i.3.clone())); } }
+    let mut out = vec![];
+    for c in all { out.push(put_together(app, u, c, owned.remove(c.key.as_str()).unwrap_or_default(), found.remove(c.key.as_str()).unwrap_or_default(), asked).await?); }
+    Ok(out)
+}
+async fn put_together(app: &App, u: &User, c: &Coll, owned: Vec<Card>, ids: Vec<(i64, Option<String>)>, asked: bool) -> R<Seen> {
     let by_tmdb: HashMap<i64, i64> = ids.into_iter().filter_map(|(id, p)| Some((p?.parse().ok()?, id))).collect();
     let cards: HashMap<i64, &Card> = owned.iter().map(|c| (c.id, c)).collect();
     let parts: Vec<Part> = serde_json::from_str(&c.parts).unwrap_or_default();
@@ -37,9 +51,10 @@ async fn look(app: &App, u: &User, c: &Coll) -> R<Seen> {
     if u.max_age.is_some() && !u.admin { order.retain(|x| x.is_ok()); }
     let asked: HashMap<i64, Value> = {
         let missing: Vec<String> = order.iter().filter_map(|x| x.err()).map(|p| p.tmdb.to_string()).collect();
-        if missing.is_empty() { HashMap::new() } else {
-            let rows: Vec<(i64, String, String, String, Option<f64>, String)> = sqlx::query_as(&format!("SELECT tmdb, state, stage, detail, progress, note FROM requests WHERE kind = 'movie' AND NOT hidden AND tmdb IN ({}) ORDER BY id", missing.join(","))).fetch_all(&app.db).await?;
-            rows.into_iter().map(|(t, state, stage, detail, progress, note)| (t, json!({ "state": state, "stage": stage, "detail": detail, "progress": progress, "note": note }))).collect()
+        if missing.is_empty() || !asked { HashMap::new() } else {
+            let rows: Vec<(i64, String, String, String, Option<f64>, String, i64)> = sqlx::query_as(&format!("SELECT tmdb, state, stage, detail, progress, note, user_id FROM requests WHERE kind = 'movie' AND NOT hidden AND tmdb IN ({}) ORDER BY id", missing.join(","))).fetch_all(&app.db).await?;
+            // What went wrong is for the owner, and what somebody was told is theirs.
+            rows.into_iter().map(|(t, state, stage, detail, progress, note, by)| (t, json!({ "state": state, "detail": if stage != "problem" || u.admin { detail } else { String::new() }, "stage": stage, "progress": progress, "note": if u.admin || by == u.id { note } else { String::new() } }))).collect()
         }
     };
     let today = chrono_today();
@@ -72,9 +87,8 @@ async fn visible(app: &App, u: &User) -> R<Vec<Coll>> {
 }
 
 pub async fn list(State(app): S, u: User) -> R<Json<Value>> {
-    let mut out = vec![];
-    for c in visible(&app, &u).await? { let s = look(&app, &u, &c).await?; if s.total >= 2 { out.push(summary(&c, &s)); } }
-    Ok(Json(json!(out)))
+    let all = visible(&app, &u).await?; let seen = look_all(&app, &u, &all.iter().collect::<Vec<_>>(), false).await?;
+    Ok(Json(json!(all.iter().zip(&seen).filter(|(_, s)| s.total >= 2).map(|(c, s)| summary(c, s)).collect::<Vec<_>>())))
 }
 pub async fn one(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = visible(&app, &u).await?.into_iter().find(|c| c.id == id).ok_or_else(E::not_found)?;
@@ -99,10 +113,8 @@ pub async fn of_title(app: &App, u: &User, title: i64) -> R<Option<Value>> {
 pub async fn up_next(app: &App, u: &User) -> R<Vec<Value>> {
     let started: Vec<i64> = sqlx::query_scalar(&format!("SELECT c.id FROM collections c JOIN titles t ON t.set_key = c.key JOIN progress p ON p.user_id = ? AND p.kind = 'movie' AND p.item_id = t.id AND p.watched WHERE {} GROUP BY c.id ORDER BY MAX(p.updated) DESC LIMIT 20", u.sees())).bind(u.id).fetch_all(&app.db).await?;
     let all: HashMap<i64, Coll> = visible(app, u).await?.into_iter().map(|c| (c.id, c)).collect();
-    let mut out = vec![];
-    for id in started {
-        let Some(c) = all.get(&id) else { continue };
-        let s = look(app, u, c).await?;
+    let mut out = vec![]; let started: Vec<&Coll> = started.iter().filter_map(|id| all.get(id)).collect();
+    for (c, s) in started.iter().zip(look_all(app, u, &started, false).await?) {
         if let Some(n) = s.next.filter(|n| n.position.unwrap_or(0.0) <= 0.0) { let mut v = n.json(); v["partOf"] = json!(c.name); out.push(v); }
     }
     Ok(out)
@@ -111,6 +123,8 @@ pub async fn up_next(app: &App, u: &User) -> R<Vec<Value>> {
 /// Films that are on their way in the collections somebody has here.
 pub async fn coming(app: &App, u: &User, from: &str, to: &str) -> R<Vec<Value>> {
     let mut out = vec![];
+    // As on the page of a collection: nothing says for what age these are.
+    if u.max_age.is_some() && !u.admin { return Ok(out); }
     for c in visible(app, u).await? {
         for p in serde_json::from_str::<Vec<Part>>(&c.parts).unwrap_or_default() {
             if p.date.as_str() < from || p.date.as_str() > to { continue; }

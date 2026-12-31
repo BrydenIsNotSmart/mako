@@ -104,9 +104,7 @@ async fn all(app: &App) -> R<Arc<Shelf>> {
 }
 /// These titles as cards, in this order.
 async fn cards(app: &App, u: &User, ids: &[i64]) -> R<Vec<Card>> {
-    if ids.is_empty() { return Ok(vec![]); }
-    let mut v = fetch(app, u, &format!("AND t.id IN ({})", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))).await?;
-    v.sort_by_key(|c| ids.iter().position(|i| *i == c.id)); Ok(v)
+    crate::catalog::in_order(app, u, ids).await
 }
 /// "More like this" for the page of a title.
 pub async fn similar(app: &App, u: &User, id: i64, without: &HashSet<i64>) -> R<Vec<Card>> {

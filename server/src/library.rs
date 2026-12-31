@@ -329,7 +329,7 @@ pub async fn edit(State(app): S, _: Admin, P(id): P<i64>, Json(b): Json<Body>) -
         let ok = match (was.as_str(), kind.as_str()) { ("movie" | "show", "mixed") => true, ("mixed", "movie" | "show") => sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM titles WHERE library_id = ? AND kind != ?").bind(id).bind(&kind).fetch_one(&app.db).await? == 0, _ => false };
         if !ok { return Err(E::bad(if was == "mixed" && kind != "music" { "There are both movies and shows in it, so it has to stay mixed." } else { "A library cannot be changed to that kind. Add a new one instead." })); }
         // Recordings of the other kind no longer go there.
-        let mut s = app.settings(); let old = (s.record_movies, s.record_shows);
+        let _one = app.saving.lock().await; let mut s = app.settings(); let old = (s.record_movies, s.record_shows);
         if kind == "movie" && s.record_shows == id { s.record_shows = 0; } if kind == "show" && s.record_movies == id { s.record_movies = 0; }
         if old != (s.record_movies, s.record_shows) { app.save_settings(s).await?; }
     }

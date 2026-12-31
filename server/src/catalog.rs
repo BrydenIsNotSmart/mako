@@ -31,6 +31,14 @@ impl Card {
 }
 pub(crate) async fn fetch(app: &App, u: &User, tail: &str) -> R<Vec<Card>> { Ok(sqlx::query_as(&format!("{} WHERE {} {tail}", cards(u), u.sees())).fetch_all(&app.db).await?) }
 
+/// These titles, in this order. Whatever this person may not see is left out.
+pub(crate) async fn in_order(app: &App, u: &User, ids: &[i64]) -> R<Vec<Card>> {
+    if ids.is_empty() { return Ok(vec![]); }
+    let at: HashMap<i64, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let mut v = fetch(app, u, &format!("AND t.id IN ({})", ids.iter().map(i64::to_string).collect::<Vec<_>>().join(","))).await?;
+    v.sort_by_key(|c| at.get(&c.id).copied()); Ok(v)
+}
+
 #[derive(FromRow)]
 struct Ep { id: i64, title_id: i64, season: i64, number: i64, name: String, overview: String, aired: Option<String>, still: Option<String>, runtime: Option<i64>, file: Option<i64>, length: Option<f64>, position: Option<f64>, watched: Option<bool>, updated: Option<i64> }
 impl Ep {
@@ -83,7 +91,8 @@ async fn continue_watching(app: &App, u: &User) -> R<Vec<Value>> {
 }
 
 pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
-    let going = continue_watching(&app, &u).await?;
+    let all = async { Ok::<Vec<(i64, String)>, E>(sqlx::query_as(&format!("SELECT t.id, t.genres FROM titles t WHERE {}", u.sees())).fetch_all(&app.db).await?) };
+    let (going, next, soon, (top, below), all) = tokio::try_join!(continue_watching(&app, &u), crate::collections::up_next(&app, &u), crate::soon::row(&app, &u), crate::picks::rows(&app, &u), all)?;
     let mut rows = vec![];
     let row = |id: &str, title: &str, items: Vec<Value>| json!({ "id": id, "title": title, "items": items });
     let js = |v: &[Card]| v.iter().map(Card::json).collect::<Vec<_>>();
@@ -92,10 +101,8 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
     if !joins.is_empty() { rows.push(row("together", "Join them", joins)); }
     let mine = fetch(&app, &u, &format!("AND t.id IN (SELECT title_id FROM mylist WHERE user_id = {0}) ORDER BY (SELECT added FROM mylist WHERE user_id = {0} AND title_id = t.id) DESC LIMIT 30", u.id)).await?;
     if !mine.is_empty() { rows.push(row("list", "My list", js(&mine))); }
-    let next = crate::collections::up_next(&app, &u).await?;
     if !next.is_empty() { rows.push(row("collections", "Next in your collections", next)); }
-    let soon = crate::soon::row(&app, &u).await?;
-    let (top, below) = crate::picks::rows(&app, &u).await?; let mut top = top.into_iter();
+    let mut top = top.into_iter();
     rows.extend(top.next());
     let movies = fetch(&app, &u, "AND t.kind = 'movie' ORDER BY t.added DESC, t.id DESC LIMIT 24").await?;
     let split = split(&app, &u).await?;
@@ -110,11 +117,14 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
     // What is about this person comes between the rows by genre, so that the page does not turn into one long list of genres.
     let mut below = top.chain(below); rows.extend(below.next()); rows.extend(below.next());
     // Rows by genre appear once there is enough to fill one.
-    let count: Vec<(String, i64)> = sqlx::query_as(&format!("SELECT g.value, COUNT(*) AS n FROM titles t, json_each(t.genres) g WHERE {} GROUP BY g.value HAVING n >= 6 ORDER BY n DESC LIMIT 6", u.sees())).fetch_all(&app.db).await?;
+    let mut by: HashMap<String, Vec<i64>> = HashMap::new();
+    for (id, g) in &all { for g in serde_json::from_str::<Vec<String>>(g).unwrap_or_default() { by.entry(g).or_default().push(*id); } }
+    let mut count: Vec<(String, Vec<i64>)> = by.into_iter().filter(|g| g.1.len() >= 6).collect(); count.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0))); count.truncate(6);
     let mut led: HashSet<i64> = HashSet::new();
-    for (n, (g, _)) in count.into_iter().enumerate() {
+    for (n, (g, mut ids)) in count.into_iter().enumerate() {
         // Another order every day and in every row. What leads one row goes to the end of the next ones, or they would all look the same.
-        let mut c: Vec<Card> = sqlx::query_as(&format!("{} WHERE {} AND EXISTS (SELECT 1 FROM json_each(t.genres) WHERE value = ?) ORDER BY (t.id * 7919 + ?) % 1009 LIMIT 48", cards(&u), u.sees())).bind(&g).bind((now() / 86400) * 31 + n as i64 * 257).fetch_all(&app.db).await?;
+        let day = (now() / 86400) * 31 + n as i64 * 257; ids.sort_by_key(|id| ((id * 7919 + day) % 1009, *id)); ids.dedup(); ids.truncate(48);
+        let mut c = in_order(&app, &u, &ids).await?;
         c.sort_by_key(|c| led.contains(&c.id)); c.truncate(24); led.extend(c.iter().take(9).map(|c| c.id));
         rows.push(row(&format!("genre:{g}"), &g, js(&c)));
         if n % 2 == 1 { rows.extend(below.next()); }
@@ -203,17 +213,18 @@ pub async fn titles(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<V
     let order = match q.sort.as_str() { "added" => "t.added DESC, t.id DESC", "year" => "t.year DESC, t.sort, t.id", "rating" => "t.rating DESC, t.sort, t.id", "runtime" => "t.runtime IS NULL, t.runtime, t.sort, t.id", "random" if q.seed > 0 => &{ let x = format!("(t.id % 1000003 * {} % 1000003)", q.seed % 1_000_002 + 1); format!("{x} * {x} % 1000003 * {x} % 1000003, t.id") }, "random" => "RANDOM()", _ => "t.sort, t.year, t.id" };
     let mut w = u.sees();
     if q.kind == "movie" || q.kind == "show" { w += &format!(" AND t.kind = '{}'", q.kind); }
-    if q.decade > 0 { w += &format!(" AND t.year BETWEEN {} AND {}", q.decade, q.decade + 9); }
+    if q.decade > 0 { w += &format!(" AND t.year BETWEEN {} AND {}", q.decade, q.decade.saturating_add(9)); }
     // Films are cropped to different heights, so the width tells what they are.
     if let Some(size) = match q.quality.as_str() { "4k" => Some(">= 2600"), "hd" => Some("BETWEEN 1200 AND 2599"), "sd" => Some("< 1200"), _ => None } { w += &format!(" AND (SELECT json_extract(f.probe, '$.video.width') FROM files f WHERE f.title_id = t.id ORDER BY f.size DESC LIMIT 1) {size}"); }
     if q.list { w += &format!(" AND t.id IN (SELECT title_id FROM mylist WHERE user_id = {})", u.id); }
-    w += " AND (?1 = '' OR EXISTS (SELECT 1 FROM json_each(t.genres) WHERE value = ?1))";
-    let outer = if q.unwatched { "WHERE seen < total" } else { "" };
-    let sql = format!("SELECT * FROM ({} WHERE {w} ORDER BY {order}) {outer}", cards(&u));
-    let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM ({sql})")).bind(&q.genre).fetch_one(&app.db).await?;
-    let items: Vec<Card> = sqlx::query_as(&format!("{sql} LIMIT {} OFFSET {}", q.limit.clamp(1, 500), q.offset.max(0))).bind(&q.genre).fetch_all(&app.db).await?;
+    w += if q.genre.is_empty() { " AND ?1 = ''" } else { " AND EXISTS (SELECT 1 FROM json_each(t.genres) WHERE value = ?1)" };
+    if q.unwatched { w += &format!(" AND CASE t.kind WHEN 'movie' THEN NOT EXISTS (SELECT 1 FROM progress q WHERE q.user_id = {0} AND q.kind = 'movie' AND q.item_id = t.id AND q.watched) ELSE EXISTS (SELECT 1 FROM episodes e WHERE e.title_id = t.id AND e.season > 0 AND NOT EXISTS (SELECT 1 FROM progress q WHERE q.user_id = {0} AND q.kind = 'episode' AND q.item_id = e.id AND q.watched)) END", u.id); }
+    // First which ones, then everything about those that are shown: counting episodes for a whole library is what takes the time.
+    let all: Vec<(i64, String)> = sqlx::query_as(&format!("SELECT t.id, SUBSTR(t.sort, 1, 1) FROM titles t WHERE {w} ORDER BY {order}")).bind(&q.genre).fetch_all(&app.db).await?;
+    let total = all.len(); let page: Vec<i64> = all.iter().skip(q.offset.max(0) as usize).take(q.limit.clamp(1, 500) as usize).map(|t| t.0).collect();
+    let items = in_order(&app, &u, &page).await?;
     // Where each letter begins, for jumping through a long library.
-    let letters = if q.offset > 0 || q.sort != "title" || total < 60 { vec![] } else { letters(sqlx::query_scalar::<_, String>(&format!("SELECT SUBSTR(sort, 1, 1) FROM ({sql})")).bind(&q.genre).fetch_all(&app.db).await?.iter()) };
+    let letters = if q.offset > 0 || q.sort != "title" || total < 60 { vec![] } else { letters(all.iter().map(|t| &t.1)) };
     let genres: Vec<String> = sqlx::query_scalar(&format!("SELECT g.value FROM titles t, json_each(t.genres) g WHERE {} AND (?1 = '' OR t.kind = ?1) GROUP BY g.value ORDER BY COUNT(*) DESC, g.value", u.sees())).bind(&q.kind).fetch_all(&app.db).await?;
     let decades: Vec<i64> = sqlx::query_scalar(&format!("SELECT DISTINCT t.year / 10 * 10 AS d FROM titles t WHERE {} AND (?1 = '' OR t.kind = ?1) AND t.year > 1800 ORDER BY d DESC", u.sees())).bind(&q.kind).fetch_all(&app.db).await?;
     Ok(Json(json!({ "total": total, "items": items.iter().map(Card::json).collect::<Vec<_>>(), "genres": genres, "decades": decades, "letters": letters })))
@@ -262,7 +273,13 @@ pub async fn title(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>
 
 #[derive(Deserialize)]
 pub struct Listed { listed: bool }
+/// Whether something is here and for this person. `what` is the column the number belongs to.
+pub(crate) async fn seen(app: &App, u: &User, what: &str, id: i64) -> R<()> {
+    let n: i64 = sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM titles t WHERE {what} = ?1 AND {})", u.sees())).bind(id).fetch_one(&app.db).await?;
+    if n == 1 { Ok(()) } else { Err(E::not_found()) }
+}
 pub async fn set_listed(State(app): S, u: User, Path(id): Path<i64>, Json(b): Json<Listed>) -> R<Json<Value>> {
+    if b.listed { seen(&app, &u, "t.id", id).await?; }
     let q = if b.listed { "INSERT OR IGNORE INTO mylist VALUES (?, ?, ?)" } else { "DELETE FROM mylist WHERE user_id = ? AND title_id = ? AND ? > 0" };
     sqlx::query(q).bind(u.id).bind(id).bind(now()).execute(&app.db).await?;
     Ok(Json(json!({})))
@@ -271,8 +288,9 @@ pub async fn set_listed(State(app): S, u: User, Path(id): Path<i64>, Json(b): Js
 pub struct Watched { kind: String, id: i64, season: Option<i64>, watched: bool }
 pub async fn set_watched(State(app): S, u: User, Json(b): Json<Watched>) -> R<Json<Value>> {
     let (kind, ids): (&str, Vec<i64>) = match b.kind.as_str() {
-        "movie" => ("movie", vec![b.id]), "episode" => ("episode", vec![b.id]),
-        "show" => ("episode", sqlx::query_scalar("SELECT id FROM episodes WHERE title_id = ?1 AND (season = ?2 OR (?2 IS NULL AND season > 0)) ORDER BY season, number").bind(b.id).bind(b.season).fetch_all(&app.db).await?),
+        "movie" => { seen(&app, &u, "t.kind = 'movie' AND t.id", b.id).await?; ("movie", vec![b.id]) }
+        "episode" => { seen(&app, &u, "t.id = (SELECT title_id FROM episodes WHERE id = ?1) AND ?1", b.id).await?; ("episode", vec![b.id]) }
+        "show" => { seen(&app, &u, "t.id", b.id).await?; ("episode", sqlx::query_scalar("SELECT id FROM episodes WHERE title_id = ?1 AND (season = ?2 OR (?2 IS NULL AND season > 0)) ORDER BY season, number").bind(b.id).bind(b.season).fetch_all(&app.db).await?) }
         _ => return Err(E::bad("Unknown item.")),
     };
     let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;

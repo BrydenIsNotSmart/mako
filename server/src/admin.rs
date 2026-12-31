@@ -19,7 +19,7 @@ pub async fn settings(State(app): S, _: Admin) -> R<Json<Value>> {
 #[serde(rename_all = "camelCase")]
 pub struct Edit { name: Option<String>, language: Option<String>, tmdb_key: Option<String>, remote: Option<bool>, upnp: Option<bool>, host: Option<String>, duckdns_token: Option<String>, external_port: Option<u16>, public_url: Option<String>, remote_kbps: Option<u32>, hardware: Option<String>, record_dir: Option<String>, pad_before: Option<i64>, pad_after: Option<i64>, timeshift: Option<i64>, share_tvs: Option<bool>, show_names: Option<bool>, max_streams: Option<i64>, max_converts: Option<i64>, keep_days: Option<i64>, record_shows: Option<i64>, record_movies: Option<i64>, find_ads: Option<bool>, find_marks: Option<bool>, previews: Option<bool>, guide_hours: Option<i64>, scores: Option<bool>, request_limit: Option<i64>, alerts: Option<Vec<crate::alerts::Alert>>, jellyfin: Option<bool>, jellyfin_port: Option<u16> }
 pub async fn edit(State(app): S, _: Admin, Json(b): Json<Edit>) -> R<Json<Value>> {
-    let old = app.settings(); let mut s = old.clone();
+    let _one = app.saving.lock().await; let old = app.settings(); let mut s = old.clone();
     if let Some(n) = b.name { let n: String = n.trim().chars().take(40).collect(); if n.is_empty() { return Err(E::bad("Enter a name for the server.")); } s.name = n; }
     if let Some(x) = b.language { s.language = x; }
     if let Some(x) = b.remote { s.remote = x; }

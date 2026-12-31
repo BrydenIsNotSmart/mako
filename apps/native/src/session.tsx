@@ -6,7 +6,7 @@ import { focusManager, QueryClientProvider } from '@tanstack/react-query';
 import { Api, ApiProvider, MusicProvider, newQueryClient, styleOf, type Me, type ServerInfo, type Style } from '@mako/core';
 import { road } from '../modules/caps';
 import { another, ask, home, own, type Found } from './find.ts';
-import { onCell } from './kept.ts';
+import { onCell, send } from './kept.ts';
 import { createMusic } from './sound.ts';
 import { saved, type Saved } from './store.ts';
 
@@ -22,8 +22,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // One player for as long as it is the same server.
   const tune = useRef<ReturnType<typeof createMusic> | null>(null), tuned = useRef<Api | null>(null); if (tuned.current !== api) { tune.current?.release(); tuned.current = api; tune.current = api && createMusic(api); }
   const store = (s: Saved | null) => { keep.current = s; saved.set(s); };
-  const signedOut = useCallback(() => { run.current++; tune.current?.music.clear(); if (keep.current?.token) store({ ...keep.current, token: null, look: null }); setLook(styleOf(null)); queries.clear(); setWhere('signin'); }, []);
-  const use = useCallback((f: Found, token: string | null) => { setServer(f.info); const old = link.current; if (old?.key === f.info.id && old.token === token) { const moved = old.base !== f.base; old.move(f.base); road?.shift(f.base); if (moved) void queries.invalidateQueries(); else void queries.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' }); } else setApi((link.current = Object.assign(new Api({ base: f.base, key: f.info.id, token, device, platform: Platform.isTV ? 'tv' : 'phone', onSignedOut: signedOut }), { find: () => again.current() }))); setWhere(token ? 'in' : 'signin'); }, []);
+  const signedOut = useCallback(() => { run.current++; tune.current?.music.leave(); if (keep.current?.token) store({ ...keep.current, token: null, look: null }); setLook(styleOf(null)); queries.clear(); setWhere('signin'); }, []);
+  const use = useCallback((f: Found, token: string | null) => { setServer(f.info); const old = link.current; if (old?.key === f.info.id && old.token === token) { const moved = old.base !== f.base; old.move(f.base); road?.shift(f.base); if (moved) void queries.invalidateQueries(); else void queries.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' }); /* What was watched on the way, while there was no connection */ if (token) void send(); } else setApi((link.current = Object.assign(new Api({ base: f.base, key: f.info.id, token, device, platform: Platform.isTV ? 'tv' : 'phone', onSignedOut: signedOut }), { find: () => again.current() }))); setWhere(token ? 'in' : 'signin'); }, []);
   /** Looks for the server at all its addresses, `tries` times with growing breaks. Only the newest search counts. */
   const find = useCallback((tries = 1): Promise<boolean> => {
     const n = ++run.current, s = keep.current;
@@ -72,8 +72,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     where, api, server, name: server?.name ?? keep.current?.name ?? '', known: !!keep.current?.token,
     connect(f) { run.current++; const old = keep.current?.id === f.info.id ? keep.current : null; store({ id: f.info.id, name: f.info.name, addresses: [...new Set([f.base, ...(old?.addresses ?? [])])], token: old?.token ?? null }); use(f, old?.token ?? null); },
     signedIn() { run.current++; store({ ...keep.current!, token: api!.token }); queries.clear(); setWhere('in'); },
-    signOut() { tune.current?.music.clear(); void api?.post('/logout').catch(() => {}); if (api) api.token = null; signedOut(); },
-    forget() { run.current++; tune.current?.music.clear(); store(null); if (own) { another(); return; } queries.clear(); setApi((link.current = null)); setServer(null); setLook(styleOf(null)); setWhere('connect'); },
+    signOut() { tune.current?.music.leave(); void api?.post('/logout').catch(() => {}); if (api) api.token = null; signedOut(); },
+    forget() { run.current++; tune.current?.music.leave(); store(null); if (own) { another(); return; } queries.clear(); setApi((link.current = null)); setServer(null); setLook(styleOf(null)); setWhere('connect'); },
     retry() { setWhere('loading'); void find(); },
     learn({ addresses: a, look: l0 }) {
       let s = keep.current; if (!s) return; if (JSON.stringify(l0) !== JSON.stringify(s.look ?? undefined)) { s = { ...s, look: l0 ?? null }; store(s); setLook(styleOf(l0)); }

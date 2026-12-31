@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Api, ApiProvider, bytes, clock, plural, SKIP_NAMES, span, useMe, usePlayback, type MediaFile } from '@mako/core';
+import { Api, ApiProvider, bytes, clock, plural, SKIP_NAMES, span, useMe, usePlayback, useQuiet, type MediaFile } from '@mako/core';
 import { deviceCaps } from '../modules/caps';
 import { createPlayer } from './engine.ts';
 import { after, carryOn, drop, free, hold, keep, keptOf, lineOf, picture, ready, send, Shelf, useKept, type Kept, type Wish } from './kept.ts';
@@ -76,7 +76,7 @@ export function KeptPlayer({ id, back }: { id: string; back: () => void }) {
 function Watch({ shelf, id, back, go }: { shelf: Shelf; id: string; back: () => void; go: (id: string) => void }) {
   const [player] = useState(() => createPlayer(shelf)), p = player.playback, s = usePlayback(p), x = s.session, k = useKept().find((y) => y.key === id), { height } = useWindowDimensions(), safe = useSafeAreaInsets(), [menu, setMenu] = useState<'subs' | 'options' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), [fill] = useFill(), wake = useAwake(!!menu || scrub || s.status === 'paused' || s.status === 'ended' || s.status === 'error', 3500);
   const next = k && after(k), offer = !!next && !!x?.next && p.upNext !== null && !stay, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null, on = () => next && go(next.key), gone = useRef(back); gone.current = back;
-  p.next = next ? on : null; useKeepAwake(); useBackground(player); useSideways(true);
+  p.next = next ? on : null; useKeepAwake(); useBackground(player); useQuiet(s.status === 'playing' || s.status === 'loading', () => p.pause()); useSideways(true);
   useEffect(() => { void p.open({ kind: k?.kind ?? 'movie', id: k?.id ?? 0 }); return () => { void p.close().then(send); player.engine.release(); }; }, []);
   useEffect(() => { if (s.status !== 'ended') return; if (offer && auto) on(); else if (!offer) back(); }, [s.status]);
   useEffect(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => { gone.current(); return true; }); return () => b.remove(); }, []);

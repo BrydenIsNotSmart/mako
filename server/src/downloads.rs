@@ -14,7 +14,7 @@ const KEPT: i64 = 24 * 3600;
 #[derive(Default)]
 pub struct Downloads { map: Mutex<HashMap<String, Arc<Job>>>, /// Copies are made one after the other, so whoever is watching does not notice.
     turn: tokio::sync::Mutex<()> }
-struct Job { user: i64, about: Value, path: PathBuf, source: PathBuf, made: bool, name: String, long: f64, progress: PathBuf, over: AtomicBool, stop: tokio::sync::Notify, now: Mutex<(&'static str, String)>, touched: Mutex<i64> }
+struct Job { user: i64, session: i64, about: Value, path: PathBuf, source: PathBuf, made: bool, name: String, long: f64, progress: PathBuf, over: AtomicBool, stop: tokio::sync::Notify, now: Mutex<(&'static str, String)>, touched: Mutex<i64> }
 impl Job {
     async fn json(&self, id: &str) -> Value {
         let (state, error) = self.now.lock().unwrap().clone(); let mut v = self.about.clone();
@@ -39,7 +39,7 @@ pub async fn start(State(app): S, u: User, from: Origin, Json(b): Json<Ask>) -> 
     let small = b.quality > 0; let ext = if small { "mp4".to_string() } else { t.ext.clone() };
     let dir = app.cfg.data.join("cache").join("downloads"); tokio::fs::create_dir_all(&dir).await?;
     let mut about = t.about.clone(); about["ext"] = json!(ext); about["duration"] = json!(t.long); about["quality"] = json!(b.quality); about["size"] = json!(t.size);
-    let job = Arc::new(Job { user: u.id, about, path: if small { dir.join(format!("{id}.mp4")) } else { t.path.clone() }, source: t.path.clone(), made: small, name: format!("{}.{ext}", plain(&t.name)), long: t.long, progress: dir.join(format!("{id}.txt")), over: AtomicBool::new(false), stop: Default::default(), now: Mutex::new((if small { "waiting" } else { "ready" }, String::new())), touched: Mutex::new(now()) });
+    let job = Arc::new(Job { user: u.id, session: u.session, about, path: if small { dir.join(format!("{id}.mp4")) } else { t.path.clone() }, source: t.path.clone(), made: small, name: format!("{}.{ext}", plain(&t.name)), long: t.long, progress: dir.join(format!("{id}.txt")), over: AtomicBool::new(false), stop: Default::default(), now: Mutex::new((if small { "waiting" } else { "ready" }, String::new())), touched: Mutex::new(now()) });
     if small { stream::room_to_convert(&app, &u)?; if !from.local && !u.admin && !u.remote { return Err(E::denied("Your account only works at home.")); } }
     app.downloads.map.lock().unwrap().insert(id.clone(), job.clone());
     if small { let (app, job, q) = (app.clone(), job.clone(), b.quality); tokio::spawn(async move {
@@ -61,7 +61,14 @@ async fn make(app: &App, t: &stream::Taken, job: &Job, quality: i64, hw: &stream
     let mut child = c.spawn()?;
     tokio::select! { r = child.wait() => if r?.success() { Ok(()) } else { anyhow::bail!("ffmpeg stopped") }, _ = job.stop.notified() => { let _ = child.kill().await; anyhow::bail!("not wanted any more") } }
 }
-fn tidy(app: &App) { let t = now(); app.downloads.map.lock().unwrap().retain(|_, j| { let keep = *j.touched.lock().unwrap() > t - KEPT || matches!(j.now.lock().unwrap().0, "waiting" | "making"); if !keep { j.end(); } keep }); }
+impl Downloads {
+    /// What somebody was making or fetching, when they may no longer have it.
+    pub fn end_person(&self, user: i64) { self.end_where(|j| j.user == user); }
+    /// The same for one device, when it is signed out.
+    pub fn end_session(&self, session: i64) { self.end_where(|j| j.session == session); }
+    fn end_where(&self, which: impl Fn(&Job) -> bool) { self.map.lock().unwrap().retain(|_, j| { let gone = which(j); if gone { j.end(); } !gone }); }
+}
+pub fn tidy(app: &App) { let t = now(); app.downloads.map.lock().unwrap().retain(|_, j| { let keep = *j.touched.lock().unwrap() > t - KEPT || matches!(j.now.lock().unwrap().0, "waiting" | "making"); if !keep { j.end(); } keep }); }
 fn find(app: &App, id: &str) -> R<Arc<Job>> { let j = app.downloads.map.lock().unwrap().get(id).cloned().ok_or_else(E::not_found)?; *j.touched.lock().unwrap() = now(); Ok(j) }
 pub async fn one(State(app): S, u: User, Path(id): Path<String>) -> R<Json<Value>> { let j = find(&app, &id)?; if j.user != u.id { return Err(E::not_found()); } Ok(Json(j.json(&id).await)) }
 pub async fn stop(State(app): S, u: User, Path(id): Path<String>) -> R<Json<Value>> {

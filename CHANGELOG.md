@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.1
+
+- **Faster browsing.** Home, libraries, collections and playlists load faster when several people use the server at once. Importing a large TV guide holds up other saves for less time.
+- **Sign-in and sign-out.** Mako now limits repeated sign-in attempts more reliably behind proxies and over IPv6. Signing out or removing an account stops its streams and downloads and removes the affected viewers from SyncPlay. Devices that have been inactive for 400 days need to sign in again.
+- **Library privacy.** Fixed gaps in age and library restrictions for images, downloads, playlists, requests, recordings and Jellyfin clients. Only administrators can see full library paths in Jellyfin.
+- **Desktop updates.** Linux checks the downloaded package again just before installing it. Windows handles file names from the server more safely. On Wayland, video returns when you restore the window.
+- **Playback.** Switching subtitles or quality quickly no longer leaves the previous subtitles on screen. Try again keeps your place.
+- **Web.** Fixed the oversized poster on the Activity page and a brief glimpse of the previous account’s pages after switching users.
+- **Roku.** Fixed a crash when changing audio as a video ends, stopped playback on sign-out and hid recording controls for viewers without recording permission.
+- **Android.** Playback progress resumes syncing after a server outage. Repeated presses on the remote now add up when seeking through music.
+- Update the server for the performance and access control fixes. Update your apps for the playback, sign-out and desktop fixes.
+
 ## 0.13.0
 
 - **Watch together across Mako and Jellyfin.** Open Watch together in the player and choose Start SyncPlay. Other viewers can join from Home in Mako or the SyncPlay menu in compatible Jellyfin apps. Anyone in the group can pause, play or seek. Mako apps can still watch together with the Jellyfin bridge turned off.

@@ -47,7 +47,11 @@ pub async fn run(app: Arc<App>) {
                 let res = record(&app, &r).await; wait_for(0, &r.channel_id, false);
                 match res {
                     Ok(d) => {
-                        let _ = sqlx::query("UPDATE recordings SET state = 'done', error = ?, path = ?, duration = ?, probe = ?, size = ?, library_id = ? WHERE id = ?").bind(d.note).bind(d.path.to_string_lossy().into_owned()).bind(d.probe.duration).bind(serde_json::to_string(&d.probe).unwrap_or_default()).bind(d.size).bind(d.library).bind(id).execute(&app.db).await;
+                        // The file is there, so it must not get lost because the database was busy for a moment.
+                        for wait in [1, 5, 20, 60, 0] {
+                            let Err(e) = sqlx::query("UPDATE recordings SET state = 'done', error = ?, path = ?, duration = ?, probe = ?, size = ?, library_id = ? WHERE id = ?").bind(&d.note).bind(d.path.to_string_lossy().into_owned()).bind(d.probe.duration).bind(serde_json::to_string(&d.probe).unwrap_or_default()).bind(d.size).bind(d.library).bind(id).execute(&app.db).await else { break };
+                            tracing::warn!("recording {id} is finished but could not be noted: {e}"); tokio::time::sleep(Duration::from_secs(wait)).await;
+                        }
                         if d.library > 0 { library::scan(&app, d.library); }
                         if r.ads(&app) { ads::find(app.clone(), d.path); }
                         if let Some(u) = r.rule_id { trim(&app, u).await; }
@@ -270,9 +274,10 @@ pub async fn list(State(app): S, u: User) -> R<Json<Value>> {
     let mut r: Vec<Rec> = sqlx::query_as(&format!("SELECT {COLS} WHERE r.state IN ('scheduled', 'recording', 'saving') ORDER BY r.start DESC LIMIT 1000")).fetch_all(&app.db).await?;
     r.extend(sqlx::query_as::<_, Rec>(&format!("SELECT {COLS} WHERE r.state IN ('done', 'failed') ORDER BY r.start DESC LIMIT 500")).fetch_all(&app.db).await?);
     // Someone who may not open a library does not see what went into it either.
-    r.retain(|r| u.may_open(r.library_id.unwrap_or(0)));
+    r.retain(|r| u.may_open(r.shelf(&app)));
     let items: HashMap<String, (i64, Option<i64>)> = sqlx::query_as::<_, (String, i64, Option<i64>)>(&format!("SELECT f.path, t.id, f.episode_id FROM recordings r JOIN files f ON f.path = r.path JOIN titles t ON t.id = f.title_id WHERE r.state = 'done' AND {}", u.sees())).fetch_all(&app.db).await?.into_iter().map(|f| (f.0, (f.1, f.2))).collect();
-    let rules: Vec<Rule> = sqlx::query_as("SELECT * FROM rules ORDER BY ord, id").fetch_all(&app.db).await?;
+    let mut rules: Vec<Rule> = sqlx::query_as("SELECT * FROM rules ORDER BY ord, id").fetch_all(&app.db).await?;
+    { let shows = app.settings().record_shows; rules.retain(|x| u.may_open(x.library_id.unwrap_or(shows))); }
     let names: HashMap<String, String> = sqlx::query_as::<_, (String, String)>("SELECT id, name FROM channels WHERE id IN (SELECT channel_id FROM rules)").fetch_all(&app.db).await?.into_iter().collect();
     let have: HashMap<i64, i64> = sqlx::query_as::<_, (i64, i64)>("SELECT rule_id, COUNT(*) FROM recordings WHERE rule_id IS NOT NULL AND state = 'done' GROUP BY rule_id").fetch_all(&app.db).await?.into_iter().collect();
     let s = app.settings(); let libs = libraries(&app).await;
@@ -303,7 +308,7 @@ pub async fn add(State(app): S, u: User, Json(b): Json<New>) -> R<Json<Value>> {
         sqlx::query("DELETE FROM recordings WHERE channel_id = ? AND start = ? AND state IN ('failed', 'skipped')").bind(&c.id).bind(p.start).execute(&app.db).await?;
     } else if sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM recordings WHERE channel_id = ? AND start = ? AND user_id != ? AND state NOT IN ('failed', 'skipped'))").bind(&c.id).bind(p.start).bind(u.id).fetch_one(&app.db).await? == 0 || u.admin {
         // Someone else's stays as they set it: it is recorded either way.
-        sqlx::query("INSERT INTO recordings (user_id, channel_id, channel, title, sub, descr, genre, start, stop, season, episode, fresh, movie, date, pid, library_id, early, late, ads) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(channel_id, start) DO UPDATE SET state = CASE WHEN state IN ('failed', 'skipped') THEN 'scheduled' ELSE state END, error = NULL, rule_id = CASE WHEN state = 'scheduled' THEN rule_id END, library_id = COALESCE(excluded.library_id, library_id), early = COALESCE(excluded.early, early), late = COALESCE(excluded.late, late), ads = COALESCE(excluded.ads, ads)")
+        sqlx::query("INSERT INTO recordings (user_id, channel_id, channel, title, sub, descr, genre, start, stop, season, episode, fresh, movie, date, pid, library_id, early, late, ads) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(channel_id, start) DO UPDATE SET user_id = CASE WHEN state IN ('failed', 'skipped') THEN excluded.user_id ELSE user_id END, state = CASE WHEN state IN ('failed', 'skipped') THEN 'scheduled' ELSE state END, error = NULL, rule_id = CASE WHEN state = 'scheduled' THEN rule_id END, library_id = COALESCE(excluded.library_id, library_id), early = COALESCE(excluded.early, early), late = COALESCE(excluded.late, late), ads = COALESCE(excluded.ads, ads)")
             .bind(u.id).bind(&c.id).bind(&c.name).bind(&p.title).bind(&p.sub).bind(&p.descr).bind(&p.genre).bind(p.start).bind(p.stop).bind(p.season).bind(p.episode).bind(p.fresh).bind(p.movie).bind(&p.date).bind(&p.pid).bind(o.library).bind(o.early()).bind(o.late()).bind(o.ads).execute(&app.db).await?;
     }
     plan(&app).await?;

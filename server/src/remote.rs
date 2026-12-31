@@ -219,18 +219,25 @@ pub async fn serve_tls(app: Arc<App>, router: Router) {
     cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec(), ACME.to_vec()];
     let tls = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
     let l = match tokio::net::TcpListener::bind(("0.0.0.0", app.cfg.tls_port)).await { Ok(l) => l, Err(e) => { tracing::error!("port {} is not available, so remote access will not work: {e}", app.cfg.tls_port); return; } };
+    // Far more than a household uses, and far fewer than the system has room for.
+    let room = Arc::new(tokio::sync::Semaphore::new(1000));
     loop {
+        let Ok(place) = room.clone().acquire_owned().await else { return };
         let Ok((sock, peer)) = l.accept().await else { tokio::time::sleep(Duration::from_millis(50)).await; continue };
         let (tls, router) = (tls.clone(), router.clone());
         tokio::spawn(async move {
-            let _ = sock.set_nodelay(true);
+            let _place = place; let _ = sock.set_nodelay(true);
             let Ok(Ok(s)) = tokio::time::timeout(Duration::from_secs(10), tls.accept(sock)).await else { return };
             if s.get_ref().1.alpn_protocol() == Some(ACME) { return; }
             let svc = hyper::service::service_fn(move |mut r: hyper::Request<hyper::body::Incoming>| {
                 r.extensions_mut().insert(ConnectInfo(peer)); r.extensions_mut().insert(Secure);
                 router.clone().oneshot(r)
             });
-            let _ = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new()).serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(s), svc).await;
+            let mut b = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
+            // Whoever takes half a minute to say what they want is only holding the line. The same goes for one that is no longer there.
+            b.http1().timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(Duration::from_secs(30));
+            b.http2().timer(hyper_util::rt::TokioTimer::new()).keep_alive_interval(Duration::from_secs(30)).keep_alive_timeout(Duration::from_secs(20));
+            let _ = b.serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(s), svc).await;
         });
     }
 }

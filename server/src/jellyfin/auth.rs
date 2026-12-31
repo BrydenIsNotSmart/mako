@@ -367,7 +367,7 @@ pub async fn authenticate_by_name(State(app): S, from: Origin, headers: HeaderMa
     let wrong = || E(StatusCode::UNAUTHORIZED, "Invalid username or password.".into());
     let name = b.username.trim();
     if name.is_empty() || name.chars().count() > 32 { return Err(wrong()); }
-    let keys = [format!("ip:{}", from.ip), format!("name:{}:{}", name.to_lowercase(), from.ip)];
+    let who = auth::whose(from.ip); let keys = [format!("ip:{who}"), format!("name:{}:{who}", name.to_lowercase())];
     for k in &keys { app.auth.attempt(k)?; }
     let row: Option<(i64, String)> = sqlx::query_as("SELECT id, hash FROM users WHERE name = ?").bind(name).fetch_optional(&app.db).await?;
     let (id, hash) = row.unzip();
@@ -427,7 +427,7 @@ pub async fn user_by_id(State(app): S, u: JfUser, Path(id): Path<String>) -> R<J
 
 pub async fn sessions_logout(State(app): S, u: JfUser) -> R<impl IntoResponse> {
     sqlx::query("DELETE FROM sessions WHERE id = ?").bind(u.user.session).execute(&app.db).await?;
-    crate::stream::end_session(&app, u.user.session).await;
+    app.controls.forget(u.user.session); crate::stream::end_session(&app, u.user.session).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

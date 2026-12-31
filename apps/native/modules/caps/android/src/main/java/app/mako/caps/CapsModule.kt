@@ -45,7 +45,11 @@ private class Ear : AnalyticsListener {
 /** What this device decodes, and what the TV or receiver behind it accepts. */
 class CapsModule : Module() {
   private val update by lazy { Update(context) }
-  private val road by lazy { Road() }
+  private val way = lazy { Road() }
+  private val road by way
+  /** What this one put in place. When the app is loaded again the next one may already be there, and its own stays. */
+  private val tell = { n: Int, what: String, at: Double -> sendEvent("sound", mapOf("n" to n, "what" to what, "t" to at)) }
+  private val react = { appContext.reactContext as? ReactContext }
   private val ears = WeakHashMap<ExoPlayer, Ear>()
   /** How a player is doing. Counted since it got its present video. */
   @OptIn(UnstableApi::class)
@@ -57,8 +61,12 @@ class CapsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MakoCaps")
     Events("update", "sound")
-    OnCreate { Sound.tell = { n, what, at -> sendEvent("sound", mapOf("n" to n, "what" to what, "t" to at)) }; MusicService.react = { appContext.reactContext as? ReactContext } }
-    OnDestroy { Sound.tell = null; Handler(Looper.getMainLooper()).post { Sound.stop(context) } }
+    OnCreate { Sound.tell = tell; MusicService.react = react }
+    // Asked for here: a moment later there is no context any more.
+    OnDestroy {
+      val app = appContext.reactContext?.applicationContext; if (way.isInitialized()) road.close()
+      if (Sound.tell === tell) { Sound.tell = null; MusicService.react = { null }; Handler(Looper.getMainLooper()).post { if (Sound.tell == null) { app?.let(Sound::stop); Light.stop() } } }
+    }
     Function("sounds") { sounds() }
     // Where the remote is, drawn without waiting for JavaScript.
     OnActivityEntersForeground { appContext.currentActivity?.let { if (Light.wanted) Light.start(it) } }

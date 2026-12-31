@@ -66,18 +66,25 @@ impl<X: Send + Sync> FromRequestParts<X> for Origin {
         let h = &p.headers;
         // Behind a proxy everyone looks local, so any sign of forwarding means "remote".
         let forwarded = ["x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip"].iter().any(|k| h.contains_key(*k));
-        let ip = h.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next_back()).and_then(|v| v.trim().parse().ok()).filter(|_| is_private(peer)).unwrap_or(peer);
+        // The last one is what the proxy itself saw. Some proxies add a line of their own instead of adding to the one that came in.
+        let ip = h.get_all("x-forwarded-for").iter().next_back().and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next_back()).and_then(|v| v.trim().parse().ok()).filter(|_| is_private(peer)).unwrap_or(peer);
         let secure = p.extensions.get::<Secure>().is_some() || h.get("x-forwarded-proto").is_some_and(|v| v == "https");
         Ok(Origin { ip, local: is_private(peer) && !forwarded, secure })
     }
+}
+/// Who to count tries for. Whoever has an IPv6 address has a whole network of them, so there the network counts.
+pub(crate) fn whose(ip: IpAddr) -> String {
+    match ip.to_canonical() { IpAddr::V4(v) => v.to_string(), IpAddr::V6(v) => { let s = v.segments(); format!("{:x}:{:x}:{:x}:{:x}", s[0], s[1], s[2], s[3]) } }
 }
 fn token(h: &HeaderMap) -> Option<String> {
     if let Some(t) = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) { return Some(t.to_string()); }
     h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|c| c.trim().strip_prefix("mako=").map(str::to_string))
 }
+/// An app that was not opened for this long signs in again. The browser forgets its cookie after a year as well.
+const UNUSED: i64 = 400 * 86400;
 pub(crate) async fn session_user(app: &App, tok: &str, from: Origin) -> R<User> {
     let no = || E(StatusCode::UNAUTHORIZED, "Sign in to continue.".into());
-    let u: User = sqlx::query_as(&format!("SELECT {COLS}, s.id AS session, s.device, s.platform FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?")).bind(sha(tok)).fetch_optional(&app.db).await?.ok_or_else(no)?;
+    let u: User = sqlx::query_as(&format!("SELECT {COLS}, s.id AS session, s.device, s.platform FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.seen > ?")).bind(sha(tok)).bind(now() - UNUSED).fetch_optional(&app.db).await?.ok_or_else(no)?;
     let t = now();
     u.welcome(from)?;
     if app.auth.touch(u.session, t) {
@@ -86,6 +93,7 @@ pub(crate) async fn session_user(app: &App, tok: &str, from: Origin) -> R<User> 
     }
     Ok(u)
 }
+pub(crate) async fn forget_unused(app: &App) -> R<()> { sqlx::query("DELETE FROM sessions WHERE seen <= ?").bind(now() - UNUSED).execute(&app.db).await?; Ok(()) }
 pub(crate) async fn create_session(app: &App, user: i64, device: &str, platform: &str, from: Origin) -> R<(String, User)> {
     let u: User = sqlx::query_as(&format!("SELECT {COLS} FROM users u WHERE id = ?")).bind(user).fetch_one(&app.db).await?;
     u.welcome(from)?;
@@ -113,9 +121,10 @@ impl FromRequestParts<Arc<App>> for Admin {
     }
 }
 
-struct Link { quick: Option<crate::jellyfin::ClientInfo>, ip: IpAddr, code: String, device: String, platform: String, expires: i64, user: Option<i64>, tries: u32 }
+struct Link { quick: Option<crate::jellyfin::ClientInfo>, ip: IpAddr, code: String, device: String, platform: String, expires: i64, user: Option<i64> }
 #[derive(Default)]
-pub struct Guards { fails: Mutex<HashMap<String, (u32, i64)>>, seen: Mutex<HashMap<i64, i64>>, links: Mutex<HashMap<String, Link>>, setup: tokio::sync::Mutex<()> }
+pub struct Guards { /// How many tries, until when to wait, and when the last one was
+    fails: Mutex<HashMap<String, (u32, i64, i64)>>, seen: Mutex<HashMap<i64, i64>>, links: Mutex<HashMap<String, Link>>, setup: tokio::sync::Mutex<()> }
 impl Guards {
     fn touch(&self, id: i64, t: i64) -> bool {
         let mut m = self.seen.lock().unwrap();
@@ -127,22 +136,35 @@ impl Guards {
     pub(crate) fn attempt(&self, key: &str) -> R<()> {
         let mut m = self.fails.lock().unwrap();
         let t = now();
-        if let Some((_, until)) = m.get(key).filter(|x| x.1 > t) { return Err(E(StatusCode::TOO_MANY_REQUESTS, format!("Too many tries. Wait {} seconds and try again.", until - t))); }
-        if m.len() > 10_000 { m.retain(|_, (_, u)| *u > t); }
-        let e = m.entry(key.to_string()).or_insert((0, 0));
-        e.0 += 1;
+        if let Some((_, until, _)) = m.get(key).filter(|x| x.1 > t) { return Err(E(StatusCode::TOO_MANY_REQUESTS, format!("Too many tries. Wait {} seconds and try again.", until - t))); }
+        if m.len() > 10_000 { m.retain(|_, (_, u, _)| *u > t); }
+        let e = m.entry(key.to_string()).or_insert((0, 0, t));
+        // Yesterday's mistakes do not count towards today's.
+        if t - e.2 > FORGIVEN { *e = (0, 0, t); }
+        e.0 += 1; e.2 = t;
         if e.0 >= 5 { e.1 = t + (15i64 << (e.0 - 5).min(6)).min(900); }
         Ok(())
     }
     pub(crate) fn clear(&self, key: &str) { self.fails.lock().unwrap().remove(key); }
+    /// That one try was right, which says nothing about the ones before it.
+    fn fine(&self, key: &str) { if let Some(e) = self.fails.lock().unwrap().get_mut(key) { e.0 = e.0.saturating_sub(1); e.1 = 0; } }
 }
+const FORGIVEN: i64 = 24 * 3600;
+/// Checking a password takes 19 MB and a processor for a moment, on purpose. More at once than this would take the server down with it.
+static HASHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
+/// In bytes, so that nobody makes the server chew on megabytes.
+const LONGEST: usize = 1024;
 async fn hash_password(p: String) -> R<String> {
     if p.chars().count() < 6 { return Err(E::bad("Use a password of at least 6 characters.")); }
+    if p.len() > LONGEST { return Err(E::bad("That password is too long.")); }
+    let _turn = HASHING.acquire().await?;
     Ok(tokio::task::spawn_blocking(move || Argon2::default().hash_password(p.as_bytes(), &SaltString::generate(&mut OsRng)).map(|h| h.to_string()).map_err(|e| anyhow::anyhow!("{e}"))).await??)
 }
 static DUMMY: LazyLock<String> = LazyLock::new(|| Argon2::default().hash_password(b"nobody", &SaltString::generate(&mut OsRng)).unwrap().to_string());
 pub(crate) async fn verify(p: String, hash: Option<String>) -> R<bool> {
+    if p.len() > LONGEST { return Ok(false); }
+    let _turn = HASHING.acquire().await?;
     // An unknown name costs the same time as a wrong password.
     Ok(tokio::task::spawn_blocking(move || {
         let known = hash.is_some();
@@ -189,7 +211,7 @@ pub async fn setup(State(app): S, from: Origin, Json(b): Json<Setup>) -> R<Respo
     if n > 0 { return Err(E::bad("This server is already set up. Sign in instead.")); }
     let (name, hash) = (valid_name(&b.name)?, hash_password(b.password).await?);
     let id = sqlx::query("INSERT INTO users (name, hash, admin, hue, created) VALUES (?,?,1,246,?)").bind(name).bind(hash).bind(now()).execute(&app.db).await?.last_insert_rowid();
-    if !b.server.trim().is_empty() { let mut s = app.settings(); s.name = b.server.trim().chars().take(40).collect(); app.save_settings(s).await?; }
+    if !b.server.trim().is_empty() { let _one = app.saving.lock().await; let mut s = app.settings(); s.name = b.server.trim().chars().take(40).collect(); app.save_settings(s).await?; }
     sign_in(&app, id, &b.device, from).await
 }
 
@@ -198,7 +220,7 @@ pub struct Login { name: String, password: String, #[serde(flatten)] device: Dev
 pub async fn login(State(app): S, from: Origin, Json(b): Json<Login>) -> R<Response> {
     let wrong = || E(StatusCode::UNAUTHORIZED, "That name and password do not match.".into());
     if b.name.trim().chars().count() > 32 { return Err(wrong()); }
-    let keys = [format!("ip:{}", from.ip), format!("name:{}:{}", b.name.trim().to_lowercase(), from.ip)];
+    let who = whose(from.ip); let keys = [format!("ip:{who}"), format!("name:{}:{who}", b.name.trim().to_lowercase())];
     for k in &keys { app.auth.attempt(k)?; }
     let row: Option<(i64, String)> = sqlx::query_as("SELECT id, hash FROM users WHERE name = ?").bind(b.name.trim()).fetch_optional(&app.db).await?;
     let (id, hash) = row.unzip();
@@ -208,7 +230,7 @@ pub async fn login(State(app): S, from: Origin, Json(b): Json<Login>) -> R<Respo
 }
 pub async fn logout(State(app): S, u: User) -> R<Response> {
     sqlx::query("DELETE FROM sessions WHERE id = ?").bind(u.session).execute(&app.db).await?;
-    crate::stream::end_session(&app, u.session).await;
+    app.controls.forget(u.session); crate::stream::end_session(&app, u.session).await;
     Ok(([(header::SET_COOKIE, "mako=; Path=/; Max-Age=0")], Json(json!({}))).into_response())
 }
 pub async fn me(State(app): S, u: User, from: Origin) -> R<Json<Value>> {
@@ -234,7 +256,7 @@ pub async fn edit_me(State(app): S, u: User, from: Origin, Json(b): Json<EditMe>
     if let Some(n) = &b.name { rename(&app, u.id, n).await?; }
     if b.look.is_some() || b.apart.is_some() || b.hue.is_some() || b.face.is_some() || b.name.is_some() { crate::look::tell(&app, &u).await?; }
     if let Some(p) = b.password {
-        let key = format!("pw:{}:{}", u.id, from.ip);
+        let key = format!("pw:{}:{}", u.id, whose(from.ip));
         app.auth.attempt(&key)?;
         let hash: String = sqlx::query_scalar("SELECT hash FROM users WHERE id = ?").bind(u.id).fetch_one(&app.db).await?;
         if !verify(b.current.unwrap_or_default(), Some(hash)).await? { return Err(E::bad("Your current password is not right.")); }
@@ -299,7 +321,7 @@ pub(crate) fn begin_link(app: &App, from: Origin, d: Device, quick: Option<crate
     if m.len() > 1000 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many devices are waiting. Try again in a few minutes.".into())); }
     let code = loop { let c = format!("{:06}", rand::random_range(0..1_000_000)); if !m.values().any(|l| l.code == c) { break c; } };
     let secret = random_id(40);
-    m.insert(secret.clone(), Link { quick, ip: from.ip, code: code.clone(), device: d.device.chars().take(60).collect(), platform: d.platform.chars().take(60).collect(), expires: t + 600, user: None, tries: 0 });
+    m.insert(secret.clone(), Link { quick, ip: from.ip, code: code.clone(), device: d.device.chars().take(60).collect(), platform: d.platform.chars().take(60).collect(), expires: t + 600, user: None });
     Ok((code, secret, t))
 }
 
@@ -345,7 +367,7 @@ pub(crate) fn approve_link(app: &App, u: &User, code: &str, quick_only: bool) ->
     let mut m = app.auth.links.lock().unwrap();
     let hit = m.values_mut().find(|l| l.code == code && l.expires > now() && l.user.is_none() && (!quick_only || l.quick.is_some()));
     match hit {
-        Some(l) => { l.tries += 1; l.user = Some(u.id); Ok(l.device.clone()) }
+        Some(l) => { app.auth.fine(&key); l.user = Some(u.id); Ok(l.device.clone()) }
         None => { Err(E::bad("No device is waiting with that code. Check the numbers on the TV.")) }
     }
 }
@@ -401,6 +423,8 @@ pub struct EditUser { name: Option<String>, password: Option<String>, admin: Opt
 pub async fn edit_user(State(app): S, a: Admin, Path(id): Path<i64>, Json(b): Json<EditUser>) -> R<Json<Value>> {
     if let Some(n) = b.name { rename(&app, id, &n).await?; }
     if let Some(p) = b.password { set_password(&app, id, p, a.0.session).await?; }
+    let rights = || sqlx::query_as::<_, (bool, Option<i64>, bool, Option<String>, bool, bool)>("SELECT admin, max_age, live, libraries, remote, download FROM users WHERE id = ?").bind(id).fetch_optional(&app.db);
+    let before = rights().await?;
     if let Some(x) = b.admin {
         if id == a.0.id && !x { return Err(E::bad("You cannot remove your own owner role.")); }
         sqlx::query("UPDATE users SET admin = ? WHERE id = ?").bind(x).bind(id).execute(&app.db).await?;
@@ -408,19 +432,21 @@ pub async fn edit_user(State(app): S, a: Admin, Path(id): Path<i64>, Json(b): Js
     if let Some(x) = b.paused {
         if id == a.0.id && x { return Err(E::bad("You cannot pause your own account.")); }
         sqlx::query("UPDATE users SET paused = ? WHERE id = ?").bind(x).bind(id).execute(&app.db).await?;
-        if x { crate::stream::end_person(&app, id).await; }
+        if x { app.downloads.end_person(id); crate::stream::end_person(&app, id).await; }
     }
-    let rights = || sqlx::query_as::<_, (bool, Option<i64>, bool, Option<String>, bool)>("SELECT admin, max_age, live, libraries, remote FROM users WHERE id = ?").bind(id).fetch_optional(&app.db);
-    let before = rights().await?;
     if let Some(x) = b.access { sqlx::query("UPDATE users SET max_age = ?, live = ?, libraries = ?, remote = ?, record = ?, download = ?, streams = ?, request = ? WHERE id = ?").bind(x.max_age).bind(x.live).bind(x.libraries.map(|l| json!(l).to_string())).bind(x.remote).bind(x.record).bind(x.download).bind(x.streams.max(0)).bind(x.request.clamp(0, 2)).bind(id).execute(&app.db).await?; }
     // Playing goes on without asking again, so it is stopped when what someone may open changes. A player that may go on does so by itself.
-    if rights().await? != before { crate::stream::end_person(&app, id).await; }
+    let after = rights().await?; if after != before { app.downloads.end_person(id); }
+    if after.as_ref().map(|r| (r.0, r.1, r.2, &r.3, r.4)) != before.as_ref().map(|r| (r.0, r.1, r.2, &r.3, r.4)) { crate::stream::end_person(&app, id).await; }
     Ok(Json(json!({})))
 }
 pub async fn drop_user(State(app): S, a: Admin, Path(id): Path<i64>) -> R<Json<Value>> {
     if id == a.0.id { return Err(E::bad("You cannot remove your own account.")); }
-    crate::stream::end_person(&app, id).await;
+    let out: Vec<i64> = sqlx::query_scalar("SELECT id FROM sessions WHERE user_id = ?").bind(id).fetch_all(&app.db).await?;
     app.auth.links.lock().unwrap().retain(|_, l| l.user != Some(id));
     sqlx::query("DELETE FROM users WHERE id = ?").bind(id).execute(&app.db).await?;
+    // Ended once the account is gone, or an app could open the next thing in between.
+    for s in out { app.controls.forget(s); }
+    app.downloads.end_person(id); crate::stream::end_person(&app, id).await;
     Ok(Json(json!({})))
 }

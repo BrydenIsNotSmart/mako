@@ -42,6 +42,9 @@ class Road {
     val old = open.toList(); pool.execute { old.forEach { runCatching { it.disconnect() } } }
   }
 
+  /** The app is going, or is loaded anew with a road of its own. */
+  @Synchronized fun close() { runCatching { ear?.close() }; ear = null; val old = open.toList(); pool.execute { old.forEach { runCatching { it.disconnect() } } } }
+
   private fun serve(c: Socket) = c.use {
     try {
       c.tcpNoDelay = true; val from = BufferedInputStream(c.getInputStream()); val to = BufferedOutputStream(c.getOutputStream(), 1 shl 16)

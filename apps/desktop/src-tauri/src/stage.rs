@@ -47,18 +47,20 @@ pub mod linux {
     /// On Wayland the video gets a surface of its own. Everywhere else, and when that does not work, it is a part of the window.
     pub fn mount(page: &WebView, p: &'static Player) {
         if std::env::var_os("MAKO_VIDEO_INSIDE").is_some() || !page.display().type_().name().contains("Wayland") { inside(page, p); return; }
-        let layer: Rc<RefCell<Option<Layer>>> = Rc::default(); let l = layer.clone();
+        let layer: Rc<RefCell<Option<Layer>>> = Rc::default(); let l = layer.clone(); let within: Rc<Cell<bool>> = Rc::default(); let (own, again) = (within.clone(), Cell::new(false)); let inside = move |page: &WebView| { own.set(true); inside(page, p); };
         let begin = move |page: &WebView| {
-            let (Some(top), Some(room)) = (page.toplevel(), room(page)) else { inside(page, p); return }; let window = top.window().map(|w| ask(c"gdk_wayland_window_get_wl_surface", w.as_ptr().cast())).unwrap_or(ptr::null_mut());
+            let (Some(top), Some(room)) = (page.toplevel(), room(page)) else { inside(page); return }; let window = top.window().map(|w| ask(c"gdk_wayland_window_get_wl_surface", w.as_ptr().cast())).unwrap_or(ptr::null_mut());
             // SAFETY: the window is there, and `unmap` ends this before the display goes.
             match unsafe { Layer::new(ask(c"gdk_wayland_display_get_wl_display", page.display().as_ptr().cast()), window, room, p) } {
                 // It appears together with the next picture of the window.
-                Ok(x) => { l.replace(Some(x)); top.queue_draw(); }
-                Err(e) => { eprintln!("the video is drawn inside the window: {e:#}"); inside(page, p); }
+                // What plays lost its picture with the surface before this one. Asked for somewhere else, because mpv may wait for this thread.
+                Ok(x) => { l.replace(Some(x)); top.queue_draw(); if again.replace(true) { std::thread::spawn(move || { p.set("vid", "no"); p.set("vid", "auto"); }); } }
+                Err(e) => { eprintln!("the video is drawn inside the window: {e:#}"); inside(page); }
             }
         };
-        // Its window has no surface before it is shown.
-        if page.is_mapped() { begin(page); } else { let once = Cell::new(Some(begin)); page.connect_map(move |page| if let Some(f) = once.take() { f(page); }); }
+        // Its window has no surface before it is shown, and gets another one each time it was hidden.
+        if page.is_mapped() { begin(page); }
+        let l = layer.clone(); page.connect_map(move |page| if l.borrow().is_none() && !within.get() { begin(page); });
         let l = layer.clone(); let fit = Rc::new(move |page: &WebView| if let (Some(l), Some(r)) = (&mut *l.borrow_mut(), room(page)) && l.fit(r) && let Some(t) = page.toplevel() { t.queue_draw(); });
         // At the side of the screen the corners are square, also when the size stays the same.
         if let Some(t) = page.toplevel() { let (page, fit) = (page.clone(), fit.clone()); t.connect_window_state_event(move |_, _| { fit(&page); glib::Propagation::Proceed }); }

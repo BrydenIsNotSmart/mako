@@ -38,7 +38,8 @@ function Wall({ lineup, favorites }: { lineup: Lineup; favorites: string[] }) {
 function Tile({ ch, epg, loud, listen, drop }: { ch: Channel; epg: Epg; loud: boolean; listen: () => void; drop: () => void }) {
   const api = useApi(), [player] = useState(() => createPlayer(api)), p = player.playback, { status } = usePlayback(p);
   useSyncExternalStore(epg.subscribe, epg.snapshot); useTick(30_000); const n = nowS(), on = epg.at(ch.guide, n);
-  useEffect(() => { void p.open({ kind: 'channel', id: ch.id }); void epg.load(ch.guide, nowS(), nowS() + 3 * 3600); return () => void p.close(); }, []);
+  useEffect(() => { void p.open({ kind: 'channel', id: ch.id }); return () => void p.close(); }, []);
+  useEffect(() => { void epg.load(ch.guide, n, n + 3 * 3600); }, [ch.guide, Math.floor(n / 3600)]);
   useEffect(() => player.engine.hush?.(!loud), [loud, status === 'playing']); useQuiet(loud && status === 'playing', () => p.pause());
   return <div className={loud ? 'tile loud' : 'tile'}><Screen player={player} onClick={() => { if (status === 'paused') p.toggle(); listen(); }} />{loud && <Captions player={player} />}<Middle player={player} />
     <div className="tile-what"><Logo id={ch.id} name={ch.name} has={ch.logo} /><span className="grow"><b className="cut">{on?.[3] ?? ch.name}</b><small className="cut">{[ch.name, on && `${span(on[2] - n)} left`].filter(Boolean).join(' · ')}</small></span>

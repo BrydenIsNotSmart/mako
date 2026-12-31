@@ -33,7 +33,7 @@ export const Guide = memo(function Guide({ list, horizon, epg, current, favorite
     const wrong = !quick && !o.keep && others && !(a <= o.t && b > o.t); col.current = { ...o, ch, keep: wrong }; return wrong ? o.t : undefined;
   }, []);
   // Rows ask for what they are missing; the requests of one frame travel together.
-  const need = useRef(new Map<number, Set<number>>()), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const need = useRef(new Map<number, Set<number>>()), timer = useRef<ReturnType<typeof setTimeout>>(undefined); useEffect(() => () => clearTimeout(timer.current), []);
   const want = useCallback((g: number, blocks: number[]) => { for (const b of blocks) { if (!need.current.has(b)) need.current.set(b, new Set()); need.current.get(b)!.add(g); } clearTimeout(timer.current); timer.current = setTimeout(() => { epg.need(need.current); need.current = new Map(); }, 40); }, [epg]);
   const ticks = []; for (let t = Math.ceil(from / HALF) * HALF; t < to; t += HALF) /* The red clock hides the half hour it would cover. */ if (Math.abs(px(t - t0) + 38 - Math.max(36, px(now - t0))) > 68) ticks.push(t);
   const flat = useRef<FlatList<Channel>>(null), first = Math.max(0, list.findIndex((c) => c.id === current)), target = list[first]?.id;

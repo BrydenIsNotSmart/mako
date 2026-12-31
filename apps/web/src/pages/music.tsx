@@ -165,7 +165,7 @@ function Picture({ value, now, round, onPick }: { value: string | null; now: str
 function EditAlbum({ a, onClose }: { a: AlbumPage; onClose: () => void }) {
   const act = useMusicAct(), [title, setTitle] = useState(a.title), [year, setYear] = useState(a.year ? String(a.year) : ''), [pic, setPic] = useState<string | null>(null);
   const save = useSend(() => act.edit('albums', a.id, { ...(title.trim() !== a.title && { title: title.trim() }), ...(year.trim() !== String(a.year ?? '') && { year: year.trim() ? Number(year) : null }), ...(pic && { upload: pic }) }), () => { toast('Saved'); onClose(); }), back = useSend(() => act.edit('albums', a.id, { title: null, year: null, cover: null }), () => { toast('Back to what the files say'); onClose(); });
-  return <Dialog title="Edit album" onClose={onClose}><form style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); save.send(); }}><Picture value={pic} now={a.cover} onPick={setPic} /><Field label="Title" value={title} required maxLength={300} onChange={(e) => setTitle(e.target.value)} /><Field label="Year" value={year} inputMode="numeric" maxLength={4} onChange={(e) => setYear(e.target.value)} />
+  return <Dialog title="Edit album" onClose={onClose}><form style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); save.send(); }}><Picture value={pic} now={a.cover} onPick={setPic} /><Field label="Title" value={title} required maxLength={300} onChange={(e) => setTitle(e.target.value)} /><Field label="Year" value={year} inputMode="numeric" pattern="[0-9]{4}" title="Four digits, like 1999" maxLength={4} onChange={(e) => setYear(e.target.value)} />
     {(save.error || back.error) && <p className="err" role="alert">{save.error || back.error}</p>}<div className="acts foot"><button type="button" className="btn quiet" disabled={back.busy} onClick={() => back.send()}>Use what the files say</button><span className="grow" /><button className="btn main" disabled={save.busy}>{save.busy ? 'Saving' : 'Save'}</button></div></form></Dialog>;
 }
 function EditArtist({ a, onClose }: { a: ArtistPage; onClose: () => void }) {
@@ -198,7 +198,10 @@ export function NowPlayingPage() {
 const SHOWN = 200;
 function Queue() {
   const m = useMusic(), s = useMusicState(), next = useMemo(() => s.queue.slice(s.index + 1, s.index + 1 + SHOWN), [s.queue, s.index]), first = s.index + 1, rest = s.queue.length - first - next.length;
-  const { list, drag, box, grip } = useReorder<Queued>(next, (q) => q.uid, (_, a, b) => m.move(first + a, first + b)), added = list.findIndex((q) => q.added);
+  const { list, drag, box, grip } = useReorder<Queued>(next, (q) => q.uid, (l, a, b) => {
+    // A song may have ended while this one was in the air, and then everything is one place further.
+    const q = m.state, at = q.queue.findIndex((x) => x.uid === l[b].uid); if (at > q.index) m.move(at, Math.max(q.index + 1, Math.min(q.queue.length - 1, at + b - a)));
+  }), added = list.findIndex((q) => q.added);
   return <div className="now-scroll">
     {list.length ? <ol className="songs queue-songs" ref={box}>{list.map((q, i) => <li key={q.uid} className={`song${drag === q.uid ? ' held' : ''}${i === added ? ' first-added' : ''}`} onContextMenu={asks({ kind: 'track', t: q.track })}>{grip(q, i, q.track.title)}<button className="open" onClick={() => m.jump(s.queue.findIndex((x) => x.uid === q.uid))} aria-label={`Play ${q.track.title}`}><span className="lead"><Art title="" src={q.track.cover} square w={120} /><I n="play" /></span><span className="grow"><b className="cut">{q.track.title}</b><small className="cut">{q.track.artist}</small></span></button><button className="icon-btn" aria-label={`Remove ${q.track.title}`} title="Remove" onClick={() => m.remove(s.queue.findIndex((x) => x.uid === q.uid))}><I n="close" /></button></li>)}</ol> : <p className="soft none-next">{s.more ? 'This is the last song. Mako goes on with music like it.' : 'This is the last song.'}</p>}
     {rest > 0 && <p className="soft small" style={{ padding: '10px 0' }}>And {plural(rest, 'more song')}</p>}

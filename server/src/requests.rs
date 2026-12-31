@@ -31,7 +31,7 @@ impl Req {
     pub fn covers(&self, season: i64) -> bool { self.list().contains(&season) }
     pub fn json(&self, u: &User, title: Option<i64>) -> Value {
         json!({ "id": self.id, "kind": self.kind, "ref": self.mbid.clone().unwrap_or_else(|| reference(self.tmdb, self.tvdb)), "artist": self.artist, "albums": if self.kind == "artist" { self.wanted().list } else { vec![] }, "title": self.title, "year": self.year, "poster": self.poster, "backdrop": self.backdrop, "seasons": self.list(), "state": self.state, "stage": self.stage, "detail": if self.stage != "problem" || u.admin { &*self.detail } else { "" }, "progress": self.progress,
-            "note": self.note, "created": self.created, "updated": self.updated, "user": self.who, "hue": self.hue, "face": self.face, "mine": self.user_id == u.id, "titleId": title.filter(|_| !self.music()), "musicId": title.filter(|_| self.music()) })
+            "note": if u.admin || self.user_id == u.id { &*self.note } else { "" }, "created": self.created, "updated": self.updated, "user": self.who, "hue": self.hue, "face": if u.admin || self.user_id == u.id { &*self.face } else { "" }, "mine": self.user_id == u.id, "titleId": title.filter(|_| !self.music()), "musicId": title.filter(|_| self.music()) })
     }
 }
 const ALL: &str = "SELECT r.*, u.name AS who, u.hue, u.face FROM requests r JOIN users u ON u.id = r.user_id";

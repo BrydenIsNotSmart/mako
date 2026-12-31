@@ -6,18 +6,28 @@ sub init()
     m.found = []
     m.ix = 0
     m.busy = true
+    m.asked = 0
 end sub
 sub enter()
     search()
 end sub
 sub leave()
-    if m.scan <> invalid then m.scan.control = "STOP"
+    unscan()
+    m.tries = invalid
+end sub
+' What an earlier search still finds is not wanted any more.
+sub unscan()
+    if m.scan = invalid then return
+    m.scan.unobserveField("found")
+    m.scan.unobserveField("finished")
+    m.scan.control = "STOP"
+    m.scan = invalid
 end sub
 sub search()
     m.busy = true
     m.found = []
     m.ix = 0
-    if m.scan <> invalid then m.scan.control = "STOP"
+    unscan()
     m.scan = CreateObject("roSGNode", "Scan")
     m.scan.observeField("found", "onFound")
     m.scan.observeField("finished", "onFinished")
@@ -119,19 +129,34 @@ sub onTyped(t as string)
     else
         tries = ["http://" + t + ":8470", "https://" + t]
     end if
-    m.tries = { left: tries.count(), done: false }
+    ' Out on the internet the safe way goes first: the other one waits until that did not answer.
+    if tries.count() = 2 and not atHome(t) then tries = [tries[1], tries[0]]
+    m.asked += 1
+    m.tries = { left: tries.count(), done: false, first: tries[0], wait: tries.count() = 2 and not atHome(t), spare: invalid }
     toast("Connecting")
     for each base in tries
-        api("GET", base + "/api/server", invalid, onTried, base, { plain: true, timeout: 6000 })
+        api("GET", base + "/api/server", invalid, onTried, { base: base, asked: m.asked }, { plain: true, timeout: 6000 })
     end for
 end sub
-sub onTried(res as object, base as string)
-    if m.tries.done then return
+sub onTried(res as object, ctx as object)
+    ' Another address was typed since.
+    if m.tries = invalid or m.tries.done or ctx.asked <> m.asked then return
     m.tries.left--
+    if ctx.base = m.tries.first then m.tries.wait = false
     if res.ok and type(res.data) = "roAssociativeArray" and res.data.app = "mako"
+        if m.tries.spare = invalid or ctx.base = m.tries.first then m.tries.spare = { base: ctx.base, info: res.data }
+    end if
+    if m.tries.spare <> invalid
+        if m.tries.wait then return
         m.tries.done = true
-        m.top.getScene().callFunc("connectTo", base, res.data)
+        m.top.getScene().callFunc("connectTo", m.tries.spare.base, m.tries.spare.info)
     else if m.tries.left = 0
         toast("No Mako server answered there. Check the address and try again.")
     end if
 end sub
+' Whether a name or a number only means something at home.
+function atHome(t as string) as boolean
+    host = lcase(t).split("/")[0].split(":")[0]
+    if instr(1, host, ".") = 0 then return true
+    return CreateObject("roRegex", "^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)|\.(local|lan|home)$", "").isMatch(host)
+end function

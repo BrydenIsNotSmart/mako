@@ -61,6 +61,13 @@ impl HlsSession {
     }
 }
 
+/// Called once at the start, before anything is answered.
+pub async fn prepare(db: &sqlx::SqlitePool) -> anyhow::Result<()> {
+    sqlx::query("INSERT OR IGNORE INTO settings VALUES ('jellyfin.salt', ?)").bind(crate::app::random_id(32)).execute(db).await?;
+    ids::salt(sqlx::query_scalar("SELECT value FROM settings WHERE key = 'jellyfin.salt'").fetch_one(db).await?);
+    Ok(())
+}
+
 impl Bridge {
     pub fn error(&self) -> Option<String> { self.error.lock().unwrap().clone() }
     fn set_error(&self, e: Option<String>) { *self.error.lock().unwrap() = e; }

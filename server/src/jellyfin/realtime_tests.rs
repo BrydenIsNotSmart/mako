@@ -684,3 +684,26 @@ async fn native_syncplay_only_shares_finished_recordings_with_permitted_viewers(
     let stale = s.native(&b, &path, json!({"me":"tv","do":"seek","to":35,"on":1,"onKind":"movie"})).await;
     assert_eq!(stale["position"], 12.0);
 }
+
+#[tokio::test]
+async fn signing_out_revokes_only_that_viewer_in_a_mixed_group() {
+    let s = Server::start().await;
+    let a = s.token(1).await;
+    let b = s.token(2).await;
+    let mut ws = s.ws(&b, "tv").await;
+    let group = s.native(&a, "/together", json!({"kind":"movie","id":1,"position":90})).await;
+    let path = format!("/together/{}", group["code"].as_str().unwrap());
+    let listen = format!("{path}/listen");
+    s.native(&a, &listen, json!({"me":"phone"})).await;
+    s.ok(&b, "/SyncPlay/Join", json!({"GroupId":group["code"]})).await;
+    let q = playlist(&mut ws).await;
+    s.ok(&b, "/SyncPlay/Ready", json!({"PlaylistItemId":q["Playlist"][0]["PlaylistItemId"]})).await;
+    // The TV was waiting for the phone. Signing out on the phone should release that wait.
+    s.native(&a, "/logout", json!({})).await;
+    assert_eq!(recv(&mut ws, "SyncPlayCommand").await["Command"], "Unpause");
+    assert_eq!(s.get(&b, "/SyncPlay/List").await[0]["Participants"], json!(["Bob"]));
+    assert_eq!(s.mako(&a, &listen, json!({"me":"phone"})).await.status(), StatusCode::UNAUTHORIZED);
+    s.ok(&b, "/Sessions/Logout", Value::Null).await;
+    let other = s.token(1).await;
+    assert_eq!(s.native(&other, "/together", Value::Null).await, json!([]));
+}

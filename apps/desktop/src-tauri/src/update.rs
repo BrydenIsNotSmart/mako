@@ -65,7 +65,7 @@ pub async fn install_update(app: AppHandle, u: U<'_>) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         // It may have waited there for a while.
         if fingerprint(&file).ok().as_ref() != Some(&sum) { bail!("The download changed since it was checked. Download it again."); }
-        install(kind, &file)
+        install(kind, &file, &sum)
     }).await.map_err(|e| e.to_string())?.map_err(told)?;
     // The installer on Windows closes Mako and starts it again by itself.
     if kind == Kind::Exe { app.exit(0) } else { app.request_restart() }
@@ -103,10 +103,10 @@ async fn fetch(dir: &Path, version: &str, at: impl Fn(f64)) -> Result<(Kind, Pat
 }
 
 #[cfg(windows)]
-fn install(_: Kind, file: &Path) -> Result<()> { Command::new(file).args(["/P", "/R", "/UPDATE"]).spawn()?; Ok(()) }
+fn install(_: Kind, file: &Path, _: &str) -> Result<()> { Command::new(file).args(["/P", "/R", "/UPDATE"]).spawn()?; Ok(()) }
 /// The new app is copied next to the old one first, so that a full disk or a lost connection leaves the old one as it was.
 #[cfg(target_os = "macos")]
-fn install(_: Kind, file: &Path) -> Result<()> {
+fn install(_: Kind, file: &Path, _: &str) -> Result<()> {
     let app = bundle().ok_or_else(|| anyhow!("Move Mako to the Applications folder first."))?; let home = app.parent().ok_or_else(|| anyhow!("Mako has no folder"))?;
     let run = |c: &mut Command| -> Result<()> { let o = c.output()?; if o.status.success() { Ok(()) } else { Err(anyhow!("{}", String::from_utf8_lossy(&o.stderr).trim())) } };
     let (disk, new, old) = (file.with_extension("disk"), home.join(".Mako-new.app"), home.join(".Mako-old.app")); std::fs::create_dir_all(&disk)?; for x in [&new, &old] { let _ = std::fs::remove_dir_all(x); }
@@ -116,15 +116,23 @@ fn install(_: Kind, file: &Path) -> Result<()> {
     std::fs::rename(&app, &old)?; if let Err(e) = std::fs::rename(&new, &app) { std::fs::rename(&old, &app)?; return Err(e.into()); }
     let _ = std::fs::remove_dir_all(&old); Ok(())
 }
+/// What runs once the password is given. Until then the download lies where every program of this person can change it, so it is checked again in a copy
+/// only the system can touch, and that copy is what gets installed. `$1` is the file, `$2` its fingerprint, and the rest is the package manager.
+#[cfg(target_os = "linux")]
+const SAFELY: &str = r#"d=$(mktemp -d /var/tmp/mako.XXXXXXXX) || exit 98; trap 'rm -rf "$d"' EXIT
+cp -- "$1" "$d/${1##*/}" || exit 98; echo "$2  $d/${1##*/}" | sha256sum -c --status - || exit 99
+chmod 755 "$d" && chmod 644 "$d/${1##*/}"; f="$d/${1##*/}"; shift 2; "$@" "$f""#;
 /// The system's own package manager does it, and the system asks for the password.
 #[cfg(target_os = "linux")]
-fn install(kind: Kind, file: &Path) -> Result<()> {
+fn install(kind: Kind, file: &Path, sum: &str) -> Result<()> {
     let has = |p: &str| ["/usr/bin", "/bin", "/usr/sbin"].iter().any(|d| Path::new(d).join(p).exists());
     let how: &[&str] = match kind { Kind::Arch => &["pacman", "-U", "--noconfirm"], Kind::Deb => &["apt-get", "install", "-y"], _ if has("dnf") => &["dnf", "install", "-y", "--nogpgcheck"], _ if has("zypper") => &["zypper", "--non-interactive", "install", "--allow-unsigned-rpm"], _ => &["rpm", "-U"] };
     let by_hand = format!("sudo {} \"{}\"", how.join(" "), file.display());
-    let o = Command::new("pkexec").arg("--disable-internal-agent").args(how).arg(file).output().map_err(|_| anyhow!("The system cannot ask for your password. Install it by hand: {by_hand}"))?;
+    let o = Command::new("pkexec").args(["--disable-internal-agent", "/bin/sh", "-c", SAFELY, "mako"]).arg(file).arg(sum).args(how).output().map_err(|_| anyhow!("The system cannot ask for your password. Install it by hand: {by_hand}"))?;
     match o.status.code() {
         Some(0) => Ok(()),
+        Some(98) => bail!("There is no room for the update. Install it by hand: {by_hand}"),
+        Some(99) => bail!("The download changed since it was checked. Download it again."),
         Some(126) => bail!("Nothing was installed, because no password was given."),
         Some(127) => bail!("The system did not allow it. Install it by hand: {by_hand}"),
         _ => { eprintln!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)); bail!("The system could not install it. Try it by hand to see why: {by_hand}") }
@@ -143,6 +151,14 @@ mod tests {
         assert!(signed(list, &sig, &key, "Mako_0.4.1_amd64.deb").is_err()); assert!(signed(b"cc33  Mako_0.4.0_amd64.deb\n", &sig, &key, "Mako_0.4.0_amd64.deb").is_err());
         assert!(signed(list, &sig, KEY, "Mako_0.4.0_amd64.deb").is_err()); assert!(signed(list, "", &key, "Mako_0.4.0_amd64.deb").is_err()); assert!(signed(list, "<html>é", &key, "Mako_0.4.0_amd64.deb").is_err());
         assert_eq!(unhex(KEY).unwrap().len(), 32);
+    }
+    /// Without the password part, which only decides who runs it.
+    #[cfg(target_os = "linux")]
+    #[test] fn only_what_was_checked_is_installed() {
+        let d = std::env::temp_dir().join(format!("mako-safely-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap(); let f = d.join("Mako 1 (x).deb"); std::fs::write(&f, "good").unwrap(); let sum = fingerprint(&f).unwrap();
+        let run = || Command::new("/bin/sh").args(["-c", SAFELY, "mako"]).arg(&f).arg(&sum).args(["sh", "-c", "echo $1; cat \"$2\"", "sh", "install"]).output().unwrap();
+        let o = run(); let said = String::from_utf8(o.stdout).unwrap(); assert!(o.status.success() && said == "install\ngood", "{said}");
+        std::fs::write(&f, "evil").unwrap(); let o = run(); assert_eq!(o.status.code(), Some(99)); assert!(o.stdout.is_empty()); let _ = std::fs::remove_dir_all(d);
     }
     #[test] fn versions() {
         assert!(above("0.10.0", "0.9.9") && above("1.0.0", "0.99.99") && !above("0.3.1", "0.3.1") && !above("0.3.0", "0.3.1"));

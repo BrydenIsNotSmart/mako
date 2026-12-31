@@ -54,6 +54,25 @@ test('the sleep timer keeps the next one from starting when this one is over', a
   p.ended(); assert.equal(p.state.status, 'ended'); assert.equal(p.upNext, null);
   await p.open({ kind: 'episode', id: 2 }); assert.equal(p.state.sleep, null, 'whoever goes on is awake'); p.close();
 });
+test('subtitles come from the stream that is on, and only the last ones that were asked for count', async () => {
+  const { p } = rig({ mode: 'remux', hls: true, subs: [{ id: 'b', index: 2, lang: 'eng', text: false }, { id: '0', index: 3, lang: 'eng', text: true, url: '/OLD' }] }); let n = 0;
+  const asked: [string, (t: string | null) => void][] = [], was = globalThis.fetch, play = (p as any).api.play; const vtt = (t: string) => `WEBVTT\n\n00:00.000 --> 10:00.000\n${t}\n`;
+  (p as any).api.play = async (b: any) => { const s = await play(b); n++; return { ...s, id: `s${n}`, subs: s.subs.map((x: any) => (x.url ? { ...x, url: `/s${n}` } : x)) }; };
+  globalThis.fetch = ((u: string) => new Promise((ok) => asked.push([u, (t) => ok({ ok: t !== null, text: async () => t } as Response)]))) as never;
+  try {
+    await p.open({ kind: 'movie', id: 1 }, 50); void p.setSubtitle('b'); await wait(5); assert.equal(n, 2, 'drawn in by the server');
+    void p.setSubtitle('0'); await wait(5); assert.equal(n, 3); assert.deepEqual(asked.map((x) => x[0]), ['/s3'], 'not from the stream that is gone');
+    await p.open({ kind: 'episode', id: 2 }, 50); await wait(5); assert.equal(asked.at(-1)![0], '/s4'); asked[0][1](null); await wait(5); assert.equal(p.state.subtitle, '0', 'the last episode has no say any more'); assert.equal(p.state.loadingSubs, true);
+    asked[1][1](vtt('new')); await wait(5); assert.equal(p.state.loadingSubs, false); assert.equal(p.captions[0].lines[0].text, 'new');
+  } finally { globalThis.fetch = was; void p.close(); }
+});
+test('trying again goes on where somebody stopped, and nothing keeps running after a failure', async () => {
+  const { p, plays } = rig({}); const api = (p as any).api, play = api.play; api.play = async (b: any) => { plays.push(b); throw new ApiError('busy', 503); };
+  await p.open({ kind: 'movie', id: 1 }); assert.equal(p.state.status, 'error'); api.play = play; p.toggle(); await wait(5); assert.equal(plays[1].start, undefined, 'the server knows where that was');
+  p.playing(); p.time(70, 80, 1000); api.play = async () => { throw new ApiError('busy', 503); }; p.setQuality(720); await wait(5); assert.equal(p.state.status, 'error');
+  for (const t of ['pinger', 'watcher', 'ticker', 'guard']) assert.ok(!(p as any)[t] || (p as any)[t]._destroyed, `${t} stopped`);
+  api.play = play; p.toggle(); await wait(5); assert.equal(plays.at(-1).start, 70); await p.close();
+});
 test('counts waits, but not the start, jumps or pauses', async () => {
   const { p, engine } = rig({ mode: 'transcode', hls: true }); const said: any[] = []; (p as any).api.post = async (_: string, b: any) => { said.push(b.stats); return {}; };
   (engine as any).stats = () => ({ dropped: 3, frames: 900, recovered: 1 });

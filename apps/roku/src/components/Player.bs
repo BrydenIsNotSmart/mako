@@ -239,7 +239,13 @@ function rel(o as object, k as string) as float
 end function
 sub onFresh(res as object, s as object)
     if m.top.session = invalid or m.top.session.id <> s.id then return
-    if res.ok then startVideo(s) else failed(true)
+    if not res.ok
+        failed(true)
+        return
+    end if
+    startVideo(s)
+    ' The wait for the server does not count: from here on it is the picture that has to come.
+    later("guard", 45000, "onGuard")
 end sub
 sub startVideo(s as object)
     content = CreateObject("roSGNode", "ContentNode")
@@ -716,6 +722,8 @@ sub setQuality(q as integer)
     begin(whereNow())
 end sub
 sub setAudio(i as integer)
+    ' A phone can ask for this while the stream is still being made.
+    if m.top.session = invalid then return
     m.track = i
     for each a in m.top.session.audio
         if a.index = i and some(a.lang) then setPref("audio", a.lang)
@@ -749,6 +757,9 @@ sub onSleep()
         if m.live
             letGo()
             halt()
+            for each n in ["tick", "ping", "guard", "seek", "mode"]
+                never(n)
+            end for
             m.top.status = "error"
             m.top.error = "The sleep timer turned this off."
             changed()
@@ -806,7 +817,7 @@ function captionsNow() as boolean
     if v = "off" then return false
     if v = "instant replay" then return m.again <> invalid and m.top.position < m.again
     ' A TV that shows captions while it is mute says so by itself.
-    if v = "when mute" and m.mine = invalid then return lcase(CreateObject("roDeviceInfo").getCaptionsMode()) = "on"
+    if v = "when mute" and m.mine = invalid then return m.muted = true
     return true
 end function
 sub lookAtMode()
@@ -814,6 +825,7 @@ sub lookAtMode()
     s = m.top.session
     if s = invalid then return
     v = captionMode()
+    if lcase(v) = "when mute" and m.mine = invalid then m.muted = lcase(m.device.getCaptionsMode()) = "on"
     if v <> m.top.captions
         was = m.top.captions
         m.top.captions = v

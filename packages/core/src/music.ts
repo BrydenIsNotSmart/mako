@@ -118,6 +118,9 @@ export class MusicPlayer implements DeckEvents {
   clearNext() { const s = this.state; this.set({ queue: s.queue.slice(0, s.index + 1) }); this.changed(); }
   clear() { this.run++; const k = this.key; this.now = this.ahead = null; this.deck?.stop(); clearTimeout(this.clock); this.set({ ...NOTHING, queue: [], shuffle: false, sleep: null }); this.at(0); this.prefs.set('music.queue', null); this.key = null; if (k) void this.api.delete(`/music/play/${k.id}`).catch(() => {}); }
 
+  /** Somebody else may be next: what this one liked goes too. */
+  leave() { this.clear(); this.set({ likes: {} }); }
+
   /* Buttons */
 
   toggle() { if (this.state.status === 'playing' || this.state.status === 'loading') this.pause(); else this.play(); }
@@ -224,7 +227,7 @@ export class MusicPlayer implements DeckEvents {
     const play = this.state.status !== 'paused', at = this.position;
     // The key may be gone because the server started again, or the server is reached another way by now.
     if (this.tries++ < 1) { this.key = null; void Promise.resolve(this.api.find?.()).finally(() => { if (this.now?.n === n) void this.go(at, play); }); return; }
-    const name = this.track?.title ?? ''; if (this.skips++ < 2 && this.after(true) !== null && this.state.queue.length > 1) { this.tries = 0; this.set({ index: this.after(true)!, error: `${name} could not be played.` }); const e = this.state.error; void this.go(0, play).then(() => this.set({ error: e })); return; }
+    const name = this.track?.title ?? ''; if (this.skips++ < 2 && this.after(true) !== null && this.state.queue.length > 1) { this.tries = 0; this.set({ index: this.after(true)!, error: `${name} could not be played.` }); const e = this.state.error, on = this.go(0, play), run = this.run; void on.then(() => { /* Said even when the next song begins right away, but not over something newer. */ if (run === this.run && !this.state.error) this.set({ error: e }); }); return; }
     this.now = null; this.deck.stop(); this.set({ status: 'paused', error: 'The music stopped. The server cannot be reached, or the files are gone.' });
   }
 }
@@ -249,10 +252,12 @@ export function useMusicSecond(): number { const m = useMusic(); const f = () =>
 export function useOnAir(): { id: number; uid: number; playing: boolean; from: string } | null { const s = useMusicState(), q = s.queue[s.index], id = q?.track.id, uid = q?.uid, playing = s.status === 'playing' || s.status === 'loading', from = s.from; return useMemo(() => (id === undefined ? null : { id, uid: uid!, playing, from }), [id, uid, playing, from]); }
 export function useLiked(kind: 'track' | 'album' | 'artist', x: { id: number; liked: boolean } | null | undefined): boolean { const m = useMusic(), f = () => (x ? m.state.likes[`${kind}:${x.id}`] ?? x.liked : false); return useSyncExternalStore(m.subscribe, f, f); }
 
+const silent = () => () => {};
 /** Music and a video do not play at once: whichever starts last goes on. */
 export function useQuiet(video: boolean, pause: () => void) {
-  const m = useMusic(), s = useMusicState().status, on = s === 'playing' || s === 'loading', stop = useRef(pause), was = useRef(on); stop.current = pause;
-  useEffect(() => { if (video) m.pause(); }, [video, m]); useEffect(() => { if (on && !was.current) stop.current(); was.current = on; }, [on]);
+  // A video that is kept on a phone also plays where nobody is signed in, and there is no music.
+  const m = useContext(Ctx), f = () => m?.state.status === 'playing' || m?.state.status === 'loading', on = useSyncExternalStore(m?.subscribe ?? silent, f, f), stop = useRef(pause), was = useRef(on); stop.current = pause;
+  useEffect(() => { if (video) m?.pause(); }, [video, m]); useEffect(() => { if (on && !was.current) stop.current(); was.current = on; }, [on]);
 }
 
 export const useMusicFront = (library = 0) => useGet<MusicFront>(['music', 'front', library], `/music${query({ library: library || undefined })}`, { stale: 5_000 });

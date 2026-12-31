@@ -80,12 +80,19 @@ export function Volume({ player }: { player: Loud }) {
 /** Rows in an order of their own: dragged by their grip, or moved with the arrow keys. `save` hears where a row was and where it went, once it is let go. */
 export function useReorder<T>(items: T[], id: (x: T) => number, save: (list: T[], from: number, to: number) => void) {
   const [list, setList] = useState(items), held = useRef<number | null>(null), from = useRef(0), [drag, setDrag] = useState<number | null>(null), box = useRef<HTMLOListElement>(null);
+  // Rows are only drawn again when they change themselves, so what they call looks here for the list and what to do with it.
+  const now = useRef({ list, save }); now.current = { list, save };
   useEffect(() => { if (held.current === null) setList(items); }, [items]);
-  const move = (a: number, b: number) => { const l = [...list]; l.splice(Math.max(0, Math.min(l.length - 1, b)), 0, ...l.splice(a, 1)); setList(l); return l; };
+  const move = (a: number, b: number) => { const l = [...now.current.list]; l.splice(Math.max(0, Math.min(l.length - 1, b)), 0, ...l.splice(a, 1)); now.current.list = l; setList(l); return l; };
   // The row goes where the pointer is.
-  const over = (y: number) => { const rows = [...box.current!.children], at = list.findIndex((x) => id(x) === held.current), to = rows.findIndex((r) => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2; }), want = to < 0 ? rows.length - 1 : to > at ? to - 1 : to; if (want !== at) move(at, want); };
-  const grip = (x: T, i: number, name: string) => <button className="grip" aria-label={`Move ${name}. Place ${i + 1} of ${list.length}. Use the arrow keys.`} title="Drag to move" onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); held.current = id(x); from.current = i; setDrag(id(x)); e.currentTarget.focus({ preventScroll: true }); }} onPointerMove={(e) => { if (held.current === id(x)) over(e.clientY); }} onLostPointerCapture={() => { if (held.current === null) return; const to = list.findIndex((y) => id(y) === held.current); held.current = null; setDrag(null); if (to !== from.current) save(list, from.current, to); }}
-    onKeyDown={(e) => { const d = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (d && list[i + d]) { e.preventDefault(); save(move(i, i + d), i, i + d); } }}><I n="grip" /></button>;
+  const over = (y: number) => {
+    const rows = box.current!.children, at = now.current.list.findIndex((x) => id(x) === held.current); let a = 0, b = rows.length;
+    // Halving finds the first row below the pointer without measuring thousands of them.
+    while (a < b) { const m = (a + b) >> 1, r = rows[m].getBoundingClientRect(); if (y < r.top + r.height / 2) b = m; else a = m + 1; }
+    const want = Math.min(rows.length - 1, a > at ? a - 1 : a); if (want !== at) move(at, want);
+  };
+  const grip = (x: T, i: number, name: string) => <button key={`${i}/${list.length}`} className="grip" aria-label={`Move ${name}. Place ${i + 1} of ${list.length}. Use the arrow keys.`} title="Drag to move" onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); held.current = id(x); from.current = i; setDrag(id(x)); e.currentTarget.focus({ preventScroll: true }); }} onPointerMove={(e) => { if (held.current === id(x)) over(e.clientY); }} onLostPointerCapture={() => { if (held.current === null) return; const { list, save } = now.current, to = list.findIndex((y) => id(y) === held.current); held.current = null; setDrag(null); if (to !== from.current) save(list, from.current, to); }}
+    onKeyDown={(e) => { const d = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (d && now.current.list[i + d]) { e.preventDefault(); now.current.save(move(i, i + d), i, i + d); } }}><I n="grip" /></button>;
   return { list, drag, box, grip };
 }
 export const Bar = ({ at, busy }: { at?: number; busy?: boolean }) => <span className={busy ? 'bar busy' : 'bar'}><i style={busy ? undefined : { width: `${Math.round((at ?? 0) * 100)}%` }} /></span>;
@@ -182,7 +189,10 @@ export function Select({ label, value, disabled, onChange, children }: { label: 
 export function Chips({ label, className = '', nav, children }: { label: string; className?: string; nav?: boolean; children: ReactNode }) {
   const row = useRef<HTMLDivElement>(null), [more, set] = useState({ l: false, r: false }), Tag = nav ? 'nav' : 'div';
   const look = () => { const e = row.current; if (e) set((m) => { const l = e.scrollLeft > 4, r = e.scrollLeft + e.clientWidth < e.scrollWidth - 4; return m.l === l && m.r === r ? m : { l, r }; }); };
-  useEffect(() => { const e = row.current!; look(); const o = new ResizeObserver(look); o.observe(e); for (const c of e.children) o.observe(c); return () => o.disconnect(); }, [children]);
+  useEffect(() => {
+    const e = row.current!, o = new ResizeObserver(look), all = () => { o.disconnect(); o.observe(e); for (const c of e.children) o.observe(c); }, m = new MutationObserver(all);
+    look(); all(); m.observe(e, { childList: true }); return () => { o.disconnect(); m.disconnect(); };
+  }, []);
   const on = useRef<Element>(undefined);
   useEffect(() => { const e = row.current!, c = e.querySelector<HTMLElement>('[aria-pressed=true], [aria-current=page]'); if (!c || c === on.current) return; const b = c.getBoundingClientRect(), a = e.getBoundingClientRect(), first = !on.current; on.current = c; if (b.left < a.left + 44 || b.right > a.right - 44) e.scrollBy({ left: b.left - a.left - (a.width - b.width) / 2, behavior: first ? 'instant' : 'smooth' }); });
   const go = (d: number) => row.current?.scrollBy({ left: d * row.current.clientWidth * 0.75, behavior: 'smooth' });

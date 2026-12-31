@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
-import { ApiError, plural, useAct, useApi, useLibraries, useMe, useSend, useSettings, useSources, type ServerInfo } from '@mako/core';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, forgetAll, plural, useAct, useApi, useLibraries, useMe, useSend, useSettings, useSources, type ServerInfo } from '@mako/core';
 import { Avatar, Bar, Brand, Empty, Field, I, Loading, prefs, Problem } from '../ui.tsx';
 import { Elsewhere } from '../platform.tsx';
 import { LibraryForm, SourceForm, TmdbForm } from './forms.tsx';
@@ -25,9 +25,9 @@ export function SignIn({ server }: { server: ServerInfo }) {
   </Frame>;
 }
 export function Join() {
-  const { '*': rest, code = rest?.split('/').pop() ?? location.pathname.split('/')[2] } = useParams(), api = useApi(), { fresh } = useAct(), nav = useNavigate(), [name, setName] = useState(''), [pass, setPass] = useState('');
+  const { '*': rest, code = rest?.split('/').pop() ?? location.pathname.split('/')[2] } = useParams(), api = useApi(), cache = useQueryClient(), { fresh } = useAct(), nav = useNavigate(), [name, setName] = useState(''), [pass, setPass] = useState('');
   const inv = useQuery({ queryKey: ['', 'invite', code], queryFn: () => api.get<{ server: string }>(`/invite/${code}`), retry: false, staleTime: Infinity });
-  const go = useSend(() => api.join(code, name, pass), async () => { await fresh('me', 'server'); nav('/', { replace: true }); });
+  const go = useSend(() => api.join(code, name, pass), async () => { /* Somebody else may have been signed in here. */ forgetAll(cache); await fresh('me', 'server'); nav('/', { replace: true }); });
   if (inv.error) return <Frame><Empty title="This invite no longer works"><p>{inv.error.message}</p><a className="btn" href="/">Go to sign in</a></Empty></Frame>;
   if (!inv.data) return <Loading />;
   return <Frame><h1>Welcome to {inv.data.server}</h1><p className="lead">You have been invited to watch. Choose a name and a password for this server.</p>

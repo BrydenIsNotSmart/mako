@@ -368,7 +368,7 @@ end sub
 ' Presses add up, and the music moves once they stop.
 sub seekBy(d as integer)
     if m.target = invalid then m.target = m.p.position
-    m.target = clamp(m.target + d, 0, m.t.duration - 1)
+    m.target = clamp(m.target + d, 0, larger(0, m.t.duration - 1))
     onClock()
     later("seek", 450, "onSeek")
 end sub

@@ -74,7 +74,7 @@ pub fn work(sits: &[Sit], tz: i64) -> Value {
 pub async fn mine(State(app): S, u: User, Query(q): Query<Ask>) -> R<Json<Value>> {
     let tz = q.tz.unwrap_or(0).clamp(-14 * 60, 14 * 60);
     let years: Vec<i64> = sqlx::query_scalar("SELECT DISTINCT CAST(strftime('%Y', started + ? * 60, 'unixepoch') AS INTEGER) AS y FROM watches WHERE user_id = ? ORDER BY y DESC").bind(tz).bind(u.id).fetch_all(&app.db).await?;
-    let year = q.year.or(years.first().copied()).unwrap_or_else(|| 1970 + crate::app::now() / 31_556_952);
+    let year = q.year.map(|y| y.clamp(1970, 9999)).or(years.first().copied()).unwrap_or_else(|| 1970 + crate::app::now() / 31_556_952);
     let (from, to) = (year_start(year) - tz * 60, year_start(year + 1) - tz * 60);
     let get = |a: i64, b: i64| sqlx::query_as::<_, Sit>("SELECT w.kind, w.title_id, w.title, w.sub, CASE WHEN w.kind = 'channel' THEN 'logo:' || w.item ELSE COALESCE((SELECT poster FROM titles WHERE id = w.title_id), w.art) END AS art, w.secs, w.started FROM watches w WHERE w.user_id = ? AND w.started >= ? AND w.started < ?").bind(u.id).bind(a).bind(b).fetch_all(&app.db);
     let sits = get(from, to).await?;

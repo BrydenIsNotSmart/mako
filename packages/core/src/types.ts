@@ -132,7 +132,7 @@ export interface Health { every: number; past: { t: number; cpu: number; mem: nu
 export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: LibraryKind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number }
 export interface Sum { secs: number; plays: number; people: number; converted: number; away: number; bytes: number }
 export interface Stats {
-  from: number; days: number; since: number | null; total: Sum; before: Sum; /** Day, kind, seconds */ byDay: [string, PlayKind, number][]; /** Weekday (0 is Sunday), hour, seconds */ hours: [number, number, number][];
+  from: number; days: number; /** The day it is where the server is */ today?: string; since: number | null; total: Sum; before: Sum; /** Day, kind, seconds */ byDay: [string, PlayKind, number][]; /** Weekday (0 is Sunday), hour, seconds */ hours: [number, number, number][];
   titles: { kind: PlayKind; title: string; titleId: number | null; art: string | null; secs: number; plays: number; people: number }[]; channels: { id: string; title: string; secs: number; plays: number; people: number }[];
   people: { id: number; name: string; hue: number; face?: string; secs: number; plays: number; last: number }[]; devices: { name: string; platform: string; secs: number; plays: number }[];
   /** Only what apps reported on. `name` in byDay is the day. */ quality: { total: Well; before: Well; byDay: (Well & { name: string })[]; items: (Well & { name: string })[]; devices: (Well & { name: string })[] };

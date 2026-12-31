@@ -110,7 +110,7 @@ fn genre_is(g: &str) -> String { if g.is_empty() { String::new() } else { format
 pub async fn all_albums(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<Value>> {
     let u = u.within(q.library);
     let order = match q.sort.as_str() { "artist" => "m.sort, a.year, a.sort", "year" => "a.year IS NULL, a.year DESC, a.sort", "added" => "a.added DESC, a.id DESC", "random" => "RANDOM()", "played" => &format!("(SELECT COUNT(*) FROM spins s JOIN tracks k ON k.id = s.track_id WHERE s.user_id = {} AND k.album_id = a.id) DESC, a.sort", u.id), _ => "a.sort, a.year" };
-    let mut w = genre_is(&q.genre); if q.liked { w += &format!(" AND {}", liked(&u, "album", "a.id")); } if q.decade > 0 { w += &format!(" AND a.year BETWEEN {} AND {}", q.decade, q.decade + 9); }
+    let mut w = genre_is(&q.genre); if q.liked { w += &format!(" AND {}", liked(&u, "album", "a.id")); } if q.decade > 0 { w += &format!(" AND a.year BETWEEN {} AND {}", q.decade, q.decade.saturating_add(9)); }
     let from = format!("FROM albums a JOIN music_artists m ON m.id = a.artist_id WHERE {} {w}", sees_album(&u));
     let total: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) {from}")).fetch_one(&app.db).await?;
     let by = match q.sort.as_str() { "" | "title" => "a.sort", "artist" => "m.sort", _ => "" };
@@ -130,7 +130,7 @@ pub async fn all_artists(State(app): S, u: User, Query(q): Query<Browse>) -> R<J
 pub async fn all_tracks(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<Value>> {
     let u = u.within(q.library);
     let order = match q.sort.as_str() { "artist" => "m.sort, a.year, a.sort, k.disc, k.number", "album" => "a.sort, a.id, k.disc, k.number", "added" => "k.added DESC, k.album_id, k.disc, k.number", "played" => "plays DESC, k.sort", "duration" => "k.duration, k.sort", "random" => "RANDOM()", "liked" => &format!("(SELECT added FROM hearts WHERE user_id = {} AND kind = 'track' AND item_id = k.id) DESC, k.sort", u.id), _ => "k.sort, k.id" };
-    let mut w = genre_is(&q.genre); if q.liked { w += &format!(" AND {}", liked(&u, "track", "k.id")); } if q.decade > 0 { w += &format!(" AND a.year BETWEEN {} AND {}", q.decade, q.decade + 9); }
+    let mut w = genre_is(&q.genre); if q.liked { w += &format!(" AND {}", liked(&u, "track", "k.id")); } if q.decade > 0 { w += &format!(" AND a.year BETWEEN {} AND {}", q.decade, q.decade.saturating_add(9)); }
     let from = format!("FROM tracks k JOIN albums a ON a.id = k.album_id WHERE {} {w}", sees_track(&u)); let (total, secs): (i64, f64) = sqlx::query_as(&format!("SELECT COUNT(*), COALESCE(SUM(k.duration), 0.0) {from}")).fetch_one(&app.db).await?;
     let letters = if !matches!(q.sort.as_str(), "" | "title") || total < 60 || q.offset > 0 { vec![] } else { letters(&app, &format!("SELECT SUBSTR(k.sort, 1, 1) {from} ORDER BY k.sort, k.id")).await? };
     Ok(Json(json!({ "total": total, "duration": secs, "items": js(&tracks(&app, &u, &format!("{w} ORDER BY {order} {}", q.page())).await?), "letters": letters })))
@@ -356,9 +356,10 @@ impl Song {
     fn says(&self) -> String { let f = match self.format.as_str() { "aac" | "adts" => "AAC".into(), "vorbis" => "Ogg Vorbis".into(), "opus" => "Opus".into(), "alac" => "Apple Lossless".into(), f => f.split('-').next().unwrap_or(f).to_uppercase() }; format!("{f}{}, {} kHz{}", if self.bits > 0 { format!(" {}-bit", self.bits) } else { String::new() }, (self.rate as f64 / 100.0).round() / 10.0, if self.channels > 2 { format!(", {} channels", self.channels) } else { String::new() }) }
     fn mime(&self) -> &'static str { match self.format.as_str() { "mp3" => "audio/mpeg", "flac" => "audio/flac", "aac" | "alac" => "audio/mp4", "adts" => "audio/aac", "opus" | "vorbis" => "audio/ogg", "wav" => "audio/wav", "wma" => "audio/x-ms-wma", _ => "application/octet-stream" } }
 }
+const SONG: &str = "SELECT k.path, k.size, k.mtime, k.duration, k.format, k.kbps, k.rate, k.bits, k.channels, k.title, k.artist, a.cover FROM tracks k LEFT JOIN albums a ON a.id = k.album_id";
 async fn song(app: &App, k: &Key, id: i64) -> R<Arc<Song>> {
     if let Some(s) = k.may.lock().unwrap().get(&id) { return Ok(s.clone()); }
-    let s: Song = sqlx::query_as(&format!("SELECT k.path, k.size, k.mtime, k.duration, k.format, k.kbps, k.rate, k.bits, k.channels, k.title, k.artist, a.cover FROM tracks k LEFT JOIN albums a ON a.id = k.album_id WHERE k.id = ? AND {}", sees_track(&k.user))).bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let s: Song = sqlx::query_as(&format!("{SONG} WHERE k.id = ? AND {}", sees_track(&k.user))).bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
     let s = Arc::new(s); let mut m = k.may.lock().unwrap(); if m.len() > 500 { m.clear(); } m.insert(id, s.clone()); Ok(s)
 }
 /// Gives a player its key. What it may fetch is checked with every new song.
@@ -394,7 +395,7 @@ pub async fn heard(State(app): S, u: User, from: Origin, P(id): P<String>, Json(
 pub async fn close(State(app): S, u: User, P(id): P<String>) -> R<Json<Value>> { if app.listens.get(&id).is_ok_and(|k| k.user.id == u.id) { app.listens.map.lock().unwrap().remove(&id); } Ok(Json(json!({}))) }
 
 pub(crate) async fn stream_track(app: &Arc<App>, u: &User, id: i64, kbps: i64, req: Request) -> R<Response> {
-    let s: Song = sqlx::query_as(&format!("SELECT k.path, k.size, k.mtime, k.duration, k.format, k.kbps, k.title, k.artist, a.title AS album, a.cover FROM tracks k JOIN albums a ON a.id = k.album_id WHERE k.id = ? AND {}", sees_track(u))).bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let s: Song = sqlx::query_as(&format!("{SONG} WHERE k.id = ? AND {}", sees_track(u))).bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
     let r = if kbps > 0 { made(app, id, &s, rung(kbps)).await?.send(&req)? } else {
         if !std::path::Path::new(&s.path).is_file() { return Err(E::not_found()); }
         ServeFile::new_with_mime(&s.path, &s.mime().parse()?).oneshot(req).await?.map(Body::new)
@@ -423,6 +424,8 @@ fn rung(kbps: i64) -> i64 { match kbps { 320.. => 320, 192.. => 192, 128.. => 12
 struct Made { path: PathBuf, kbps: i64, total: u64, done: AtomicBool, failed: AtomicBool, used: AtomicI64 }
 const FRAME: f64 = 1152.0 / 48000.0;
 fn frame(kbps: i64) -> u64 { kbps as u64 * 3 }
+/// So many songs are converted at a time. One takes seconds, so a queue is short.
+static CONVERT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 async fn made(app: &Arc<App>, id: i64, s: &Song, kbps: i64) -> R<Arc<Made>> {
     let dir = app.cfg.data.join("cache/music");
     let (m, new) = { let mut g = app.listens.made.lock().unwrap(); match g.get(&(id, kbps)).filter(|m| !m.failed.load(Relaxed) && m.path.to_string_lossy().ends_with(&format!("-{}-{}.mp3", s.size, s.mtime))) { Some(m) => (m.clone(), false), None => {
@@ -433,14 +436,18 @@ async fn made(app: &Arc<App>, id: i64, s: &Song, kbps: i64) -> R<Arc<Made>> {
     if new {
         tokio::fs::create_dir_all(&dir).await?; let (m, app, src) = (m.clone(), app.clone(), s.path.clone());
         tokio::spawn(async move {
-            let ok = Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-i", &src, "-map", "0:a:0", "-map_metadata", "-1", "-ac", "2", "-ar", "48000", "-c:a", "libmp3lame", "-b:a", &format!("{}k", m.kbps), "-compression_level", "4", "-write_xing", "0", "-id3v2_version", "0", "-flush_packets", "1", "-f", "mp3", "-y"]).arg(&m.path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).status().await.is_ok_and(|s| s.success());
+            let Ok(_turn) = CONVERT.acquire().await else { return };
+            // Whoever asked has skipped on by now, or there is no room for it.
+            if now() - m.used.load(Relaxed) > 60 || stream::disk(&app.cfg.data.join("cache")).is_some_and(|d| d.free < 1 << 30) { m.failed.store(true, Relaxed); m.done.store(true, Relaxed); return; }
+            let run = Command::new(&app.cfg.ffmpeg).args(["-v", "error", "-nostdin", "-i", &src, "-map", "0:a:0", "-map_metadata", "-1", "-ac", "2", "-ar", "48000", "-c:a", "libmp3lame", "-b:a", &format!("{}k", m.kbps), "-compression_level", "4", "-write_xing", "0", "-id3v2_version", "0", "-flush_packets", "1", "-f", "mp3", "-y"]).arg(&m.path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).status();
+            let ok = tokio::time::timeout(Duration::from_secs(3600), run).await.is_ok_and(|s| s.is_ok_and(|s| s.success()));
             // A damaged end is no reason to lose the rest.
             if !ok && std::fs::metadata(&m.path).map(|x| x.len()).unwrap_or(0) == 0 { m.failed.store(true, Relaxed); }
             m.done.store(true, Relaxed);
         });
     }
-    for _ in 0..200 { if m.failed.load(Relaxed) { return Err(E(StatusCode::BAD_GATEWAY, "This song could not be converted.".into())); } if m.done.load(Relaxed) || std::fs::metadata(&m.path).is_ok_and(|x| x.len() > 0) { break; } tokio::time::sleep(Duration::from_millis(30)).await; }
-    Ok(m)
+    for _ in 0..200 { if m.failed.load(Relaxed) { return Err(E(StatusCode::BAD_GATEWAY, "This song could not be converted.".into())); } if m.done.load(Relaxed) || std::fs::metadata(&m.path).is_ok_and(|x| x.len() > 0) { return Ok(m); } tokio::time::sleep(Duration::from_millis(30)).await; }
+    Err(E(StatusCode::SERVICE_UNAVAILABLE, "The server is busy converting other songs. Try again in a moment.".into()))
 }
 /// Reads `bytes=5-9`, `bytes=5-` and `bytes=-5` into where to begin and end. None is a place past the end.
 fn range(h: &str, total: u64) -> Option<(u64, u64)> {

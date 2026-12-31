@@ -72,8 +72,9 @@ function rank(t: RecapTop, i: number, note: string) {
   return { key: `${t.kind}${t.id ?? t.title}${i}`, name: t.title, value: t.hours, text: hrs(t.hours), note: note || undefined, pic: <Pic t={t} /> };
 }
 function Pic({ t }: { t: RecapTop }) {
+  const api = useApi();
   if (t.kind === 'channel') return <Logo id={(t.art ?? '').replace('logo:', '')} name={t.title} has={!!t.art} />;
-  const api = useApi(), src = t.kind === 'channel' || !t.art || t.art.startsWith('frame:') || t.art.startsWith('logo:') || t.art.startsWith('rec:') ? null : api.image(t.art, 120);
+  const src = t.kind === 'channel' || !t.art || t.art.startsWith('frame:') || t.art.startsWith('logo:') || t.art.startsWith('rec:') ? null : api.image(t.art, 120);
   const body = src ? <img src={src} alt="" loading="lazy" /> : <span aria-hidden="true">{t.title.slice(0, 1)}</span>;
   return t.id && t.kind !== 'channel' ? <Link className="recap-pic" to={`/title/${t.id}`} aria-label={t.title}>{body}</Link> : <span className="recap-pic">{body}</span>;
 }

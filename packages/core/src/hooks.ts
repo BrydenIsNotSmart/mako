@@ -9,11 +9,13 @@ import type { Playback, PlayState } from './playback.ts';
 import type { ComingItem, Reminder, Leagues, OnPage, Player, Team, ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, LibraryKind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Signals, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
+/** Drops everything that was asked for as somebody else. The key of an answer says which server it came from, not who it was for. */
+export const forgetAll = (q: QueryClient) => q.removeQueries({ predicate: (x) => !['me', 'server', 'invite'].includes(String(x.queryKey[1])) });
 const Ctx = createContext<Api | null>(null);
 export const ApiProvider = Ctx.Provider;
 export function useApi(): Api { const a = useContext(Ctx); if (!a) throw new Error('No server'); return a; }
 
-export const useGet = <T,>(key: readonly unknown[], path: string | null, o: { poll?: number; keep?: boolean; stale?: number; calm?: boolean } = {}) => { const api = useApi(); return useQuery<T, Error>({ queryKey: [api.key, ...key], queryFn: () => api.get<T>(path!), enabled: path !== null, refetchInterval: o.poll, placeholderData: o.keep ? keepPreviousData : undefined, retryOnMount: !o.calm, ...(o.stale !== undefined && { staleTime: o.stale }) }); };
+export const useGet = <T,>(key: readonly unknown[], path: string | null, o: { poll?: number | ((d: T | undefined) => number | false); keep?: boolean; stale?: number; calm?: boolean } = {}) => { const api = useApi(); return useQuery<T, Error>({ queryKey: [api.key, ...key], queryFn: () => api.get<T>(path!), enabled: path !== null, refetchInterval: typeof o.poll === 'function' ? (q) => (o.poll as (d: T | undefined) => number | false)(q.state.data) : o.poll, placeholderData: o.keep ? keepPreviousData : undefined, retryOnMount: !o.calm, ...(o.stale !== undefined && { staleTime: o.stale }) }); };
 export const useServer = () => useGet<ServerInfo>(['server'], '/server');
 /** Being signed out is an answer, not a failure to try again each time a screen asks. */
 export const useMe = () => useGet<Me>(['me'], '/me', { calm: true });
@@ -77,7 +79,7 @@ export function useSeen() {
   const api = useApi();
   return useInfiniteQuery({ queryKey: [api.key, 'seen'], initialPageParam: 0, queryFn: ({ pageParam }) => api.get<{ items: Seen[]; more?: boolean }>(`/me/history${query({ offset: pageParam })}`), getNextPageParam: (l, all) => (l.items.length >= 60 ? all.reduce((n, p) => n + p.items.length, 0) : undefined), staleTime: 5_000 });
 }
-export const useRecordings = () => { const q = useGet<Recordings>(['recordings'], '/recordings', { poll: 15_000, stale: 2_000 }), busy = q.data?.recordings.some((r) => r.state === 'saving'), { refetch } = q; useEffect(() => { if (!busy) return; const t = setInterval(() => void refetch(), 1_500); return () => clearInterval(t); }, [busy, refetch]);
+export const useRecordings = () => { const q = useGet<Recordings>(['recordings'], '/recordings', { poll: (d) => (d?.recordings.some((r) => r.state === 'saving') ? 1_500 : 15_000), stale: 2_000 });
   // An older server knows nothing about libraries, commercials and so on.
   const data = useMemo(() => q.data && { ...PLAIN, ...q.data }, [q.data]); return { ...q, data }; };
 const PLAIN: Pick<Recordings, 'places' | 'defaults' | 'findsAds'> = { places: [], defaults: { shows: 0, movies: 0, early: 60, late: 180, ads: false }, findsAds: false };
@@ -105,12 +107,10 @@ export function useFindList(row: string) {
   return useInfiniteQuery({ queryKey: [api.key, 'findlist', row], initialPageParam: 1, queryFn: ({ pageParam }) => api.get<FindPage>(`/discover/list${query({ row, page: pageParam })}`), getNextPageParam: (l) => (l.page < l.pages ? l.page + 1 : undefined) });
 }
 export function useFound(kind: FindKind, id: string) {
-  const q = useGet<FindFull>(['found', kind, id], `/discover/${kind}/${id}`, { stale: 5_000 }), moving = q.data?.requests.some((r) => r.state === 'approved');
-  useAgain(!!moving, q.refetch); return q;
+  return useGet<FindFull>(['found', kind, id], `/discover/${kind}/${id}`, { stale: 5_000, poll: (d) => !!d?.requests.some((r) => r.state === 'approved') && 6_000 });
 }
 /** Everybody's for the owner, your own for the rest. */
-export function useRequests(on = true) { const q = useGet<Requests>(['requests'], on ? '/requests' : null, { stale: 2_000, poll: 60_000 }), moving = q.data?.items.some((r) => r.state === 'approved' && r.stage !== 'soon' && r.stage !== 'problem' && r.stage !== 'lost'); useAgain(!!moving, q.refetch); return q; }
-function useAgain(on: boolean, refetch: () => unknown) { useEffect(() => { if (!on) return; const t = setInterval(() => void refetch(), 6_000); return () => clearInterval(t); }, [on, refetch]); }
+export function useRequests(on = true) { return useGet<Requests>(['requests'], on ? '/requests' : null, { stale: 2_000, poll: (d) => (d?.items.some((r) => r.state === 'approved' && r.stage !== 'soon' && r.stage !== 'problem' && r.stage !== 'lost') ? 6_000 : 60_000) }); }
 export const useApps = () => useGet<{ radarr: GetApp; sonarr: GetApp; /** Older servers do not know it */ lidarr?: GetApp }>(['apps'], '/apps', { stale: 0 });
 
 export interface Browse { kind: Kind | ''; genre: string; sort: string; /** Any order, but the same one for every part of the list */ seed?: number; unwatched: boolean; list?: boolean; /** Only this library */ library?: number; /** The first year of ten */ decade?: number; quality?: '4k' | 'hd' | 'sd' | '' }
@@ -168,7 +168,7 @@ export function useAct() {
     async editTitle(id: number, b: Record<string, unknown>) { await api.patch(`/titles/${id}`, b); await fresh('title', 'titles', 'home', 'art', 'collection'); },
     async favorite(id: string, favorite: boolean) {
       qc.setQueryData<LineupData>([api.key, 'lineup'], (d) => d && { ...d, favorites: favorite ? [...d.favorites.filter((x) => x !== id), id] : d.favorites.filter((x) => x !== id) });
-      await api.post(`/live/channels/${id}/favorite`, { favorite }); await fresh('now');
+      try { await api.post(`/live/channels/${id}/favorite`, { favorite }); } catch (e) { void fresh('lineup'); throw e; } await fresh('now');
     },
     async follow(t: Team, follow: boolean) {
       const put = (l: Team[]) => (follow ? [...l.filter((x) => x.id !== t.id), t] : l.filter((x) => x.id !== t.id)), mark = (p: Player) => (p.id === t.id ? { ...p, mine: follow } : p);
@@ -236,5 +236,11 @@ export function usePlayback(p: Playback): PlayState {
   return p.state;
 }
 export function useDebounced<T>(v: T, ms: number): T { const [s, set] = useState(v); useEffect(() => { const t = setTimeout(() => set(v), ms); return () => clearTimeout(t); }, [v, ms]); return s; }
-/** Re-renders on a timer, for clocks and progress bars. */
-export function useTick(ms: number) { const [n, set] = useState(0); useEffect(() => { const t = setInterval(() => set((x) => x + 1), ms); return () => clearInterval(t); }, [ms]); return n; }
+/** Re-renders on a timer, for clocks and progress bars. In a tab nobody looks at it waits, and catches up when somebody does. */
+export function useTick(ms: number) {
+  const [n, set] = useState(0);
+  useEffect(() => {
+    const page = (globalThis as { document?: { hidden?: boolean; addEventListener?(n: string, f: () => void): void; removeEventListener?(n: string, f: () => void): void } }).document, go = () => { if (!page?.hidden) set((x) => x + 1); }, t = setInterval(go, ms);
+    page?.addEventListener?.('visibilitychange', go); return () => { clearInterval(t); page?.removeEventListener?.('visibilitychange', go); };
+  }, [ms]); return n;
+}

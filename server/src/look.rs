@@ -64,7 +64,7 @@ const SIDE: u32 = 384;
 /// The middle of a photo as a small square. Written anew, so where and with what it was taken does not stay in it.
 fn square(b: &[u8]) -> anyhow::Result<Vec<u8>> {
     let mut r = ImageReader::new(Cursor::new(b)).with_guessed_format()?;
-    let mut l = image::Limits::default(); l.max_image_width = Some(12000); l.max_image_height = Some(12000); l.max_alloc = Some(400 << 20); r.limits(l);
+    let mut l = image::Limits::default(); l.max_image_width = Some(12000); l.max_image_height = Some(12000); l.max_alloc = Some(256 << 20); r.limits(l);
     let mut d = r.into_decoder()?;
     let turn = d.orientation()?;
     let mut img = DynamicImage::from_decoder(d)?;

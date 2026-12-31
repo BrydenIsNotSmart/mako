@@ -854,7 +854,21 @@ class Grid
     ' More of the same list arrived.
     sub grow(items as object)
         m.items = items
+        need = smaller(m.pool, items.count())
+        if m.slots.count() < need
+            ' The first page was shorter than the screen: with more places, every card moves to another one.
+            if m.slots.count() > 0 then m.slots[m.ix mod m.slots.count()].focus(false)
+            while m.slots.count() < need
+                m.slots.push(newCard(m.kind, m.inner, m.w))
+            end while
+            m.shown = []
+            for each c in m.slots
+                m.shown.push(-1)
+                c.root.visible = false
+            end for
+        end if
         m.fill()
+        if items.count() > 0 then m.slots[m.ix mod m.slots.count()].focus(m.lit)
     end sub
     sub fill()
         n = m.slots.count()

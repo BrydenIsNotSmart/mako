@@ -37,7 +37,19 @@ impl Hw { pub fn label(&self) -> &'static str { match self { Hw::Off => "Process
 #[derive(Default)]
 pub struct Plays { vulkan: Mutex<Option<String>>, map: Mutex<HashMap<String, Arc<Play>>>, hw: Mutex<Option<Hw>>, /// Whether the graphics card also reads AV1. Older ones do not, and ffmpeg gives up instead of using the processor.
     av1: std::sync::atomic::AtomicBool, /// Devices whose stream the owner stopped, until when and why: players try again by themselves
-    halted: Mutex<HashMap<i64, (i64, String)>> }
+    halted: Mutex<HashMap<i64, (i64, String)>>, /// What is being started right now: its number, whose device, and whether it is converted
+    starting: Mutex<Vec<(u64, i64, bool)>> }
+/// A place in line while something starts, which takes seconds. Many at once would otherwise all find that there is room.
+struct Turn<'a>(&'a Plays, u64);
+impl Plays {
+    fn turn(&self, u: &User) -> R<Turn<'_>> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let mut s = self.starting.lock().unwrap(); let id = NEXT.fetch_add(1, Relaxed);
+        if s.iter().filter(|x| x.1 == u.session).count() >= 6 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "This device is starting too many videos at once.".into())); }
+        s.push((id, u.session, false)); Ok(Turn(self, id))
+    }
+}
+impl Drop for Turn<'_> { fn drop(&mut self) { self.0.starting.lock().unwrap().retain(|x| x.0 != self.1); } }
 pub struct Play {
     pub id: String, user: i64, session: i64, name: String, device_local: bool, pub kind: String, item: String, item_id: i64, label: String, art: Option<String>, mode: &'static str,
     source: Option<Source>, stream: Option<Arc<Stream>>, duration: f64, /// Where the names begin
@@ -62,6 +74,8 @@ struct Source { path: PathBuf, probe: Probe, sides: Vec<Side>, /// Where its scr
 struct Seen { at: i64, position: f64, paused: bool }
 /// One ffmpeg and the folder it writes to.
 pub struct Stream { dir: PathBuf, job: Job, child: tokio::sync::Mutex<Option<Child>>, recovery: tokio::sync::Mutex<()>, run: Mutex<Run>, live: Option<Air> }
+/// Whoever asked for it can be gone before it is written down anywhere, and then nobody else would clean up.
+impl Drop for Stream { fn drop(&mut self) { if let Some(c) = self.child.get_mut() { let _ = c.start_kill(); } let _ = std::fs::remove_dir_all(&self.dir); } }
 struct Run { stopped: bool, asked: usize, encoder: Hw, reduced: Option<u32>, gone: bool, /// Seconds made that nobody has asked for yet
     ahead: f64 }
 /// The live half of a stream: fed from a tuner's buffer and shared by everyone watching in the same format around the same moment.
@@ -174,6 +188,7 @@ impl Plays {
     fn get(&self, id: &str) -> R<Arc<Play>> { self.map.lock().unwrap().get(id).cloned().ok_or(E(StatusCode::GONE, "This stream has ended.".into())) }
     pub fn hw(&self) -> Hw { self.hw.lock().unwrap().clone().unwrap_or(Hw::Off) }
     pub fn converting(&self) -> bool { self.all().iter().any(|p| p.mode == "transcode") }
+    pub fn on(&self, id: &str) -> bool { self.map.lock().unwrap().contains_key(id) }
     fn all(&self) -> Vec<Arc<Play>> { self.map.lock().unwrap().values().cloned().collect() }
     /// Adds someone to a live stream that already has the moment they want. Done under one lock, so the stream cannot end in between.
     fn join(&self, key: &str, at: f64, make: impl FnOnce(Arc<Stream>, usize) -> Play) -> bool {
@@ -596,7 +611,7 @@ impl Stream {
     }
 }
 /// Provider addresses carry passwords, so they never reach the log.
-pub fn redact(s: &str) -> String { regex::Regex::new(r"[a-z]+://[^\s'\x22]+").unwrap().replace_all(s, "<address>").into_owned() }
+pub fn redact(s: &str) -> String { static ADDRESS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[a-z]+://[^\s'\x22]+").unwrap()); ADDRESS.replace_all(s, "<address>").into_owned() }
 pub fn why(log: &str) -> String {
     // An address can have any number in it.
     let log = &redact(log);
@@ -619,7 +634,7 @@ pub async fn tidy(app: Arc<App>) {
             match live.iter_mut().find(|x| Arc::ptr_eq(&x.0, s)) { Some(x) => x.1.push(n), None => live.push((s.clone(), vec![n])) }
         } }
         for (s, seen) in live { s.trim(&seen); }
-        tuner::tidy(&app).await;
+        tuner::tidy(&app).await; crate::downloads::tidy(&app);
     }
 }
 pub(crate) fn keep_alive(app: &App, id: &str) {
@@ -639,7 +654,7 @@ pub(crate) async fn end(app: &App, id: &str) {
 /// Everything one person has open, on every device.
 pub async fn end_person(app: &App, user: i64) { app.jellyfin.disconnect(None, Some(user)); app.listens.end_person(user); for p in app.plays.all() { if p.user == user { end(app, &p.id).await; } } }
 /// Signed out, so what it was playing ends too.
-pub async fn end_session(app: &App, session: i64) { app.jellyfin.disconnect(Some(session), None); app.listens.end_session(session); for p in app.plays.all() { if p.session == session { end(app, &p.id).await; } } }
+pub async fn end_session(app: &App, session: i64) { app.jellyfin.disconnect(Some(session), None); app.listens.end_session(session); app.downloads.end_session(session); for p in app.plays.all() { if p.session == session { end(app, &p.id).await; } } }
 pub async fn end_all(app: &App) { for p in app.plays.all() { end(app, &p.id).await; } tuner::stop_all(app).await; }
 
 /* ---------- Subtitles that sit next to the file ---------- */
@@ -793,21 +808,23 @@ pub fn room(app: &App, u: &User) -> R<()> {
     if !u.admin && s.max_streams > 0 && all.len() as i64 >= s.max_streams { return full("The server is busy: as many people are watching as its owner allows. Try again later.".into()); }
     Ok(())
 }
-pub fn room_to_convert(app: &App, u: &User) -> R<()> {
-    let max = app.settings().max_converts;
-    if !u.admin && max > 0 && app.plays.all().iter().filter(|p| p.mode == "transcode" && p.session != u.session).count() as i64 >= max { return Err(E(StatusCode::TOO_MANY_REQUESTS, "The server is already converting as many videos as its owner allows. Try again later, or pick Original quality.".into())); }
+pub fn room_to_convert(app: &App, u: &User) -> R<()> { find_room(app, u, None) }
+fn find_room(app: &App, u: &User, turn: Option<&Turn>) -> R<()> {
+    let max = app.settings().max_converts; let mut starting = app.plays.starting.lock().unwrap();
+    if !u.admin && max > 0 && (app.plays.all().iter().filter(|p| p.mode == "transcode" && p.session != u.session).count() + starting.iter().filter(|x| x.2 && x.1 != u.session).count()) as i64 >= max { return Err(E(StatusCode::TOO_MANY_REQUESTS, "The server is already converting as many videos as its owner allows. Try again later, or pick Original quality.".into())); }
+    if let Some(t) = turn && let Some(x) = starting.iter_mut().find(|x| x.0 == t.1) { x.2 = true; }
     Ok(())
 }
 
 pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) -> R<Json<Value>> {
-    room(&app, &u)?;
+    room(&app, &u)?; let turn = app.plays.turn(&u)?;
     // One device plays one thing. One that keeps starting more loses its own oldest, and does not lock out the rest of the account.
     let mine = { let mut v: Vec<_> = app.plays.all().into_iter().filter(|p| p.user == u.id && p.session == u.session).collect(); v.sort_by_key(|p| p.started); v };
     for p in mine.iter().take(mine.len().saturating_sub(3)) { end(&app, &p.id).await; }
     if app.plays.all().iter().filter(|p| p.user == u.id).count() > 40 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many streams are open on this account.".into())); }
     let limit = if from.local { 0 } else { app.settings().remote_kbps as i64 };
     let limit = if a.max_kbps > 0 && (limit == 0 || a.max_kbps < limit) { a.max_kbps } else { limit };
-    if a.kind == "channel" { return play_channel(&app, u, from, a, limit).await; }
+    if a.kind == "channel" { return play_channel(&app, u, from, a, limit, &turn).await; }
     let id = if a.kind == "extra" { 0 } else { a.id.as_i64().ok_or_else(|| E::bad("Unknown item."))? };
     let (path, probe_json, file_id, label, sub, art, title_id): (String, String, i64, String, String, Option<String>, Option<i64>);
     let (mut next, mut saved) = (Value::Null, 0.0);
@@ -851,7 +868,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     if a.audio.is_none() && !a.lang.is_empty() { a.audio = p.audio.iter().position(|x| x.lang == a.lang && x.default).or_else(|| p.audio.iter().position(|x| x.lang == a.lang)); }
     let way = decide(&p, &ext, &a, limit);
-    let why = if way == Way::Transcode { room_to_convert(&app, &u)?; reason(&v, &a, limit, p.kbps) } else { "" };
+    let why = if way == Way::Transcode { find_room(&app, &u, Some(&turn))?; reason(&v, &a, limit, p.kbps) } else { "" };
     let audio = if p.audio.is_empty() { None } else { Some(a.audio.unwrap_or_else(|| p.audio.iter().position(|x| x.default).unwrap_or(0)).min(p.audio.len() - 1)) };
     let codec = audio.map(|i| p.audio[i].codec.as_str()).unwrap_or("");
     let scan_path = path.clone();
@@ -910,7 +927,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     Ok(Json(res))
 }
 
-async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64) -> R<Json<Value>> {
+async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64, turn: &Turn<'_>) -> R<Json<Value>> {
     u.live()?;
     let id = a.id.as_str().unwrap_or("").to_string();
     let c = crate::live::channel(app, &id).await?;
@@ -921,7 +938,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let probe = match c.codecs.as_deref().and_then(|c| serde_json::from_str::<Probe>(c).ok()).filter(|_| a.mode.is_empty() && !t.borrowed()) { Some(p) => p, None => t.probe(app).await? };
     let v = probe.video.clone().ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
     let copy = a.caps.shows(&v) && a.mode != "transcode" && limit == 0 && (a.quality == 0 || v.height <= a.quality + a.quality / 8);
-    if !copy { room_to_convert(app, &u)?; }
+    if !copy { find_room(app, &u, Some(turn))?; }
     let why = if copy { "" } else { reason(&v, &a, limit, i64::MAX) };
     let video = if copy { Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1"), dolby: 0 } } else {
         let (mut h, mut k) = tier(a.quality);
@@ -1145,7 +1162,7 @@ pub async fn as_vtt(app: &App, src: &Path, map: &str, alone: bool) -> R<Response
         if alone && std::str::from_utf8(&tokio::fs::read(src).await?).is_err() { c.args(["-sub_charenc", "CP1252"]); }
         let tmp = out.with_extension(random_id(6));
         c.args(crate::probe::quick(src).await).arg("-i").arg(src).args(["-map", map, "-f", "webvtt", "-y"]).arg(&tmp).stdin(Stdio::null()).kill_on_drop(true);
-        if !c.status().await?.success() { return Err(E(StatusCode::UNPROCESSABLE_ENTITY, "These subtitles could not be read.".into())); }
+        if !c.status().await?.success() { let _ = tokio::fs::remove_file(&tmp).await; return Err(E(StatusCode::UNPROCESSABLE_ENTITY, "These subtitles could not be read.".into())); }
         tokio::fs::rename(&tmp, &out).await?;
     }
     Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8"), (header::CACHE_CONTROL, "private, max-age=86400")], tokio::fs::read(out).await?).into_response())

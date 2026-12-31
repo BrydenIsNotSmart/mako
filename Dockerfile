@@ -19,6 +19,7 @@ RUN if [ "$TARGETARCH" != "$BUILDARCH" ] && [ "$TARGETARCH" = "arm64" ]; then \
       && rm -rf /var/lib/apt/lists/* \
       && rustup target add aarch64-unknown-linux-gnu; \
     fi
+COPY .cargo .cargo
 COPY server server
 COPY --from=web /src/apps/web/dist apps/web/dist
 COPY --from=web /src/apps/native/dist apps/native/dist

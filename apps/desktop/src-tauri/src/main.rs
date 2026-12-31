@@ -88,7 +88,10 @@ fn device() -> String {
 }
 /// A name that no file there has yet.
 fn free(d: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let name = name.rsplit(['/', '\\']).next().map(|n| n.trim_start_matches('.')).filter(|n| !n.is_empty()).unwrap_or("mako");
+    // Without what Windows does not take in a name, or takes for another drive. Names of devices are no names of files there either.
+    let clean: String = name.rsplit(['/', '\\']).next().unwrap_or("").chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect(); let clean = clean.trim_start_matches('.').trim_end_matches(['.', ' ']);
+    let stem = clean.split('.').next().unwrap_or("").to_ascii_uppercase(); let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT"));
+    let name = if clean.is_empty() || device { format!("mako{}", if device { format!("-{clean}") } else { String::new() }) } else { clean.to_string() }; let name = name.as_str();
     let (a, b) = name.rsplit_once('.').map(|(a, b)| (a, format!(".{b}"))).unwrap_or((name, String::new()));
     (1..).map(|n| d.join(if n == 1 { name.to_string() } else { format!("{a} ({n}){b}") })).find(|p| !p.exists()).unwrap()
 }
@@ -125,10 +128,12 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![start, scan, reach, connect, forget, play, tune, on, save, gone, buttons, drag, menu, update::latest, update::fetch_update, update::install_update, #[cfg(feature = "drive")] said])
         .setup(move |app| {
+            mpv::points();
             let link = Arc::new(Link::new(app.path().app_config_dir()?.join("server.json")));
             app.manage(update::Update::default());
             app.manage(Desk { link, player: Mutex::new(None), sound: Mutex::new(None), layers: true.into(), keys: keys::Keys::new(app.handle().clone()) });
-            let own = |u: &tauri::Url| u.scheme() == "mako" || u.host_str() == Some("mako.localhost");
+            // Only the page itself. What the server sends is never opened as a page of this program: it could give orders here.
+            let own = |u: &tauri::Url| !u.path().starts_with("/api/") && u.port().is_none() && (u.scheme() == "mako" && u.host_str() == Some("localhost") || cfg!(windows) && u.scheme() == "http" && u.host_str() == Some("mako.localhost"));
             let b = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol("mako://localhost/".parse()?))
                 .title("Mako").inner_size(1280.0, 800.0).min_inner_size(420.0, 420.0).transparent(true).background_color(tauri::window::Color(15, 22, 38, 0)).focused(true).theme(Some(tauri::Theme::Dark))
                 // Links to other sites belong in the browser.
@@ -154,5 +159,13 @@ fn main() {
             let w = w.clone(); std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(3)); let _ = w.destroy(); });
         })
         .run(tauri::generate_context!()).expect("Mako could not start");
+}
+#[cfg(test)]
+mod tests {
+    #[test] fn names_of_files() {
+        let d = std::env::temp_dir().join(format!("mako-free-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap(); let n = |s: &str| super::free(&d, s).strip_prefix(&d).unwrap().to_string_lossy().into_owned();
+        for (a, b) in [("Film.mkv", "Film.mkv"), ("../../.bashrc", "bashrc"), ("C:payload.bat", "C_payload.bat"), ("a\\b.txt", "b.txt"), ("nul.txt", "mako-nul.txt"), ("", "mako"), ("..", "mako"), ("Is it?.mkv", "Is it_.mkv")] { assert_eq!(n(a), b); }
+        std::fs::write(d.join("Film.mkv"), "").unwrap(); assert_eq!(n("Film.mkv"), "Film (2).mkv"); let _ = std::fs::remove_dir_all(d);
+    }
 }
 #[cfg(feature = "drive")] #[tauri::command] fn said(text: String) { println!("{text}"); }

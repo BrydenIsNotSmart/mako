@@ -50,9 +50,15 @@ sub onList(res as object, ctx as dynamic)
         if r.state = "saving" then busy = true
     end for
     if m.top.visible then later("load", pick(busy, 1500, 15000), "load")
+    ' Drawing it all again is slow and makes the pictures blink, so only when something is different. A minute counts:
+    ' it says how much is left.
+    k = FormatJson(res.data) + (nowS() \ 60).toStr()
+    if m.drawn = k then return
     draw()
+    m.drawn = k
 end sub
 sub draw()
+    m.drawn = invalid
     clearMiddle()
     was = ""
     if m.rows.count() > 0 then was = m.rows[m.ix].id
@@ -264,7 +270,7 @@ end sub
 function mine(x as object) as boolean
     me = m.global.me
     if me.record = false then return false
-    return me.admin = true or x.userId = invalid or x.userId = me.id
+    return me.admin = true or (x.userId <> invalid and x.userId = me.id)
 end function
 sub options(r as object)
     m.asked = r
@@ -282,7 +288,7 @@ sub options(r as object)
         if r.state = "scheduled" then items.push({ id: "drop", icon: "close", label: pick(some(r.ruleId), "Skip this one", "Do not record") })
     end if
     if items.count() = 0
-        words.push({ t: "Only the person who made this recording, or the owner, can change it.", soft: true })
+        if r.state = "saving" then words.push({ t: "It is being saved. That does not take long.", soft: true }) else words.push({ t: "Only the person who made this recording, or the owner, can change it.", soft: true })
         items.push({ id: "", label: "Close" })
     end if
     sheet({ title: r.title, text: words, items: items })

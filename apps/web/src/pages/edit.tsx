@@ -23,7 +23,7 @@ function Words({ t, d, onClose }: { t: Title; d: ArtChoice; onClose: () => void 
   const f = (k: Key, label: string, hint?: string, more: object = {}) => <Field label={label} value={v[k]} hint={hint} onChange={(e) => set({ ...v, [k]: e.target.value })} {...more} />;
   return <form style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); if (changed.length) save.send(); else onClose(); }}>
     <div className="split">{f('title', 'Title', undefined, { required: true, maxLength: 300 })}{f('sort', 'Sort as', undefined, { maxLength: 300 })}</div>
-    <div className="split">{f('year', 'Year', undefined, { inputMode: 'numeric', maxLength: 4 })}{f('certificate', 'Age rating', undefined, { maxLength: 20, placeholder: 'PG-13' })}</div>
+    <div className="split">{f('year', 'Year', undefined, { inputMode: 'numeric', pattern: '[0-9]{4}', title: 'Four digits, like 1999', maxLength: 4 })}{f('certificate', 'Age rating', undefined, { maxLength: 20, placeholder: 'PG-13' })}</div>
     {f('genres', 'Genres', 'With a comma between them.')}{f('tagline', 'Tagline', undefined, { maxLength: 300 })}
     <label className="field">Description<textarea className="input" rows={5} maxLength={5000} value={v.overview} onChange={(e) => set({ ...v, overview: e.target.value })} /></label>
     {edited.length > 0 && <p className="soft small">Changed by hand: {edited.map((k) => NAMES[k]).join(', ')}. <button type="button" className="link" disabled={back.busy} onClick={() => back.send()}>{back.busy ? 'Looking it up again' : 'Go back to what was found'}</button></p>}
