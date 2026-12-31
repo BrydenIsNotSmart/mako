@@ -104,6 +104,10 @@ Settings, Live TV takes an M3U playlist (address or file), an Xtream login, or a
 
 **On now.** Next to the guide is a page with what is on: games by league with both teams, the score and the channels that have them, then movies, shows and other kinds. Everybody can follow teams, whose games then come first, up to a week ahead. The games come from your guide. Scores and team logos come from ESPN's public scoreboard, which is asked for whole leagues only. The owner can turn that off under Settings, Live TV.
 
+**Reminders.** "Remind me" on a program in the guide, or on the page of a movie or show that is on soon, tells you a minute before it begins, on whatever app you have open.
+
+**Several at once.** In the browser, live TV goes on in the corner while you look around, and Multiview shows up to four channels side by side with the sound of one. Each channel counts towards what your provider or tuner allows. The desktop and TV apps show one channel at a time.
+
 **Limits.** Xtream and HDHomeRun say how many channels can be open at once, and playlists can be given a number by hand. When all are in use, Mako says which channels are on so you can join one.
 
 ## Recording
@@ -147,6 +151,12 @@ The server keeps the clock and forgets the group when the last one leaves. It al
 ## Playlists and shuffle
 
 The menu on any poster, episode or season has "Add to a playlist". A playlist holds movies and episodes in any order, up to whole shows, and plays one after the other or shuffled. It is yours alone until you share it with the family; they can then play it, and everyone still only sees what they may open. Shows can be shuffled without a playlist.
+
+## Picks and what is coming
+
+The home page has rows that are about you: top picks, titles like the ones you watched, and things worth seeing again. They come from what you watched, saved and gave a thumb up or down. Your server works this out by itself from the genres, people and years of what is in the library, and tells nobody.
+
+Coming up lists the next episodes of the shows in your library and the next films in your collections. The dates come from TMDB or TVmaze, whichever recognized the show.
 
 ## Libraries
 

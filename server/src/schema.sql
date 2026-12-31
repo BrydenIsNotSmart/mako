@@ -47,6 +47,11 @@ CREATE TABLE IF NOT EXISTS mylist (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE, added INTEGER NOT NULL, PRIMARY KEY (user_id, title_id));
 
+-- A thumb up or down, only for what somebody is offered.
+CREATE TABLE IF NOT EXISTS thumbs (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE, up INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, title_id));
+
 CREATE TABLE IF NOT EXISTS sources (
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, username TEXT, password TEXT,
   shift REAL NOT NULL DEFAULT 0, parent INTEGER REFERENCES sources(id) ON DELETE CASCADE,
@@ -75,6 +80,10 @@ CREATE INDEX IF NOT EXISTS programmes_ch ON programmes(ch, start);
 CREATE INDEX IF NOT EXISTS programmes_title ON programmes(title COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS favorites (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, channel_id TEXT NOT NULL, added INTEGER NOT NULL, PRIMARY KEY (user_id, channel_id));
+-- Programmes somebody wants to be told about when they begin. `told` once the TVs were.
+CREATE TABLE IF NOT EXISTS reminders (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, channel_id TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
+  title TEXT NOT NULL, sub TEXT NOT NULL, told INTEGER NOT NULL DEFAULT 0, UNIQUE (user_id, channel_id, start));
 -- Teams somebody follows. A college or a club has one number for all it plays in, like "ncaa:12".
 CREATE TABLE IF NOT EXISTS teams (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, team TEXT NOT NULL, league TEXT NOT NULL, name TEXT NOT NULL, short TEXT NOT NULL,
@@ -116,6 +125,11 @@ CREATE TABLE IF NOT EXISTS twins (maze INTEGER PRIMARY KEY, tmdb INTEGER, tvdb I
 CREATE TABLE IF NOT EXISTS collections (
   id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, overview TEXT NOT NULL DEFAULT '', poster TEXT, backdrop TEXT,
   parts TEXT NOT NULL DEFAULT '[]', refreshed INTEGER);
+-- The next episode of a show, as far as it is known. `source` is who was asked, so another match asks again. `date` is empty when nothing is announced.
+CREATE TABLE IF NOT EXISTS coming (
+  title_id INTEGER PRIMARY KEY REFERENCES titles(id) ON DELETE CASCADE, source TEXT NOT NULL, date TEXT, season INTEGER NOT NULL DEFAULT 0, number INTEGER NOT NULL DEFAULT 0,
+  name TEXT NOT NULL DEFAULT '', still TEXT, network TEXT NOT NULL DEFAULT '', ended INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS coming_date ON coming(date);
 -- Lists people put together themselves. `shared` ones can be watched by everybody here, each seeing only what they may.
 CREATE TABLE IF NOT EXISTS playlists (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, shared INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, updated INTEGER NOT NULL);

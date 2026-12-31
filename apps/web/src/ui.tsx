@@ -189,14 +189,17 @@ export function Chips({ label, className = '', nav, children }: { label: string;
   return <div className={`chips-box ${className}${more.l ? ' l' : ''}${more.r ? ' r' : ''}`}><Tag className="chips" ref={row as Ref<HTMLDivElement>} role={nav ? undefined : 'group'} aria-label={label} onScroll={look}>{children}</Tag>{more.l && <button className="step prev" onClick={() => go(-1)} aria-label="Scroll back" tabIndex={-1}><I n="left" /></button>}{more.r && <button className="step nxt" onClick={() => go(1)} aria-label="Scroll forward" tabIndex={-1}><I n="right" /></button>}</div>;
 }
 
-let toasts: { id: number; text: string }[] = []; const subs = new Set<() => void>(); let ids = 0;
+interface Offer { label: string; run: () => void }
+let toasts: { id: number; text: string; offer?: Offer }[] = []; const subs = new Set<() => void>(); let ids = 0;
 const emit = () => subs.forEach((f) => f());
-export function toast(text: string) { const id = ++ids; toasts = [...toasts.slice(-2), { id, text }]; emit(); setTimeout(() => { toasts = toasts.filter((t) => t.id !== id); emit(); }, 4500); }
+const drop = (id: number) => { toasts = toasts.filter((t) => t.id !== id); emit(); };
+/** With something to do about it, it stays longer. */
+export function toast(text: string, offer?: Offer) { const id = ++ids; toasts = [...toasts.slice(-2), { id, text, offer }]; emit(); setTimeout(() => drop(id), offer ? 25_000 : 4500); }
 export function Toasts() {
   const t = useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => toasts); const box = useRef<HTMLDivElement>(null);
   // Shown again for each message, so it lands in front of any dialog opened since.
   useLayoutEffect(() => { const b = box.current; if (!b?.showPopover) return; if (b.matches(':popover-open')) b.hidePopover(); if (t.length) b.showPopover(); }, [t]);
-  return <div className="toasts" role="status" popover="manual" ref={box}>{t.map((x) => <div className="toast" key={x.id}>{x.text}</div>)}</div>;
+  return <div className="toasts" role="status" popover="manual" ref={box}>{t.map((x) => <div className={x.offer ? 'toast offers' : 'toast'} key={x.id}>{x.text}{x.offer && <><button onClick={() => { drop(x.id); x.offer!.run(); }}>{x.offer.label}</button><button aria-label="Close" onClick={() => drop(x.id)}><I n="close" /></button></>}</div>)}</div>;
 }
 /** Runs an action and shows the server's message if it fails. */
 export const copy = (t: string) => { const done = () => toast('Copied'); if (navigator.clipboard) attempt(navigator.clipboard.writeText(t).then(done)); else { const a = Object.assign(document.createElement('textarea'), { value: t }); (document.querySelector('dialog[open]') ?? document.body).append(a); a.select(); document.execCommand('copy'); a.remove(); done(); } };
@@ -206,8 +209,8 @@ export { prefs };
 
 const KEYS: [string, [string, string][]][] = [
   ['Anywhere', [['/', 'Search'], ['?', 'This list'], ['Esc', 'Close or go back']]],
-  ['While watching', [['Space', 'Play or pause'], ['← →', 'Back 10, forward 30 seconds'], ['↑ ↓', 'Volume'], ['M', 'Sound on or off'], ['F', 'Full screen'], ['C', 'Subtitles on or off'], ['G H', 'Subtitles earlier or later'], ['S', 'Skip intro or credits'], ['N', 'Next episode'], ['I', 'Stream details']]],
+  ['While watching', [['Space', 'Play or pause'], ['← →', 'Back 10, forward 30 seconds'], ['↑ ↓', 'Volume'], ['M', 'Sound on or off'], ['F', 'Full screen'], ['C', 'Subtitles on or off'], ['G H', 'Subtitles earlier or later'], ['S', 'Skip intro or credits'], ['N', 'Next episode'], ['E', 'Episodes'], ['0 9', 'Jump to a tenth of it'], ['< >', 'Slower or faster'], ['I', 'Stream details']]],
   ['Music', [['Space', 'Play or pause'], ['Shift ← →', 'Previous or next song'], ['← →', 'Back or forward 10 seconds, in the open player']]],
-  ['Live TV', [['↑ ↓', 'Move in the guide'], ['L', 'Back to live'], ['T', 'Theater'], ['G', 'Guide']]],
+  ['Live TV', [['↑ ↓', 'Move in the guide'], ['0 9', 'Type a channel number'], ['B', 'The channel before'], ['L', 'Back to live'], ['T', 'Theater'], ['G', 'Guide']]],
 ];
 export const Keys = ({ onClose }: { onClose: () => void }) => <Dialog title="Keyboard shortcuts" onClose={onClose}><div className="keys">{KEYS.map(([name, l]) => <section key={name}><h3>{name}</h3><dl>{l.map(([k, what]) => <div key={k + what}><dt>{k.split(' ').map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{what}</dd></div>)}</dl></section>)}</div></Dialog>;

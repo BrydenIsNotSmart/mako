@@ -16,8 +16,9 @@ export interface PlayState {
   subtitle: string | null; loadingSubs: boolean; quality: number; rate: number;
   /** Seconds the subtitles come later, or earlier below zero */ delay: number;
   /** When it turns itself off: a moment in milliseconds, or once this one is over */ sleep: number | 'end' | null;
+  /** It went on by itself for so long that it asks whether anybody is still there */ asking: boolean;
 }
-const IDLE: PlayState = { status: 'idle', error: '', item: null, session: null, position: 0, buffered: 0, duration: 0, from: 0, edge: 0, behind: 0, signal: null, seeking: null, subtitle: null, loadingSubs: false, quality: 0, rate: 1, delay: 0, sleep: null };
+const IDLE: PlayState = { status: 'idle', error: '', item: null, session: null, position: 0, buffered: 0, duration: 0, from: 0, edge: 0, behind: 0, signal: null, seeking: null, subtitle: null, loadingSubs: false, quality: 0, rate: 1, delay: 0, sleep: null, asking: false };
 export const QUALITIES = [{ value: 0, label: 'Original' }, { value: 1080, label: '1080p' }, { value: 720, label: '720p' }, { value: 480, label: '480p' }];
 /** Seconds behind that still count as watching live. */
 export const LATE = 6;
@@ -27,6 +28,11 @@ export const SKIP_NAMES = { intro: 'Skip intro', recap: 'Skip recap', ads: 'Skip
 export const SKIP_LINES = [['skipIntros', 'Skip intros by itself'], ['skipCredits', 'Skip credits by itself'], ['skipAds', 'Skip commercials by itself']] as const;
 /** Set by itself on devices that say they play surround sound but stand still over it. */
 export const STEREO = 'stereo';
+/** Whether to ask if anybody is still watching: after this many episodes that began by themselves, and this long without anybody touching anything. */
+export const STILL = 'still';
+const STILL_AFTER = 3, STILL_LONG = 90 * 60_000;
+/** How many began by themselves since somebody touched something, and when that was. The apps make a new player for the next episode, so this is not kept in one. */
+const vigil = { alone: 0, touched: Date.now(), led: false }, woken = () => { vigil.alone = 0; vigil.touched = Date.now(); };
 /** Minutes for the sleep timer. */
 export const SLEEPS = [15, 30, 45, 60, 90];
 /** How subtitles look on this device. The first of each is how they always were. */
@@ -58,7 +64,7 @@ export class Playback implements EngineEvents {
   private set(p: Partial<PlayState>) { this.state = { ...this.state, ...p }; for (const l of this.listeners) l(); }
 
   /** `start` undefined resumes where this person stopped. */
-  open(item: Item, start?: number) { void this.close(); this.mode = ''; this.off ??= this.api.onMove?.(() => this.moveOn()); this.burn = undefined; this.drawn = false; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = this.cut = 0; this.plain = false; this.want = true; this.set({ ...IDLE, quality: this.state.quality, sleep: this.state.sleep, /* Whoever watches a show faster wants the next one like that too. */ rate: item.kind === 'channel' || this.party ? 1 : this.state.rate, item, position: start ?? 0 }); return this.begin(start); }
+  open(item: Item, start?: number) { if (vigil.led) { vigil.led = false; vigil.alone++; } else woken(); void this.close(); this.mode = ''; this.off ??= this.api.onMove?.(() => this.moveOn()); this.burn = undefined; this.drawn = false; this.audio = undefined; this.cues = []; this.leapt.clear(); this.retries = this.cut = 0; this.plain = false; this.want = true; this.set({ ...IDLE, quality: this.state.quality, sleep: this.state.sleep, /* Whoever watches a show faster wants the next one like that too. */ rate: item.kind === 'channel' || this.party ? 1 : this.state.rate, item, position: start ?? 0 }); return this.begin(start); }
   private async begin(start?: number, /** Live only: what was shown already and should not come again. */ seen?: number): Promise<void> {
     const run = ++this.run, item = this.state.item; clearTimeout(this.seeker); this.stray = null; this.target = null; if (!item) return;
     const old = this.state.session, { stalls, errors } = this.measured;
@@ -160,10 +166,15 @@ export class Playback implements EngineEvents {
   }
   /** Goes to the next episode. The screen that plays sets it when there is one. */
   next: (() => void) | null = null;
+  /** Somebody is there: whoever touches the remote, the screen or the mouse. While it asks, only an answer counts. */
+  stir() { if (!this.state?.asking) woken(); }
+  private get tired() { return !this.party && vigil.alone >= STILL_AFTER && Date.now() - vigil.touched > STILL_LONG && this.prefs.get(STILL, true); }
+  /** Goes on with the next one by itself. After a long time without anybody it asks first, so that nobody finds ten episodes marked as watched in the morning. */
+  carryOn() { if (!this.next || this.state.asking) return; if (this.tired) { this.set({ asking: true }); return; } vigil.led = true; this.next(); }
   /** Skips by itself what this person never wants to see. Once each, so going back to it works. Not while others watch along: they may want to see it. */
   private leap() {
     const m = this.marker; if (!m || this.party || this.state.status !== 'playing' || this.state.position - m.start > 6 || this.leapt.has(m.start) || !this.prefs.get(SKIPS[m.kind], false)) return;
-    this.leapt.add(m.start); if (m.kind === 'credits' && this.state.duration - m.end < 20 && this.state.session?.next && this.next && this.state.sleep !== 'end') this.next(); else this.seek(m.end);
+    this.leapt.add(m.start); if (m.kind === 'credits' && this.state.duration - m.end < 20 && this.state.session?.next && this.next && this.state.sleep !== 'end') { if (!this.tired) this.carryOn(); } else this.seek(m.end);
   }
   private leapt = new Set<number>();
   private seekable = 0; private first = 0;
@@ -235,10 +246,11 @@ export class Playback implements EngineEvents {
   get wants() { return this.want; }
 
   /* What people do */
-  toggle() { if (this.state.status === 'error') { this.mode = ''; this.retries = 0; void this.begin(this.state.item?.kind === 'channel' ? undefined : this.state.position); } else if (this.state.status === 'ended') this.seek(0); else if (this.state.status === 'paused' || !this.want) this.play(); else this.pause(); }
+  toggle() { woken(); if (this.state.asking) this.set({ asking: false }); if (this.state.status === 'error') { this.mode = ''; this.retries = 0; void this.begin(this.state.item?.kind === 'channel' ? undefined : this.state.position); } else if (this.state.status === 'ended') this.seek(0); else if (this.state.status === 'paused' || !this.want) this.play(); else this.pause(); }
   play() { this.want = true; this.engine.play(); this.did('play'); }
   pause() { this.settle(); this.want = false; this.follow = false; this.engine.pause(); if (this.state.status !== 'error') this.set({ status: 'paused' }); this.did('pause'); }
   skip(by: number) {
+    this.stir();
     if (by > 0 && this.state.session?.live && this.state.behind < LATE) return; // nothing is newer than live
     this.seek((this.state.seeking ?? this.state.position) + by);
   }

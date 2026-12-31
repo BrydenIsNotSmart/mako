@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode, type Ref } from 'react';
 import { ActivityIndicator, Animated, Keyboard, Modal, Platform, Pressable, processColor, ScrollView, StyleSheet, Text, TextInput, TVFocusGuideView, useWindowDimensions, View, type PressableProps, type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { router } from 'expo-router';
 import { Image, type ImageProps } from 'expo-image';
@@ -57,12 +57,12 @@ export function Tap({ ref, style, lit, ring, inner, grow = 1, first, children, o
 const Inside = ({ r, inner }: { r: number; inner?: string }) => { const C = useC(), all = { position: 'absolute' as const, left: 0, top: 0, right: 0, bottom: 0 }; return <View pointerEvents="none" style={[all, { borderWidth: 3, borderColor: C.main, borderRadius: r }]}>{inner && <View style={[all, { borderWidth: 2.5, borderColor: inner, borderRadius: Math.max(0, r - 2) }]} />}</View>; };
 /** For what follows the remote around, like the text and the picture above the rows. One press shows at once; while somebody holds the button it waits until they are there. */
 export function useCalm() { const s = useRef({ at: 0, t: undefined as ReturnType<typeof setTimeout> | undefined }); useEffect(() => () => clearTimeout(s.current.t), []); return useCallback((fn: () => void) => { const o = s.current, n = Date.now(), quick = n - o.at < 260; o.at = n; clearTimeout(o.t); if (quick) o.t = setTimeout(fn, 180); else fn(); }, []); }
-export interface BtnProps extends Omit<TapProps, 'children' | 'lit' | 'style'> { icon?: IconName; label?: string; main?: boolean; quiet?: boolean; on?: boolean; busy?: boolean; big?: boolean; style?: StyleProp<ViewStyle> }
+export interface BtnProps extends Omit<TapProps, 'children' | 'lit' | 'style'> { icon?: IconName; label?: string; main?: boolean; quiet?: boolean; on?: boolean; busy?: boolean; big?: boolean; /** Instead of the usual colour of the icon and words */ ink?: string; style?: StyleProp<ViewStyle> }
 /** The white pill is the main action on a phone. On a TV, white means "the remote is here". */
-export function Btn({ ref, icon, label, main, quiet, on, busy, big, style, disabled, ...p }: BtnProps) {
+export function Btn({ ref, icon, label, main, quiet, on, busy, big, ink: own, style, disabled, ...p }: BtnProps) {
   const C = useC(), h = big ? 48 : TV ? 38 : 44;
   return <Tap ref={ref} disabled={disabled || busy} accessibilityLabel={label} accessibilityState={{ selected: on, disabled: !!disabled }} lit={{ backgroundColor: C.main }} {...p} style={[st.row, { height: h, borderRadius: C.pill, justifyContent: 'center', gap: 8, paddingHorizontal: label ? 18 : 0, minWidth: h, backgroundColor: main && !TV ? C.main : main ? C.glassUp : quiet ? 'transparent' : C.glass, opacity: disabled ? 0.5 : 1 }, style]}>
-    {(f) => { const ink = f || (main && !TV) ? C.onMain : quiet ? C.soft : C.text; return <>{busy ? <ActivityIndicator size="small" color={ink} /> : icon && <Icon n={icon} size={18} color={on ? C.live : ink} />}{label && <T w={600} s={14.5} c={ink} numberOfLines={1}>{label}</T>}</>; }}
+    {(f) => { const ink = f || (main && !TV) ? C.onMain : own ?? (quiet ? C.soft : C.text); return <>{busy ? <ActivityIndicator size="small" color={ink} /> : icon && <Icon n={icon} size={18} color={on ? C.live : ink} />}{label && <T w={600} s={14.5} c={ink} numberOfLines={1}>{label}</T>}</>; }}
   </Tap>;
 }
 /** Chips are small to look at, not to touch. */
@@ -115,12 +115,13 @@ function useKeys(on: boolean) { const [h, set] = useState(0); useEffect(() => { 
 /** How much of the bottom of a page lies under the small music player. Pages find it in their safe area. */
 export const Floor = createContext(0);
 /** A panel over the screen: from below on a phone, from the side on a TV. */
-export function Sheet({ title, onClose, children, open = true, back }: { title?: string; onClose: () => void; children: ReactNode; open?: boolean; /** For a second page: goes to the first one instead of closing */ back?: () => void }) {
+export function Sheet({ title, onClose, children, open = true, back, wide, aim }: { title?: string; onClose: () => void; children: ReactNode; open?: boolean; /** For a second page: goes to the first one instead of closing */ back?: () => void; /** More room, for pictures */ wide?: boolean; /** How far down it opens */ aim?: number }) {
+  const page = useRef<ComponentRef<typeof ScrollView>>(null); useEffect(() => { if (open && aim !== undefined && !TV) page.current?.scrollTo({ y: aim, animated: false }); }, [open, aim]);
   const C = useC(), safe = useSafeAreaInsets(), floor = useContext(Floor), { height, width } = useWindowDimensions(), side = TV || width > height, keys = useKeys(open && !TV);
   return <Quick.Provider value={false}><Modal visible={open} transparent animationType="fade" onRequestClose={back ?? onClose} statusBarTranslucent navigationBarTranslucent supportedOrientations={['portrait', 'landscape']}>
     <Pressable focusable={false} isTVSelectable={false} style={{ flex: 1, backgroundColor: '#060a14a8', justifyContent: 'flex-end', alignItems: side ? 'flex-end' : 'stretch', paddingBottom: keys }} onPress={onClose}>
-      <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={[{ backgroundColor: C.raise, overflow: 'hidden' }, side ? { width: 340, height: height - keys, borderTopLeftRadius: C.r(18), borderBottomLeftRadius: C.r(18), paddingVertical: TV ? 24 : safe.top } : { borderTopLeftRadius: C.r(20), borderTopRightRadius: C.r(20), maxHeight: keys ? height - keys - safe.top - 20 : height * 0.8, paddingBottom: keys ? 8 : safe.bottom - floor + 8 }]}>
-        <Pressable focusable={false} isTVSelectable={false} style={side ? { flex: 1 } : { flexShrink: 1 }}>{title && <View style={[st.row, { paddingHorizontal: 22, paddingTop: 20, paddingBottom: 8, gap: 12 }]}>{back && !TV && <Tap onPress={back} hitSlop={12} accessibilityLabel="Back"><Icon n="left" size={22} /></Tap>}<T w={700} s={20} numberOfLines={2} style={{ flex: 1 }}>{title}</T></View>}<ScrollView key={title} {...STEPS} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 12, gap: 2 }}>{children}</ScrollView></Pressable>
+      <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight style={[{ backgroundColor: C.raise, overflow: 'hidden' }, side ? { width: wide ? 420 : 340, height: height - keys, borderTopLeftRadius: C.r(18), borderBottomLeftRadius: C.r(18), paddingVertical: TV ? 24 : safe.top } : { borderTopLeftRadius: C.r(20), borderTopRightRadius: C.r(20), maxHeight: keys ? height - keys - safe.top - 20 : height * 0.8, paddingBottom: keys ? 8 : safe.bottom - floor + 8 }]}>
+        <Pressable focusable={false} isTVSelectable={false} style={side ? { flex: 1 } : { flexShrink: 1 }}>{title && <View style={[st.row, { paddingHorizontal: 22, paddingTop: 20, paddingBottom: 8, gap: 12 }]}>{back && !TV && <Tap onPress={back} hitSlop={12} accessibilityLabel="Back"><Icon n="left" size={22} /></Tap>}<T w={700} s={20} numberOfLines={2} style={{ flex: 1 }}>{title}</T></View>}<ScrollView ref={page} key={title} {...STEPS} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 12, gap: 2 }}>{children}</ScrollView></Pressable>
       </TVFocusGuideView>
     </Pressable>
   </Modal></Quick.Provider>;
@@ -130,10 +131,12 @@ export function Line({ icon, label, hint, on, ...p }: { icon?: IconName; label: 
 export const Count = ({ n }: { n: number }) => { const C = useC(); return <View style={{ minWidth: 18, height: 18, borderRadius: C.pill, paddingHorizontal: 5, backgroundColor: C.live, alignItems: 'center', justifyContent: 'center' }}><T w={700} s={11} c={C.onLive} maxFontSizeMultiplier={1}>{n}</T></View>; };
 export const Group = ({ title }: { title: string }) => <T w={600} s={13} soft style={{ paddingHorizontal: 12, paddingTop: 14, paddingBottom: 4 }}>{title}</T>;
 
-let show: ((t: string, ms?: number) => void) | null = null;
-export const toast = (t: string, ms?: number) => show?.(t, ms);
+interface Offer { label: string; run: () => void }
+let show: ((t: string, ms?: number, offer?: Offer) => void) | null = null;
+/** `offer` is a button next to the words, for fingers only. */
+export const toast = (t: string, ms?: number, offer?: Offer) => show?.(t, ms, offer);
 export const attempt = (p: Promise<unknown>, ok?: string) => void p.then(() => ok && toast(ok), (e: Error) => toast(e.message));
-export function Toasts() { const [t, set] = useState(''), C = useC(), safe = useSafeAreaInsets(), timer = useRef<ReturnType<typeof setTimeout>>(undefined); useEffect(() => { show = (x, ms = 3500) => { set(x); clearTimeout(timer.current); timer.current = setTimeout(() => set(''), ms); }; return () => { show = null; }; }, []); return t ? <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: safe.bottom + (TV ? 28 : 84), alignItems: 'center' }}><View style={{ backgroundColor: C.text, borderRadius: C.r(12), paddingHorizontal: 18, paddingVertical: 12, maxWidth: 460 }} accessibilityLiveRegion="polite"><T w={600} s={14.5} c={C.onMain}>{t}</T></View></View> : null; }
+export function Toasts() { const [t, set] = useState(''), [offer, setOffer] = useState<Offer>(), C = useC(), safe = useSafeAreaInsets(), timer = useRef<ReturnType<typeof setTimeout>>(undefined); useEffect(() => { show = (x, ms = 3500, o) => { set(x); setOffer(o); clearTimeout(timer.current); timer.current = setTimeout(() => set(''), ms); }; return () => { show = null; }; }, []); return t ? <View pointerEvents={offer ? 'box-none' : 'none'} style={{ position: 'absolute', left: 16, right: 16, bottom: safe.bottom + (TV ? 28 : 84), alignItems: 'center' }}><View style={[st.row, { backgroundColor: C.text, borderRadius: C.r(12), paddingHorizontal: 18, paddingVertical: 12, maxWidth: 460, gap: 16 }]} accessibilityLiveRegion="polite"><T w={600} s={14.5} c={C.onMain} style={{ flexShrink: 1 }}>{t}</T>{offer && <Tap hitSlop={12} onPress={() => { set(''); offer.run(); }}><T w={800} s={14.5} c={C.onMain}>{offer.label}</T></Tap>}</View></View> : null; }
 export const st = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' }, middle: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 24 },
   badge: { position: 'absolute', top: 6, right: 6, minWidth: 23, height: 23, borderRadius: 99, paddingHorizontal: 4.5, alignItems: 'center', justifyContent: 'center' }, under: { position: 'absolute', left: 8, right: 8, bottom: 8, backgroundColor: '#00000088' },

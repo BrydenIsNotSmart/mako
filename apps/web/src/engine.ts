@@ -22,7 +22,7 @@ for (const [name, plain, deep] of LARGE) {
 /** What the pages need from whatever draws the video. */
 export interface Viewer extends Engine {
   /** Goes where the picture should be. */ readonly view: HTMLElement; readonly paused: boolean; readonly volume: number; readonly muted: boolean; /** The browser refused sound until someone clicks. */ blocked: boolean;
-  setVolume(v: number): void; toggleMute(): void; unmute(): void; onSound(fn: () => void): () => void; /** A small window on top of the others, where there is such a thing. */ small?: () => void;
+  setVolume(v: number): void; toggleMute(): void; unmute(): void; onSound(fn: () => void): () => void; /** A small window on top of the others, where there is such a thing. */ small?: () => void; /** The picture is a part of the page, so it can move to another place and be there more than once. */ floats?: boolean; /** Without sound for a while, which is not what somebody chose. */ hush?(on: boolean): void; /** No black bars: the picture fills its place, with its edges cut off. */ fill(on: boolean): void;
 }
 /** The part that reads playlists is large, so it only comes along once something is about to play. */
 let reader: Promise<typeof Hls> | null = null;
@@ -31,7 +31,7 @@ const read = () => (reader ??= import('hls.js/light').then((m) => m.default as u
 /** One video element with hls.js in front of it when the stream needs it. */
 export class WebEngine implements Viewer {
   readonly video = document.createElement('video');
-  blocked = false;
+  blocked = false; floats = true; private hushed = false;
   small = document.pictureInPictureEnabled ? () => void (document.pictureInPictureElement ? document.exitPictureInPicture() : this.video.requestPictureInPicture?.())?.catch(() => {}) : undefined;
   private on: EngineEvents; private hls: Hls | null = null; /** The reader is still on its way */ private coming = 0; private loads = 0; private want = false; private live = false; private recovered = 0; private saved = 0; private clock?: ReturnType<typeof setInterval>;
   constructor(on: EngineEvents) {
@@ -43,7 +43,7 @@ export class WebEngine implements Viewer {
     v.oncanplay = () => { if (v.paused && v.currentSrc) on.paused(); };
     v.onwaiting = () => on.waiting(); v.onended = () => { clearInterval(this.clock); on.ended(); }; v.onseeked = report; v.onprogress = report;
     v.onerror = () => { if (!this.hls && v.getAttribute('src')) on.failed(v.error?.code === MediaError.MEDIA_ERR_NETWORK); };
-    v.onvolumechange = () => { if (!this.blocked) { prefs.set('volume', v.volume); prefs.set('muted', v.muted); } };
+    v.onvolumechange = () => { if (!this.blocked && !this.hushed) { prefs.set('volume', v.volume); prefs.set('muted', v.muted); } };
   }
   get view() { return this.video; } get paused() { return this.coming ? !this.want : this.video.paused; } get volume() { return this.video.volume; } get muted() { return this.video.muted; }
   setVolume(v: number) { this.blocked = false; this.video.muted = false; this.video.volume = Math.min(1, Math.max(0, v)); }
@@ -86,6 +86,8 @@ export class WebEngine implements Viewer {
   }
   unmute() { this.blocked = false; this.video.muted = false; if (!this.video.volume) this.video.volume = 0.6; }
   toggleMute() { if (this.video.muted || !this.video.volume) this.unmute(); else { this.blocked = false; this.video.muted = true; } }
+  hush(on: boolean) { this.hushed = true; this.video.muted = on; if (!on) { this.blocked = false; this.video.volume = prefs.get('volume', 1) || 0.6; } }
+  fill(on: boolean) { this.video.style.objectFit = on ? 'cover' : ''; }
   pause() { this.want = false; this.video.pause(); }
   seek(t: number) {
     if (this.live && this.dated !== null) t = Math.max(0, t - this.dated);

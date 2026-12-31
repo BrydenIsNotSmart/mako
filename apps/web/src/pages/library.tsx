@@ -15,7 +15,7 @@ export function LibraryPage({ kind }: { kind: Kind | '' }) {
   if (r.error) return <Problem error={r.error} retry={() => void r.refetch()} />;
   if (!top) return <Bones of="grid" />;
   if (!top.total && !genre && !picked) return kind ? <Empty title={kind === 'movie' ? 'No movies yet' : 'No shows yet'}><p>{me.admin ? `Point Mako at the folder where your ${kind === 'movie' ? 'movies' : 'shows'} are kept.` : 'The owner of this server has not added any.'}</p>{me.admin && <Link className="btn main" to="/settings/libraries"><I n="plus" />Add a library</Link>}</Empty>
-    : <Empty title="Your list is empty"><p>Add a movie or show to your list from its page, and it will be here on every device.</p></Empty>;
+    : <Empty title="Your list is empty"><p>Add a movie or show to your list from its page, and it will be here on every device.</p><Link className="btn main" to="/browse">Browse the library</Link></Empty>;
   /** One title out of everything that is shown now, for evenings when nobody can decide. */
   const surprise = () => { setBusy(true); attempt(api.get<Page>(`/titles${query({ ...want, sort: 'random', limit: 1 })}`).then((p) => { if (p.items[0]) go(`/title/${p.items[0].id}`); else toast('Nothing matches.'); }).finally(() => setBusy(false))); };
   return <>

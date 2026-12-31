@@ -1,3 +1,4 @@
+import "pkg:/components/lib/remind.bs"
 import "pkg:/components/lib/dvr.bs"
 import "pkg:/components/lib/play.bs"
 import "pkg:/components/lib/guide.bs"
@@ -50,6 +51,7 @@ sub enter()
     m.stay = (m.top.args.back = true)
     m.top.args = {}
     api("GET", "/recordings", invalid, onRecordings)
+    getReminds()
     if m.chans = invalid or nowS() - m.loaded > 300
         if m.chans = invalid
             m.desk.visible = false
@@ -1099,6 +1101,8 @@ sub showing(c as object, p as dynamic)
         t = about(p)
         if t <> "" then words.push({ t: t, s: 14.5 })
         if p[2] >= nowS()
+            later_ = remindItem(c[0], p[1])
+            if later_ <> invalid then items.push(later_)
             if m.g.recorded[c[0] + ":" + p[1].toStr()] = true
                 items.push({ id: "recs", icon: "record", label: "Already being recorded", hint: "See it in the schedule" })
             else if m.global.me.record <> false
@@ -1137,6 +1141,7 @@ sub onSheet(id as string)
         if wasFav then choose(false) else guideRefresh()
         light()
     end if
+    if id = "remind" then turnRemind(m.sc[0], m.sp[0], m.sp[1])
     if id = "record" then askHow("one")
     if id = "recs" then go("Recordings", {})
 end sub

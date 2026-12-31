@@ -1,0 +1,56 @@
+import "pkg:/components/lib/net.bs"
+
+' What airs next of the shows here, and the films that are on their way in collections.
+sub enter()
+    if m.begun = true then return
+    m.begun = true
+    text(m.top, { t: "Coming up", s: 24, w: "800", x: 40, y: 24, h: 38, width: 880 })
+    spin()
+    api("GET", "/coming", invalid, onComing)
+end sub
+sub onComing(res as object, ctx as dynamic)
+    clearMiddle()
+    if not res.ok
+        middle({ title: "That did not load", text: res.error, buttons: [{ id: "again", label: "Try again", up: true }] })
+        return
+    end if
+    if res.data.count() = 0
+        middle({ title: "Nothing announced", text: "Once a new episode of a show here, or the next film of a collection, has a date, you will find it on this page." })
+        return
+    end if
+    m.grid = new Grid(m.top, m.top, 70, "poster")
+    ' How much is left to watch says nothing about what is coming.
+    for each c in res.data
+        c.left = 0
+    end for
+    m.grid.set(res.data)
+    m.grid.focus(m.top.isInFocusChain())
+end sub
+sub onLit(on as boolean)
+    if m.grid <> invalid then m.grid.focus(on)
+    if m.midRow <> invalid then m.midRow.focus(on)
+end sub
+function onKey(k as string, times as integer) as boolean
+    if m.midRow <> invalid and k = "OK"
+        clearMiddle()
+        spin()
+        api("GET", "/coming", invalid, onComing)
+        return true
+    end if
+    if m.grid = invalid then return false
+    if k = "left" or k = "right" or k = "up" or k = "down"
+        m.grid.go(k)
+        return true
+    end if
+    if k = "OK"
+        c = m.grid.item()
+        ' A film that is not here yet has no page of its own.
+        if some(c.id)
+            go("Title", { id: c.id })
+        else if some(c.tmdb) and m.global.me.discover = true
+            go("Found", { kind: "movie", id: strOf(c.tmdb) })
+        end if
+        return true
+    end if
+    return false
+end function

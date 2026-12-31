@@ -28,6 +28,7 @@ sub draw()
         if me.hasMusic = true then items.push({ id: "tunes", icon: "music", label: "Songs you like" })
         items.push({ id: "history", icon: "history", label: "History" })
     end if
+    if me.hasLive <> invalid and able() then items.push({ id: "coming", icon: "calendar", label: "Coming up", hint: "New episodes and films that are on their way" })
     if me.discover = true
         it = { id: "asks", icon: "list", label: "Requests" }
         if some(me.waiting) then it.hint = me.waiting.toStr() + " waiting for your answer"
@@ -35,7 +36,7 @@ sub draw()
     end if
     items.append([{ id: "face", icon: "image", label: "Profile picture" }, { id: "look", icon: "brush", label: "Appearance", hint: "Colors, corners and the logo" }])
     if me.apart <> invalid then items.push({ id: "apart", icon: "browse", label: "Keep libraries separate", hint: pick(me.apart = true, "On", "Off, libraries of one kind are shown together") })
-    items.append([{ group: "On this device" }, { id: "auto", icon: "next", label: "Play the next episode automatically", hint: pick(pref("autoplay", true), "On", "Off") }, { id: "skipIntros", icon: "forward30", label: "Skip intros by itself", hint: pick(pref("skipIntros", false), "On", "Off") }, { id: "skipCredits", icon: "forward30", label: "Skip credits by itself", hint: pick(pref("skipCredits", false), "On", "Off") }, { id: "skipAds", icon: "forward30", label: "Skip commercials by itself", hint: pick(pref("skipAds", false), "On", "Off") }, { id: "quality", icon: "sliders", label: "Video quality", hint: name }])
+    items.append([{ group: "On this device" }, { id: "auto", icon: "next", label: "Play the next episode automatically", hint: pick(pref("autoplay", true), "On", "Off") }, { id: "still", icon: "moon", label: "Ask if you are still watching", hint: pick(pref("still", true), "On, after hours of episodes that began by themselves", "Off") }, { id: "skipIntros", icon: "forward30", label: "Skip intros by itself", hint: pick(pref("skipIntros", false), "On", "Off") }, { id: "skipCredits", icon: "forward30", label: "Skip credits by itself", hint: pick(pref("skipCredits", false), "On", "Off") }, { id: "skipAds", icon: "forward30", label: "Skip commercials by itself", hint: pick(pref("skipAds", false), "On", "Off") }, { id: "quality", icon: "sliders", label: "Video quality", hint: name }])
     if me.hasMusic = true then items.push({ id: "music", icon: "music", label: "Music quality", hint: song })
     items.append([{ group: "Account" }, { id: "out", icon: "out", label: "Sign out" }, { id: "other", icon: "swap", label: "Use another server" }])
     m.menu.set(items)
@@ -53,6 +54,7 @@ function onKey(k as string, times as integer) as boolean
         if id = "playlists" then go("Playlists", {})
         if id = "tunes" then go("Songs", { from: "liked" })
         if id = "history" then go("Seen", {})
+        if id = "coming" then go("Coming", {})
         if id = "asks" then go("Requests", {})
         if id = "look" or id = "face" then go("Look", { what: id })
         if id = "apart"
@@ -61,6 +63,10 @@ function onKey(k as string, times as integer) as boolean
         end if
         if id = "auto"
             setPref("autoplay", not pref("autoplay", true))
+            draw()
+        end if
+        if id = "still"
+            setPref("still", not pref("still", true))
             draw()
         end if
         if left(id, 4) = "skip"

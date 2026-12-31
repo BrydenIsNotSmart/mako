@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react';
 import { Linking, ScrollView, TVFocusGuideView, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { airedOn, bytes, episodeCode, episodeDay, facts, hueOf, plural, quality, seasonName, span, useAct, useExtras, useTitle, type Episode, type Title } from '@mako/core';
+import { airedOn, bytes, episodeCode, episodeDay, facts, hueOf, nextOn, plural, quality, seasonName, span, useAct, useExtras, useTitle, type Episode, type Title } from '@mako/core';
 import { BonePage, Cast, Poster, POSTER, Rail, Stage, WIDE } from '../../cards.tsx';
 import { DownloadSheet, KeptButton, KeptSheet, useMayKeep } from '../../downloads.tsx';
 import { keptOf, useKept, type Wish } from '../../kept.ts';
 import { putIn, useAble, useShuffle } from '../../menu.tsx';
+import { OnTv } from '../../ontv.tsx';
 import { TvPicker, useOnTv } from '../../remote.tsx';
 import { Art, attempt, Bar, Btn, Chip, Failed, Icon, Line, PAD, Sheet, st, STEPS, T, Tap, Tint, toast, TV, useC, Ring } from '../../kit.tsx';
 import { hand } from '../../../modules/caps';
@@ -15,6 +16,7 @@ export default function Page() {
   useFocusEffect(useCallback(() => { void act.fresh('title'); }, []));
   return <Tint hue={t ? t.hue ?? hueOf(t.title) : null}>{t ? <About key={id} t={t} /> : q.error ? <Failed error={q.error} retry={() => void q.refetch()} /> : <BonePage />}</Tint>;
 }
+const OPINIONS = [[true, 'thumbUp', 'I like this', 'More like this will come up on your home page'], [false, 'thumbDown', 'Not for me', 'You will see less like this']] as const;
 const tube = (id: string) => `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
 /** A trailer from the internet opens in YouTube, or in the browser. */
 const watchWeb = (id: string) => void Linking.openURL(tube(id)).catch(() => toast('There is no app here that can play it'));
@@ -29,11 +31,12 @@ function About({ t }: { t: Title }) {
   const send = (x: (typeof tv.tvs)[number]) => tv.open(x, movie ? { kind: 'movie', id: t.id } : { kind: 'episode', id: (next ?? t.episodes![0]).id });
   return <Stage backdrop={t.backdrop} over={<TvPicker open={far} onClose={() => setFar(false)} pick={send} />} head={<>
         <T w={800} s={TV ? 42 : 36}>{t.title}</T>
-        <T w={500} s={14.5} soft style={{ marginTop: 8 }}>{[...facts(t), t.rating ? `${t.rating.toFixed(1)} out of 10` : ''].filter(Boolean).join('   ')}</T>
+        <T w={500} s={14.5} soft style={{ marginTop: 8 }}>{[...facts(t), t.rating ? `${t.rating.toFixed(1)} out of 10` : '', t.over && !t.coming ? 'Ended' : ''].filter(Boolean).join('   ')}</T>
         {!!t.tagline && <T w={600} style={{ marginTop: 12 }}>{t.tagline}</T>}
         {!!t.overview && (TV ? <T soft numberOfLines={5} style={{ marginTop: 10 }}>{t.overview}</T> : <Tap onPress={() => setLong(!long)} accessibilityLabel={t.overview}><T soft numberOfLines={long ? undefined : 5} style={{ marginTop: 10 }}>{t.overview}</T></Tap>)}
+        {t.coming && <View style={[st.row, { gap: 9, marginTop: 14 }]}><Icon n="calendar" size={18} color={C.main} /><T s={14.5} style={{ flexShrink: 1 }}><T w={700} s={14.5}>New episode </T>{nextOn(t.coming)}</T></View>}
         {at > 0 && <View style={[st.row, { gap: 12, marginTop: 16 }]}><Bar at={at / len} style={{ width: 130 }} /><T w={500} s={14} soft>{span(len - at)} left</T></View>}
-        <TVFocusGuideView autoFocus style={[st.row, { gap: 9, marginTop: 18, flexWrap: 'wrap' }]}>
+        <TVFocusGuideView autoFocus style={[st.row, { gap: 9, marginTop: 18, flexWrap: 'wrap' }, TV && { marginRight: -300 }]}>
           {play && <Btn main first icon="play" label={movie ? (at > 0 ? 'Resume' : 'Play') : next ? `${next.progress ? 'Resume' : 'Play'} ${episodeCode(next)}` : 'Watch again'} onPress={() => router.push(play as '/')} />}
           {at > 0 && <Btn icon="replay" label="Start over" onPress={() => router.push(`${play}?from=0` as '/')} />}
           {(own || tubed) && <Btn icon="film" label="Trailer" onPress={() => (own ? router.push(`/watch/extra/${own.id}` as '/') : watchWeb(tubed!.youtube))} />}
@@ -41,6 +44,7 @@ function About({ t }: { t: Title }) {
           {play && tv.tvs.length > 0 && <Btn icon="tv" label="Play on TV" onPress={() => (tv.tvs.length === 1 ? send(tv.tvs[0]) : setFar(true))} />}
           <Btn icon="heart" on={t.listed} label={t.listed ? 'In my list' : 'My list'} onPress={() => attempt(act.listed(t.id, !t.listed))} />
           <Btn icon="check" on={false} accessibilityLabel={t.watched ? 'Mark as not watched' : 'Mark as watched'} onPress={() => attempt(act.watched(movie ? 'movie' : 'show', t.id, !t.watched), t.watched ? 'Marked as not watched' : 'Marked as watched')} style={t.watched ? { backgroundColor: C.glassUp } : undefined} />
+          {t.thumb !== undefined && OPINIONS.map(([up, icon, name, said]) => <Btn key={icon} icon={icon} accessibilityLabel={name} accessibilityState={{ selected: t.thumb === up }} onPress={() => attempt(act.thumb(t.id, t.thumb === up ? null : up), t.thumb === up ? undefined : said)} style={t.thumb === up ? { backgroundColor: C.main } : undefined} ink={t.thumb === up ? C.onMain : undefined} />)}
           {movie && file && keeps && <KeptButton wish={{ kind: 'movie', id: t.id, titleId: t.id, title: t.title }} file={file} />}
           {t.find && <Btn icon="plus" label="More seasons" onPress={() => router.push(`/found/show/${t.find}`)} />}
           {able && <Btn icon="queue" accessibilityLabel="Add to a playlist" onPress={() => putIn({ kind: t.kind, id: t.id, name: t.title })} />}
@@ -52,6 +56,7 @@ function About({ t }: { t: Title }) {
           <Btn quiet icon="more" accessibilityLabel={`Options for ${seasonName(season)}`} onPress={() => setPart(true)} /></TVFocusGuideView>
         {eps.map((e) => <Row key={e.id} e={e} t={t} next={e.id === next?.id} able={able} keeps={keeps} />)}
       </View>}
+      {!!t.showings?.length && <OnTv title={t.title} kind={t.kind} all={t.showings} />}
       <Cast people={t.people} open={able} />
       {clips.length > 0 && <Rail title="Trailers and extras" data={clips} width={WIDE} id={(x) => x.id} render={(x) => <Tap grow={1.05} onPress={() => (x.web ? watchWeb(x.id) : router.push(`/watch/extra/${x.id}` as '/'))} accessibilityLabel={`${x.name}, ${x.what}`} style={{ width: WIDE }}><Ring><Art title={x.name} src={x.image ?? t.backdrop} wide width={WIDE}><View style={{ position: 'absolute', left: 9, bottom: 9, width: 32, height: 32, borderRadius: C.pill, backgroundColor: '#0a0f1cb8', alignItems: 'center', justifyContent: 'center' }}><Icon n="play" size={16} /></View></Art></Ring><T w={600} s={14} numberOfLines={1} style={{ marginTop: 8 }}>{x.name}</T><T soft s={12.5} numberOfLines={1}>{x.web ? `${x.what} · YouTube` : x.what}</T></Tap>} />}
       {t.similar.length > 0 && <Rail title={movie ? 'More like this' : 'Similar shows'} data={t.similar} width={POSTER} id={(c) => c.id} render={(c) => <Poster c={c} />} />}

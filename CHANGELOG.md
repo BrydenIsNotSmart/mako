@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **A home page that knows what you like.** "Top picks for you" and "Because you watched" come from what you watched, saved and rated, and there are rows for highly rated titles, for short films and for things worth seeing again. "More like this" on every movie and show now goes by the people who made it, the actors and the subject, not only the genre. All of it is worked out on your own server.
+- **Thumbs up and down** on every movie and show, in all apps. They only change what you are offered, and nobody else sees them.
+- **Coming up:** the next episodes of your shows and the next films in your collections, with the day, as a row on Home and a page of its own. The page of a show says when the next episode comes, or that the show has ended.
+- **On TV:** the page of a movie or show lists when it is on your channels next, to watch, record or be reminded.
+- **Reminders for live TV.** "Remind me" in the guide tells you a minute before a program begins, on every app you have open, with one press to go there. When the program moves to a later time, the reminder moves with it.
+- **Live TV goes on in the corner** while you look around in the browser, and comes back large with a click. It can be turned off under Settings, Watching.
+- **Multiview:** up to four channels at once in the browser, all the same size or one large, with the sound of the one you click.
+- **"Are you still watching?"** After three episodes in a row and an hour and a half without anybody touching anything, Mako asks before it plays the next one. It can be turned off on each device.
+- **The episode list is in the player,** in all apps, with every season, so changing episodes no longer means going back.
+- **A page for each genre** in your library, from the genre rows on Home and, in the browser, from Browse. Not on Roku yet.
+- **Fill the screen** without black bars, in the playback options of the web, desktop, Android and TV browser apps (Z in the browser). On a phone, pull two fingers apart.
+- **Tap twice on the left or right of the picture** on a phone to go back or forward 10 seconds, and keep tapping to go further.
+- For everything above except the last two, the server has to be updated too.
 - **New cards for games on the On now page.** Each team has its own half in its own color, with a large logo that was drawn for that color, and the clock or the start time in the corner. The teams, the score and the channel are below. When both teams wear the same color, the guests change, as they would on the field. In the browser, on phones, computers and TVs. The colors and logos come from the server, so update it too.
 - **Fixed: on Linux, the blurred artwork behind a page could be missing in places,** with hard edges around the text. The web and desktop apps now blur the artwork once instead of every time a part of the page is drawn, which is also easier on the graphics card.
 - **Live TV goes on with a backup when a channel is down.** Providers take channels away for minutes at a time. If your playlist comes from Dispatcharr with direct links, Mako can now use the other streams a channel has there: a channel that does not answer opens from the next one, usually without a delay you notice, and one that dies halfway starts again from a backup. Turn it on under Settings, Live TV, "Use backups", with an API key from Dispatcharr.

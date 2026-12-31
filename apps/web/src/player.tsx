@@ -8,9 +8,9 @@ export { Volume } from './ui.tsx';
 /** How subtitles look here: their size and their kind, in one string. */
 const looks = { ears: new Set<() => void>(), get: () => `${prefs.get('subSize', '1')} ${prefs.get('subLook', 'box')}`, on: (f: () => void) => { looks.ears.add(f); return () => { looks.ears.delete(f); }; }, set: (k: 'subSize' | 'subLook', v: string) => { prefs.set(k, v); looks.ears.forEach((f) => f()); } };
 /** Puts the player's own video element into the page. */
-export function Screen({ player, onClick, onDoubleClick }: { player: Player; onClick?: () => void; onDoubleClick?: () => void }) {
+export function Screen({ player, onClick, onDoubleClick }: { player: Player; onClick?: () => void; onDoubleClick?: (e: React.MouseEvent) => void }) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { const b = box.current!, v = player.engine.view; b.append(v); return () => v.remove(); }, [player]);
+  useEffect(() => { const b = box.current!, v = player.engine.view; b.append(v); /* By then it may be on another page already. */ return () => { if (v.parentNode === b) v.remove(); }; }, [player]);
   return <div ref={box} style={{ position: 'absolute', inset: 0 }} onClick={onClick} onDoubleClick={onDoubleClick} />;
 }
 export function Captions({ player }: { player: Player }) {
@@ -67,7 +67,12 @@ export function StreamDetails({ player, onClose }: { player: Player; onClose: ()
   const g = useDetails(player.playback, true);
   return g.length > 0 && <aside className="stream-details" aria-label="Stream details" onClick={(e) => e.stopPropagation()}><header><h2>Stream details</h2><button className="icon-btn" onClick={onClose} aria-label="Close stream details" title="Close (I)"><I n="close" /></button></header><FactList groups={g} /></aside>;
 }
-export function SettingsMenu({ player, onOpen, details }: { player: Player; onOpen?: (o: boolean) => void; details: readonly [boolean, () => void] }) {
+/** Whether the picture fills the whole screen, with its edges cut off, instead of having black bars. Remembered. `now` is whether it has the screen for itself: in a page it is always whole. */
+export function useFill(player: Player, now = true) {
+  const [on, set] = useState(() => prefs.get('fill', false)); useEffect(() => { player.engine.fill(on && now); return () => player.engine.fill(false); }, [player, on, now]);
+  return [on, () => { prefs.set('fill', !on); set(!on); }] as const;
+}
+export function SettingsMenu({ player, onOpen, details, fill }: { player: Player; onOpen?: (o: boolean) => void; details: readonly [boolean, () => void]; fill?: readonly [boolean, () => void] }) {
   const p = player.playback, s = usePlayback(p), ses = s.session;
   if (!ses) return null;
   return <Pop onToggle={onOpen} button={(b) => <button className="ctl" {...b} aria-label="Playback options" title="Playback options"><I n="sliders" /></button>}>{(close) => <>
@@ -75,6 +80,7 @@ export function SettingsMenu({ player, onOpen, details }: { player: Player; onOp
     <h3>Quality</h3>{QUALITIES.filter((q) => !q.value || !ses.height || q.value < ses.height || q.value === s.quality).map((q) => <button key={q.value} role="menuitemradio" aria-checked={s.quality === q.value} onClick={() => { close(); p.setQuality(q.value); }}>{q.label}{!q.value && ses.height ? ` (${ses.height}p)` : ''}</button>)}
     {!ses.live && !p.party && <><h3>Speed</h3>{RATES.map((r) => <button key={r} role="menuitemradio" aria-checked={s.rate === r} onClick={() => { close(); p.setRate(r); }}>{r === 1 ? 'Normal' : `${r}×`}</button>)}</>}
     <h3>Sleep timer</h3><div className="wraps">{SLEEPS.map((m) => <button key={m} className="chip" onClick={() => { close(); p.setSleep(m); toast(`Turns itself off in ${m} minutes`); }}>{m} min</button>)}{!ses.live && <button className="chip" aria-pressed={s.sleep === 'end'} onClick={() => { close(); p.setSleep('end'); toast('Stops when this is over'); }}>When this ends</button>}</div>{s.sleep !== null && <button onClick={() => { close(); p.setSleep(null); }}><I n="close" />{typeof s.sleep === 'number' ? `Turn it off, ${Math.max(1, Math.round(s.sleep / 60000 - nowS() / 60))} min left` : 'Turn it off'}</button>}
+    {fill && <><h3>Picture</h3><button role="menuitemcheckbox" aria-checked={fill[0]} title="Without black bars. The edges of the picture are cut off. (Z)" onClick={() => { close(); fill[1](); }}>Fill the screen</button></>}
     <h3>{how(ses)}</h3><button role="menuitemcheckbox" aria-checked={details[0]} onClick={() => { close(); details[1](); }}>Stream details</button></>}</Pop>;
 }
 /** Starts a group, shows who is in it, and leaves it. */
@@ -141,9 +147,9 @@ export function AirBar({ player, air }: { player: Player; air: Air }) {
 }
 /** Shows the controls while someone is moving, and hides them again. */
 export function useAwake(hold: boolean, ms = 3000) {
-  const [awake, set] = useState(true), t = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const poke = () => { set(true); clearTimeout(t.current); if (!hold) t.current = setTimeout(() => set(false), ms); };
+  const [awake, set] = useState(true), t = useRef<ReturnType<typeof setTimeout>>(undefined), [moves, move] = useState(0), last = useRef(0);
+  const poke = () => { set(true); /* Counted once a second, because a mouse moves a hundred times in that. */ if (Date.now() - last.current > 1000) { last.current = Date.now(); move((n) => n + 1); } clearTimeout(t.current); if (!hold) t.current = setTimeout(() => set(false), ms); };
   useEffect(() => { poke(); return () => clearTimeout(t.current); }, [hold]);
-  return { awake: awake || hold, poke, rest: () => { clearTimeout(t.current); if (!hold) set(false); } };
+  return { awake: awake || hold, moves, poke, rest: () => { clearTimeout(t.current); if (!hold) set(false); } };
 }
 export const typing = (e: KeyboardEvent) => e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) || !!document.querySelector('dialog[open]');

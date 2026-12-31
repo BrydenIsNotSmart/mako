@@ -62,6 +62,7 @@ export class MpvEngine implements Viewer {
   seek(t: number) { if (this.src) order('seek', { to: Math.max(0, t - this.shift) }); }
   rate(r: number) { this.speed = r; if (this.src) order('rate', { by: r }); }
   sound(track: number) { order('sound', { track }); }
+  fill(on: boolean) { order('fill', { on }); }
   picture(track: number | null) { order('picture', { track }); }
   stats(): Engaged { return this.src ? this.counted : {}; }
   stop() { this.wet(); this.unplace?.(); this.unplace = undefined; if (!this.src) return; this.src = null; order('stop'); }

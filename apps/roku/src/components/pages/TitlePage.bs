@@ -1,4 +1,6 @@
 import "pkg:/components/lib/menu.bs"
+import "pkg:/components/lib/remind.bs"
+import "pkg:/components/lib/dvr.bs"
 
 ' One movie or show, on a page in its own colour.
 sub init()
@@ -9,6 +11,7 @@ end sub
 sub enter()
     if m.t = invalid then spin() else wear()
     reload()
+    if m.global.me.hasLive = true then getReminds()
     if able() and not m.extrasLoaded
         m.extrasLoaded = true
         api("GET", "/titles/" + m.top.args.id.toStr() + "/extras", invalid, onExtras)
@@ -68,6 +71,7 @@ sub fill()
     y = under(l, y, 42) + 8
     f = facts(t)
     if some(t.rating) then f.push(oneDecimal(t.rating) + " out of 10")
+    if t.over = true and t.coming = invalid then f.push("Ended")
     l = text(m.head, { t: joined(f, "   "), s: 14.5, w: "500", c: K.soft, x: 40, y: y, width: 560 })
     y = under(l, y, 14.5)
     if some(t.tagline)
@@ -77,6 +81,11 @@ sub fill()
     if some(t.overview)
         l = text(m.head, { t: t.overview, c: K.soft, x: 40, y: y + 10, width: 520, lines: 5 })
         y = under(l, y + 10, 15)
+    end if
+    if t.coming <> invalid
+        icon(m.head, "calendar", 40, y + 14, 18, K.main)
+        l = text(m.head, { t: "New episode " + nextOn(t.coming), s: 14.5, w: "600", x: 67, y: y + 13, width: 530 })
+        y = under(l, y + 13, 14.5)
     end if
     at = 0
     if movie and some(t.position) then at = t.position
@@ -107,6 +116,11 @@ sub fill()
     end if
     items.push({ id: "list", icon: "heart", label: pick(t.listed = true, "In my list", "My list"), on: t.listed = true })
     items.push({ id: "seen", icon: "check", label: "", up: t.watched = true })
+    ' Older servers do not ask what somebody thinks of it.
+    if t.doesExist("thumb")
+        items.push({ id: "good", icon: "thumbUp", label: "", on: t.thumb <> invalid and t.thumb = true })
+        items.push({ id: "bad", icon: "thumbDown", label: "", on: t.thumb <> invalid and t.thumb = false })
+    end if
     if able() then items.push({ id: "put", icon: "queue", label: "Add to playlist" })
     if some(t.find) then items.push({ id: "ask", icon: "plus", label: "More seasons" })
     if m.row = invalid then m.row = new Strip(m.page, 40, y, 880)
@@ -162,6 +176,18 @@ sub layoutBelow()
         y = 340
     end if
 
+    airs = airtimes()
+    if airs.count() > 0
+        if m.air = invalid
+            m.airHead = text(m.page, { t: "On TV", s: 18.5, w: "700", x: 40, y: 0 })
+            m.air = new Lines(m.page, 32, 0, 896, 58, drawAirtime, K.bg)
+        end if
+        m.airY = y + 18
+        place(m.airHead, 40, m.airY)
+        place(m.air.root, 32, m.airY + 36)
+        m.air.set(airs)
+        y = m.airY + 36 + airs.count() * 58
+    end if
     if some(t.people)
         m.peopleY = y + 14
         if m.people = invalid
@@ -197,6 +223,65 @@ sub layoutBelow()
         end if
         place(m.similar.root, 0, m.similarY)
     end if
+end sub
+' When it is on Live TV: what runs now and what comes, not more than four.
+function airtimes() as object
+    out = []
+    if m.t.showings = invalid then return out
+    for each x in m.t.showings
+        if x.stop > nowS() and out.count() < 4 then out.push(x)
+    end for
+    return out
+end function
+sub drawAirtime(r as object, x as object)
+    K = GetGlobalAA().K
+    l = new Logo(r.root, 8, 12, 54)
+    l.set(x.channelId, x.channel, x.logo)
+    when_ = dayOf(x.start) + ", " + timeOf(x.start)
+    if x.start <= nowS() then when_ = "On now, " + span(x.stop - nowS()) + " left"
+    if x.fresh = true then when_ += "   New"
+    text(r.root, { t: when_, s: 15, w: "600", x: 78, y: 9, width: 760 })
+    text(r.root, { t: joined([x.channel, episodeOf({ season: x.season, episode: x.episode, date: "" }), x.sub]), s: 13, c: K.soft, x: 78, y: 31, width: 760 })
+end sub
+' "Friday on HBO: season 3 begins"
+function nextOn(c as object) as string
+    out = c.when
+    if some(c.network) then out += " on " + c.network
+    if c.number = 1 then return out + ": season " + c.season.toStr() + " begins"
+    out += ": season " + c.season.toStr() + ", episode " + c.number.toStr()
+    if some(c.name) and lcase(left(c.name, 8)) <> "episode " then out += ", " + c.name
+    return out
+end function
+sub airSheet(x as object)
+    m.one = x
+    items = [{ id: "air:watch", icon: "play", label: "Watch " + x.channel, hint: pick(x.start > nowS(), "What is on there now", "") }]
+    r = remindItem(x.channelId, x.start)
+    if r <> invalid
+        r.id = "air:remind"
+        items.push(r)
+    end if
+    if m.global.me.record <> false
+        items.push({ id: "air:record", icon: "record", label: pick(m.t.kind = "movie", "Record", "Record this one") })
+        if m.t.kind <> "movie" then items.push({ id: "air:series", icon: "list", label: "Record the series" })
+    end if
+    sheet({ title: m.t.title, text: [{ t: x.channel + " · " + dayOf(x.start) + ", " + timeOf(x.start) + " to " + timeOf(x.stop), soft: true }], items: items })
+end sub
+sub airAnswer(what as string)
+    x = m.one
+    if what = "watch" then go("Live", { ch: x.channelId })
+    if what = "remind" then turnRemind(x.channelId, x.id, x.start)
+    if what = "record" or what = "series"
+        words = pick(what = "series", m.t.title + " is recorded from now on", pick(x.start <= nowS(), "Recording " + m.t.title, m.t.title + " will be recorded"))
+        api("POST", "/recordings", { "channel": x.channelId, "programme": x.id, "series": what = "series", "options": {} }, onAirSaved, words)
+    end if
+end sub
+sub onAirSaved(res as object, words as string)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    if res.data <> invalid and some(res.data.clash) then words = "Planned, but it will probably be missed. " + res.data.clash
+    toast(words)
 end sub
 sub drawSeasons()
     items = []
@@ -256,13 +341,14 @@ function there(where as string) as boolean
     if where = "row" then return m.row <> invalid
     if where = "seasons" then return m.chips <> invalid
     if where = "list" then return m.list <> invalid
+    if where = "air" then return m.air <> invalid
     if where = "people" then return m.people <> invalid
     if where = "extras" then return m.extras <> invalid
     if where = "similar" then return m.similar <> invalid
     return false
 end function
 function nextTo(where as string, d as integer) as string
-    all = ["row", "seasons", "list", "people", "extras", "similar"]
+    all = ["row", "seasons", "list", "air", "people", "extras", "similar"]
     at = -1
     for i = 0 to all.count() - 1
         if all[i] = where then at = i
@@ -280,6 +366,7 @@ sub paint()
     m.row.focus(on and m.on = "row")
     if m.chips <> invalid then m.chips.focus(on and m.on = "seasons")
     if m.list <> invalid then m.list.focus(on and m.on = "list")
+    if m.air <> invalid then m.air.focus(on and m.on = "air")
     if m.people <> invalid then m.people.focus(on and m.on = "people")
     if m.extras <> invalid then m.extras.focus(on and m.on = "extras")
     if m.similar <> invalid then m.similar.focus(on and m.on = "similar")
@@ -296,6 +383,7 @@ sub scroll()
         ' The first ones stay under the season they belong to.
         y = larger(y, smaller(m.seasonY - 28, m.listY + m.list.ix * 115 - 60))
     end if
+    if m.on = "air" then y = m.airY + 36 + m.air.ix * 58 + 29 - 270
     if m.on = "people" then y = m.peopleY + 188 - 540 + 14
     if m.on = "extras" then y = m.extrasY + 217 - 540 + 14
     if m.on = "similar" then y = m.similarY + 262 - 540 + 14
@@ -318,12 +406,16 @@ function onKey(k as string, times as integer) as boolean
     d = 0
     if k = "left" then d = -1
     if k = "right" then d = 1
+    ' Two of the parts are lists of their own.
+    l = invalid
+    if m.on = "list" then l = m.list
+    if m.on = "air" then l = m.air
     if k = "up"
-        if m.on = "list"
-            if m.list.move(-1)
+        if l <> invalid
+            if l.move(-1)
                 scroll()
             else if times = 0
-                n = nextTo("list", -1)
+                n = nextTo(m.on, -1)
                 if n <> "" then turn(n)
             end if
         else if times = 0
@@ -333,11 +425,11 @@ function onKey(k as string, times as integer) as boolean
         return true
     end if
     if k = "down"
-        if m.on = "list"
-            if m.list.move(1)
+        if l <> invalid
+            if l.move(1)
                 scroll()
             else if times = 0
-                n = nextTo("list", 1)
+                n = nextTo(m.on, 1)
                 if n <> "" then turn(n)
             end if
         else if times = 0
@@ -372,6 +464,8 @@ function onKey(k as string, times as integer) as boolean
             else
                 go("Title", { id: c.id })
             end if
+        else if m.on = "air"
+            airSheet(m.air.item())
         else if m.on = "people"
             p = m.people.item()
             if able() and p <> invalid and some(p.name) then go("Person", { name: p.name })
@@ -424,6 +518,15 @@ sub press(id as string)
         fill()
         api("POST", "/titles/" + t.id.toStr() + "/list", { "listed": t.listed }, onChanged, "")
     end if
+    if id = "good" or id = "bad"
+        up = id = "good"
+        if t.thumb <> invalid and t.thumb = up then up = invalid
+        t.thumb = up
+        fill()
+        words = ""
+        if up <> invalid then words = pick(up, "More like this will come up on your home page", "You will see less like this")
+        api("POST", "/titles/" + t.id.toStr() + "/thumb", { "up": up }, onChanged, words)
+    end if
     if id = "seen" then api("POST", "/watched", { "kind": t.kind, "id": t.id, "watched": not (t.watched = true) }, onChanged, pick(t.watched = true, "Marked as not watched", "Marked as watched"))
 end sub
 sub onChanged(res as object, words as string)
@@ -431,5 +534,9 @@ sub onChanged(res as object, words as string)
     reload()
 end sub
 sub onSheet(id as string)
+    if left(id, 4) = "air:"
+        airAnswer(mid(id, 5))
+        return
+    end if
     menuAnswer(id)
 end sub

@@ -6,7 +6,7 @@ import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, WEAK, type Facts } from './details.ts';
 import { STYLE, styleOf, type Style } from './theme.ts';
 import type { Playback, PlayState } from './playback.ts';
-import type { Leagues, OnPage, Player, Team, ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Signals, Sources, Status, Title, User } from './types.ts';
+import type { ComingItem, Reminder, Leagues, OnPage, Player, Team, ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Signals, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 const Ctx = createContext<Api | null>(null);
@@ -49,9 +49,23 @@ export function useApart() {
   const api = useApi(), qc = useQueryClient(), me = useMe().data;
   return { able: me?.apart !== undefined, apart: !!me?.apart, set: async (apart: boolean) => { qc.setQueryData<Me>([api.key, 'me'], (m) => m && { ...m, apart }); try { await api.patch('/me', { apart }); } finally { await Promise.all(['me', 'browse', 'home'].map((k) => qc.invalidateQueries({ queryKey: [api.key, k] }))); } } };
 }
+/** The next episodes of the shows here and the new films in collections. */
+export const useComing = () => useGet<ComingItem[]>(['coming'], '/coming', { stale: 300_000 });
+/** Programmes this person wants to be told about. A server without that answers with an error, and then there are none. */
+export const useReminders = (on = true) => useGet<Reminder[]>(['reminders'], on ? '/live/reminders' : null, { poll: 120_000, stale: 5_000 });
+/** Says once that a programme somebody asked about begins, up to a minute before. TVs hear it from the server instead. */
+export function useReminded(on: boolean, tell: (text: string, channel: string) => void) {
+  const all = useReminders(on).data, told = useRef(new Set<number>()), [, again] = useState(0);
+  useEffect(() => {
+    if (!on) return; const n = nowS(), next = all?.filter((r) => !told.current.has(r.id) && r.stop > n).sort((a, b) => a.start - b.start) ?? [];
+    for (const r of next.filter((r) => r.start - 60 <= n)) { told.current.add(r.id); if (n - r.start < 600) tell(`${r.title} ${r.start > n + 20 ? 'is about to begin' : 'has begun'} on ${r.channel}`, r.channelId); }
+    const soon = next.find((r) => r.start - 60 > n); if (!soon) return;
+    const t = setTimeout(() => again((x) => x + 1), Math.min((soon.start - 60 - n) * 1000 + 500, 3600_000)); return () => clearTimeout(t);
+  });
+}
 export const useCollections = () => useGet<Collection[]>(['collections'], '/collections');
 export const useCollection = (id: number) => useGet<CollectionPage>(['collection', id], `/collections/${id}`, { stale: 2_000 });
-export const useTitle = (id: number) => useGet<Title>(['title', id], `/titles/${id}`, { stale: 2_000 });
+export const useTitle = (id: number, on = true) => useGet<Title>(['title', id], on ? `/titles/${id}` : null, { stale: 2_000 });
 export const usePlaylists = (about?: { kind: string; id: number }, on = true) => useGet<Playlist[]>(['playlists', about?.kind, about?.id], on ? `/playlists${query({ kind: about?.kind, id: about?.id })}` : null, { stale: 2_000 });
 export const usePlaylist = (id: number) => useGet<PlaylistPage>(['playlist', id], `/playlists/${id}`, { stale: 2_000 });
 export const usePerson = (name: string) => useGet<PersonPage>(['person', name], `/people${query({ name })}`, { stale: 300_000 });
@@ -134,6 +148,12 @@ export function useAct() {
       qc.setQueryData<Title>([api.key, 'title', id], (t) => t && { ...t, listed });
       try { await api.post(`/titles/${id}/list`, { listed }); } finally { await fresh('home', 'titles', 'title'); }
     },
+    async thumb(id: number, up: boolean | null) {
+      qc.setQueryData<Title>([api.key, 'title', id], (t) => t && { ...t, thumb: up });
+      try { await api.post(`/titles/${id}/thumb`, { up }); } finally { await fresh('home', 'title'); }
+    },
+    async remind(channel: string, programme: number, on: boolean) { await api.post(`/live/programmes/${programme}/reminder`, { channel, on }); await fresh('reminders'); },
+    async dropReminder(id: number) { qc.setQueryData<Reminder[]>([api.key, 'reminders'], (l) => l?.filter((x) => x.id !== id)); try { await api.delete(`/live/reminders/${id}`); } finally { await fresh('reminders'); } },
     async watched(kind: 'movie' | 'episode' | 'show', id: number, watched: boolean, season?: number) { await api.post('/watched', { kind, id, watched, season }); await fresh('home', 'titles', 'title', 'playlist', 'collection', 'seen'); },
     /** Where to go to play a playlist (p12) or show (t34) in a new order, or in its own with `plain`. */
     async shuffle(queue: string, plain = false) { const seed = plain ? 0 : 1 + Math.floor(Math.random() * 1e9), f = await api.get<QueueItem>(`/queue${query({ queue, seed: seed || undefined })}`); return `/watch/${f.kind}/${f.id}?queue=${queue}${seed ? `&seed=${seed}` : ''}`; },

@@ -1,4 +1,4 @@
-import type { AudioTrack, Card, Episode, MediaFile, SubTrack, Title } from './types.ts';
+import type { AudioTrack, Card, Coming, ComingItem, Episode, MediaFile, SubTrack, Title } from './types.ts';
 
 export const nowS = () => Date.now() / 1000;
 const fTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -75,3 +75,13 @@ export const audioLabel = (a: AudioTrack) => { const l = language(a.lang); const
 export const subLabel = (s: SubTrack, i: number) => [language(s.lang) || s.title || `Track ${i + 1}`, s.forced ? 'Forced' : '', language(s.lang) && s.title && s.title.toLowerCase() !== language(s.lang).toLowerCase() ? s.title : ''].filter(Boolean).join(' · ');
 export const initials = (name: string) => (name.match(/[\p{L}\p{N}]+/gu) ?? ['?']).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase();
 export const progressOf = (e?: Episode | null) => e?.progress ?? null;
+/** "Friday on HBO: season 3 begins" */
+export const nextOn = (c: Coming) => [c.when, c.network && `on ${c.network}`].filter(Boolean).join(' ') + (c.number === 1 ? `: season ${c.season} begins` : `: season ${c.season}, episode ${c.number}${c.name && !/^episode \d+$/i.test(c.name) ? `, ${c.name}` : ''}`);
+const month = new Intl.DateTimeFormat(undefined, { month: 'long' }), monthYear = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+/** The heading a day that is coming belongs under: this week, then next week, then by month. */
+export function comingUnder(iso: string): string {
+  const t = Date.parse(`${iso}T12:00:00`) / 1000, d = Math.round((midnight(t) - midnight(nowS())) / 86400), at = new Date(t * 1000);
+  return d < 7 ? 'This week' : d < 14 ? 'Next week' : at.getFullYear() === new Date().getFullYear() || d < 200 ? `${d < 31 && at.getMonth() === new Date().getMonth() ? 'Later in ' : ''}${month.format(at)}` : monthYear.format(at);
+}
+/** What is coming, by when. */
+export const comingGroups = (l: ComingItem[]): [string, ComingItem[]][] => [...l.reduce((m, x) => { const k = comingUnder(x.coming.date); m.set(k, [...(m.get(k) ?? []), x]); return m; }, new Map<string, ComingItem[]>())];

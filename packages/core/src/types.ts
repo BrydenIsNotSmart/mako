@@ -14,8 +14,15 @@ export interface ServerInfo { app: 'mako'; id: string; name: string; version: st
 export interface Card {
   id: number; kind: Kind; title: string; year: number | null; poster: string | null; backdrop: string | null; logo: string | null; hue: number | null;
   genres: string[]; certificate: string | null; runtime: number | null; rating: number | null; watched: boolean; left: number; progress: number | null;
-  overview?: string; episode?: Episode; /** On the home row of collections: which one it continues */ partOf?: string; /** What is new about a show, on the home page */ note?: string; /** Others are watching this right now */ together?: { code: string; kind: 'movie' | 'episode'; id: number; who: string[] };
+  overview?: string; episode?: Episode; /** On the home row of collections: which one it continues */ partOf?: string; /** What is new about a show, on the home page */ note?: string; /** The next episode, on the row and the page of what is coming */ coming?: Coming | null; /** Others are watching this right now */ together?: { code: string; kind: 'movie' | 'episode'; id: number; who: string[] };
 }
+/** What airs next of a show, or when a film comes out. `when` is the day in words, like "Tomorrow". */
+export interface Coming { date: string; when: string; season?: number; number?: number; name?: string; still?: string | null; network?: string }
+/** On the page of everything that is coming. A film of a collection is not here yet, so it has no id and leads to its collection. */
+export type ComingItem = (Omit<Card, 'id'> & { id?: number; coming: Coming; tmdb?: number; collection?: number });
+/** When a title is on Live TV. */
+export interface Airtime { id: number; start: number; stop: number; sub: string; season: number | null; episode: number | null; fresh: boolean | null; channelId: string; channel: string; num: number; logo: boolean }
+export interface Reminder { id: number; channelId: string; channel: string; num: number; logo: boolean; start: number; stop: number; title: string; sub: string }
 export interface Episode { id: number; titleId: number; season: number; number: number; name: string; overview: string; aired: string | null; still: string | null; runtime: number | null; watched: boolean; progress: number | null }
 export interface MediaFile { id: number; size: number; duration: number; path?: string; video: { codec: string; width: number; height: number; hdr: boolean; bits: number } | null; audio: { codec: string; channels: number; lang: string; title: string }[]; subs: { lang: string; title: string }[] }
 export interface Person { name: string; role: string; image: string | null }
@@ -32,7 +39,7 @@ export interface FoundSub { id: number; lang: string; name: string; downloads: n
 export interface Download { id: string; state: 'waiting' | 'making' | 'ready' | 'failed'; progress: number; size: number; ext: string; duration: number; quality: number; url: string; error: string; kind: 'movie' | 'episode'; item: number; file: number; titleId: number; title: string; year: number | null; poster: string | null; backdrop: string | null; season: number | null; number: number | null; name: string | null; still: string | null; subs: SubTrack[]; markers: Marker[]; over: number | null; chapters: { start: number; end: number; title: string }[] }
 /** What can be chosen for a title by hand. */
 export interface ArtChoice { poster: { src: string; small: string }[]; backdrop: { src: string; small: string }[]; logo: { src: string; small: string }[]; edited: string[]; sort: string }
-export interface Title extends Card { overview: string; tagline: string; people: Person[]; listed: boolean; state: string; files: MediaFile[]; similar: Card[]; /** Where Discover has this show, to ask for more of it */ find?: string | null; position?: number; next?: Episode | null; episodes?: Episode[]; /** The films it belongs with. Older servers leave it out */ collection?: CollectionPage | null }
+export interface Title extends Card { overview: string; tagline: string; people: Person[]; listed: boolean; /** A thumb up or down. Older servers leave it out */ thumb?: boolean | null; coming?: Coming | null; /** There will not be more of this show */ over?: boolean; showings?: Airtime[]; state: string; files: MediaFile[]; similar: Card[]; /** Where Discover has this show, to ask for more of it */ find?: string | null; position?: number; next?: Episode | null; episodes?: Episode[]; /** The films it belongs with. Older servers leave it out */ collection?: CollectionPage | null }
 /** A film of a collection that is not on the server. `request` is someone's request for it, if any */
 export interface MissingPart { here: false; tmdb: number; title: string; year: number | null; poster: string | null; overview: string; soon: boolean; date: string; request: Pick<Request, 'state' | 'stage' | 'detail' | 'progress' | 'note'> | null }
 export type CollectionItem = (Card & { here: true }) | MissingPart;

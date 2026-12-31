@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { bytes, plural, QUALITIES, SKIP_LINES, SOUND_QUALITIES, STEREO, useApart, useApi, useMe, useMusic, useSend, type Me } from '@mako/core';
+import { bytes, plural, QUALITIES, SKIP_LINES, SOUND_QUALITIES, STEREO, STILL, useApart, useApi, useComing, useMe, useMusic, useSend, type Me } from '@mako/core';
 import { attempt, Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, STEPS, T, Tap, toast, TV } from '../kit.tsx';
 import { useMayKeep } from '../downloads.tsx';
 import { useKept } from '../kept.ts';
@@ -13,11 +13,12 @@ import { UpdateLine } from '../update.tsx';
 import { deviceCaps } from '../../modules/caps';
 
 export default function You() {
-  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), kept = useKept(), keeps = useMayKeep(), [sheet, setSheet] = useState<'quality' | 'sound' | 'link' | 'leave' | null>(null), tunes = useHasMusic(), m = useMusic(), split = useApart();
+  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), kept = useKept(), keeps = useMayKeep(), [sheet, setSheet] = useState<'quality' | 'sound' | 'link' | 'leave' | null>(null), tunes = useHasMusic(), m = useMusic(), split = useApart(), soon = useComing();
   return <ScrollView {...STEPS} contentContainerStyle={{ paddingTop: safe.top + (TV ? 36 : 12), paddingBottom: safe.bottom + 30, paddingHorizontal: PAD - 12, alignSelf: 'center', width: '100%', maxWidth: 620 }}>
     <View style={[st.row, { gap: 14, paddingHorizontal: 12, marginBottom: 10 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<Avatar name={me.name} hue={me.hue} face={me.face} size={52} /><View style={{ flex: 1 }}><T w={800} s={24}>{me.name}</T><T soft s={14}>{s.name} · {api.base.startsWith('https') ? 'Away from home' : 'At home'}</T></View></View>
     <Line first icon="heart" label="My list" onPress={() => router.push('/list')} />
     {me.findsSubs !== undefined && <><Line icon="queue" label="Playlists" onPress={() => router.push('/playlists')} /><Line icon="history" label="History" hint="What you watched" onPress={() => router.push('/seen')} /></>}
+    {soon.data && soon.data.length > 0 && <Line icon="calendar" label="Coming up" hint="New episodes and films that are on their way" onPress={() => router.push('/coming')} />}
     {tunes && <Line icon="music" label="Songs you like" onPress={() => router.push('/music/songs/liked')} />}
     {!TV && (keeps || kept.length > 0) && <Line icon="save" label="Downloads" hint={kept.length ? `${plural(kept.length, 'video')}, ${bytes(kept.reduce((n, k) => n + k.got, 0))}` : 'To watch without a connection'} onPress={() => router.push('/downloads')} />}
     {me.discover && <Line icon="list" label="Requests" hint={me.waiting ? `${me.waiting} waiting for your answer` : undefined} onPress={() => router.push('/requests')} />}
@@ -27,6 +28,7 @@ export default function You() {
     {!TV && <Line icon="tv" label="Sign in a TV" hint="Enter the code the TV shows" onPress={() => setSheet('link')} />}
     <Group title="On this device" />
     <Line icon="next" label="Play the next episode automatically" hint={auto ? 'On' : 'Off'} onPress={() => { prefs.set('autoplay', !auto); setAuto(!auto); }} />
+    {auto && <Skip k={STILL} name="Ask if you are still watching" icon="moon" or />}
     {SKIP_LINES.map(([k, name]) => <Skip key={k} k={k} name={name} />)}
     {deviceCaps().surround && <Skip k={STEREO} name="Always stereo sound" icon="volume" />}
     <Line icon="sliders" label="Video quality" hint={QUALITIES.find((x) => x.value === q)?.label} onPress={() => setSheet('quality')} />
@@ -40,7 +42,7 @@ export default function You() {
     <Sheet open={sheet === 'link'} title="Sign in a TV" onClose={() => setSheet(null)}><LinkTv me={me} done={() => setSheet(null)} /></Sheet>
   </ScrollView>;
 }
-function Skip({ k, name, icon = 'forward30' }: { k: string; name: string; icon?: 'forward30' | 'volume' }) { const [on, set] = useState(() => prefs.get(k, false)); return <Line icon={icon} label={name} hint={on ? 'On' : 'Off'} onPress={() => { prefs.set(k, !on); set(!on); }} />; }
+function Skip({ k, name, icon = 'forward30', or = false }: { k: string; name: string; icon?: 'forward30' | 'volume' | 'moon'; /** How it is until somebody chooses */ or?: boolean }) { const [on, set] = useState(() => prefs.get(k, or)); return <Line icon={icon} label={name} hint={on ? 'On' : 'Off'} onPress={() => { prefs.set(k, !on); set(!on); }} />; }
 function LinkTv({ me, done }: { me: Me; done: () => void }) {
   const api = useApi(), [code, setCode] = useState(''), go = useSend(() => api.post<{ device: string }>('/link/approve', { code }), (r) => { toast(`${r.device} is signed in`); done(); });
   return <View style={{ paddingHorizontal: 12, gap: 14, paddingBottom: 12 }}><T soft>Open Mako on the TV and enter the six digits it shows. It will be signed in as {me.name}. A Roku shows no code: sign in there with your name and password.</T><Input value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoFocus accessibilityLabel="Six digit code" placeholder="000000" style={{ height: 64, fontSize: 30, letterSpacing: 10, textAlign: 'center', fontFamily: 'Archivo-700' }} />{!!go.error && <T c="#ff9d92" s={14}>{go.error}</T>}<Btn main big label="Sign in the TV" disabled={code.length < 6} busy={go.busy} onPress={() => go.send()} /></View>;

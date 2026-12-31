@@ -16,13 +16,15 @@ import { CollectionPage, CollectionsPage } from './pages/collections.tsx';
 import { CardMenu } from './cards.tsx';
 import { MusicBar, MusicLife, MusicMenu } from './music.tsx';
 import { Preparing } from './downloads.tsx';
+import { MiniPlayer, Reminders } from './mini.tsx';
 
 // What most visits do not need comes when it is asked for, or once there is nothing else to do.
-const parts = { watch: () => import('./pages/watch.tsx'), live: () => import('./pages/live.tsx'), search: () => import('./pages/search.tsx'), lists: () => import('./pages/playlists.tsx'), music: () => import('./pages/music.tsx'), person: () => import('./pages/person.tsx'), discover: () => import('./pages/discover.tsx'), seen: () => import('./pages/seen.tsx'), recap: () => import('./pages/recap.tsx'), settings: () => import('./pages/settings.tsx') };
+const parts = { watch: () => import('./pages/watch.tsx'), live: () => import('./pages/live.tsx'), search: () => import('./pages/search.tsx'), lists: () => import('./pages/playlists.tsx'), music: () => import('./pages/music.tsx'), person: () => import('./pages/person.tsx'), discover: () => import('./pages/discover.tsx'), seen: () => import('./pages/seen.tsx'), recap: () => import('./pages/recap.tsx'), coming: () => import('./pages/coming.tsx'), genre: () => import('./pages/genre.tsx'), settings: () => import('./pages/settings.tsx') };
 const Watch = lazy(parts.watch), Live = lazy(parts.live), Settings = lazy(parts.settings), Search = lazy(() => parts.search().then((m) => ({ default: m.Search })));
 const PlaylistsPage = lazy(() => parts.lists().then((m) => ({ default: m.PlaylistsPage }))), PlaylistPage = lazy(() => parts.lists().then((m) => ({ default: m.PlaylistPageView })));
 const MusicPageView = lazy(() => parts.music().then((m) => ({ default: m.MusicPageView }))), AlbumPageView = lazy(() => parts.music().then((m) => ({ default: m.AlbumPageView }))), ArtistPageView = lazy(() => parts.music().then((m) => ({ default: m.ArtistPageView }))), MusicListView = lazy(() => parts.music().then((m) => ({ default: m.MusicListView }))), AutoListView = lazy(() => parts.music().then((m) => ({ default: m.AutoListView }))), GenrePage = lazy(() => parts.music().then((m) => ({ default: m.GenrePage }))), NowPlayingPage = lazy(() => parts.music().then((m) => ({ default: m.NowPlayingPage })));
 const PersonPage = lazy(() => parts.person().then((m) => ({ default: m.PersonPage }))), SeenPage = lazy(() => parts.seen().then((m) => ({ default: m.SeenPage }))), RecapPage = lazy(() => parts.recap().then((m) => ({ default: m.RecapPage })));
+const ComingPage = lazy(() => parts.coming().then((m) => ({ default: m.ComingPage }))), GenreTitles = lazy(() => parts.genre().then((m) => ({ default: m.GenreTitles })));
 const DiscoverPage = lazy(() => parts.discover().then((m) => ({ default: m.DiscoverPage }))), FindListPage = lazy(() => parts.discover().then((m) => ({ default: m.FindListPage }))), FoundPage = lazy(() => parts.discover().then((m) => ({ default: m.FoundPage }))), RequestsPage = lazy(() => parts.discover().then((m) => ({ default: m.RequestsPage })));
 
 // The look of whoever was here last, so nothing changes color while the page opens.
@@ -42,11 +44,11 @@ function Gate() {
   if (at.pathname.startsWith('/join/')) return <Join />;
   if (out) return <SignIn server={server.data} />;
   if (me.error) return <Problem error={me.error} retry={() => void me.refetch()} />;
-  return <><MusicLife /><Outlet /></>;
+  return <><MusicLife /><Outlet /><Reminders /></>;
 }
 /** The libraries belong to Browse, so it stays lit in all of them. A NavLink only knows its own address. */
 function Tab({ to, className, children }: { to: string; className?: string; children: ReactNode }) {
-  const inside = /^\/(browse|movies|shows|music|collections?)(\/|$)/.test(useLocation().pathname);
+  const inside = /^\/(browse|movies|shows|music|collections?|genre|coming|list|playlists?|history)(\/|$)/.test(useLocation().pathname);
   return to === '/browse' ? <Link to={to} className={className} aria-current={inside ? 'page' : undefined}>{children}</Link> : <NavLink to={to} end={to === '/'} className={className}>{children}</NavLink>;
 }
 function Shell() {
@@ -69,6 +71,7 @@ function Shell() {
           <Link to="/settings/profile" onClick={close}><I n="user" />Profile and devices</Link>
           <Link to="/settings/look" onClick={close}><I n="brush" />Appearance</Link>
           <Link to="/list" onClick={close}><I n="heart" />My list</Link>
+          {me.apart !== undefined && <Link to="/coming" onClick={close}><I n="calendar" />Coming up</Link>}
           {able && <Link to="/playlists" onClick={close}><I n="queue" />Playlists</Link>}
           {able && <Link to="/history" onClick={close}><I n="history" />History</Link>}
           <Link to="/recap" onClick={close}><I n="chart" />Your year</Link>
@@ -82,7 +85,7 @@ function Shell() {
     </header>
     <main className="page"><Suspense fallback={wait}><Outlet /></Suspense></main>
     <nav className="tabs" aria-label="Main">{links.map(([to, icon, name]) => <Tab key={to} to={to}><I n={icon} />{name}{count(to)}</Tab>)}</nav>
-    <MusicBar /><UpdateNote /><CardMenu /><MusicMenu /><Preparing />
+    <MusicBar /><MiniPlayer /><UpdateNote /><CardMenu /><MusicMenu /><Preparing />
     {find && <Suspense><Search onClose={() => setFind(false)} /></Suspense>}{keys && <Keys onClose={() => setKeys(false)} />}
   </>;
 }
@@ -96,7 +99,7 @@ const router = createBrowserRouter([{ element: <><ScrollRestoration /><Door api=
   { path: 'watch/:kind/:id', element: <Suspense fallback={<div className="watch" />}><Watch /></Suspense> },
   { element: <Shell />, children: [{ errorElement: <Broken />, children: [
     { index: true, element: <HomePage /> }, { path: 'browse', element: <BrowsePage /> }, { path: 'movies', element: <LibraryPage key="movie" kind="movie" /> }, { path: 'shows', element: <LibraryPage key="show" kind="show" /> }, { path: 'list', element: <LibraryPage key="list" kind="" /> },
-    { path: 'title/:id', element: <TitlePage /> }, { path: 'collections', element: <CollectionsPage /> }, { path: 'recap', element: <RecapPage /> }, { path: 'playlists', element: <PlaylistsPage /> }, { path: 'playlist/:id', element: <PlaylistPage /> }, { path: 'person/:name', element: <PersonPage /> }, { path: 'history', element: <SeenPage /> }, { path: 'collection/:id', element: <CollectionPage /> }, { path: 'live/:tab?', element: <Live /> },
+    { path: 'title/:id', element: <TitlePage /> }, { path: 'collections', element: <CollectionsPage /> }, { path: 'coming', element: <ComingPage /> }, { path: 'genre/:name', element: <GenreTitles /> }, { path: 'recap', element: <RecapPage /> }, { path: 'playlists', element: <PlaylistsPage /> }, { path: 'playlist/:id', element: <PlaylistPage /> }, { path: 'person/:name', element: <PersonPage /> }, { path: 'history', element: <SeenPage /> }, { path: 'collection/:id', element: <CollectionPage /> }, { path: 'live/:tab?', element: <Live /> },
     { path: 'music/now', element: <NowPlayingPage /> }, { path: 'music/album/:id', element: <AlbumPageView /> }, { path: 'music/artist/:id', element: <ArtistPageView /> }, { path: 'music/list/:id', element: <MusicListView /> }, { path: 'music/songs/:from', element: <AutoListView /> }, { path: 'music/genre/:name', element: <GenrePage /> }, { path: 'music/:tab?', element: <MusicPageView /> },
     { path: 'discover', element: <DiscoverPage /> }, { path: 'discover/list/:row', element: <FindListPage /> }, { path: 'discover/:kind/:id', element: <FoundPage /> }, { path: 'requests', element: <RequestsPage /> }, { path: 'settings/:tab?', element: <Settings /> }, { path: 'link', element: <Navigate to="/settings/link" replace /> },
     { path: '*', element: <Navigate to="/" replace /> },

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BackHandler, FlatList, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { BackHandler, FlatList, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useKeepAwake } from 'expo-keep-awake';
 import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';
@@ -11,7 +11,7 @@ import { createPlayer } from './engine.ts';
 import { after, carryOn, drop, free, hold, keep, keptOf, lineOf, picture, ready, send, Shelf, useKept, type Kept, type Wish } from './kept.ts';
 import { Art, Bar, Big, Btn, Icon, Line, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC } from './kit.tsx';
 import { Sure } from './menu.tsx';
-import { Captions, Now, Options, Screen, State, Subtitles, Track, UpNext, useAwake, useBackground, useSideways } from './player.tsx';
+import { Captions, Now, Options, Screen, State, Subtitles, Touch, Track, UpNext, useAwake, useBackground, useFill, useSideways } from './player.tsx';
 import { prefs } from './store.ts';
 
 /** Whether this person may keep videos here. A TV is never away from its server. */
@@ -74,7 +74,7 @@ export function KeptPlayer({ id, back }: { id: string; back: () => void }) {
   return <ApiProvider value={shelf as Api}><Watch key={now} shelf={shelf} id={now} back={back} go={setNow} /></ApiProvider>;
 }
 function Watch({ shelf, id, back, go }: { shelf: Shelf; id: string; back: () => void; go: (id: string) => void }) {
-  const [player] = useState(() => createPlayer(shelf)), p = player.playback, s = usePlayback(p), x = s.session, k = useKept().find((y) => y.key === id), { height } = useWindowDimensions(), safe = useSafeAreaInsets(), [menu, setMenu] = useState<'subs' | 'options' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), wake = useAwake(!!menu || scrub || s.status === 'paused' || s.status === 'ended' || s.status === 'error', 3500);
+  const [player] = useState(() => createPlayer(shelf)), p = player.playback, s = usePlayback(p), x = s.session, k = useKept().find((y) => y.key === id), { height } = useWindowDimensions(), safe = useSafeAreaInsets(), [menu, setMenu] = useState<'subs' | 'options' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), [fill] = useFill(), wake = useAwake(!!menu || scrub || s.status === 'paused' || s.status === 'ended' || s.status === 'error', 3500);
   const next = k && after(k), offer = !!next && !!x?.next && p.upNext !== null && !stay, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null, on = () => next && go(next.key), gone = useRef(back); gone.current = back;
   p.next = next ? on : null; useKeepAwake(); useBackground(player); useSideways(true);
   useEffect(() => { void p.open({ kind: k?.kind ?? 'movie', id: k?.id ?? 0 }); return () => { void p.close().then(send); player.engine.release(); }; }, []);
@@ -83,8 +83,8 @@ function Watch({ shelf, id, back, go }: { shelf: Shelf; id: string; back: () => 
   const playing = s.status === 'playing' || s.status === 'loading', close = () => { setMenu(null); wake.poke(); };
   return <View style={{ flex: 1, backgroundColor: '#000' }}>
     <StatusBar hidden /><NavigationBar hidden />
-    <Screen player={player} pip /><Captions player={player} raised={wake.awake} size={Math.max(17, Math.min(30, height * 0.052))} />
-    <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Show or hide controls" onPress={() => (wake.awake ? wake.rest() : wake.poke())} />
+    <Screen player={player} pip fill={fill} /><Captions player={player} raised={wake.awake} size={Math.max(17, Math.min(30, height * 0.052))} />
+    <Touch player={player} wake={wake} />
     <State player={player}><Btn label="Go back" onPress={back} /></State>
     {wake.awake && s.status !== 'error' && <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <LinearGradient pointerEvents="none" colors={['#0a0f1ccc', '#0a0f1c00']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 120 }} /><LinearGradient pointerEvents="none" colors={['#0a0f1c00', '#0a0f1ce6']} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 190 }} />

@@ -108,6 +108,18 @@ pub async fn up_next(app: &App, u: &User) -> R<Vec<Value>> {
     Ok(out)
 }
 
+/// Films that are on their way in the collections somebody has here.
+pub async fn coming(app: &App, u: &User, from: &str, to: &str) -> R<Vec<Value>> {
+    let mut out = vec![];
+    for c in visible(app, u).await? {
+        for p in serde_json::from_str::<Vec<Part>>(&c.parts).unwrap_or_default() {
+            if p.date.as_str() < from || p.date.as_str() > to { continue; }
+            out.push(json!({ "kind": "movie", "title": p.title, "year": p.date.get(..4).and_then(|y| y.parse::<i64>().ok()), "poster": p.poster, "overview": p.overview, "date": p.date, "tmdb": p.tmdb, "collection": c.id, "partOf": c.name }));
+        }
+    }
+    Ok(out)
+}
+
 /* ---------- Keeping them up to date ---------- */
 
 pub async fn run(app: Arc<App>) {

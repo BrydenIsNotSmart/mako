@@ -59,6 +59,8 @@ pub enum Order {
     Sound { track: i64 },
     /// A subtitle that is a picture, drawn by the player. None for no subtitle.
     Picture { track: Option<i64> },
+    /// No black bars, with the edges of the picture cut off.
+    Fill { on: bool },
     /// Where in the window the video goes, as shares of its size.
     Place { left: f64, top: f64, right: f64, bottom: f64 },
 }
@@ -158,6 +160,7 @@ impl Player {
             Order::Volume { to, muted } => { self.set("volume", &format!("{:.1}", to.clamp(0.0, 1.0) * 100.0)); self.set("mute", if muted { "yes" } else { "no" }); }
             Order::Sound { track } => self.set("aid", &(track + 1).to_string()),
             Order::Picture { track } => self.set("sid", &track.map(|t| (t + 1).to_string()).unwrap_or("no".into())),
+            Order::Fill { on } => self.set("panscan", if on { "1" } else { "0" }),
             Order::Place { left, top, right, bottom } => for (k, v) in [("left", left), ("top", top), ("right", right), ("bottom", bottom)] { self.set(&format!("video-margin-ratio-{k}"), &format!("{:.5}", v.clamp(0.0, 1.0))); },
         }
     }

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { airedOn, bytes, episodeCode, episodeDay, facts, hueOf, quality, seasonName, span, useAct, useApi, useExtras, useMatches, useMe, useSend, useTitle, type Episode, type Extras, type Title } from '@mako/core';
+import { airedOn, bytes, episodeCode, episodeDay, facts, hueOf, nextOn, quality, seasonName, span, useAct, useApi, useExtras, useMatches, useMe, useSend, useTitle, type Episode, type Extras, type Title } from '@mako/core';
 import { CollectionRail } from './collections.tsx';
 import { CastRail, PosterCard, POSTERS, PutIn } from '../cards.tsx';
 import { DownloadDialog } from '../downloads.tsx';
@@ -8,6 +8,13 @@ import { who } from '../platform.tsx';
 import { Art, attempt, Bar, Bones, Chips, Dialog, I, Img, Pop, Problem, Rail, Spinner, toast, useHue, useTitleTag } from '../ui.tsx';
 import { EditTitle } from './edit.tsx';
 
+const OnTv = lazy(() => import('./ontv.tsx'));
+/** A description. A long one shows its beginning, and the rest when somebody wants it. */
+function Words({ text }: { text: string }) {
+  const box = useRef<HTMLParagraphElement>(null), [all, setAll] = useState(false), [long, setLong] = useState(false);
+  useLayoutEffect(() => { const e = box.current!, look = () => { if (!all) setLong(e.scrollHeight > e.clientHeight + 4); }, o = new ResizeObserver(look); look(); o.observe(e); return () => o.disconnect(); }, [all, text]);
+  return <><p ref={box} className={all ? 'desc' : 'desc clamp four'}>{text}</p>{long && <button className="link-btn" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Less' : 'More'}</button>}</>;
+}
 export function TitlePage() {
   const id = Number(useParams().id), q = useTitle(id), t = q.data;
   useHue(t ? t.hue ?? hueOf(t.title) : null); useTitleTag(t?.title);
@@ -26,16 +33,18 @@ function About({ t }: { t: Title }) {
     <div className="sheer" aria-hidden="true" style={{ marginTop: -64 }}>{t.backdrop && <Img src={t.backdrop} w={1920} eager />}</div>
     <section className="about">
       <h1 className="head">{t.logo && !noLogo ? <img className="title-logo" src={api.image(t.logo, 780)} alt={t.title} onError={() => setNoLogo(true)} /> : t.title}</h1>
-      <p className="facts">{facts(t).map((f) => <span key={f} className={f === t.certificate ? 'cert' : undefined}>{f}</span>)}{t.rating ? <span>{t.rating.toFixed(1)} out of 10</span> : null}</p>
+      <p className="facts">{facts(t).map((f) => <span key={f} className={f === t.certificate ? 'cert' : undefined}>{f}</span>)}{t.rating ? <span>{t.rating.toFixed(1)} out of 10</span> : null}{t.over && !t.coming && <span>Ended</span>}</p>
       {t.tagline && <p className="tagline">{t.tagline}</p>}
-      {t.overview && <p className="desc">{t.overview}</p>}
+      {t.overview && <Words text={t.overview} />}
+      {t.coming && <p className="next-on"><I n="calendar" /><span><b>New episode</b> {nextOn(t.coming)}</span></p>}
       {at > 0 && <div className="when" style={{ marginTop: 20 }}><Bar at={at / len} />{span(len - at)} left</div>}
       <div className="acts" style={{ marginTop: 20 }}>
         {to && <Link className="btn main" to={to}><I n="play" />{label}</Link>}
         {at > 0 && <Link className="btn" to={`${to}?from=0`}><I n="replay" />Start over</Link>}
         {own ? <Link className="btn" to={`/watch/extra/${own.id}`}><I n="film" />Trailer</Link> : web && <a className="btn" href={tube(web.youtube)} target="_blank" rel="noreferrer" onClick={show(web)}><I n="film" />Trailer</a>}
         {movie && <button className="icon-btn solid seen" aria-pressed={t.watched} aria-label={t.watched ? 'Mark as not watched' : 'Mark as watched'} title={t.watched ? 'Watched. Click to undo.' : 'Mark as watched'} onClick={() => attempt(act.watched('movie', t.id, !t.watched), t.watched ? 'Marked as not watched' : 'Marked as watched')}><I n="check" /></button>}
-        <button className="btn" aria-pressed={t.listed} onClick={() => attempt(act.listed(t.id, !t.listed))}><I n="heart" />{t.listed ? 'In my list' : 'My list'}</button>
+        <button className="btn my-list" aria-pressed={t.listed} onClick={() => attempt(act.listed(t.id, !t.listed))}><I n="heart" /><span>{t.listed ? 'In my list' : 'My list'}</span></button>
+        {t.thumb !== undefined && <span className="thumbs" role="group" aria-label="What you think of it">{([[true, 'thumbUp', 'I like this', 'More like this will come up on your home page'], [false, 'thumbDown', 'Not for me', 'You will see less like this']] as const).map(([up, icon, name, said]) => <button key={icon} className="icon-btn solid" aria-pressed={t.thumb === up} aria-label={name} title={name} onClick={() => attempt(act.thumb(t.id, t.thumb === up ? null : up), t.thumb === up ? undefined : said)}><I n={icon} /></button>)}</span>}
         <Pop button={(p) => <button className="icon-btn solid" aria-label="More" {...p}><I n="more" /></button>}>{(close) => <>
           {!movie && <button onClick={() => { close(); attempt(act.watched('show', t.id, !t.watched), t.watched ? 'Marked as not watched' : 'Marked as watched'); }}><I n="check" />{t.watched ? 'Mark as not watched' : 'Mark as watched'}</button>}
           {able && !movie && (t.episodes?.length ?? 0) > 1 && <button onClick={() => { close(); attempt(act.shuffle(`t${t.id}`).then((p) => go(p))); }}><I n="shuffle" />Shuffle episodes</button>}
@@ -49,6 +58,7 @@ function About({ t }: { t: Title }) {
       {file && movie && <p className="tech" title={file.path}>{[...quality(file), bytes(file.size), ...(t.files.length > 1 ? [`${t.files.length} versions`] : [])].map((x) => <span key={x}>{x}</span>)}</p>}
     </section>
     {t.episodes && t.episodes.length > 0 && <Episodes t={t} able={able} put={setPut} copy={me.download ? setCopy : undefined} />}
+    {!!t.showings?.length && <Suspense><OnTv title={t.title} kind={t.kind} all={t.showings} /></Suspense>}
     {t.people.length > 0 && <CastRail people={t.people} open={able} />}
     {extras && extras.here.length + extras.web.length > 0 && <Rail title="Trailers and extras" width="clamp(200px, 19vw, 290px)" mid="40%">
       {extras.here.map((x) => <li key={x.id}><Link className="card" to={`/watch/extra/${x.id}`}><Art title={x.name} src={t.backdrop} wide><span className="hover-play"><I n="play" /></span></Art><b className="cut">{x.name}</b><small>{x.what}</small></Link></li>)}

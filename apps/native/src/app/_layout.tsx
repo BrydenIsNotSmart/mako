@@ -14,6 +14,7 @@ import { attend } from '../kept.ts';
 import { Listen } from '../link.tsx';
 import { CardMenu } from '../menu.tsx';
 import { Around, MusicMenu } from '../music.tsx';
+import { Reminders } from '../ontv.tsx';
 import { SessionProvider, useSession } from '../session.tsx';
 import { UpdateWatch } from '../update.tsx';
 
@@ -38,7 +39,7 @@ function Inside({ play }: { play: (id: string) => void }) {
   const s = useSession(), me = useMe(), api = useApi(), queries = useQueryClient(), id = me.data?.id, { bg } = useC();
   useEffect(() => { if (me.data) s.learn(me.data); }, [me.data]);
   useEffect(() => (TV || id === undefined ? undefined : attend(api, id, () => { for (const k of ['home', 'title', 'titles', 'playlist', 'seen', 'music']) void queries.invalidateQueries({ queryKey: [api.key, k] }); })), [api, id]);
-  if (me.data) return <Around><Listen /><UpdateWatch /><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: bg }, animation: TV ? 'fade' : 'default' }}><Stack.Screen name="watch/[kind]/[id]" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} /><Stack.Screen name="music/now" options={{ animation: TV ? 'fade' : 'slide_from_bottom' }} /><Stack.Screen name="kept/[id]" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} /></Stack><CardMenu /><MusicMenu /></Around>;
+  if (me.data) return <Around><Listen /><Reminders /><UpdateWatch /><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: bg }, animation: TV ? 'fade' : 'default' }}><Stack.Screen name="watch/[kind]/[id]" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} /><Stack.Screen name="music/now" options={{ animation: TV ? 'fade' : 'slide_from_bottom' }} /><Stack.Screen name="kept/[id]" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} /></Stack><CardMenu /><MusicMenu /></Around>;
   const again = () => { void me.refetch(); s.retry(); };
   if (me.error instanceof ApiError && !me.error.status) return <Lost name={s.name} signedIn retry={again} forget={s.forget} play={play} />;
   return me.error ? <Failed error={me.error} retry={again} /> : <Middle busy />;

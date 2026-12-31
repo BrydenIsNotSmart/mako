@@ -311,3 +311,20 @@ test('what the On now page shows', () => {
   assert.deepEqual(onViews(d).map((v) => v.id), ['', 'sports', 'movies', 'factual']); assert.deepEqual(onViews({ ...d, games: [], rows: [] }).map((v) => v.id), ['']);
   assert.deepEqual(findTeams([team('ab'), team('cd')], ' AB ').map((t) => t.id), ['ab']); assert.equal(teamBack({ ...team('ab'), color: 'ff0000', back: '102030' }), '#102030'); assert.equal(teamBack({ ...team('ab'), color: 'ffffff' }), '#606060'); assert.equal(teamBack({ ...team('ab'), color: '' }), '#2c3242');
 });
+
+test('asks whether anybody is still there, but only after a long time alone', async () => {
+  const api = { url: (u: string) => u, play: async () => ({ id: 's', url: 'u', hls: false, start: 0, offset: 0, duration: 1000, mode: 'direct', audio: [], subs: [], markers: [], chapters: [] }), delete: async () => {}, post: async () => ({}) } as never;
+  const prefs = new Map<string, unknown>(), p = new Playback(api, {} as never, { get: (k, d) => (prefs.get(k) as typeof d) ?? d, set: (k, v) => void prefs.set(k, v) });
+  p.engine = { load() {}, play() {}, pause() {}, seek() {}, rate() {}, stop() {} };
+  let at = 0; const open = () => p.open({ kind: 'episode', id: ++at }); p.next = () => void open();
+  const real = Date.now; let later = 0; Date.now = () => real() + later;
+  try {
+    await open();
+    for (let i = 0; i < 3; i++) { later += 40 * 60_000; p.carryOn(); }
+    assert.equal(at, 4); assert.equal(p.state.asking, false);
+    p.carryOn(); assert.equal(at, 4, 'it does not go on by itself'); assert.equal(p.state.asking, true);
+    p.stir(); assert.equal(p.state.asking, true, 'a moved mouse is no answer'); p.next!(); assert.equal(at, 5); assert.equal(p.state.asking, false, 'somebody answered');
+    for (let i = 0; i < 6; i++) p.carryOn(); assert.equal(at, 11, 'short ones in a row are fine for an hour and a half');
+    prefs.set('still', false); later += 9 * 3600_000; p.carryOn(); assert.equal(at, 12, 'whoever turned it off is never asked');
+  } finally { Date.now = real; await p.close(); }
+});

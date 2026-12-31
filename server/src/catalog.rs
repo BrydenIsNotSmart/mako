@@ -95,6 +95,9 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
     if !mine.is_empty() { rows.push(row("list", "My list", js(&mine))); }
     let next = crate::collections::up_next(&app, &u).await?;
     if !next.is_empty() { rows.push(row("collections", "Next in your collections", next)); }
+    let soon = crate::soon::row(&app, &u).await?;
+    let (top, below) = crate::picks::rows(&app, &u).await?; let mut top = top.into_iter();
+    rows.extend(top.next());
     let movies = fetch(&app, &u, "AND t.kind = 'movie' ORDER BY t.added DESC, t.id DESC LIMIT 24").await?;
     let split = split(&app, &u).await?;
     if !split.iter().any(|l| l.1 == "movie") && !movies.is_empty() { rows.push(row("movies", "New movies", js(&movies))); }
@@ -104,6 +107,9 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
         let v = fetch(&app, &u.clone().within(*id), &format!("AND t.kind = '{kind}' ORDER BY t.added DESC, t.id DESC LIMIT 24")).await?; if v.is_empty() { continue; }
         if kind == "movie" { rows.push(row(&format!("movies:{id}"), &format!("New in {name}"), js(&v))); } else { rows.push(row(&format!("shows:{id}"), &format!("New in {name}"), newest(&app, &v).await?)); }
     }
+    if !soon.is_empty() { rows.push(row("coming", "Coming up", soon)); }
+    // What is about this person comes between the rows by genre, so that the page does not turn into one long list of genres.
+    let mut below = top.chain(below); rows.extend(below.next()); rows.extend(below.next());
     // Rows by genre appear once there is enough to fill one.
     let count: Vec<(String, i64)> = sqlx::query_as(&format!("SELECT g.value, COUNT(*) AS n FROM titles t, json_each(t.genres) g WHERE {} GROUP BY g.value HAVING n >= 6 ORDER BY n DESC LIMIT 6", u.sees())).fetch_all(&app.db).await?;
     let mut led: HashSet<i64> = HashSet::new();
@@ -112,7 +118,9 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
         let mut c: Vec<Card> = sqlx::query_as(&format!("{} WHERE {} AND EXISTS (SELECT 1 FROM json_each(t.genres) WHERE value = ?) ORDER BY (t.id * 7919 + ?) % 1009 LIMIT 48", cards(&u), u.sees())).bind(&g).bind((now() / 86400) * 31 + n as i64 * 257).fetch_all(&app.db).await?;
         c.sort_by_key(|c| led.contains(&c.id)); c.truncate(24); led.extend(c.iter().take(9).map(|c| c.id));
         rows.push(row(&format!("genre:{g}"), &g, js(&c)));
+        if n % 2 == 1 { rows.extend(below.next()); }
     }
+    rows.extend(below);
     // The hero leads with new things you have not seen that have real artwork.
     let mut hero: Vec<&Card> = movies.iter().chain(&shows).filter(|c| c.seen < c.total && c.backdrop.is_some()).collect();
     hero.sort_by_key(|c| (c.backdrop.as_deref().is_some_and(|b| b.starts_with("frame:")), c.overview.is_empty()));
@@ -220,18 +228,19 @@ pub async fn title(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>
         if daily { eps.sort_by_key(|e| (e.season == 0, std::cmp::Reverse((e.season, e.number)))); }
         v["episodes"] = json!(eps.iter().map(Ep::json).collect::<Vec<_>>());
         v["files"] = json!(files.iter().take(1).map(info).collect::<Vec<_>>());
+        let (coming, over) = crate::soon::of(&app, id).await?; v["coming"] = json!(coming); v["over"] = json!(over);
         // Where to ask for the seasons that are not here.
         if crate::requests::asks(&app, &u)["show"] == true {
             let (p, pid): (Option<String>, Option<String>) = sqlx::query_as("SELECT provider, provider_id FROM titles WHERE id = ?").bind(id).fetch_one(&app.db).await?;
             v["find"] = json!(match (p.as_deref(), pid) { (Some("tmdb"), Some(i)) => Some(i), (Some("tvmaze"), Some(i)) => Some(format!("maze-{i}")), _ => None });
         }
     }
-    let more: Vec<Card> = sqlx::query_as(&format!("{} WHERE {} AND t.kind = ?1 AND t.id != ?2 AND (SELECT COUNT(*) FROM json_each(t.genres) a JOIN json_each(?3) b ON a.value = b.value) > 0
-        ORDER BY (SELECT COUNT(*) FROM json_each(t.genres) a JOIN json_each(?3) b ON a.value = b.value) DESC, ABS(COALESCE(t.year, 0) - ?4) LIMIT 18", cards(&u), u.sees())).bind(&c.kind).bind(id).bind(&c.genres).bind(c.year.unwrap_or(0)).fetch_all(&app.db).await?;
     let set = crate::collections::of_title(&app, &u, id).await?;
     // What the collection row already shows is not offered again below it.
     let shown: HashSet<i64> = set.as_ref().and_then(|s| s["items"].as_array()).into_iter().flatten().filter_map(|i| i["id"].as_i64()).collect();
-    v["similar"] = json!(more.iter().filter(|c| !shown.contains(&c.id)).map(Card::json).collect::<Vec<_>>());
+    v["similar"] = json!(crate::picks::similar(&app, &u, id, &shown).await?.iter().map(Card::json).collect::<Vec<_>>());
+    v["showings"] = json!(crate::soon::on_tv(&app, &u, &c.kind, &c.title, c.year).await?);
+    v["thumb"] = json!(crate::picks::thumbed(&app, &u, id).await?);
     v["collection"] = json!(set);
     Ok(Json(v))
 }

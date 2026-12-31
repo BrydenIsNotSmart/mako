@@ -11,18 +11,19 @@ import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useA
 import { createPlayer, type Player } from '../../engine.ts';
 import { Guide } from '../../guide.tsx';
 import { RecordSheet } from '../../dvr.tsx';
+import { RemindLine } from '../../ontv.tsx';
 import { attempt, Bar, Big, Btn, Chip, Failed, Icon, lean, Leaning, Line, Logo, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC, useCalm } from '../../kit.tsx';
 import { up, useFilterRow } from '../../back.ts';
 import { onStage } from '../../link.tsx';
 import { LIVE_TABS, LiveTabs } from '../../livetabs.tsx';
 import { useOnTv } from '../../remote.tsx';
-import { AirTrack, Captions, Options, Screen, State, StreamDetails, stride, useAwake, useBackground, useLooking, useRemote, useSideways, useStreamDetails } from '../../player.tsx';
+import { AirTrack, Captions, Options, Screen, State, StreamDetails, stride, useAwake, useBackground, useFill, useLooking, useRemote, useSideways, useStreamDetails } from '../../player.tsx';
 import { prefs } from '../../store.ts';
 
 export default function Live() { const l = useLineup(), safe = useSafeAreaInsets(); if (l.error) return <Failed error={l.error} retry={() => void l.refetch()} />; if (!l.lineup) return <Middle busy />; return l.lineup.channels.length ? <Leaning><View style={{ flex: 1, paddingTop: TV ? 0 : safe.top }}><Station lineup={l.lineup} favorites={l.favorites} /></View></Leaning> : <Middle title="No channels yet" text="The owner can connect live TV in the web app." />; }
 const useProgramme = (id?: number) => { const api = useApi(); return useQuery({ queryKey: [api.key, 'programme', id], queryFn: () => api.get<Programme>(`/live/programmes/${id}`), enabled: !!id, staleTime: Infinity }).data; };
 function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof useLineup>['lineup']>; favorites: string[] }) {
-  const C = useC(), api = useApi(), nav = useNavigation(), { ch: asked } = useLocalSearchParams<{ ch?: string }>(), recs = useRecordings().data, { width, height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails();
+  const C = useC(), api = useApi(), nav = useNavigation(), { ch: asked } = useLocalSearchParams<{ ch?: string }>(), recs = useRecordings().data, { width, height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails(), [fill] = useFill();
   const [player] = useState(() => createPlayer(api)), [epg] = useState(() => new Epg(api)), p = player.playback, s = usePlayback(p), [recents, setRecents] = useState<string[]>(() => prefs.get('recents', [])), [filter, setFilter] = useState<Filter>(() => prefs.get('filter', { type: 'all' })), here = useRef(false), [aim, setAim] = useState(TV), was = useRef(false), [digits, setDigits] = useState('');
   const [id, setId] = useState(() => [asked, ...recents, ...favorites].find((x) => x && lineup.byId.has(x)) ?? lineup.channels[0].id), ch = lineup.byId.get(id) ?? lineup.channels[0], [full, setFull] = useState(false), [options, setOptions] = useState(false), [info, setInfo] = useState<{ c: Channel; p?: ShowRow } | null>(null), spot = useRef<(x: Shown) => void>(() => {}), [held, setHeld] = useState(false), [onBar, setOnBar] = useState(false), [note, setNote] = useState(''), [scrub, setScrub] = useState(false), looking = useLooking(p), look = looking.look, wake = useAwake(options || scrub || look !== null || s.status === 'paused' && (TV || !details[0]), TV ? 6000 : 4500), air = useAir(p, epg, s.item?.id === ch.id ? ch.guide : 0, look), hue = useAirHue(epg, ch.guide, air);
   useEffect(() => { lean(hue); }, [hue]); useEffect(() => () => lean(null), []);
@@ -73,7 +74,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
       {list.length ? <Guide key={filter.type === 'group' ? filter.group : filter.type} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} away={away} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
     </View>
     <View style={[box, { backgroundColor: '#000', overflow: 'hidden' }]}>
-      <Screen player={player} /><Captions player={player} raised={full && wake.awake} size={full ? 22 : 13} />
+      <Screen player={player} fill={full && fill} /><Captions player={player} raised={full && wake.awake} size={full ? 22 : 13} />
       {/* Under what State shows, or it would take the taps meant for "Try again". */}
       {!TV && <Pressable style={StyleSheet.absoluteFill} accessibilityLabel={full ? 'Show or hide controls' : 'Full screen'} onPress={() => (!full ? setFull(true) : wake.awake ? wake.rest() : wake.poke())} />}
       {/* Above the guide on a TV, a button would be in the way of the remote, and OK on the channel tries again as well. */}
@@ -140,5 +141,5 @@ export function Showing({ c, p, replay, whole, favorite, recorded, onClose, watc
   if (ask && p) return <RecordSheet channel={c} programme={{ id: p[0], start: p[1], title: p[3], movie: p[9] === 1, knows: p[8] != null }} onClose={onClose} />;
   return <Sheet title={p?.[3] ?? c.name} onClose={onClose}><View style={{ paddingHorizontal: 12, paddingBottom: 10, gap: 8 }}><T soft s={14}>{p ? `${c.name} · ${day(p[1])}, ${time(p[1])} to ${time(p[2])}` : `Channel ${c.num}`}</T>{!!(x?.episode || x?.tag) && <T s={14} w={600}>{[x.episode, x.tag].filter(Boolean).join(' · ')}</T>}{(p?.[4] || full?.desc) && <T s={14.5} numberOfLines={7}>{[p?.[4], full?.desc].filter(Boolean).join('. ')}</T>}</View>
     {replay && <Line first icon="replay" label={whole ? 'Watch from the start' : 'Watch what is kept'} onPress={replay} />}<Line first={!replay} icon="play" label={`Watch ${c.name}`} onPress={watch} />{tv.tvs.map((t) => <Line key={t.id} icon="tv" label={`Watch on ${t.name}`} onPress={() => { onClose(); tv.open(t, { kind: 'channel', id: c.id }); }} />)}<Line icon="heart" label={favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={() => { onClose(); attempt(act.favorite(c.id, !favorite)); }} />
-    {!past && (recorded ? <Line icon="record" label="Already being recorded" hint="See it in the schedule" onPress={() => { onClose(); up.enter = TV; router.navigate('/recordings'); }} /> : me?.record !== false && <Line icon="record" label="Record" hint={p[9] === 1 ? undefined : 'This one or the series'} onPress={() => setAsk(true)} />)}</Sheet>;
+    {!!p && <RemindLine channel={c.id} programme={p[0]} start={p[1]} title={p[3]} done={onClose} />}{!past && (recorded ? <Line icon="record" label="Already being recorded" hint="See it in the schedule" onPress={() => { onClose(); up.enter = TV; router.navigate('/recordings'); }} /> : me?.record !== false && <Line icon="record" label="Record" hint={p[9] === 1 ? undefined : 'This one or the series'} onPress={() => setAsk(true)} />)}</Sheet>;
 }

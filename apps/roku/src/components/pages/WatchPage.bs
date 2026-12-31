@@ -48,6 +48,7 @@ end sub
 sub enter()
     a = m.top.args
     m.advancing = false
+    if a.replace <> true then stir()
     m.p.observeFieldScoped("tick", "onTick")
     m.p.observeFieldScoped("sleepNote", "onSleepNote")
     from = a.from
@@ -85,6 +86,10 @@ sub onTick()
     p = m.p
     st = p.status
     s = p.session
+    if m.still <> invalid
+        ' A phone can answer too.
+        if st = "playing" then answerStill(false) else return
+    end if
     ' Something else moved it, like a phone.
     if m.browse <> invalid and m.tg = invalid and st = "playing" and ms() - m.lookedAt > 1500 then lookAway()
     if s <> invalid and m.shown <> s.id
@@ -138,7 +143,7 @@ sub onTick()
     if st = "ended" and m.finished <> true
         m.finished = true
         if m.card <> invalid and pref("autoplay", true)
-            playNext()
+            if tired() then askStill() else playNext(true)
         else if m.card = invalid
             goBack()
         end if
@@ -186,11 +191,12 @@ sub drawBar(given = invalid as dynamic)
     m.row.root.visible = m.browse = invalid
     playing = p.status = "playing" or p.status = "loading"
     canSub = (s <> invalid and s.subs.count() > 0) or (m.global.me.findsSubs = true and (p.kind = "movie" or p.kind = "episode"))
-    has = [playing, s <> invalid and s.next <> invalid, canSub, p.subtitle, p.sleepMode]
+    has = [playing, s <> invalid and s.next <> invalid, canSub, p.subtitle, p.sleepMode, s <> invalid and p.kind = "episode" and some(s.titleId)]
     k = FormatJson(has)
     if k <> m.made
         m.made = k
         items = [{ id: "toggle", icon: pick(playing, "pause", "play"), label: "", wide: 44 }, { spring: true }]
+        if has[5] then items.push({ id: "episodes", icon: "episodes", label: "Episodes" })
         if has[1] then items.push({ id: "next", icon: "next", label: "Next" })
         if has[2] then items.push({ id: "subs", icon: "captions", label: "Subtitles", on: p.subtitle <> "" })
         items.push({ id: "options", icon: "sliders", label: "Options", on: p.sleepMode <> "" })
@@ -252,9 +258,12 @@ function leap(mark as dynamic, nxt as dynamic) as boolean
     k = mark.kind + cint(mark.start).toStr()
     if m.leapt = invalid then m.leapt = {}
     if m.leapt[k] = true or not pref(wants[mark.kind], false) then return false
+    onward = mark.kind = "credits" and nxt <> invalid and m.p.sleepMode <> "end" and m.p.duration - mark.end < 20
+    ' Then it asks at the end, whether anybody is still there.
+    if onward and tired() then return false
     m.leapt[k] = true
-    if mark.kind = "credits" and nxt <> invalid and m.p.sleepMode <> "end" and m.p.duration - mark.end < 20
-        playNext()
+    if onward
+        playNext(true)
     else
         m.p.callFunc("seekTo", mark.end)
     end if
@@ -292,22 +301,98 @@ sub offer(nxt as dynamic, secs as dynamic)
     heading = pick(some(nxt.kind), "Next", "Next episode")
     m.cardTop.text = pick(secs > 0 and pref("autoplay", true), heading + " in " + clockOf(secs), heading)
 end sub
-sub playNext()
+' `alone` means nobody pressed anything for it.
+sub playNext(alone = false as boolean)
     s = m.p.session
     if s = invalid or s.next = invalid then return
     nxt = s.next
     kind = "episode"
     if some(nxt.kind) then kind = nxt.kind
-    if m.tg <> invalid
-        groupOpen(kind, nxt.id)
-        return
-    end if
-    m.advancing = true
     a = m.top.args
     to_ = { kind: kind, id: nxt.id, replace: true }
     if some(a.queue) then to_.queue = a.queue
     if some(a.seed) then to_.seed = a.seed
+    if alone then m.global.aloneN = m.global.aloneN + 1 else stir()
+    open_(to_)
+end sub
+sub open_(to_ as object)
+    if m.tg <> invalid
+        groupOpen(to_.kind, to_.id)
+        return
+    end if
+    m.advancing = true
     go("Watch", to_)
+end sub
+
+' ---- Whether anybody is still there ----
+
+sub stir()
+    m.global.aloneN = 0
+    m.global.aloneAt = nowS()
+end sub
+' At least three episodes began by themselves, and nobody touched the remote for an hour and a half.
+function tired() as boolean
+    return m.tg = invalid and m.global.aloneN >= 3 and nowS() - m.global.aloneAt > 5400 and pref("still", true)
+end function
+sub askStill()
+    nxt = m.p.session.next
+    offer(invalid, invalid)
+    never("rest")
+    takeBack()
+    m.ui.visible = false
+    m.still = group(m.top)
+    rect(m.still, 0, 0, 960, 540, "0x0a0f1cd9")
+    text(m.still, { t: "Are you still watching?", s: 30, w: "800", x: 80, y: 196, width: 800, align: "center" })
+    text(m.still, { t: m.p.session.title + ": " + nextLine(nxt), s: 16, c: m.C.soft, x: 80, y: 246, width: 800, align: "center" })
+    m.stillRow = new Strip(m.still, 0, 292, 900)
+    m.stillRow.set([{ id: "yes", icon: "play", label: "Keep watching", up: true }, { id: "no", label: "I am done" }])
+    place(m.stillRow.root, (960 - m.stillRow.span + 8) / 2, 292)
+    m.stillRow.focus(true)
+end sub
+sub answerStill(on as boolean)
+    m.top.removeChild(m.still)
+    m.still = invalid
+    if on then playNext()
+end sub
+
+' ---- The other episodes ----
+
+sub askEpisodes()
+    api("GET", "/titles/" + strOf(m.p.session.titleId), invalid, onEpisodes)
+end sub
+sub onEpisodes(res as object, ctx as dynamic)
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    if res.data.episodes = invalid or not m.top.isInFocusChain() then return
+    m.allEps = res.data.episodes
+    season = invalid
+    for each e in m.allEps
+        if strOf(e.id) = m.p.itemId then season = e.season
+    end for
+    if season = invalid and m.allEps.count() > 0 then season = m.allEps[0].season
+    if season <> invalid then episodeSheet(season)
+end sub
+sub episodeSheet(season as integer)
+    items = []
+    others = []
+    first = ""
+    for each e in m.allEps
+        if e.season = season
+            on = strOf(e.id) = m.p.itemId
+            if on or first = "" then first = "ep:" + strOf(e.id)
+            ' A show that is on every day has no use for numbers.
+            it = { id: "ep:" + strOf(e.id), label: pick(episodeDay(e) = invalid, e.number.toStr() + ". ", "") + e.name, on: on }
+            it.hint = joined([pick(on, "Playing now", ""), pick(some(e.runtime), span(pick(some(e.runtime), e.runtime, 0) * 60), ""), pick(e.watched = true and not on, "Watched", "")])
+            items.push(it)
+        else if others.count() = 0 or others[others.count() - 1].season <> e.season
+            others.push({ id: "se:" + e.season.toStr(), season: e.season, icon: "right", label: seasonName(e.season) })
+        end if
+    end for
+    if others.count() > 0 then items.push({ group: "Other seasons" })
+    items.append(others)
+    sheet({ title: seasonName(season), items: items, first: first })
 end sub
 
 sub order(what as string, by as integer)
@@ -389,6 +474,14 @@ sub onLit(on as boolean)
 end sub
 function onKey(k as string, times as integer) as boolean
     p = m.p
+    if m.still <> invalid
+        if k = "left" then m.stillRow.move(-1)
+        if k = "right" then m.stillRow.move(1)
+        if k = "play" or (k = "OK" and m.stillRow.id() = "yes") then answerStill(true)
+        if k = "OK" and m.still <> invalid and m.stillRow.id() = "no" then goBack()
+        return k <> "back"
+    end if
+    stir()
     if m.err <> invalid
         if k = "left" then m.errRow.move(-1)
         if k = "right" then m.errRow.move(1)
@@ -487,6 +580,7 @@ function onKey(k as string, times as integer) as boolean
             id = m.row.id()
             if id = "toggle" then p.callFunc("toggle")
             if id = "next" then playNext()
+            if id = "episodes" then askEpisodes()
             if id = "subs" then sheet(subtitleSheet())
             if id = "options" then sheet(watchChoices())
         else
@@ -526,6 +620,17 @@ sub onTogether(res as object, ctx as dynamic)
     toast("Others can now join from their Home page")
 end sub
 sub onSheet(id as string)
+    if left(id, 3) = "se:"
+        episodeSheet(val(mid(id, 4), 10))
+        return
+    end if
+    if left(id, 3) = "ep:"
+        one = mid(id, 4)
+        if one <> m.p.itemId
+            open_({ kind: "episode", id: val(one, 10), replace: true })
+            return
+        end if
+    end if
     if playerAnswer(id) = "sheet" then return
     if id = "together" then api("POST", "/together", { "kind": m.p.kind, "id": val(m.p.itemId, 10), "position": m.p.position, "playing": m.p.status <> "paused" }, onTogether)
     if id = "alone"

@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { HUE, hex, shelfLine, useApart, useMe, useShelves, type Shelf } from '@mako/core';
+import { HUE, hex, shelfLine, useApart, useComing, useMe, useShelves, type Shelf } from '@mako/core';
 import { up } from '../../back.ts';
 import { Header } from '../../cards.tsx';
 import { useMayKeep } from '../../downloads.tsx';
@@ -14,7 +14,7 @@ const ICONS = { movie: 'film', show: 'shows', music: 'music' } as const, PATHS =
 const GAP = TV ? 16 : 12, HIGH = TV ? 140 : 128;
 /** Every library in one place. */
 export default function Browse() {
-  const me = useMe().data!, q = useShelves(), split = useApart(), tunes = useHasMusic(), kept = useKept(), keeps = useMayKeep(), able = me.findsSubs !== undefined, { width } = useWindowDimensions(), nodes = useRef<Record<string, Node | null>>({}), last = useRef(''), { refetch } = q;
+  const me = useMe().data!, q = useShelves(), split = useApart(), soon = useComing(), tunes = useHasMusic(), kept = useKept(), keeps = useMayKeep(), able = me.findsSubs !== undefined, { width } = useWindowDimensions(), nodes = useRef<Record<string, Node | null>>({}), last = useRef(''), { refetch } = q;
   // Coming back out of a library, the remote is on its tile again.
   useFocusEffect(useCallback(() => { if (me.apart !== undefined) void refetch(); if (!TV || !up.enter) return; up.enter = false; setTimeout(() => nodes.current[last.current]?.requestTVFocus?.(), 60); }, []));
   if (q.error && !q.data) return <Failed error={q.error} retry={() => void q.refetch()} />;
@@ -27,6 +27,7 @@ export default function Browse() {
         : <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP }}>{items.map((s) => <Tile key={id(s)} s={s} width={w} take={(n) => { nodes.current[id(s)] = n; }} go={() => open(s)} />)}</View>}
       {items && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginTop: 20 }}><Btn icon="heart" label="My list" onPress={() => router.push('/list')} />
         {able && <Btn icon="queue" label="Playlists" onPress={() => router.push('/playlists')} />}
+        {!!soon.data?.length && <Btn icon="calendar" label="Coming up" onPress={() => router.push('/coming')} />}
         {(keeps || kept.length > 0) && !TV && <Btn icon="save" label="Downloads" onPress={() => router.push('/downloads')} />}
         {q.data!.several && <Btn quiet label={split.apart ? 'Combine libraries' : 'Keep libraries separate'} onPress={() => attempt(split.set(!split.apart))} />}</View>}
     </ScrollView></View>;

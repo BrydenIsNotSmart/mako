@@ -1,0 +1,35 @@
+import "pkg:/components/lib/ui.bs"
+import "pkg:/components/lib/net.bs"
+
+' Reminders for programmes that begin later. The message itself comes from the server, on every TV of this person.
+' m.reminds stays invalid with a server that cannot do it, and then nothing is offered.
+
+sub getReminds()
+    api("GET", "/live/reminders", invalid, onReminds)
+end sub
+sub onReminds(res as object, ctx as dynamic)
+    if not res.ok or res.data = invalid then return
+    l = {}
+    for each r in res.data
+        l[r.channelId + ":" + r.start.toStr()] = true
+    end for
+    m.reminds = l
+end sub
+function isReminded(ch as string, start as integer) as boolean
+    return m.reminds <> invalid and m.reminds[ch + ":" + start.toStr()] = true
+end function
+' The line for a panel, or invalid when there is nothing to be reminded of.
+function remindItem(ch as string, start as integer) as dynamic
+    if m.reminds = invalid or start <= nowS() then return invalid
+    on = isReminded(ch, start)
+    return { id: "remind", icon: "bell", label: pick(on, "You will be reminded", "Remind me"), hint: pick(on, "Press OK to undo", "A message on your TVs when it begins"), on: on }
+end function
+sub turnRemind(ch as string, programme as integer, start as integer)
+    on = not isReminded(ch, start)
+    if on then m.reminds[ch + ":" + start.toStr()] = true else m.reminds.delete(ch + ":" + start.toStr())
+    api("POST", "/live/programmes/" + programme.toStr() + "/reminder", { "channel": ch, "on": on }, onRemindSaved, pick(on, "You will hear when it begins, " + dayOf(start) + " at " + timeOf(start), "You will not be reminded"))
+end sub
+sub onRemindSaved(res as object, words as string)
+    toast(pick(res.ok, words, res.error))
+    getReminds()
+end sub

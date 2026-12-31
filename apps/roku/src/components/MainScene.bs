@@ -6,7 +6,7 @@ import "pkg:/components/lib/wish.bs"
 
 ' Holds the screens, the tabs on top, the panel at the side and the player underneath.
 sub init()
-    m.global.addFields({ base: "", token: "", me: {}, prefs: {}, server: {}, look: {} })
+    m.global.addFields({ base: "", token: "", me: {}, prefs: {}, server: {}, look: {}, aloneN: 0, aloneAt: 0 })
     old = savedServer()
     if old <> invalid then m.global.look = lookOf(old.look)
     m.dressed = 0

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { AppState, Image, PanResponder, ScrollView, StyleSheet, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, Image, PanResponder, Pressable, ScrollView, StyleSheet, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 import * as Orientation from 'expo-screen-orientation';
 import { VideoView } from 'expo-video';
 import { audioLabel, clock, moment, nextLine, nowS, previewIndex, QUALITIES, RATES, SLEEPS, stepAir, stepTo, time, useApi, useDetails, usePlayback, usePlaybackOf, type Air, type Playback, type PlaySession, type Together, type useTogether } from '@mako/core';
@@ -8,9 +8,30 @@ import { Art, attempt, Btn, Group, Icon, Late, Line, Sheet, Spin, T, Tap, TV, to
 import { prefs } from './store.ts';
 export { Captions, Subtitles } from './words.tsx';
 
-export function Screen({ player, style, pip }: { player: Player; style?: StyleProp<ViewStyle>; pip?: boolean }) {
+/** Whether the picture fills the whole screen, with its edges cut off, instead of having black bars. Remembered. */
+const fills = { on: undefined as boolean | undefined, heard: new Set<() => void>() };
+export function useFill() {
+  const on = useSyncExternalStore((f) => { fills.heard.add(f); return () => { fills.heard.delete(f); }; }, () => (fills.on ??= prefs.get('fill', false)));
+  return [on, (to: boolean) => { if (to === on) return; fills.on = to; prefs.set('fill', to); for (const f of fills.heard) f(); }] as const;
+}
+/** What fingers do on the picture. A tap shows or hides the controls. Two taps on the left or right go back or on, and each one after that goes further. Pulling two fingers apart fills the screen, and together shows the whole picture again. */
+export function Touch({ player, wake }: { player: Player; wake: { awake: boolean; poke: () => void; rest: () => void } }) {
+  const p = player.playback, { width } = useWindowDimensions(), [, fill] = useFill(), last = useRef({ at: 0, side: 0, sum: 0 }), wait = useRef<ReturnType<typeof setTimeout>>(undefined), gone = useRef<ReturnType<typeof setTimeout>>(undefined), apart = useRef(0), [leap, setLeap] = useState(0);
+  useEffect(() => () => { clearTimeout(wait.current); clearTimeout(gone.current); }, []);
+  const tap = (x: number) => {
+    p.stir(); const l = last.current, side = x < width * 0.35 ? -1 : x > width * 0.65 ? 1 : 0, quick = side !== 0 && side === l.side && Date.now() - l.at < (l.sum ? 700 : 300), show = () => { if (wake.awake) wake.rest(); else wake.poke(); };
+    clearTimeout(wait.current);
+    if (quick) { const by = side * 10; p.skip(by); const sum = l.sum + by; last.current = { at: Date.now(), side, sum }; setLeap(sum); clearTimeout(gone.current); gone.current = setTimeout(() => setLeap(0), 700); return; }
+    last.current = { at: Date.now(), side, sum: 0 }; if (side) wait.current = setTimeout(show, 260); else show();
+  };
+  const spread = (e: GestureResponderEvent) => { const [a, b] = e.nativeEvent.touches; return a && b ? Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) : 0; };
+  const pinch = (e: GestureResponderEvent) => { const d = spread(e); if (!d) return; if (!apart.current) { apart.current = d; return; } const by = d / apart.current; if (by > 1.2 || by < 0.83) { apart.current = d; fill(by > 1); } };
+  return <><Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Show or hide controls" onTouchStart={() => { apart.current = 0; }} onTouchMove={pinch} onPress={(e) => { if (!apart.current) tap(e.nativeEvent.pageX); }} />
+    {leap !== 0 && <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, [leap < 0 ? 'left' : 'right']: 0, width: '30%', alignItems: 'center', justifyContent: 'center' }}><View style={{ borderRadius: 99, backgroundColor: '#0a0f1ccc', paddingHorizontal: 18, paddingVertical: 10 }}><T w={700} s={17}>{leap < 0 ? `Back ${-leap} s` : `Forward ${leap} s`}</T></View></View>}</>;
+}
+export function Screen({ player, style, pip, fill }: { player: Player; style?: StyleProp<ViewStyle>; pip?: boolean; /** No black bars */ fill?: boolean }) {
   const e = player.engine, [covered, set] = useState(e.covered); useEffect(() => { e.onCover = () => set(e.covered); e.onCover(); return () => { e.onCover = undefined; }; }, [e]);
-  return <><VideoView player={player.engine.player} nativeControls={false} contentFit="contain" allowsPictureInPicture={pip} startsPictureInPictureAutomatically={pip} focusable={false} style={[StyleSheet.absoluteFill, style]} />{covered && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />}</>;
+  return <><VideoView player={player.engine.player} nativeControls={false} contentFit={fill ? 'cover' : 'contain'} allowsPictureInPicture={pip} startsPictureInPictureAutomatically={pip} focusable={false} style={[StyleSheet.absoluteFill, style]} />{covered && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]} />}</>;
 }
 export function State({ player, first, plain, children }: { player: Player; first?: boolean; /** Only says what is wrong */ plain?: boolean; children?: React.ReactNode }) {
   const s = usePlayback(player.playback);
@@ -33,7 +54,7 @@ export function StreamDetails({ player, onClose, top, left, right }: { player: P
   </View>;
 }
 export function Options({ player, open, onClose, details, group, leave }: { player: Player; open: boolean; onClose: () => void; /** Left out for what plays without a server: there is only the one file, and nothing to tell about a stream */ details?: readonly [boolean, () => void]; group?: ReturnType<typeof useTogether>; leave?: () => void }) {
-  const p = player.playback, s = usePlayback(p), x = s.session, how = x?.mode === 'direct' ? 'Playing the original file' : x?.mode === 'remux' ? 'Playing the original video' : 'Converted for this device', [nap, setNap] = useState(false), [napped, setNapped] = useState(false), shut = () => { onClose(); setNap(false); setNapped(false); };
+  const p = player.playback, s = usePlayback(p), x = s.session, how = x?.mode === 'direct' ? 'Playing the original file' : x?.mode === 'remux' ? 'Playing the original video' : 'Converted for this device', [nap, setNap] = useState(false), [napped, setNapped] = useState(false), [fill, setFill] = useFill(), shut = () => { onClose(); setNap(false); setNapped(false); };
   const left = typeof s.sleep === 'number' ? Math.max(1, Math.round(s.sleep / 60000 - nowS() / 60)) : 0;
   if (nap) return <Sheet open={open} title="Sleep timer" onClose={shut} back={() => { setNap(false); setNapped(true); }}><Line first={s.sleep === null} label="Off" on={s.sleep === null} onPress={() => { shut(); p.setSleep(null); }} />
     {SLEEPS.map((m) => <Line key={m} label={`In ${m} minutes`} onPress={() => { shut(); p.setSleep(m); toast(`Turns itself off in ${m} minutes`); }} />)}{!x?.live && <Line first={s.sleep === 'end'} label="When this ends" on={s.sleep === 'end'} onPress={() => { shut(); p.setSleep('end'); toast('Stops when this is over'); }} />}</Sheet>;
@@ -43,6 +64,7 @@ export function Options({ player, open, onClose, details, group, leave }: { play
     {!x?.live && !p.party && <><Group title="Speed" />{RATES.map((r) => <Line key={r} label={r === 1 ? 'Normal' : `${r}×`} on={s.rate === r} onPress={() => { shut(); p.setRate(r); }} />)}</>}
     {group && <><Group title="Watch together" />{group.party ? <Line icon="close" label="Carry on alone" hint={group.people.length > 1 ? `Now with ${group.people.join(', ')}` : 'Nobody else yet. Others can join from their Home page.'} onPress={() => { shut(); leave?.(); }} /> : <Line icon="people" label="Start watching together" hint="Others join from their Home page and see the same moment" onPress={() => { shut(); attempt(group.begin(), 'Others can now join from their Home page'); }} />}</>}
     <Group title="More" /><Line first={napped} icon="moon" label="Sleep timer" hint={s.sleep === 'end' ? 'Stops when this is over' : left ? `${left} min left` : 'Off'} onPress={() => setNap(true)} />
+    <Line icon="full" label="Fill the screen" hint="No black bars. The edges of the picture are cut off." on={fill} onPress={() => { shut(); setFill(!fill); }} />
     {details && <Line icon="chart" label="Stream details" hint="Codecs, buffer and dropped frames, over the picture" on={details[0]} onPress={() => { shut(); details[1](); }} />}
   </Sheet>;
 }
