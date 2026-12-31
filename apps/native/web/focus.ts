@@ -86,7 +86,10 @@ function find(area: HTMLElement, from: HTMLElement, w: Dir): HTMLElement | null 
   }
   return best && inside(best);
 }
+/** The guide knows by itself what is above and below: it says whether it took the press. */
+export const steer: { by: ((w: Dir) => boolean) | null } = { by: null };
 function move(w: Dir) {
+  if (!panels.length && steer.by?.(w)) return;
   if (!now || !alive(now)) { settle(); return; }
   for (let p = now.parentElement, top = scope(); p; p = p.parentElement) {
     const wall = p === top || !!p.dataset.guide?.includes(w[0]); if (!wall && !scrolls(p, flat(w))) continue;

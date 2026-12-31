@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError, type Api } from '../src/api.ts';
-import { airline, stepAir } from '../src/live.ts';
+import { airline, around, Epg, lineup, stepAir } from '../src/live.ts';
 import { airedOn, clock, date, facts, midnight, span } from '../src/format.ts';
 import { episodeOf, finished, moved, playOf, recordForm, ruleLine, schedule, startWith, tagOf, turn } from '../src/recording.ts';
 import { findTeams, onSections, teamBack, onViews } from '../src/onnow.ts';
@@ -382,4 +382,16 @@ test('asks whether anybody is still there, but only after a long time alone', as
     for (let i = 0; i < 6; i++) p.carryOn(); assert.equal(at, 11, 'short ones in a row are fine for an hour and a half');
     prefs.set('still', false); later += 9 * 3600_000; p.carryOn(); assert.equal(at, 12, 'whoever turned it off is never asked');
   } finally { Date.now = real; await p.close(); }
+});
+
+test('the guide asks for the rows that come next', async () => {
+  const l = lineup({ channels: Array.from({ length: 100 }, (_, i) => [`c${i}`, i, `C${i}`, '', 0, '', i % 10 === 9 ? 0 : i + 1, 0]), groups: ['A'], favorites: [], horizon: 0 } as never).channels;
+  const g = around(l, 20, 24); assert.equal(g[0], 11); assert.equal(g.at(-1), 65); assert.ok(!g.includes(0));
+  assert.deepEqual(around(l, 97, 98, 0, 40), [98, 99]);
+});
+test('one block of the guide', async () => {
+  let asked = 0, broken = false; const api = { get: async (path: string) => { asked++; if (broken) throw new Error('away'); return Object.fromEntries(path.split('ch=')[1].split(',').map((g) => [g, [[Number(g), 0, 60, `Show ${g}`]]])); } } as unknown as Api, e = new Epg(api);
+  assert.equal((await e.block(0, [1, 2]))[2][0][3], 'Show 2'); await e.block(0, [2, 1]); assert.equal(asked, 1);
+  broken = true; assert.deepEqual(Object.keys(await e.block(0, [2, 3])), ['2']); // what did not arrive is not there, so it can be asked for again
+  broken = false; assert.deepEqual(Object.keys(await e.block(0, [2, 3])), ['2', '3']);
 });
