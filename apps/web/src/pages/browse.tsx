@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { shelfLine, shelfPath, useApart, useCollections, useGet, useMe, useShelves, type Page, type Shelf } from '@mako/core';
 import { attempt, Bones, Empty, I, Img, Problem, useTitleTag } from '../ui.tsx';
 
-export const SHELF_ICON = { movie: 'film', show: 'shows', music: 'music' } as const;
+export const SHELF_ICON = { movie: 'film', show: 'shows', mixed: 'folder', music: 'music' } as const;
 /** Every library in one place. */
 export function BrowsePage() {
   const me = useMe().data!, q = useShelves(), sets = useCollections(), split = useApart(), able = me.findsSubs !== undefined, genres = useGet<Page>(['titles', 'genres'], '/titles?limit=1', { stale: 600_000 }).data?.genres ?? []; useTitleTag('Browse');

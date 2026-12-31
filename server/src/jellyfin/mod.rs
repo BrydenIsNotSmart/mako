@@ -436,6 +436,17 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert_eq!(played["Played"], true);
 
+        // 9. A library with both movies and shows has no type, and lists both
+        let both = sqlx::query("INSERT INTO libraries (name, kind, paths, created) VALUES ('Everything', 'mixed', '[\"/both\"]', 1000)").execute(&app.db).await.unwrap().last_insert_rowid();
+        sqlx::query("UPDATE titles SET library_id = ?").bind(both).execute(&app.db).await.unwrap();
+        let (_, views) = send(&r, Request::get(format!("/Users/{jf_uid}/Views")).header("x-emby-token", &token).body(Body::empty()).unwrap()).await;
+        let view = views["Items"].as_array().unwrap().iter().find(|v| v["Name"] == "Everything").unwrap();
+        assert!(view.get("CollectionType").is_none());
+        for (kinds, n) in [("", 2), ("&IncludeItemTypes=Movie", 1), ("&IncludeItemTypes=Series", 1), ("&IncludeItemTypes=Movie,Series&Recursive=true", 2)] {
+            let (_, items) = send(&r, Request::get(format!("/Users/{jf_uid}/Items?ParentId={}{kinds}", Id::Library(both).encode())).header("x-emby-token", &token).body(Body::empty()).unwrap()).await;
+            assert_eq!(items["TotalRecordCount"], n, "{kinds}");
+        }
+
         let _ = std::fs::remove_dir_all(&app.cfg.data);
     }
 }

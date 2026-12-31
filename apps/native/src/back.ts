@@ -5,7 +5,7 @@ import { TV } from './kit.tsx';
 /** Back on a TV goes up one step at a time: first inside the open tab, then to the tabs, then to the tab before. */
 export const up: { /** The open tab's own step. Says whether it used the press. */ step: (() => boolean) | null; /** The remote is on the tabs. */ lit: boolean; /** The tabs somebody went through. It starts over at Home, so Back always gets there. */ trail: string[]; /** Opens the tab somebody came from. Says whether there is one. */ back: () => boolean; /** The remote goes into the page that opens next instead of staying where it was. */ enter: boolean } = { step: null, lit: false, trail: [], back: () => false, enter: false };
 /** Pages without a place of their own in the row of tabs, and the tab that leads to them and stays lit: Browse for the libraries, Live TV for what lies next to the guide. */
-export const INSIDE: Record<string, string> = { movies: 'browse', shows: 'browse', music: 'browse', on: 'live', recordings: 'live' };
+export const INSIDE: Record<string, string> = { movies: 'browse', shows: 'browse', mixed: 'browse', music: 'browse', on: 'live', recordings: 'live' };
 /** Out of a library, to where somebody came from. */
 export const toBrowse = () => { if (!up.back()) router.navigate('/browse'); };
 type Node = { requestTVFocus?: () => void };

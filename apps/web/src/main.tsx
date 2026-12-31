@@ -48,7 +48,7 @@ function Gate() {
 }
 /** The libraries belong to Browse, so it stays lit in all of them. A NavLink only knows its own address. */
 function Tab({ to, className, children }: { to: string; className?: string; children: ReactNode }) {
-  const inside = /^\/(browse|movies|shows|music|collections?|genre|coming|list|playlists?|history)(\/|$)/.test(useLocation().pathname);
+  const inside = /^\/(browse|movies|shows|mixed|music|collections?|genre|coming|list|playlists?|history)(\/|$)/.test(useLocation().pathname);
   return to === '/browse' ? <Link to={to} className={className} aria-current={inside ? 'page' : undefined}>{children}</Link> : <NavLink to={to} end={to === '/'} className={className}>{children}</NavLink>;
 }
 function Shell() {
@@ -57,7 +57,7 @@ function Shell() {
   // One after the other in quiet moments, so that the next page opens without waiting for its code.
   useEffect(() => { let off = false; const rest = () => new Promise<void>((r) => { if ('requestIdleCallback' in window) requestIdleCallback(() => r(), { timeout: 4000 }); else setTimeout(r, 200); }); const t = setTimeout(async () => { for (const p of Object.values(parts)) { await rest(); if (off) return; await p().catch(() => {}); } }, 4000); return () => { off = true; clearTimeout(t); }; }, []);
   useEffect(() => { const k = (e: KeyboardEvent) => { const t = e.target as HTMLElement; if (e.key === '?' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !document.querySelector('dialog[open]')) setKeys(true); if ((e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName)) || (e.key === 'k' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); setFind(true); } }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
-  const able = me.findsSubs !== undefined, first = '/' + at.pathname.split('/')[1], wait = <Bones of={first === '/title' || first === '/person' || first === '/collection' ? 'title' : first === '/browse' || first === '/movies' || first === '/shows' || first === '/music' || first === '/collections' || first === '/playlists' ? 'grid' : first === '/discover' ? 'home' : 'list'} />;
+  const able = me.findsSubs !== undefined, first = '/' + at.pathname.split('/')[1], wait = <Bones of={first === '/title' || first === '/person' || first === '/collection' ? 'title' : first === '/browse' || first === '/movies' || first === '/shows' || first === '/mixed' || first === '/music' || first === '/collections' || first === '/playlists' ? 'grid' : first === '/discover' ? 'home' : 'list'} />;
   const links = [['/', 'home', 'Home'], ['/browse', 'browse', 'Browse'], ...(me.hasLive || me.admin ? [['/live', 'guide', 'Live TV']] : []), ...(me.discover || me.admin ? [['/discover', 'compass', 'Discover']] : [])] as [string, 'home' | 'browse' | 'guide' | 'compass', string][];
   const count = (to: string) => to === '/discover' && me.waiting > 0 && <span className="count" title={`${me.waiting} waiting for your answer`}>{me.waiting}</span>;
   return <>
@@ -98,7 +98,7 @@ function Broken() {
 const router = createBrowserRouter([{ element: <><ScrollRestoration /><Door api={api}><Gate /></Door></>, errorElement: <Broken />, children: [
   { path: 'watch/:kind/:id', element: <Suspense fallback={<div className="watch" />}><Watch /></Suspense> },
   { element: <Shell />, children: [{ errorElement: <Broken />, children: [
-    { index: true, element: <HomePage /> }, { path: 'browse', element: <BrowsePage /> }, { path: 'movies', element: <LibraryPage key="movie" kind="movie" /> }, { path: 'shows', element: <LibraryPage key="show" kind="show" /> }, { path: 'list', element: <LibraryPage key="list" kind="" /> },
+    { index: true, element: <HomePage /> }, { path: 'browse', element: <BrowsePage /> }, { path: 'movies', element: <LibraryPage key="movie" kind="movie" /> }, { path: 'shows', element: <LibraryPage key="show" kind="show" /> }, { path: 'mixed', element: <LibraryPage key="mixed" kind="mixed" /> }, { path: 'list', element: <LibraryPage key="list" kind="" /> },
     { path: 'title/:id', element: <TitlePage /> }, { path: 'collections', element: <CollectionsPage /> }, { path: 'coming', element: <ComingPage /> }, { path: 'genre/:name', element: <GenreTitles /> }, { path: 'recap', element: <RecapPage /> }, { path: 'playlists', element: <PlaylistsPage /> }, { path: 'playlist/:id', element: <PlaylistPage /> }, { path: 'person/:name', element: <PersonPage /> }, { path: 'history', element: <SeenPage /> }, { path: 'collection/:id', element: <CollectionPage /> }, { path: 'live/:tab?', element: <Live /> },
     { path: 'music/now', element: <NowPlayingPage /> }, { path: 'music/album/:id', element: <AlbumPageView /> }, { path: 'music/artist/:id', element: <ArtistPageView /> }, { path: 'music/list/:id', element: <MusicListView /> }, { path: 'music/songs/:from', element: <AutoListView /> }, { path: 'music/genre/:name', element: <GenrePage /> }, { path: 'music/:tab?', element: <MusicPageView /> },
     { path: 'discover', element: <DiscoverPage /> }, { path: 'discover/list/:row', element: <FindListPage /> }, { path: 'discover/:kind/:id', element: <FoundPage /> }, { path: 'requests', element: <RequestsPage /> }, { path: 'settings/:tab?', element: <Settings /> }, { path: 'link', element: <Navigate to="/settings/link" replace /> },

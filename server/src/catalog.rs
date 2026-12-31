@@ -100,12 +100,12 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
     rows.extend(top.next());
     let movies = fetch(&app, &u, "AND t.kind = 'movie' ORDER BY t.added DESC, t.id DESC LIMIT 24").await?;
     let split = split(&app, &u).await?;
-    if !split.iter().any(|l| l.1 == "movie") && !movies.is_empty() { rows.push(row("movies", "New movies", js(&movies))); }
+    if !split.iter().any(|l| l.1 != "show") && !movies.is_empty() { rows.push(row("movies", "New movies", js(&movies))); }
     let shows = fetch(&app, &u, "AND t.kind = 'show' ORDER BY t.added DESC, t.id DESC LIMIT 24").await?;
-    if !split.iter().any(|l| l.1 == "show") && !shows.is_empty() { rows.push(row("shows", "New episodes", newest(&app, &shows).await?)); }
+    if !split.iter().any(|l| l.1 != "movie") && !shows.is_empty() { rows.push(row("shows", "New episodes", newest(&app, &shows).await?)); }
     for (id, kind, name) in &split {
-        let v = fetch(&app, &u.clone().within(*id), &format!("AND t.kind = '{kind}' ORDER BY t.added DESC, t.id DESC LIMIT 24")).await?; if v.is_empty() { continue; }
-        if kind == "movie" { rows.push(row(&format!("movies:{id}"), &format!("New in {name}"), js(&v))); } else { rows.push(row(&format!("shows:{id}"), &format!("New in {name}"), newest(&app, &v).await?)); }
+        let v = fetch(&app, &u.clone().within(*id), &format!("{} ORDER BY t.added DESC, t.id DESC LIMIT 24", if kind == "mixed" { String::new() } else { format!("AND t.kind = '{kind}'") })).await?; if v.is_empty() { continue; }
+        if kind == "movie" { rows.push(row(&format!("movies:{id}"), &format!("New in {name}"), js(&v))); } else { rows.push(row(&format!("{}:{id}", if kind == "mixed" { "mixed" } else { "shows" }), &format!("New in {name}"), newest(&app, &v).await?)); }
     }
     if !soon.is_empty() { rows.push(row("coming", "Coming up", soon)); }
     // What is about this person comes between the rows by genre, so that the page does not turn into one long list of genres.
@@ -129,33 +129,49 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
     Ok(Json(json!({ "continue": going, "hero": hero, "rows": rows, "empty": empty, "music": crate::listen::for_home(&app, &u).await? })))
 }
 
-/// The libraries this person may open: movies first, then shows and music.
+/// The libraries this person may open: movies first, then shows, those with both, and music.
 async fn libraries(app: &App, u: &User) -> R<Vec<(i64, String, String)>> {
-    let all: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, kind, name FROM libraries ORDER BY CASE kind WHEN 'movie' THEN 0 WHEN 'show' THEN 1 ELSE 2 END, id").fetch_all(&app.db).await?;
+    let all: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, kind, name FROM libraries ORDER BY CASE kind WHEN 'movie' THEN 0 WHEN 'show' THEN 1 WHEN 'mixed' THEN 2 ELSE 3 END, id").fetch_all(&app.db).await?;
     Ok(all.into_iter().filter(|l| u.may_open(l.0)).collect())
 }
 /// The libraries of movies and shows that get rows of their own, for whoever keeps them separate. One that is alone in its kind does not need that.
 async fn split(app: &App, u: &User) -> R<Vec<(i64, String, String)>> {
     if !u.apart { return Ok(vec![]); }
-    let all = libraries(app, u).await?;
-    Ok(all.iter().filter(|l| l.1 != "music" && all.iter().filter(|x| x.1 == l.1).count() > 1).cloned().collect())
+    let all: Vec<_> = libraries(app, u).await?.into_iter().filter(|l| l.1 != "music").collect();
+    // One with both shares its movies and shows with every other library, so then each has a row.
+    let mixed = all.len() > 1 && all.iter().any(|l| l.1 == "mixed");
+    Ok(all.iter().filter(|l| mixed || all.iter().filter(|x| x.1 == l.1).count() > 1).cloned().collect())
 }
+#[derive(Deserialize)]
+pub struct Shelves { /// Set by apps that know libraries with both movies and shows. Older ones get those as two, one for each
+    mixed: Option<i64> }
 /// What the Browse page shows: one tile for every kind, or for every library when this person keeps them separate.
-pub async fn shelves(State(app): S, u: User) -> R<Json<Value>> {
-    let all = libraries(&app, &u).await?; let mut out = vec![];
-    for (id, kind, name) in &all {
-        let (only, name) = if u.apart { (*id, name.as_str()) } else { (0, match kind.as_str() { "movie" => "Movies", "show" => "TV shows", _ => "Music" }) };
-        if only == 0 && out.iter().any(|o: &Value| o["kind"] == json!(kind)) { continue; }
+/// A library with both movies and shows always has its own, and what is in it also counts for the kinds.
+pub async fn shelves(State(app): S, u: User, Query(q): Query<Shelves>) -> R<Json<Value>> {
+    let all = libraries(&app, &u).await?; let mut out = vec![]; let known = q.mixed == Some(1);
+    let has = |k: &str| all.iter().any(|l| l.1 == k);
+    let tiles: Vec<(i64, &str, String)> = if u.apart {
+        all.iter().flat_map(|(id, kind, name)| if kind == "mixed" && !known { vec![(*id, "movie", format!("{name}: movies")), (*id, "show", format!("{name}: TV shows"))] } else { vec![(*id, kind.as_str(), name.clone())] }).collect()
+    } else {
+        let mut v = vec![];
+        for (k, n) in [("movie", "Movies"), ("show", "TV shows")] { if has(k) || has("mixed") { v.push((0, k, n.to_string())); } }
+        if known { v.extend(all.iter().filter(|l| l.1 == "mixed").map(|l| (l.0, "mixed", l.2.clone()))); }
+        if has("music") { v.push((0, "music", "Music".into())); }
+        v
+    };
+    for (only, kind, name) in tiles {
         let me = u.clone().within(only);
         let (count, art) = if kind == "music" { crate::listen::shelf(&app, &me).await? } else {
-            let of = format!("FROM titles t WHERE {} AND t.kind = '{kind}'", me.sees());
+            let of = format!("FROM titles t WHERE {}{}", me.sees(), if kind == "mixed" { String::new() } else { format!(" AND t.kind = '{kind}'") });
             (sqlx::query_scalar(&format!("SELECT COUNT(*) {of}")).fetch_one(&app.db).await?, sqlx::query_as(&format!("SELECT t.poster, t.hue {of} AND t.poster IS NOT NULL ORDER BY t.added DESC, t.id DESC LIMIT 4")).fetch_all(&app.db).await?)
         };
         let count: i64 = count; let art: Vec<(String, Option<i64>)> = art;
+        // There are movies only because a library may have both, but it has none.
+        if count == 0 && only == 0 && !has(kind) { continue; }
         out.push(json!({ "library": only, "kind": kind, "name": name, "count": count, "art": art.iter().map(|a| &a.0).collect::<Vec<_>>(), "hue": art.iter().find_map(|a| a.1) }));
     }
     // Only then does it make a difference whether they are kept separate.
-    let several = all.iter().any(|l| all.iter().filter(|x| x.1 == l.1).count() > 1);
+    let several = has("mixed") || all.iter().any(|l| all.iter().filter(|x| x.1 == l.1).count() > 1);
     Ok(Json(json!({ "items": out, "apart": u.apart, "several": several })))
 }
 

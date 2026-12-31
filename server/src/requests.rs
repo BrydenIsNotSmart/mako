@@ -285,7 +285,7 @@ async fn follow(app: &Arc<App>, k: &Known) -> anyhow::Result<bool> {
         set(app, r.id, "approved", n.stage, &n.detail, n.progress).await?;
     }
     scan.sort(); scan.dedup();
-    for kind in scan { for id in sqlx::query_scalar::<_, i64>("SELECT id FROM libraries WHERE kind = ?").bind(kind).fetch_all(&app.db).await? { crate::library::scan(app, id); } }
+    for kind in scan { for id in sqlx::query_scalar::<_, i64>("SELECT id FROM libraries WHERE kind = ?1 OR (kind = 'mixed' AND ?1 != 'music')").bind(kind).fetch_all(&app.db).await? { crate::library::scan(app, id); } }
     Ok(busy)
 }
 

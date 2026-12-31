@@ -144,10 +144,12 @@ async fn target(app: &App, r: &Rec, lib: &Library) -> anyhow::Result<(PathBuf, S
     let roots: Vec<PathBuf> = lib.roots().into_iter().filter(|p| library::writable(p)).collect();
     anyhow::ensure!(!roots.is_empty(), "Mako is not allowed to write to its folder");
     let name = parse::fold(&r.title);
-    let there: Vec<(String, String, String)> = if r.movie { vec![] } else { sqlx::query_as("SELECT t.title, f.path, t.key FROM titles t JOIN files f ON f.title_id = t.id WHERE t.library_id = ? GROUP BY t.id").bind(lib.id).fetch_all(&app.db).await? };
+    let there: Vec<(String, String, String)> = if r.movie { vec![] } else { sqlx::query_as("SELECT t.title, f.path, t.key FROM titles t JOIN files f ON f.title_id = t.id WHERE t.library_id = ? AND t.kind = 'show' GROUP BY t.id").bind(lib.id).fetch_all(&app.db).await? };
     // A show that is there already keeps its folder, whatever year it has in its name, and also when it got another title since.
-    let known = there.iter().filter(|t| parse::fold(&t.0) == name || t.2.split('|').next() == Some(&name)).find_map(|t| roots.iter().find_map(|d| { let rest = Path::new(&t.1).strip_prefix(d).ok()?; if rest.components().count() < 2 { return None; } Some((d.clone(), rest.iter().next()?.to_string_lossy().into_owned())) }));
-    let (root, show) = match known { Some((d, s)) => (d, Some(s)), None => (roots[0].clone(), None) };
+    let known = there.iter().filter(|t| parse::fold(&t.0) == name || t.2.split('|').next() == Some(&name)).find_map(|t| { let home = library::show_home(&lib.kind, &roots, Path::new(&t.1))?; Some((home.parent()?.to_path_buf(), home.file_name()?.to_string_lossy().into_owned())) });
+    // Where movies and shows each have a folder in the same library, a new one goes into the right one.
+    let shelf = || if lib.kind != "mixed" { None } else { roots.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().filter(|e| parse::is_shelf(&e.file_name().to_string_lossy(), r.movie)).map(|e| e.path()).find(|p| p.is_dir() && library::writable(p)) };
+    let (root, show) = match known { Some((d, s)) => (d, Some(s)), None => (shelf().unwrap_or_else(|| roots[0].clone()), None) };
     let (dir, base) = place(r, show.as_deref()); let dir = root.join(dir);
     tokio::fs::create_dir_all(&dir).await.map_err(|_| anyhow::anyhow!("Mako is not allowed to write to its folder"))?;
     // Never over something that is there.
@@ -249,7 +251,7 @@ impl Options {
     async fn check(&self, app: &App, u: &User, movie: bool) -> R<()> {
         let Some(id) = self.library.filter(|l| *l > 0) else { return Ok(()) };
         let l = libraries(app).await.into_iter().find(|l| l.id == id && u.may_open(l.id)).ok_or_else(|| E::bad("That library is not here any more."))?;
-        if (l.kind == "movie") != movie { return Err(E::bad(if movie { "A movie goes in a library for movies." } else { "A show goes in a library for TV shows." })); }
+        if !l.takes(movie) { return Err(E::bad(if movie { "A movie goes in a library for movies." } else { "A show goes in a library for TV shows." })); }
         if !l.roots().iter().any(|p| library::writable(p)) { return Err(E::bad(format!("Mako is not allowed to write to the folder of {}.", l.name))); }
         Ok(())
     }
@@ -278,7 +280,8 @@ pub async fn list(State(app): S, u: User) -> R<Json<Value>> {
     Ok(Json(json!({
         "recordings": r.iter().map(|r| out(r, r.path.as_ref().and_then(|p| items.get(p)), &app)).collect::<Vec<_>>(),
         "rules": rules.iter().map(|x| json!({ "id": x.id, "userId": x.user_id, "title": x.title, "channelId": x.channel_id, "channel": names.get(&x.channel_id).cloned().unwrap_or_default(), "anywhere": x.anywhere, "onlyNew": x.only_new, "library": x.library_id.unwrap_or(s.record_shows), "early": x.early.unwrap_or(s.pad_before), "late": x.late.unwrap_or(s.pad_after), "keep": x.keep, "ads": x.ads, "recorded": have.get(&x.id).unwrap_or(&0) })).collect::<Vec<_>>(),
-        "places": libs.iter().filter(|l| u.may_open(l.id)).map(|l| json!({ "id": l.id, "name": l.name, "kind": l.kind, "ready": may(l.id) })).collect::<Vec<_>>(),
+        // The apps ask for a place for movies or for shows, so one that takes both is in the list as each.
+        "places": libs.iter().filter(|l| u.may_open(l.id)).flat_map(|l| [("movie", true), ("show", false)].into_iter().filter(|k| l.takes(k.1)).map(|k| json!({ "id": l.id, "name": l.name, "kind": k.0, "ready": may(l.id) }))).collect::<Vec<_>>(),
         "defaults": { "shows": if may(s.record_shows) { s.record_shows } else { 0 }, "movies": if may(s.record_movies) { s.record_movies } else { 0 }, "early": s.pad_before, "late": s.pad_after, "ads": s.find_ads },
         "findsAds": !app.cfg.comskip.is_empty(),
     })))
@@ -380,6 +383,22 @@ mod tests {
     }
     fn rec(title: &str, sub: &str, season: Option<i64>, episode: Option<i64>, movie: bool, date: &str) -> Rec {
         Rec { id: 7, user_id: None, rule_id: None, channel_id: "c".into(), channel: "C".into(), title: title.into(), sub: sub.into(), descr: String::new(), genre: String::new(), start: 1798225200, stop: 1798228800, state: "scheduled".into(), error: None, path: None, duration: 0.0, season, episode, fresh: None, movie, date: date.into(), size: None, clash: None, library_id: None, early: None, late: None, ads: None }
+    }
+    #[tokio::test] async fn finds_the_place_in_a_mixed_library() {
+        let d = std::env::temp_dir().join(format!("mako-place-{}", crate::app::random_id(10))); let lib = d.join("lib");
+        for p in ["Movies", "TV Shows", "Anime/Bleach (2004)/Season 01"] { std::fs::create_dir_all(lib.join(p)).unwrap(); }
+        let app = App::new(crate::app::Config { data: d.join("data"), port: 8470, tls_port: 8471, ffmpeg: "ffmpeg".into(), ffprobe: "ffprobe".into(), comskip: String::new() }).await.unwrap();
+        let id = sqlx::query("INSERT INTO libraries (name, kind, paths, created) VALUES ('All', 'mixed', ?, 1)").bind(json!([lib]).to_string()).execute(&app.db).await.unwrap().last_insert_rowid();
+        // There is a movie with that name too. It is not where the episodes go.
+        for (kind, path) in [("movie", "Movies/Bleach (2018).mkv"), ("show", "Anime/Bleach (2004)/Season 01/Bleach - S01E01.mkv")] {
+            let t = sqlx::query("INSERT INTO titles (library_id, kind, key, title, sort, added) VALUES (?, ?, ?, 'Bleach', 'bleach', 1)").bind(id).bind(kind).bind(format!("bleach||{kind}")).execute(&app.db).await.unwrap().last_insert_rowid();
+            sqlx::query("INSERT INTO files (library_id, path, title_id, size, mtime, duration, probe, added) VALUES (?, ?, ?, 1, 1, 1.0, '{}', 1)").bind(id).bind(lib.join(path).to_string_lossy().into_owned()).bind(t).execute(&app.db).await.unwrap();
+        }
+        let l: Library = sqlx::query_as("SELECT * FROM libraries WHERE id = ?").bind(id).fetch_one(&app.db).await.unwrap();
+        for (r, at) in [(rec("Heat", "", None, None, true, "1995"), "Movies/Heat (1995)/Heat (1995)"), (rec("Fargo", "", Some(1), Some(2), false, ""), "TV Shows/Fargo/Season 01/Fargo - S01E02"), (rec("Bleach", "", Some(2), Some(3), false, ""), "Anime/Bleach (2004)/Season 02/Bleach (2004) - S02E03")] {
+            let (dir, name) = target(&app, &r, &l).await.unwrap(); assert_eq!(dir.join(name), lib.join(at));
+        }
+        std::fs::remove_dir_all(&d).unwrap();
     }
     #[test] fn names_a_library_understands() {
         let f = |r: &Rec, show| { let (d, n) = place(r, show); (d.to_string_lossy().into_owned(), n) };

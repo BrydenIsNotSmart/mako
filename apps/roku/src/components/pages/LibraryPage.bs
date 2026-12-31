@@ -1,6 +1,6 @@
 import "pkg:/components/lib/menu.bs"
 
-' Movies, TV shows, and My list.
+' Movies, TV shows, a library with both, and My list.
 sub init()
     m.grid = invalid
     m.items = []
@@ -8,6 +8,8 @@ sub init()
     m.total = 0
     m.on = "grid"
     m.genre = ""
+    ' In a library with both: only its movies, only its shows, or everything.
+    m.part = ""
     m.unwatched = false
     m.decade = 0
     m.quality = ""
@@ -16,11 +18,11 @@ sub init()
 end sub
 sub enter()
     if m.grid = invalid
-        m.kind = pick(m.top.name = "Movies", "movie", pick(m.top.name = "Shows", "show", ""))
+        m.kind = pick(m.top.name = "Movies", "movie", pick(m.top.name = "Shows", "show", pick(m.top.name = "Mixed", "mixed", "")))
         m.y0 = pick(m.kind = "", 24, 62)
         ' One library, for those who keep theirs separate, or everything of its kind.
         m.only = 0
-        m.called = pick(m.kind = "movie", "Movies", pick(m.kind = "show", "TV shows", "My list"))
+        m.called = pick(m.kind = "movie", "Movies", pick(m.kind = "show", "TV shows", pick(m.kind = "mixed", "Movies and shows", "My list")))
         a = m.top.args
         if m.kind <> "" and some(a.library)
             m.only = a.library
@@ -31,7 +33,7 @@ sub enter()
         m.chips = new Strip(m.top, m.chipsX, m.y0 + 2, 500, "chip")
         m.tools = new Strip(m.top, 882, m.y0, 320)
         m.sort = pref("sort." + m.kind, "title")
-        if m.sort = "random" or (m.sort = "runtime" and m.kind <> "movie") then m.sort = "title"
+        if m.sort = "random" or (m.sort = "runtime" and m.kind <> "movie" and m.kind <> "mixed") then m.sort = "title"
         m.grid = new Grid(m.top, m.top, m.y0 + 46)
         drawTools()
         spin()
@@ -41,16 +43,22 @@ end sub
 sub reload()
     load(true)
 end sub
+' What is shown now: "movie", "show", or both.
+function shownKind() as string
+    if m.kind = "mixed" then return m.part
+    return m.kind
+end function
 function pickedCount() as integer
     return pick(m.unwatched, 1, 0) + pick(m.decade > 0, 1, 0) + pick(m.quality <> "", 1, 0)
 end function
 function hasFilters() as boolean
-    return m.genre <> "" or pickedCount() > 0
+    return m.genre <> "" or m.part <> "" or pickedCount() > 0
 end function
 function queryUrl(offset as integer, limit as integer, sortVal = "" as string) as string
     s = sortVal
     if s = "" then s = m.sort
-    q = "/titles?kind=" + m.kind + "&sort=" + s + "&offset=" + offset.toStr() + "&limit=" + limit.toStr()
+    if s = "runtime" and shownKind() <> "movie" then s = "title"
+    q = "/titles?kind=" + shownKind() + "&sort=" + s + "&offset=" + offset.toStr() + "&limit=" + limit.toStr()
     if m.genre <> "" then q += "&genre=" + enc(m.genre)
     if m.unwatched then q += "&unwatched=true"
     if m.decade > 0 then q += "&decade=" + m.decade.toStr()
@@ -97,7 +105,11 @@ sub onPage(res as object, c as object)
     m.more = false
     m.grid.set(m.items, c.keep)
     drawTools()
-    items = [{ id: "all", label: "All", on: m.genre = "" }]
+    items = [{ id: "all", label: "All", on: m.genre = "" and m.part = "" }]
+    if m.kind = "mixed"
+        items.push({ id: "k:movie", label: "Movies", on: m.part = "movie" })
+        items.push({ id: "k:show", label: "TV shows", on: m.part = "show" })
+    end if
     if m.items.count() > 0 or hasFilters()
         for each g in res.data.genres
             items.push({ id: g, label: g, on: g = m.genre })
@@ -111,7 +123,7 @@ sub onPage(res as object, c as object)
         else if m.kind = ""
             middle({ title: "Your list is empty", text: "Add a movie or show from its page, and it will be here on every device." })
         else
-            middle({ title: "No " + pick(m.kind = "movie", "movies", "shows") + " yet", text: pick(me.admin = true, "Add a folder in the web app and they will appear here.", "The owner of this server has not added any.") })
+            middle({ title: "No " + pick(m.kind = "movie", "movies", pick(m.kind = "show", "shows", "movies or shows")) + " yet", text: pick(me.admin = true, "Add a folder in the web app and they will appear here.", "The owner of this server has not added any.") })
         end if
         if m.on = "grid" then m.on = pick(m.midRow <> invalid, "middle", "chips")
     else if m.on = "middle"
@@ -170,12 +182,12 @@ sub openFilterSheet(first = "" as string)
         items.push({ group: "Filter" })
         items.push({ id: "f:unwatched", label: "Not watched yet", on: m.unwatched })
         if m.decades.count() > 0 then items.push({ id: "f:decades", label: "Decade", hint: pick(m.decade > 0, m.decade.toStr() + "s", "Any"), on: m.decade > 0 })
-        if m.kind = "movie" then items.push({ id: "f:qualities", label: "Picture quality", hint: qualityLabel(m.quality), on: m.quality <> "" })
+        if shownKind() = "movie" then items.push({ id: "f:qualities", label: "Picture quality", hint: qualityLabel(m.quality), on: m.quality <> "" })
         if pickedCount() > 0 then items.push({ id: "f:clear", icon: "close", label: "Clear filters" })
     end if
     items.push({ group: "Sort by" })
     sorts = [["title", "By name"], ["added", "Newest first"], ["year", "By year"], ["rating", "Best rated"]]
-    if able() and m.kind = "movie" then sorts.push(["runtime", "Shortest first"])
+    if able() and shownKind() = "movie" then sorts.push(["runtime", "Shortest first"])
     if able() then sorts.push(["random", "Any order"])
     for each s in sorts
         items.push({ id: "sort:" + s[0], label: s[1], on: m.sort = s[0] })
@@ -191,7 +203,7 @@ function onKey(k as string, times as integer) as boolean
     ' Up to the filters first. The tabs come after that.
     if k = "back" and m.kind <> "" and (m.on = "grid" or m.on = "middle")
         m.on = "chips"
-        m.chips.choose(pick(m.genre = "", "all", m.genre))
+        m.chips.choose(pick(m.genre <> "", m.genre, pick(m.part <> "", "k:" + m.part, "all")))
         paint()
         return true
     end if
@@ -260,7 +272,16 @@ function onKey(k as string, times as integer) as boolean
     if k = "OK"
         if m.on = "chips"
             id = m.chips.id()
-            m.genre = pick(id = "all" or id = m.genre, "", id)
+            if left(id, 2) = "k:" or (id = "all" and m.kind = "mixed")
+                ' What fits movies need not fit shows, so the other filters start over.
+                was = m.part
+                m.part = pick(id = "all" or mid(id, 3) = was, "", mid(id, 3))
+                m.genre = ""
+                m.decade = 0
+                m.quality = ""
+            else
+                m.genre = pick(id = "all" or id = m.genre, "", id)
+            end if
             load(false)
         else if m.on = "tools"
             tid = m.tools.id()
@@ -279,6 +300,7 @@ function onKey(k as string, times as integer) as boolean
                 load(false)
             else
                 m.genre = ""
+                m.part = ""
                 m.unwatched = false
                 m.decade = 0
                 m.quality = ""

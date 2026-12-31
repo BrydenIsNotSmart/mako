@@ -262,11 +262,11 @@ end sub
 ' ---- Which screen ----
 
 function isTab(name as string) as boolean
-    return name = "Home" or name = "Movies" or name = "Shows" or name = "Live" or name = "Discover" or name = "Music" or name = "Browse" or isLive(name)
+    return name = "Home" or name = "Movies" or name = "Shows" or name = "Mixed" or name = "Live" or name = "Discover" or name = "Music" or name = "Browse" or isLive(name)
 end function
 ' A library: a tab without a place in the bar. Browse leads to it.
 function isLibrary(name as string) as boolean
-    return name = "Movies" or name = "Shows" or name = "Music"
+    return name = "Movies" or name = "Shows" or name = "Mixed" or name = "Music"
 end function
 ' The pages next to the guide: they belong to Live TV.
 function isLive(name as string) as boolean
@@ -289,7 +289,7 @@ sub reset(name as string)
 end sub
 function make(name as string, args as object) as object
     kind = name
-    if name = "Movies" or name = "Shows" then kind = "Library"
+    if name = "Movies" or name = "Shows" or name = "Mixed" then kind = "Library"
     if name = "Album" or name = "MusicList" then kind = "Songs"
     p = CreateObject("roSGNode", kind + "Page")
     p.name = name

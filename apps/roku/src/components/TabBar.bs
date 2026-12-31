@@ -66,7 +66,7 @@ end sub
 ' The libraries belong to Browse and the schedule to Live TV, so those stay lit.
 function openTabId() as string
     c = m.top.current
-    if c = "Movies" or c = "Shows" or c = "Music" then return "Browse"
+    if c = "Movies" or c = "Shows" or c = "Mixed" or c = "Music" then return "Browse"
     if c = "On" or c = "Recordings" then return "Live"
     return c
 end function

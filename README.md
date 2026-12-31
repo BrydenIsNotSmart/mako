@@ -162,6 +162,8 @@ Coming up lists the next episodes of the shows in your library and the next film
 
 All libraries are in the Browse tab. Several of one kind are shown together: two movie libraries are one tile called Movies. Whoever would rather have them apart switches on Keep libraries separate, under Appearance or on the Browse page. It counts for that person, on all their devices.
 
+A library has movies, TV shows, music, or movies and shows together. For the last one, choose Movies and shows when you add it and give it the folder that holds both. Mako goes by the names: a file with a season and an episode, like `Fargo S01E02`, or one in a season folder is part of a show, and everything else is a movie. Folders that only sort, like `Movies` and `TV`, may be in between, or not. Numbers alone can mean either, so `Rocky - 2` and `Rocky - 3` side by side are taken for episodes. The year in the name settles that: `Rocky II (1979)`. A mixed library has its own tile in Browse, where you see everything or only the movies or the shows, and what is in it also counts under Movies and TV shows. A library of movies or of shows can be made a mixed one later, under Edit, and keeps what people have watched.
+
 ## Music
 
 Add a library of the kind Music and choose its folder. The usual layout is `Music/Artist/Album/01 Song.flac`, but Mako goes by what the files say about themselves first, and by folders and names where they say nothing. It reads MP3, FLAC, AAC, Apple Lossless, Ogg, Opus, WAV, AIFF, WMA and more, and never changes a file. An album that is there twice shows each song once, from the better file.

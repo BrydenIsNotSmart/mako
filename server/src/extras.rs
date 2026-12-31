@@ -39,12 +39,12 @@ fn look(dir: &Path, stem: &str, alone: bool) -> Vec<Extra> {
 }
 async fn local(app: &App, id: i64) -> R<Vec<Extra>> {
     if let Some((_, v)) = SEEN.lock().unwrap().get(&id).filter(|(t, _)| *t > now()) { return Ok(v.clone()); }
-    let Some((kind, path, roots)): Option<(String, String, String)> = sqlx::query_as("SELECT t.kind, f.path, l.paths FROM titles t JOIN files f ON f.title_id = t.id JOIN libraries l ON l.id = t.library_id WHERE t.id = ? ORDER BY f.id LIMIT 1").bind(id).fetch_optional(&app.db).await? else { return Ok(vec![]) };
+    let Some((kind, path, roots, lib)): Option<(String, String, String, String)> = sqlx::query_as("SELECT t.kind, f.path, l.paths, l.kind FROM titles t JOIN files f ON f.title_id = t.id JOIN libraries l ON l.id = t.library_id WHERE t.id = ? ORDER BY f.id LIMIT 1").bind(id).fetch_optional(&app.db).await? else { return Ok(vec![]) };
     let others: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT title_id) FROM files WHERE path LIKE ? ESCAPE '\\'").bind(format!("{}/%", Path::new(&path).parent().unwrap_or(Path::new("/")).to_string_lossy().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))).fetch_one(&app.db).await?;
     let v = tokio::task::spawn_blocking(move || {
         let p = PathBuf::from(&path); let roots: Vec<PathBuf> = serde_json::from_str(&roots).unwrap_or_default(); let dir = p.parent().unwrap_or(Path::new("/")).to_path_buf(); let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-        // A show's extras lie in the show's own folder, right under the library's.
-        if kind == "show" { return match roots.iter().find_map(|r| p.strip_prefix(r).ok().and_then(|x| x.iter().next()).map(|n| r.join(n))) { Some(top) if top.is_dir() => look(&top, &stem, true), _ => vec![] }; }
+        // A show's extras lie in the show's own folder.
+        if kind == "show" { return crate::library::show_home(&lib, &roots, &p).map(|top| look(&top, &stem, true)).unwrap_or_default(); }
         look(&dir, &stem, others < 2 && !roots.contains(&dir))
     }).await?;
     let mut m = SEEN.lock().unwrap(); if m.len() > 500 { m.clear(); } m.insert(id, (now() + 900, v.clone()));

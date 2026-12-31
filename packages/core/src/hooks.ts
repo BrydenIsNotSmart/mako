@@ -6,7 +6,7 @@ import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, WEAK, type Facts } from './details.ts';
 import { STYLE, styleOf, type Style } from './theme.ts';
 import type { Playback, PlayState } from './playback.ts';
-import type { ComingItem, Reminder, Leagues, OnPage, Player, Team, ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Signals, Sources, Status, Title, User } from './types.ts';
+import type { ComingItem, Reminder, Leagues, OnPage, Player, Team, ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, LibraryKind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Signals, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 const Ctx = createContext<Api | null>(null);
@@ -29,18 +29,18 @@ export const useOnPage = (on = true) => useGet<OnPage>(['on'], on ? '/live/on' :
 export const useLeagues = () => useGet<Leagues>(['leagues'], '/live/teams', { stale: 5_000 });
 export const useTeams = (league: string) => useGet<(Team & { /** Has a game in the guide */ soon: boolean })[]>(['teams', league], league && league !== 'mine' ? `/live/teams/${league}` : null, { stale: 600_000 });
 export const useRecap = (year?: number) => useGet<Recap>(['recap', year], `/me/recap${query({ year, tz: -new Date().getTimezoneOffset() })}`, { keep: true });
-const KINDS = { movie: ['/movies', 'Movies', 'movie'], show: ['/shows', 'TV shows', 'show'], music: ['/music', 'Music', 'album'] } as const;
+const KINDS = { movie: ['/movies', 'Movies', 'movie'], show: ['/shows', 'TV shows', 'show'], mixed: ['/mixed', 'Movies and shows', 'title'], music: ['/music', 'Music', 'album'] } as const;
 /** Where a tile of the Browse page leads. */
 export const shelfPath = (s: Pick<Shelf, 'kind' | 'library'>) => KINDS[s.kind][0] + (s.library ? `?in=${s.library}` : '');
 export const shelfLine = (s: Shelf) => (s.count === null ? '' : plural(s.count, KINDS[s.kind][2]));
 /** What the Browse page shows. A server from before that page has one tile for each kind. */
 export function useShelves() {
-  const me = useMe().data, q = useGet<Shelves>(['browse', me?.apart], me?.apart === undefined ? null : '/browse', { stale: 5_000, keep: true }), music = me?.hasMusic;
+  const me = useMe().data, q = useGet<Shelves>(['browse', me?.apart], me?.apart === undefined ? null : '/browse?mixed=1', { stale: 5_000, keep: true }), music = me?.hasMusic;
   const old = useMemo((): Shelves => ({ apart: false, several: false, items: (['movie', 'show', ...(music ? ['music' as const] : [])] as const).map((kind) => ({ kind, library: 0, name: KINDS[kind][1], count: null, art: [], hue: null })) }), [music]);
   return { ...q, data: me && me.apart === undefined ? old : q.data };
 }
 /** The library a page is about, by the number in its address. One that is gone, or not kept separate any more, is everything of its kind. */
-export function useShelf(kind: Kind | 'music', id: number) {
+export function useShelf(kind: LibraryKind, id: number) {
   const q = useShelves(), it = id ? q.data?.items.find((s) => s.library === id && s.kind === kind) : undefined;
   return { library: it || !q.data ? id : 0, name: it?.name ?? KINDS[kind][1] };
 }

@@ -21,6 +21,10 @@ re!(EXTRA_DIR, r"(?i)^(extras?|featurettes?|behind the scenes|deleted scenes|int
 re!(EXTRA_FILE, r"(?i)(?:(?:^|[-._ ])(trailer|sample)|-(featurette|behindthescenes|deleted|deletedscene|interview|scene|short|other))$");
 // An episode may be called "The Interview" or "Trailer".
 re!(NAMED, r"(?i)(?:s\d{1,3}[ .]?e\d{1,4}|\d{4}-\d\d-\d\d) - \S");
+// A folder that only sorts others, like "TV" and "Movies" in a library that has both.
+re!(SHELF_DIR, r"(?i)^(?:all |my |new )?(?:tv|tv[ ._-]?shows?|tv[ ._-]?series|shows?|series|television|movies?|films?|cinema|anime|animation|cartoons?|kids|children|family|documentar(?:y|ies)|videos?|media|recordings|downloads?|completed?|unsorted|library)$");
+re!(TAKEN, r" \[\d{4}-\d\d-\d\d \d\d\.\d\d\]$");
+re!(PACK, r"(?i)\s+(?:s|season )\d{1,3}(?:\s*-\s*(?:s|season )?\d{1,3})?$");
 re!(SPACES, r"\s+");
 re!(CLOCK, r"^\s*[-._ T]*\d\d[-._: ]\d\d(?:[-._: ]\d\d)?(?:$|[\s._-]+)");
 
@@ -104,6 +108,46 @@ pub fn episode(dirs: &[&str], stem: &str) -> Option<Episode> {
     let title = own_name(&tidy(if rest.starts_with('[') { "" } else { &rest[..cut] }.split(" [").next().unwrap_or("").trim_end_matches(')')), &show.title, season);
     Some(Episode { show, season, number, last, name: title })
 }
+
+/* ---------- Movies and shows in one library ---------- */
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Guess { Movie, Show, /// "Cowboy Bebop - 05" or "Rocky - 2": only its neighbours tell. This is what comes before the number
+    Loose(String) }
+fn season_dir(d: &str) -> bool { d.eq_ignore_ascii_case("specials") || SEASON_DIR.is_match(d) }
+fn shelf_dir(d: &str) -> bool { SHELF_DIR.is_match(spaced(d).trim()) }
+/// Whether a file is a movie or an episode, by its name and folders.
+pub fn guess(dirs: &[&str], stem: &str) -> Guess {
+    // A second recording of a movie has the time it was on behind its name.
+    let stem = &*TAKEN.replace(stem, "");
+    if SXE.is_match(stem) || NXN.is_match(stem) || DATED.is_match(stem) { return Guess::Show; }
+    // A season has a show around it. "Series 7 (2001)" under "Movies" does not.
+    if let Some(i) = dirs.iter().rposition(|d| season_dir(d)) && (i > 0 && !shelf_dir(dirs[i - 1]) || LEAD_NUM.is_match(stem)) { return Guess::Show; }
+    let s = LEAD_GROUP.replace(stem, "");
+    match DASH_NUM.captures(&s) {
+        Some(c) if name(stem).year.is_none() && !c[1].parse::<i64>().is_ok_and(|n| (1900..2100).contains(&n)) => if s.len() < stem.len() || c[1].starts_with('0') { Guess::Show } else { Guess::Loose(fold(&s[..c.get(0).unwrap().start()])) },
+        _ => Guess::Movie,
+    }
+}
+/// Which of the folders is the show's own. None when there is none, as with a file right under "TV".
+pub fn show_dir(dirs: &[&str], stem: &str) -> Option<usize> {
+    let own = |i: &usize| !shelf_dir(dirs[*i]) && !SXE.is_match(dirs[*i]);
+    if let Some(s) = dirs.iter().rposition(|d| season_dir(d)) { return s.checked_sub(1).filter(own); }
+    // With more folders inside the show's, the one the file is named after.
+    let f = fold(stem); (0..dirs.len()).filter(own).find(|i| { let t = fold(&name(dirs[*i]).title); !t.is_empty() && f.starts_with(&t) }).or_else(|| dirs.len().checked_sub(1).filter(own))
+}
+/// An episode in a library that also has movies, where the first folder need not be the show's.
+pub fn mixed_episode(dirs: &[&str], stem: &str) -> Option<Episode> {
+    let from = show_dir(dirs, stem).or_else(|| dirs.iter().rposition(|d| season_dir(d))).unwrap_or(dirs.len());
+    // A show may really be called "Family": its folder counts when the file has no name to go by.
+    let mut e = episode(&dirs[from..], stem).or_else(|| episode(&dirs[from.saturating_sub(1)..], stem))?;
+    if let Some(m) = PACK.find(&e.show.title) && m.start() > 0 { e.show.title.truncate(m.start()); }
+    Some(e)
+}
+/// A movie in a library that also has shows: "Movies 2020" is not one.
+pub fn mixed_movie(dirs: &[&str], stem: &str) -> Named { movie(if dirs.last().is_some_and(|d| shelf_dir(&name(d).title)) { &[] } else { dirs }, stem) }
+/// The folder inside a library that is only for shows or for movies, if there is one: where a new one belongs.
+pub fn is_shelf(dir: &str, movies: bool) -> bool { let f = fold(dir); if movies { matches!(f.as_str(), "movies" | "films") } else { matches!(f.as_str(), "tv" | "tv shows" | "shows" | "series" | "tv series") } }
 
 /// Recorders name the news after its date: `News - 2026-07-06 22 00 00 - News`. The clock and the show's own name say nothing about one evening.
 pub fn own_name(name: &str, show: &str, season: i64) -> String {
@@ -192,6 +236,23 @@ mod tests {
         assert_eq!(e(&["Cowboy Bebop"], "[Group] Cowboy Bebop - 05 [1080p]"), ("Cowboy Bebop".into(), 1, 5, 5, "".into()));
         assert_eq!(e(&["The Daily Show"], "The Daily Show 2024-02-12 Jon Stewart"), ("The Daily Show".into(), 2024, 212, 212, "Jon Stewart".into()));
         assert!(episode(&["Show"], "random clip").is_none());
+    }
+    #[test] fn movies_and_shows_together() {
+        let g = |d: &[&str], s: &str| match guess(d, s) { Guess::Movie => "movie".to_string(), Guess::Show => "show".into(), Guess::Loose(p) => p };
+        for (d, s) in [(&["Movies", "Heat (1995)"][..], "Heat (1995) [1080p]"), (&["Movies", "Series 7 (2001)"], "Series 7 (2001)"), (&["S1m0ne (2002)"], "S1m0ne"), (&["300 (2006)"], "300"), (&[], "Star Wars - 4 - A New Hope (1977)"), (&[], "Heat - 1995"), (&["12 Angry Men (1957)"], "12 Angry Men"), (&["Movies"], "Se7en.1995.1080p.x264"), (&[], "2001.A.Space.Odyssey.1968.2160p"), (&["Heat (1995)"], "Heat (1995) [2026-07-06 12.30]")] { assert_eq!(g(d, s), "movie", "{s}"); }
+        for (d, s) in [(&["TV", "The Expanse", "Season 01"][..], "01 - Dulcinea"), (&[], "Fargo.S01E02.720p"), (&["News"], "News - 2026-07-06 22 00 00 - News"), (&["Planet Earth", "Season 1"], "Fresh Water"), (&["Anime"], "[Group] Cowboy Bebop - 05 [1080p]"), (&["TV", "Season 1"], "3 - Pilot"), (&["Cowboy Bebop"], "Cowboy Bebop - 05")] { assert_eq!(g(d, s), "show", "{s}"); }
+        assert_eq!(g(&["Naruto"], "Naruto - 113"), "naruto"); assert_eq!(g(&[], "Rocky - 2"), "rocky");
+        let e = |d: &[&str], s: &str| { let x = mixed_episode(d, s).unwrap(); (x.show.title, x.show.year, x.season, x.number) };
+        assert_eq!(e(&["TV Shows", "Fargo (2014)", "Season 1"], "Fargo - S01E02"), ("Fargo".into(), Some(2014), 1, 2));
+        assert_eq!(e(&["Fargo (2014)", "Season 1"], "S01E02"), ("Fargo".into(), Some(2014), 1, 2));
+        assert_eq!(e(&["TV"], "Fargo.S01E02.720p.HDTV"), ("Fargo".into(), None, 1, 2));
+        assert_eq!(e(&["TV", "Fargo.S01.1080p.WEB"], "Fargo.S01E02.1080p.WEB"), ("Fargo".into(), None, 1, 2));
+        assert_eq!(e(&["Fargo.S01E02.720p.HDTV"], "Fargo.S01E02.720p.HDTV"), ("Fargo".into(), None, 1, 2));
+        assert_eq!(e(&["One Piece", "Arc 1"], "One Piece - S01E05"), ("One Piece".into(), None, 1, 5));
+        assert_eq!(e(&["Family", "Season 1"], "S01E05"), ("Family".into(), None, 1, 5));
+        assert_eq!(e(&["Kids", "Bluey", "Specials"], "03 - Extra"), ("Bluey".into(), None, 0, 3));
+        assert_eq!((show_dir(&["TV", "Fargo", "Season 1"], "x"), show_dir(&["TV"], "Fargo S01E01"), show_dir(&[], "Fargo S01E01")), (Some(1), None, None));
+        assert_eq!(mixed_movie(&["Movies 2020"], "Tenet").title, "Tenet"); assert_eq!(mixed_movie(&["Movies", "Tenet (2020)"], "tenet-1080p").year, Some(2020));
     }
     #[test] fn names() {
         assert_eq!(sort_key("The Office"), "office");

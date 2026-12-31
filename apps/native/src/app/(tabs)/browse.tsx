@@ -10,7 +10,7 @@ import { attempt, Bone, Bones, Btn, Failed, Icon, Middle, PAD, Pic, STEPS, T, Ta
 import { useHasMusic } from '../../music.tsx';
 
 type Node = View & { requestTVFocus?: () => void };
-const ICONS = { movie: 'film', show: 'shows', music: 'music' } as const, PATHS = { movie: '/movies', show: '/shows', music: '/music' } as const;
+const ICONS = { movie: 'film', show: 'shows', mixed: 'folder', music: 'music' } as const, PATHS = { movie: '/movies', show: '/shows', mixed: '/mixed', music: '/music' } as const;
 const GAP = TV ? 16 : 12, HIGH = TV ? 140 : 128;
 /** Every library in one place. */
 export default function Browse() {

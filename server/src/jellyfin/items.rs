@@ -441,7 +441,7 @@ pub fn track_dto(app: &App, t: &TrackRow) -> Value {
 }
 
 fn collection_folder_dto(app: &App, id: String, name: &str, collection_type: &str, child_count: i64) -> Value {
-    json!({
+    let mut v = json!({
         "Name": name,
         "SortName": name.to_lowercase(),
         "ServerId": ids::server_id(app),
@@ -454,7 +454,10 @@ fn collection_folder_dto(app: &App, id: String, name: &str, collection_type: &st
         "ImageTags": {},
         "BackdropImageTags": [],
         "UserData": user_data_dto(false, 0.0, 0.0, false, None, 0, None),
-    })
+    });
+    // Jellyfin leaves the type out for a folder with movies and shows, and strict clients know no word for it.
+    if collection_type == "mixed" { v.as_object_mut().unwrap().remove("CollectionType"); }
+    v
 }
 
 /* ---------- Views & Counts ---------- */
@@ -889,6 +892,7 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
             Some("movie") => t == "movie",
             Some("show") => t == "series",
             Some("music") => if !album_ids.is_empty() || matches!(parent, Some(Id::Album(_))) { t == "audio" } else if !artist_ids.is_empty() || matches!(parent, Some(Id::Artist(_))) { t == "musicalbum" } else { t == "musicalbum" },
+            Some("mixed") => t == "movie" || t == "series",
             None => matches!(parent, Some(Id::Artist(_)) | Some(Id::Album(_))) || t == "movie" || t == "series",
             _ => false,
         }

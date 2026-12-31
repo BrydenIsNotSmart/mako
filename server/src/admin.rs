@@ -46,7 +46,7 @@ pub async fn edit(State(app): S, _: Admin, Json(b): Json<Edit>) -> R<Json<Value>
     for (x, kind, to) in [(b.record_shows, "show", &mut s.record_shows), (b.record_movies, "movie", &mut s.record_movies)] {
         let Some(x) = x else { continue };
         if x > 0 {
-            let l: crate::library::Library = sqlx::query_as("SELECT * FROM libraries WHERE id = ? AND kind = ?").bind(x).bind(kind).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+            let l: crate::library::Library = sqlx::query_as("SELECT * FROM libraries WHERE id = ? AND kind IN (?, 'mixed')").bind(x).bind(kind).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
             if !l.roots().iter().any(|p| crate::library::writable(p)) { return Err(E::bad(format!("Mako is not allowed to write to the folder of {}. In Docker, share that folder without :ro.", l.name))); }
         }
         *to = x;

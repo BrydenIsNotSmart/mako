@@ -19,7 +19,7 @@ sub enter()
         return
     end if
     if m.shelves.count() = 0 then spin()
-    api("GET", "/browse", invalid, onShelves)
+    api("GET", "/browse?mixed=1", invalid, onShelves)
 end sub
 sub reload()
     enter()
@@ -98,7 +98,7 @@ function onKey(k as string, times as integer) as boolean
     end if
     if k = "OK"
         s = m.grid.item()
-        go(pick(s.kind = "movie", "Movies", pick(s.kind = "show", "Shows", "Music")), { library: s.library, title: s.name })
+        go(pick(s.kind = "movie", "Movies", pick(s.kind = "show", "Shows", pick(s.kind = "mixed", "Mixed", "Music"))), { library: s.library, title: s.name })
         return true
     end if
     return false

@@ -46,7 +46,7 @@ export type CollectionItem = (Card & { here: true }) | MissingPart;
 export interface Collection { id: number; name: string; poster: string | null; backdrop: string | null; have: number; total: number; watched: number }
 export interface CollectionPage extends Collection { items: CollectionItem[]; overview?: string; /** Where to carry on */ next?: Card | null; /** May ask for the missing ones */ ask?: boolean }
 /** One tile of the Browse page: everything of one kind, or one library for those who keep them separate. `library` 0 is all of them. */
-export interface Shelf { library: number; kind: Kind | 'music'; name: string; /** Movies, shows or albums. Older servers do not say */ count: number | null; /** The newest posters or covers */ art: string[]; hue: number | null }
+export interface Shelf { library: number; kind: LibraryKind; name: string; /** Movies, shows or albums. Older servers do not say */ count: number | null; /** The newest posters or covers */ art: string[]; hue: number | null }
 export interface Shelves { items: Shelf[]; apart: boolean; /** Some kind has more than one library, so keeping them separate makes a difference */ several: boolean }
 export interface Row { id: string; title: string; items: Card[] }
 export interface Home { continue: Card[]; hero: Card[]; rows: Row[]; empty: boolean; /** Albums played last, and new ones. Null without a music library */ music?: { again: Album[]; new: Album[] } | null }
@@ -108,8 +108,9 @@ export interface Made { why: string; codec: string | null; height: number | null
 export interface Look extends Made { mode: PlaySession['mode']; kbps: number; bytes: number; started: number; ahead: number | null; channel: Tuned | null; heard: Measured | null; events: Mishap[]; past: { t: number; kbps: number; buffer: number | null }[] }
 
 export interface Task { stage: string; done: number; total: number; running: boolean; problems: string[] }
-export type LibraryKind = Kind | 'music';
-export interface Library { id: number; name: string; kind: LibraryKind; paths: string[]; scanned: number | null; titles: number; files: number; size: number; task: Task | null; /** Whether its files are looked through for commercials. An older server does not say. */ ads?: boolean; adsFound?: { done: number; now: string } | null }
+/** `mixed` has both movies and shows. Older servers do not know it. */
+export type LibraryKind = Kind | 'mixed' | 'music';
+export interface Library { id: number; name: string; kind: LibraryKind; paths: string[]; scanned: number | null; titles: number; files: number; size: number; /** How many of the titles are shows, in a mixed one */ shows?: number | null; task: Task | null; /** Whether its files are looked through for commercials. An older server does not say. */ ads?: boolean; adsFound?: { done: number; now: string } | null }
 export interface Folder { path: string; parent: string | null; dirs: string[] }
 export interface Source { id: number; kind: 'playlist' | 'guide' | 'xtream' | 'hdhomerun'; name: string; host: string; shift: number; parent: number | null; count: number; error: string | null; refreshed: number | null; busy: number | null; /** Channels open at once: what the source allows, what the owner said, and what is in use. 0 is unknown. */ streams: number; streamsSet: number | null; used: number; /** Other addresses of its channels. Only for a playlist straight from Dispatcharr, and only from a newer server. */ backups?: { key: boolean; channels: number } | null }
 export interface Sources { matched: number; channels: number; sources: Source[] }
@@ -128,7 +129,7 @@ export interface Match { provider: string; id: string; title: string; year: numb
 export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; request: Asking; download?: boolean; streams: number }
 export interface SignedIn extends Device { user: string; hue: number; face?: string; current: boolean; on: boolean }
 export interface Health { every: number; past: { t: number; cpu: number; mem: number; kbps: number }[]; memory: number | null; cores: number; started: number; known: boolean }
-export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: Kind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number }
+export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: LibraryKind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number }
 export interface Sum { secs: number; plays: number; people: number; converted: number; away: number; bytes: number }
 export interface Stats {
   from: number; days: number; since: number | null; total: Sum; before: Sum; /** Day, kind, seconds */ byDay: [string, PlayKind, number][]; /** Weekday (0 is Sunday), hour, seconds */ hours: [number, number, number][];

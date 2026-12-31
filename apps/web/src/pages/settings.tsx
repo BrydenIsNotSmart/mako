@@ -5,6 +5,7 @@ import { attempt, Avatar, Bar, Confirm, Dialog, Field, I, Pop, prefs, Select, to
 import { Activity, Devices, Log, Overview, Pane, Wait } from './admin.tsx';
 import { SignalBars } from '../player.tsx';
 import { AppPage, who } from '../platform.tsx';
+import { SHELF_ICON } from './browse.tsx';
 import { ArrForm, BackupsForm, FolderPicker, LibraryForm, SourceForm, TmdbForm } from './forms.tsx';
 
 const PAGES: [string, IconName, string, () => React.ReactNode][] = [['overview', 'home', 'Overview', Overview], ['activity', 'chart', 'Activity', Activity], ['libraries', 'folder', 'Libraries', Libraries], ['live', 'guide', 'Live TV', LiveTv], ['family', 'people', 'Family', Family], ['requests', 'compass', 'Requests', Asks], ['devices', 'tv', 'Devices', Devices], ['remote', 'globe', 'Away from home', Remote], ['playback', 'sliders', 'Playback', Playing], ['alerts', 'bell', 'Notifications', Alerts], ['general', 'gear', 'General', General], ['log', 'list', 'Log', Log]];
@@ -28,7 +29,7 @@ function Libraries() {
   const q = useLibraries(2000), conf = useSettings().data, api = useApi(), { fresh } = useAct(), save = useSave(), [open, setOpen] = useState<Library | 'new' | null>(null), [drop, setDrop] = useState<Library | null>(null), [key, setKey] = useState(false);
   if (!q.data) return <Wait q={q} />;
   return <Pane title="Libraries" lead="Folders are watched, so new files appear by themselves. Mako never changes your files. Only recordings are added, if you choose that under Live TV.">
-    <section className="group"><ul className="list">{q.data.map((l) => <li key={l.id}><div className="line"><I n={l.kind === 'music' ? 'music' : l.kind === 'movie' ? 'film' : 'shows'} /><div className="grow"><b>{l.name}</b><p>{plural(l.titles, { movie: 'movie', show: 'show', music: 'album' }[l.kind])} · {plural(l.files, l.kind === 'music' ? 'song' : 'file')} · {bytes(l.size)}{l.task?.running ? '' : ` · Checked ${ago(l.scanned).toLowerCase()}`}</p></div>
+    <section className="group"><ul className="list">{q.data.map((l) => <li key={l.id}><div className="line"><I n={SHELF_ICON[l.kind]} /><div className="grow"><b>{l.name}</b><p>{l.kind === 'mixed' ? `${plural(l.titles - (l.shows ?? 0), 'movie')} and ${plural(l.shows ?? 0, 'show')}` : plural(l.titles, { movie: 'movie', show: 'show', music: 'album' }[l.kind])} · {plural(l.files, l.kind === 'music' ? 'song' : 'file')} · {bytes(l.size)}{l.task?.running ? '' : ` · Checked ${ago(l.scanned).toLowerCase()}`}</p></div>
       <Pop button={(p) => <button className="icon-btn" aria-label={`Options for ${l.name}`} {...p}><I n="more" /></button>}>{(c) => <><button onClick={() => { c(); attempt(api.post(`/libraries/${l.id}/scan`).then(() => fresh('libraries'))); }}><I n="refresh" />Check for changes</button><button onClick={() => { c(); setOpen(l); }}><I n="folder" />Edit</button><button onClick={() => { c(); setDrop(l); }}><I n="trash" />Remove</button></>}</Pop></div>
       {l.task?.running && <div className="group" style={{ gap: 6 }}><p className="soft small">{l.task.stage}{l.task.total ? `, ${l.task.done} of ${l.task.total}` : ''}</p><Bar busy={!l.task.total} at={l.task.done / (l.task.total || 1)} /></div>}
       {l.ads && l.adsFound && conf?.findsAds && l.adsFound.done < l.files && <div className="group" style={{ gap: 6 }}><p className="soft small">Commercials: {l.adsFound.done.toLocaleString()} of {plural(l.files, 'file')} looked at{l.adsFound.now ? `. Now: ${l.adsFound.now}` : ''}</p><Bar at={l.adsFound.done / l.files} /></div>}
@@ -43,7 +44,7 @@ function Libraries() {
 }
 /** Where recordings go unless someone picks another place, and whether to look for commercials. */
 function Shelves({ conf, save }: { conf: Conf; save: ReturnType<typeof useSave> }) {
-  const places = useRecordings().data?.places ?? [], shut = places.filter((p) => !p.ready);
+  const places = useRecordings().data?.places ?? [], shut = places.filter((p, i) => !p.ready && places.findIndex((x) => x.id === p.id) === i);
   const pick = (name: string, kind: 'movie' | 'show', now: number, key: 'recordShows' | 'recordMovies') => <label className="line"><b className="grow">{name}</b><Select label={name} value={now} onChange={(e) => save({ [key]: Number(e.target.value) })}><option value={0}>Recordings folder</option>{places.filter((p) => p.kind === kind).map((p) => <option key={p.id} value={p.id} disabled={!p.ready}>{p.ready ? p.name : `${p.name} (read only)`}</option>)}</Select></label>;
   return <>{pick('Save shows in', 'show', conf.recordShows, 'recordShows')}{pick('Save movies in', 'movie', conf.recordMovies, 'recordMovies')}
     {shut.length > 0 && <p className="soft small">Mako may only read the folders of {shut.map((p) => p.name).join(', ')}. In Docker, share them without <code>:ro</code> to record there.</p>}

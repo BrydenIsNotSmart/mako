@@ -21,7 +21,29 @@ impl Tasks {
 #[derive(FromRow, Clone)]
 pub struct Library { pub id: i64, pub name: String, pub kind: String, pub paths: String, pub scanned: Option<i64>, /// Look for commercials in its files
     pub ads: bool }
-impl Library { pub fn roots(&self) -> Vec<PathBuf> { serde_json::from_str::<Vec<PathBuf>>(&self.paths).unwrap_or_default() } }
+impl Library {
+    pub fn roots(&self) -> Vec<PathBuf> { serde_json::from_str::<Vec<PathBuf>>(&self.paths).unwrap_or_default() }
+    /// Whether movies, or else shows, can be in it.
+    pub fn takes(&self, movie: bool) -> bool { self.kind == "mixed" || self.kind == if movie { "movie" } else { "show" } }
+}
+/// The folder of the show this file belongs to: right under the library's, or wherever it is in one that also has movies.
+pub fn show_home(kind: &str, roots: &[PathBuf], path: &Path) -> Option<PathBuf> {
+    let (root, rest) = roots.iter().find_map(|r| Some((r, path.strip_prefix(r).ok()?)))?;
+    let dirs: Vec<String> = rest.parent()?.iter().map(|d| d.to_string_lossy().into_owned()).collect(); let names: Vec<&str> = dirs.iter().map(String::as_str).collect();
+    let n = if kind == "mixed" { parse::show_dir(&names, path.file_stem()?.to_str()?)? + 1 } else { 1 };
+    let top = root.join(rest.parent()?.iter().take(n).collect::<PathBuf>()); (!dirs.is_empty() && top.is_dir()).then_some(top)
+}
+/// Which files are movies in a library that has both. `was` is what a file is now, which decides when its name does not.
+fn movies_among(found: &[Found], was: &HashMap<String, bool>) -> HashSet<PathBuf> {
+    let guesses: Vec<parse::Guess> = found.iter().map(|f| parse::guess(&f.dirs.iter().map(String::as_str).collect::<Vec<_>>(), &f.stem)).collect();
+    // Several numbered files side by side are a show. A single one is, too, if somebody left a note that says so.
+    let mut rows: HashMap<(Option<&Path>, &str), usize> = HashMap::new();
+    for (f, g) in found.iter().zip(&guesses) { if let parse::Guess::Loose(p) = g { *rows.entry((f.path.parent(), p.as_str())).or_default() += 1; } }
+    found.iter().zip(&guesses).filter(|(f, g)| match g {
+        parse::Guess::Movie => true, parse::Guess::Show => false,
+        parse::Guess::Loose(p) => rows[&(f.path.parent(), p.as_str())] < 2 && was.get(&*f.path.to_string_lossy()) != Some(&false) && !f.path.ancestors().skip(1).take(f.dirs.len().min(2)).any(|d| d.join("tvshow.nfo").exists()),
+    }).map(|(f, _)| f.path.clone()).collect()
+}
 
 /// Whether Mako may put files there. A folder that is shared with a container for reading only says no.
 #[cfg(unix)]
@@ -86,12 +108,18 @@ async fn run(app: &Arc<App>, id: i64) -> anyhow::Result<()> {
     for g in gone.iter().take(200) { app.tasks.edit(id, |t| t.problems.push(format!("{} is empty or cannot be read. Anything already added from it was kept.", g.display()))); }
     let known: HashMap<String, (i64, i64)> = sqlx::query_as::<_, (String, i64, i64)>("SELECT path, size, mtime FROM files WHERE library_id = ?").bind(id).fetch_all(&app.db).await?.into_iter().map(|(p, s, m)| (p, (s, m))).collect();
     let here: HashSet<String> = found.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
-    let new: Vec<Found> = found.into_iter().filter(|f| known.get(&*f.path.to_string_lossy()) != Some(&(f.size, f.mtime))).collect();
+    // In a library with both, every file is judged again each time: what looked like a movie can turn out to be the first of many episodes.
+    let (films, was): (HashSet<PathBuf>, HashMap<String, bool>) = if lib.kind != "mixed" { Default::default() } else {
+        let was: HashMap<String, bool> = sqlx::query_as::<_, (String, bool)>("SELECT f.path, t.kind = 'movie' FROM files f JOIN titles t ON t.id = f.title_id WHERE f.library_id = ?").bind(id).fetch_all(&app.db).await?.into_iter().collect();
+        tokio::task::block_in_place(|| (movies_among(&found, &was), was.clone()))
+    };
+    let film = |f: &Found| if lib.kind == "mixed" { films.contains(&f.path) } else { lib.kind == "movie" };
+    let new: Vec<Found> = found.into_iter().filter(|f| { let p = f.path.to_string_lossy(); known.get(&*p) != Some(&(f.size, f.mtime)) || was.get(&*p).is_some_and(|w| *w != film(f)) }).collect();
 
     app.tasks.stage(id, "Reading files", new.len());
     let mut probed = stream::iter(new).map(|f| async { let p = probe::file(&app.cfg.ffprobe, &f.path).await; (f, p) }).buffer_unordered(4);
     while let Some((f, p)) = probed.next().await {
-        let r = match p { Ok(p) if p.video.is_some() => add(app, &lib, &f, p).await, Ok(_) => Err(anyhow::anyhow!("has no video")), Err(e) => Err(e) };
+        let r = match p { Ok(p) if p.video.is_some() => add(app, &lib, film(&f), &f, p).await, Ok(_) => Err(anyhow::anyhow!("has no video")), Err(e) => Err(e) };
         app.tasks.edit(id, |t| { t.done += 1; if let Err(e) = r { if t.problems.len() < 200 { t.problems.push(format!("{}: {e:#}", f.path.file_name().unwrap_or_default().to_string_lossy())); } } });
     }
     drop(probed);
@@ -131,19 +159,25 @@ async fn date_episodes(app: &App, lib: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn add(app: &App, lib: &Library, f: &Found, p: probe::Probe) -> anyhow::Result<()> {
+async fn add(app: &App, lib: &Library, movie: bool, f: &Found, p: probe::Probe) -> anyhow::Result<()> {
     let dirs: Vec<&str> = f.dirs.iter().map(String::as_str).collect();
-    let (named, eps) = if lib.kind == "movie" { (parse::movie(&dirs, &f.stem), None) } else {
-        let e = parse::episode(&dirs, &f.stem).ok_or_else(|| anyhow::anyhow!("no season and episode number in the name"))?;
+    let mixed = lib.kind == "mixed"; let kind = if movie { "movie" } else { "show" };
+    let (named, eps) = if movie { (if mixed { parse::mixed_movie(&dirs, &f.stem) } else { parse::movie(&dirs, &f.stem) }, None) } else {
+        let e = if mixed { parse::mixed_episode(&dirs, &f.stem) } else { parse::episode(&dirs, &f.stem) }.ok_or_else(|| anyhow::anyhow!("no season and episode number in the name"))?;
         (e.show.clone(), Some(e))
     };
-    let key = format!("{}|{}", parse::fold(&named.title), named.year.map(|y| y.to_string()).unwrap_or_default());
+    let mut key = format!("{}|{}", parse::fold(&named.title), named.year.map(|y| y.to_string()).unwrap_or_default());
     let t = now();
     // Newness follows the file's age, so a first scan of an old library is not all "just added".
     let added = f.mtime.min(t);
     let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
+    // "Fargo" can be a movie and a show. The second of them gets a longer key, and keeps it.
+    if mixed {
+        let long = format!("{key}|{kind}");
+        if sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM titles WHERE library_id = ?1 AND (key = ?2 OR (key = ?3 AND kind != ?4)))").bind(lib.id).bind(&long).bind(&key).bind(kind).fetch_one(&mut *tx).await? == 1 { key = long; }
+    }
     let title: i64 = sqlx::query_scalar("INSERT INTO titles (library_id, kind, key, title, sort, year, hint, added) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(library_id, key) DO UPDATE SET added = MAX(added, excluded.added) RETURNING id")
-        .bind(lib.id).bind(&lib.kind).bind(&key).bind(&named.title).bind(parse::sort_key(&named.title)).bind(named.year).bind(&named.hint).bind(added).fetch_one(&mut *tx).await?;
+        .bind(lib.id).bind(kind).bind(&key).bind(&named.title).bind(parse::sort_key(&named.title)).bind(named.year).bind(&named.hint).bind(added).fetch_one(&mut *tx).await?;
     let mut episode = None;
     if let Some(e) = eps {
         // A double episode is one file; it is listed under its first number.
@@ -177,8 +211,7 @@ pub async fn describe(app: &App, id: i64, pick: Option<(String, String)>) -> any
         let solo = !roots.contains(&dir) && videos <= files.len();
         meta::local(app, &dir, path.file_stem().and_then(|s| s.to_str()), solo).await
     } else {
-        // The show's own folder is the one directly under a library root.
-        match roots.iter().find_map(|root| path.strip_prefix(root).ok().and_then(|p| p.iter().next()).map(|n| root.join(n))) { Some(top) if top.is_dir() => meta::local(app, &top, None, true).await, _ => Meta::default() }
+        match show_home(&lib.kind, &roots, &path) { Some(top) => meta::local(app, &top, None, true).await, None => Meta::default() }
     };
     let seasons: Vec<i64> = sqlx::query_scalar("SELECT DISTINCT season FROM episodes WHERE title_id = ?").bind(id).fetch_all(&app.db).await?;
     // Once chosen by hand it stays that one, also when new episodes come.
@@ -265,7 +298,8 @@ pub async fn list(State(app): S, _: Admin) -> R<Json<Value>> {
     for l in libs {
         let (titles, files, size): (i64, i64, i64) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM titles WHERE library_id = ?1), COUNT(*), COALESCE(SUM(size), 0) FROM files WHERE library_id = ?1").bind(l.id).fetch_one(&app.db).await?;
         let (titles, files, size) = if l.kind != "music" { (titles, files, size) } else { sqlx::query_as("SELECT (SELECT COUNT(*) FROM albums WHERE library_id = ?1), COUNT(*), COALESCE(SUM(size), 0) FROM tracks WHERE library_id = ?1").bind(l.id).fetch_one(&app.db).await? };
-        out.push(json!({ "id": l.id, "name": l.name, "kind": l.kind, "paths": l.roots(), "scanned": l.scanned, "titles": titles, "files": files, "size": size, "task": app.tasks.get(l.id), "ads": l.ads, "adsFound": if l.ads { crate::ads::progress(&app, l.id).await? } else { Value::Null } }));
+        let shows: i64 = if l.kind == "mixed" { sqlx::query_scalar("SELECT COUNT(*) FROM titles WHERE library_id = ? AND kind = 'show'").bind(l.id).fetch_one(&app.db).await? } else { 0 };
+        out.push(json!({ "id": l.id, "name": l.name, "shows": (l.kind == "mixed").then_some(shows), "kind": l.kind, "paths": l.roots(), "scanned": l.scanned, "titles": titles, "files": files, "size": size, "task": app.tasks.get(l.id), "ads": l.ads, "adsFound": if l.ads { crate::ads::progress(&app, l.id).await? } else { Value::Null } }));
     }
     Ok(Json(json!(out)))
 }
@@ -278,9 +312,9 @@ fn check(paths: &[String]) -> R<()> {
     Ok(())
 }
 pub async fn create(State(app): S, _: Admin, Json(b): Json<Body>) -> R<Json<Value>> {
-    if !["movie", "show", "music"].contains(&b.kind.as_str()) { return Err(E::bad("Choose Movies, TV shows or Music.")); }
+    if !["movie", "show", "mixed", "music"].contains(&b.kind.as_str()) { return Err(E::bad("Choose Movies, TV shows, both together or Music.")); }
     check(&b.paths)?;
-    let name = if b.name.trim().is_empty() { match b.kind.as_str() { "movie" => "Movies", "music" => "Music", _ => "TV shows" } } else { b.name.trim() };
+    let name = if b.name.trim().is_empty() { match b.kind.as_str() { "movie" => "Movies", "music" => "Music", "mixed" => "Movies and shows", _ => "TV shows" } } else { b.name.trim() };
     let id = sqlx::query("INSERT INTO libraries (name, kind, paths, created, ads) VALUES (?,?,?,?,?)").bind(name).bind(&b.kind).bind(json!(b.paths).to_string()).bind(now()).bind(b.ads.unwrap_or(false)).execute(&app.db).await?.last_insert_rowid();
     app.tasks.rewatch.notify_one();
     scan(&app, id);
@@ -288,7 +322,18 @@ pub async fn create(State(app): S, _: Admin, Json(b): Json<Body>) -> R<Json<Valu
 }
 pub async fn edit(State(app): S, _: Admin, P(id): P<i64>, Json(b): Json<Body>) -> R<Json<Value>> {
     check(&b.paths)?;
-    sqlx::query("UPDATE libraries SET name = ?, paths = ?, ads = COALESCE(?, ads) WHERE id = ?").bind(b.name.trim()).bind(json!(b.paths).to_string()).bind(b.ads).bind(id).execute(&app.db).await?;
+    let was: String = sqlx::query_scalar("SELECT kind FROM libraries WHERE id = ?").bind(id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let kind = if b.kind.is_empty() { was.clone() } else { b.kind.clone() };
+    if kind != was {
+        // Everything keeps its place in a library that takes both. The other way only works when nothing has to go.
+        let ok = match (was.as_str(), kind.as_str()) { ("movie" | "show", "mixed") => true, ("mixed", "movie" | "show") => sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM titles WHERE library_id = ? AND kind != ?").bind(id).bind(&kind).fetch_one(&app.db).await? == 0, _ => false };
+        if !ok { return Err(E::bad(if was == "mixed" && kind != "music" { "There are both movies and shows in it, so it has to stay mixed." } else { "A library cannot be changed to that kind. Add a new one instead." })); }
+        // Recordings of the other kind no longer go there.
+        let mut s = app.settings(); let old = (s.record_movies, s.record_shows);
+        if kind == "movie" && s.record_shows == id { s.record_shows = 0; } if kind == "show" && s.record_movies == id { s.record_movies = 0; }
+        if old != (s.record_movies, s.record_shows) { app.save_settings(s).await?; }
+    }
+    sqlx::query("UPDATE libraries SET name = ?, kind = ?, paths = ?, ads = COALESCE(?, ads) WHERE id = ?").bind(b.name.trim()).bind(&kind).bind(json!(b.paths).to_string()).bind(b.ads).bind(id).execute(&app.db).await?;
     // Titles from folders that were taken out go with them.
     let files: Vec<(i64, String)> = sqlx::query_as("SELECT id, path FROM files WHERE library_id = ?").bind(id).fetch_all(&app.db).await?;
     for (f, p) in files { if !b.paths.iter().any(|r| Path::new(&p).starts_with(r)) { sqlx::query("DELETE FROM files WHERE id = ?").bind(f).execute(&app.db).await?; } }
@@ -387,4 +432,29 @@ pub async fn art(State(app): S, _: Admin, P(id): P<i64>) -> R<Json<Value>> {
     let edits: Value = edits.and_then(|e| serde_json::from_str(&e).ok()).unwrap_or(json!({}));
     let list = |k: &str| found[k].as_array().cloned().unwrap_or_default();
     Ok(Json(json!({ "poster": list("poster"), "backdrop": list("backdrop"), "logo": list("logo"), "edited": edits.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()), "sort": sort })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn found(paths: &[&str]) -> Vec<Found> { paths.iter().map(|p| { let p = PathBuf::from("/lib").join(p); let rest = p.strip_prefix("/lib").unwrap(); Found { dirs: rest.parent().unwrap().iter().map(|d| d.to_string_lossy().into_owned()).collect(), stem: rest.file_stem().unwrap().to_string_lossy().into_owned(), path: p.clone(), size: 1, mtime: 1 } }).collect() }
+    #[test] fn neighbours_tell() {
+        let films = |paths: &[&str], was: &[(&str, bool)]| { let mut v: Vec<String> = movies_among(&found(paths), &was.iter().map(|(p, m)| (format!("/lib/{p}"), *m)).collect()).iter().map(|p| p.file_stem().unwrap().to_string_lossy().into_owned()).collect(); v.sort(); v };
+        assert_eq!(films(&["Rocky - 2.mkv", "Heat (1995).mkv"], &[]), ["Heat (1995)", "Rocky - 2"]);
+        assert!(films(&["Naruto/Naruto - 113.mkv", "Naruto/Naruto - 114.mkv"], &[("Naruto/Naruto - 113.mkv", true)]).is_empty());
+        // The rest of them went to another disk. This one is still an episode.
+        assert!(films(&["Naruto/Naruto - 113.mkv"], &[("Naruto/Naruto - 113.mkv", false)]).is_empty());
+        assert_eq!(films(&["a/Rocky - 2.mkv", "b/Rocky - 3.mkv"], &[]).len(), 2);
+    }
+    #[test] fn finds_the_folder_of_a_show() {
+        let d = std::env::temp_dir().join(format!("mako-home-{}", crate::app::random_id(10))); let roots = [d.clone()];
+        for p in ["TV/News/Season 2026", "Fargo/Season 1", "Movies"] { std::fs::create_dir_all(d.join(p)).unwrap(); }
+        let at = |kind: &str, p: &str| show_home(kind, &roots, &d.join(p)).map(|h| h.strip_prefix(&d).unwrap().to_string_lossy().into_owned());
+        assert_eq!(at("mixed", "TV/News/Season 2026/News - 2026-07-06.mkv").as_deref(), Some("TV/News"));
+        assert_eq!(at("mixed", "Fargo/Season 1/S01E01.mkv").as_deref(), Some("Fargo"));
+        assert_eq!(at("mixed", "TV/Fargo S01E01.mkv"), None);
+        assert_eq!(at("show", "TV/News/Season 2026/News - 2026-07-06.mkv").as_deref(), Some("TV"));
+        assert_eq!(at("show", "Fargo S01E01.mkv"), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

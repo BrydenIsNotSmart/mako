@@ -552,7 +552,7 @@ class ShelfCard
         paper = oklch(0.34, 0.06 * calmOf(hue), hue)
         m.back.blendColor = paper
         square = s.kind = "music"
-        m.sign.uri = "pkg:/images/icons/" + pick(square, "music", pick(s.kind = "show", "shows", "film")) + ".png"
+        m.sign.uri = "pkg:/images/icons/" + pick(square, "music", pick(s.kind = "show", "shows", pick(s.kind = "mixed", "folder", "film"))) + ".png"
         for each p in m.pics
             m.root.removeChild(p)
         end for
@@ -574,7 +574,7 @@ class ShelfCard
         m.more.width = room * 2
         m.name.text = s.name
         m.more.text = ""
-        if some(s.count) then m.more.text = timesOf(s.count, pick(square, "album", pick(s.kind = "show", "show", "movie")))
+        if some(s.count) then m.more.text = timesOf(s.count, pick(square, "album", pick(s.kind = "show", "show", pick(s.kind = "mixed", "title", "movie"))))
         place(m.name, 15, pick(m.more.text = "", 118, 98) - heightOf(m.name))
     end sub
     sub focus(on as boolean)
