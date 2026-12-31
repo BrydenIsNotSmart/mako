@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.2
+
+- **A much faster guide on Android TV.** Holding a button moves exactly one channel or show at a time, shows are loaded before you get there, and the selector no longer jumps to other parts of the page.
+- **Samsung, LG and other TVs with a browser.** Up and down in the guide move one channel at a time and stay at the same time of day.
+- **Phones.** The guide loads further ahead while you scroll.
+- **Stopping a stream** now only blocks that title on the device for a minute, or music if that was playing. Everything else can start right away.
+- Update the server for the guide on Samsung and LG TVs and for stopping streams. Update the Android app for the new guide.
+
 ## 0.13.1
 
 - **Faster browsing.** Home, libraries, collections and playlists load faster when several people use the server at once. Importing a large TV guide holds up other saves for less time.
