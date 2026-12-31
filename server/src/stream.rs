@@ -595,8 +595,10 @@ impl Stream {
 /// Provider addresses carry passwords, so they never reach the log.
 pub fn redact(s: &str) -> String { regex::Regex::new(r"[a-z]+://[^\s'\x22]+").unwrap().replace_all(s, "<address>").into_owned() }
 pub fn why(log: &str) -> String {
+    // An address can have any number in it.
+    let log = &redact(log);
     if log.contains("403") || log.contains("Forbidden") { "The provider refused this channel. It may be blocked in your country, or too many people are watching at once." }
-    else if log.contains("404") || log.contains("Not Found") { "This channel is no longer at its address." }
+    else if log.contains("404") || log.contains("Not Found") { "Your TV provider has this channel down right now. Try again in a few minutes." }
     else if log.contains("401") { "The provider did not accept your login." }
     else { "The channel’s server is not answering." }.into()
 }
@@ -903,7 +905,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let t = hold.tuner.clone();
     t.ready(0.0).await?;
     let _one = t.gate.lock().await;
-    let probe = match c.codecs.as_deref().and_then(|c| serde_json::from_str::<Probe>(c).ok()).filter(|_| a.mode.is_empty()) { Some(p) => p, None => t.probe(app).await? };
+    let probe = match c.codecs.as_deref().and_then(|c| serde_json::from_str::<Probe>(c).ok()).filter(|_| a.mode.is_empty() && !t.borrowed()) { Some(p) => p, None => t.probe(app).await? };
     let v = probe.video.clone().ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
     let copy = a.caps.shows(&v) && a.mode != "transcode" && limit == 0 && (a.quality == 0 || v.height <= a.quality + a.quality / 8);
     if !copy { room_to_convert(app, &u)?; }

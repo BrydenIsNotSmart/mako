@@ -57,7 +57,9 @@ CREATE TABLE IF NOT EXISTS channels (
   id TEXT PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE, ord INTEGER NOT NULL,
   num INTEGER NOT NULL, name TEXT NOT NULL, quality TEXT NOT NULL DEFAULT '', logo TEXT NOT NULL DEFAULT '', grp TEXT NOT NULL DEFAULT '',
   genre TEXT NOT NULL DEFAULT '', tvg TEXT NOT NULL DEFAULT '', alt TEXT NOT NULL DEFAULT '', url TEXT NOT NULL,
-  ua TEXT NOT NULL DEFAULT '', referer TEXT NOT NULL DEFAULT '', guide INTEGER, codecs TEXT, stale INTEGER NOT NULL DEFAULT 0);
+  ua TEXT NOT NULL DEFAULT '', referer TEXT NOT NULL DEFAULT '', guide INTEGER, codecs TEXT, stale INTEGER NOT NULL DEFAULT 0,
+  -- Other addresses of the same channel, best first, for when its own does not answer. A JSON list.
+  spares TEXT);
 CREATE INDEX IF NOT EXISTS channels_guide ON channels(guide, ord);
 CREATE INDEX IF NOT EXISTS channels_source ON channels(source_id);
 CREATE TABLE IF NOT EXISTS guide_channels (

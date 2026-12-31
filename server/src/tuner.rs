@@ -3,7 +3,7 @@
 //! A tuner copies the channel into a rolling buffer on disk. Everything else reads that buffer from
 //! wherever it likes: viewers at the live edge, viewers who rewound, converters and recordings.
 //! Moments are on the channel's own timeline: seconds since 1970 when the tuner started, plus the time in the stream.
-use std::{collections::{BTreeMap, HashMap, VecDeque}, io::SeekFrom, path::PathBuf, process::Stdio, sync::{Arc, Mutex, Weak, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
+use std::{collections::{BTreeMap, HashMap, VecDeque}, io::SeekFrom, path::PathBuf, process::Stdio, sync::{Arc, Mutex, Weak, atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -14,6 +14,12 @@ use crate::{app::{App, E, R}, live::{self, Channel}, probe::{self, Probe}, quali
 const CHUNK: u64 = 8 << 20;
 /// How long a channel nobody watches stays tuned, so that coming straight back keeps the buffer.
 const LINGER: Duration = Duration::from_secs(60);
+/// How long an address that failed comes after the others of its channel. Providers take channels down for minutes at a time.
+const DOWN: Duration = Duration::from_secs(300);
+/// The longest a channel may send nothing.
+const SILENT: Duration = Duration::from_secs(25);
+/// The same for its first sign of life, when there is another address to try.
+const HELLO: Duration = Duration::from_secs(10);
 /// Rewinding must never fill the disk the library lives on.
 const KEEP_FREE: u64 = 2 << 30;
 const PACKET: usize = 188;
@@ -128,6 +134,8 @@ pub struct Tuner {
     pictures: Mutex<BTreeMap<i64, Arc<Vec<u8>>>>,
     /// How well the antenna gets it, for a channel from an antenna
     pub meter: Mutex<crate::signal::Meter>,
+    /// It comes from another address than its own, where the picture may be of a different kind.
+    borrowed: AtomicBool,
 }
 struct Using { viewing: usize, recording: usize, idle: Instant }
 #[derive(Clone, Copy, PartialEq)]
@@ -152,6 +160,7 @@ impl Tuner {
     pub fn steady(&self) -> Window { let t = self.tape.lock().unwrap(); let now = clock(); Window { from: t.from(), edge: t.worst().map_or(t.edge, |w| (now - w).clamp(t.from(), t.edge.max(t.from()))), now } }
     /// The newest moment a player can start at and keep playing. `copy`: it gets the original picture.
     pub fn live(&self, copy: bool) -> f64 { let t = self.tape.lock().unwrap(); (t.edge - t.cushion(clock(), if copy { t.stride() } else { 0.0 })).max(t.from()) }
+    pub fn borrowed(&self) -> bool { self.borrowed.load(Relaxed) }
     pub fn dead(&self) -> Option<String> { self.tape.lock().unwrap().dead.clone() }
     pub fn mark(&self, t: f64) -> Option<Mark> { self.tape.lock().unwrap().find(t) }
     /// Where somebody goes on who has seen everything up to `t`. A Roku says that a little too early or too late, and would see the last seconds again.
@@ -231,7 +240,11 @@ impl Tuner {
                 probe::file(&app.cfg.ffprobe, &path).await.map_err(|_| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?
             }
         };
-        if p.video.is_some() { sqlx::query("UPDATE channels SET codecs = ? WHERE id = ?").bind(serde_json::to_string(&p)?).bind(&self.channel).execute(&app.db).await?; *known = Some(p.clone()); }
+        if p.video.is_some() {
+            // What is remembered for the next time is what its own address sends.
+            if !self.borrowed() { sqlx::query("UPDATE channels SET codecs = ? WHERE id = ?").bind(serde_json::to_string(&p)?).bind(&self.channel).execute(&app.db).await?; }
+            *known = Some(p.clone());
+        }
         Ok(p)
     }
 
@@ -243,19 +256,36 @@ impl Tuner {
     async fn run(self: Arc<Self>, app: Arc<App>) {
         let mut quit = self.quit.subscribe();
         let work = async {
-            let (mut fails, mut ever) = (0u32, false);
+            let (mut fails, mut ever, mut on) = (0u32, false, None::<String>);
             let mut w = Writer::new(self.clone());
             loop {
                 let log = self.dir.join("ffmpeg.log");
                 let c = match live::channel(&app, &self.channel).await { Ok(c) => c, Err(e) => { return e.1; } };
-                let got = self.pump(&app, &c, &mut w, &log, !ever && fails == 0).await.unwrap_or(0);
+                let all = c.addresses(); let many = all.len() as u32;
+                let blank = || self.tape.lock().unwrap().marks.is_empty();
+                // Until there is a picture, each failure is the next address' turn. After that only the one it came from will do:
+                // the picture of another may be of a different kind, and what is watching cannot change to that halfway.
+                let url = match on.take().filter(|_| !blank()) { Some(u) => u, None => app.tuners.order(all).swap_remove(0) };
+                if blank() { self.borrowed.store(url != c.url, Relaxed); if url != c.url { tracing::info!("{}: its own address is down, trying a backup", self.name); } }
+                let got = self.pump(&app, &c, &url, &mut w, &log, !ever && fails == 0, if many > 1 && blank() && fails < many { HELLO } else { SILENT }).await.unwrap_or(0);
                 ever |= got > 0; self.drops.fetch_add(1, Relaxed);
-                if got > 500_000 { fails = 0; } else { fails += 1; }
+                let good = got > 500_000 && !blank();
+                if good { fails = 0; } else { fails += 1; }
+                app.tuners.mark(&url, good);
                 let said = std::fs::read_to_string(&log).unwrap_or_default();
                 tracing::debug!("{} dropped after {got} bytes: {}", self.name, stream::redact(said.lines().last().unwrap_or("no message")));
                 // A provider can take a moment to notice that the last channel was closed, so the first refusal is not final.
-                if (!ever && fails >= 3) || fails >= 9 { return match crate::signal::excuse(&app, &c.url).await { Some(e) => e, None => stream::why(&said) }; }
-                tokio::time::sleep(Duration::from_millis((400u64 << fails.min(5)).min(8000))).await;
+                // With another address to go to, a channel that stays away halfway is let go sooner: whoever watches or records opens it again, and gets that one.
+                let over = match (many > 1, blank()) { (true, true) => fails >= 3 * many, (true, false) => fails >= 4, _ => (!ever && fails >= 3) || fails >= 9 };
+                if over {
+                    let e = match crate::signal::excuse(&app, &url).await { Some(e) => e, None => stream::why(&said) };
+                    tracing::warn!("{} stopped: {e} ({})", self.name, stream::redact(said.lines().last().unwrap_or("no message")));
+                    return e;
+                }
+                // Everywhere it can be had is tried once before waiting.
+                let round = if blank() { if fails % many != 0 { on = Some(url); continue; } fails / many } else { fails };
+                on = Some(url);
+                tokio::time::sleep(Duration::from_millis((400u64 << round.min(5)).min(8000))).await;
             }
         };
         let end = tokio::select! { e = work => e, _ = quit.wait_for(|q| *q) => "The channel was closed.".into() };
@@ -263,22 +293,22 @@ impl Tuner {
         self.news.send_modify(|n| *n += 1);
         // Anyone still catching up gets what is left; the files go with the tuner itself.
     }
-    async fn pump(&self, app: &App, c: &Channel, w: &mut Writer, log: &PathBuf, first: bool) -> anyhow::Result<u64> {
+    async fn pump(&self, app: &App, c: &Channel, url: &str, w: &mut Writer, log: &PathBuf, first: bool, hello: Duration) -> anyhow::Result<u64> {
         let mut cmd = Command::new(&app.cfg.ffmpeg);
         // Damaged pictures are kept. Leaving one out breaks every picture made from it, up to the next keyframe, and many are only
         // called damaged because the provider switched between two feeds.
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-fflags", "+genpts", "-analyzeduration", if first { "900000" } else { "1500000" }, "-probesize", "3000000"]);
-        if c.url.starts_with("http") {
+        if url.starts_with("http") {
             cmd.args(probe::net_args(&c.ua, &c.referer));
             // ffmpeg must not reconnect by itself: only the writer can tell what was sent before.
         } else { cmd.args(["-protocol_whitelist", probe::NET]); }
-        cmd.args(["-i", &c.url, "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-sn", "-dn", "-max_muxing_queue_size", "4096", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "-f", "mpegts", "pipe:1"]);
+        cmd.args(["-i", url, "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-sn", "-dn", "-max_muxing_queue_size", "4096", "-muxdelay", "0", "-muxpreload", "0", "-flush_packets", "1", "-f", "mpegts", "pipe:1"]);
         let log = std::fs::File::create(log)?;
         let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(log).kill_on_drop(true).spawn()?;
         let mut pipe = child.stdout.take().unwrap();
         let (mut buf, mut got) = (vec![0u8; 1 << 16], 0u64);
         w.begin();
-        while let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(25), pipe.read(&mut buf)).await {
+        while let Ok(Ok(n)) = tokio::time::timeout(if got == 0 { hello } else { SILENT }, pipe.read(&mut buf)).await {
             if n == 0 { break; }
             got += n as u64; self.got.fetch_add(n as u64, Relaxed);
             w.write(&buf[..n], app.settings().timeshift as f64 * 60.0).await?;
@@ -513,7 +543,13 @@ impl Reader {
 /* ---------- Sharing the connections ---------- */
 
 #[derive(Default)]
-pub struct Tuners { map: tokio::sync::Mutex<HashMap<String, Arc<Tuner>>> }
+pub struct Tuners { map: tokio::sync::Mutex<HashMap<String, Arc<Tuner>>>, /// Addresses that gave nothing, and when that was
+    down: Mutex<HashMap<String, Instant>> }
+impl Tuners {
+    fn mark(&self, url: &str, works: bool) { let mut d = self.down.lock().unwrap(); d.retain(|_, t| t.elapsed() < DOWN); if works { d.remove(url); } else { d.insert(url.into(), Instant::now()); } }
+    /// The best address first. Those that failed come last, the one that failed longest ago before the others, so asking for the first again and again goes round.
+    fn order(&self, mut all: Vec<String>) -> Vec<String> { let d = self.down.lock().unwrap(); all.sort_by_key(|u| d.get(u).copied().filter(|t| t.elapsed() < DOWN)); all }
+}
 
 /// Joins the channel if it is on, or opens it if the source has a connection to spare.
 pub async fn tune(app: &Arc<App>, channel: &str, why: Why) -> R<Hold> {
@@ -534,7 +570,7 @@ pub async fn tune(app: &Arc<App>, channel: &str, why: Why) -> R<Hold> {
     for (_, t) in idle.iter().take(idle.len().saturating_sub(spare)) { map.remove(&t.channel); t.stop().await; }
     let dir = app.cfg.data.join("cache").join(format!("tv-{}", crate::app::random_id(12)));
     tokio::fs::create_dir_all(&dir).await?;
-    let t = Arc::new(Tuner { channel: channel.into(), name: c.name.clone(), source: c.source_id, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default(), pictures: Default::default(), meter: Default::default() });
+    let t = Arc::new(Tuner { channel: channel.into(), name: c.name.clone(), source: c.source_id, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default(), pictures: Default::default(), meter: Default::default(), borrowed: Default::default() });
     *t.task.lock().unwrap() = Some(tokio::spawn(t.clone().run(app.clone())));
     tokio::spawn(album(app.clone(), Arc::downgrade(&t)));
     if let Some(a) = crate::signal::aerial(&c.url) { tokio::spawn(crate::signal::follow(app.clone(), a, Arc::downgrade(&t))); }
@@ -594,7 +630,7 @@ mod tests {
     }
     fn tuner() -> Arc<Tuner> {
         let dir = std::env::temp_dir().join(format!("mako-test-{}", crate::app::random_id(8))); std::fs::create_dir_all(&dir).unwrap();
-        Arc::new(Tuner { channel: "a".into(), name: "A".into(), source: 1, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default(), pictures: Default::default(), meter: Default::default() })
+        Arc::new(Tuner { channel: "a".into(), name: "A".into(), source: 1, dir, tape: Default::default(), news: watch::Sender::new(0), quit: watch::Sender::new(false), task: Mutex::new(None), using: Mutex::new(Using { viewing: 0, recording: 0, idle: Instant::now() }), probe: Default::default(), about: Default::default(), got: Default::default(), before: Default::default(), kbps: Default::default(), drops: Default::default(), gate: Default::default(), pictures: Default::default(), meter: Default::default(), borrowed: Default::default() })
     }
     /// A picture whose content depends on `n`, with sound next to it.
     fn frame(n: i64, clock: i64) -> Vec<u8> {
@@ -705,5 +741,13 @@ mod tests {
         // A place that has been forgotten ends the reader instead of skipping silently.
         assert!(t.reader(Mark { t: 0.0, n: 1, at: 0 }).next().await.is_some());
         let mut lost = t.reader(Mark { t: 0.0, n: 1, at: 0 }); lost.next().await; assert!(lost.next().await.is_none());
+    }
+    #[test] fn goes_round_the_addresses() {
+        let t = Tuners::default(); let all = || ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(t.order(all()), ["a", "b", "c"]);
+        let mut tried = vec![]; for _ in 0..5 { let u = t.order(all()).swap_remove(0); t.mark(&u, false); tried.push(u); std::thread::sleep(Duration::from_millis(2)); }
+        assert_eq!(tried, ["a", "b", "c", "a", "b"]);
+        t.mark("b", true);
+        assert_eq!(t.order(all())[0], "b");
     }
 }

@@ -21,9 +21,14 @@ pub struct Live { queue: tokio::sync::Mutex<()>, busy: std::sync::Mutex<HashMap<
 #[derive(FromRow, Clone)]
 pub struct Source { id: i64, kind: String, name: String, url: String, username: Option<String>, password: Option<String>, shift: f64, parent: Option<i64>, count: i64, error: Option<String>, refreshed: Option<i64>, streams: i64, streams_set: Option<i64> }
 #[derive(FromRow, Clone)]
-pub struct Channel { pub id: String, pub name: String, pub url: String, pub ua: String, pub referer: String, pub codecs: Option<String>, pub logo: String, pub source_id: i64 }
+pub struct Channel { pub id: String, pub name: String, pub url: String, pub ua: String, pub referer: String, pub codecs: Option<String>, pub logo: String, pub source_id: i64, /// Its other addresses, as a JSON list
+    pub spares: Option<String> }
+impl Channel {
+    /// Everywhere it can be had, its own address first.
+    pub fn addresses(&self) -> Vec<String> { let mut v = vec![self.url.clone()]; for u in self.spares.as_deref().and_then(|s| serde_json::from_str::<Vec<String>>(s).ok()).into_iter().flatten() { if !v.contains(&u) { v.push(u); } } v }
+}
 pub async fn channel(app: &App, id: &str) -> R<Channel> {
-    sqlx::query_as("SELECT id, name, url, ua, referer, codecs, logo, source_id FROM channels WHERE id = ? AND stale = 0").bind(id).fetch_optional(&app.db).await?.ok_or_else(|| E(axum::http::StatusCode::NOT_FOUND, "This channel is no longer in your playlist.".into()))
+    sqlx::query_as("SELECT id, name, url, ua, referer, codecs, logo, source_id, spares FROM channels WHERE id = ? AND stale = 0").bind(id).fetch_optional(&app.db).await?.ok_or_else(|| E(axum::http::StatusCode::NOT_FOUND, "This channel is no longer in your playlist.".into()))
 }
 
 macro_rules! re { ($n:ident, $s:expr) => { static $n: LazyLock<Regex> = LazyLock::new(|| Regex::new($s).unwrap()); }; }
@@ -267,12 +272,52 @@ async fn load(app: &Arc<App>, s: &Source, path: PathBuf) -> anyhow::Result<()> {
         }
         store(app, s.id, list).await?;
         for g in guides { guide_child(app, s, &g).await?; }
+        // Those it had stay when Dispatcharr does not answer.
+        if dispatcharr(s).is_some() && let Some(key) = &s.password { let found = backups(app, s, key).await?; spare(app, s.id, &found).await?; }
     } else if low.contains("<tv") || (low.starts_with("<?xml") && !low.contains("<html")) {
         sqlx::query("UPDATE sources SET kind = 'guide' WHERE id = ?").bind(s.id).execute(&app.db).await?;
         guide(app, s, path).await?;
     } else if low.contains("<html") || low.starts_with("<!doctype") { bail!("That address returned a web page, not a playlist or guide."); }
     else { bail!("This is neither an M3U playlist nor an XMLTV guide."); }
     Ok(())
+}
+/// Where the Dispatcharr is that this playlist comes from, if it hands out the addresses of the channels themselves.
+/// Such a list only has the first address of each. Without `direct` everything goes through Dispatcharr, and which address is used is its own business.
+fn dispatcharr(s: &Source) -> Option<&str> {
+    let (base, rest) = s.url.split_once("/output/m3u")?;
+    (s.kind == "playlist" && rest.split(['?', '&']).any(|q| q.eq_ignore_ascii_case("direct=true"))).then_some(base)
+}
+/// The other addresses of each channel, by the first one and its name.
+type Backups = HashMap<(String, String), Vec<String>>;
+async fn backups(app: &App, s: &Source, key: &str) -> anyhow::Result<Backups> {
+    let base = dispatcharr(s).ok_or_else(|| anyhow::anyhow!("This playlist does not come straight from Dispatcharr."))?;
+    let r = app.http.get(format!("{base}/api/channels/channels/?include_streams=true")).header("X-API-Key", key).timeout(Duration::from_secs(60)).send().await.map_err(|_| anyhow::anyhow!("Dispatcharr did not answer."))?;
+    match r.status().as_u16() { 401 => bail!("Dispatcharr did not accept the API key."), 403 => bail!("Dispatcharr does not let this API key see the channels. It has to be the key of an admin."), n if !(200..300).contains(&n) => bail!("Dispatcharr answered {n}."), _ => {} }
+    Ok(alternatives(&r.json().await.map_err(|_| anyhow::anyhow!("Dispatcharr gave an answer that Mako does not understand."))?))
+}
+fn alternatives(v: &Value) -> Backups {
+    let list = v.as_array().or_else(|| v["results"].as_array());
+    list.into_iter().flatten().filter_map(|c| {
+        let mut all = c["streams"].as_array()?.iter();
+        let first = all.next()?["url"].as_str()?;
+        let rest: Vec<String> = all.filter(|s| s["is_stale"].as_bool() != Some(true)).filter_map(|s| s["url"].as_str()).filter(|u| u.contains("://") && *u != first).take(MOST_SPARES).map(Into::into).collect();
+        let name = c["effective_name"].as_str().or(c["name"].as_str())?;
+        (!rest.is_empty()).then(|| ((first.to_string(), name.trim().to_string()), rest))
+    }).collect()
+}
+/// More would keep somebody waiting for an answer that is not coming.
+const MOST_SPARES: usize = 5;
+/// Gives the channels of a source their other addresses. Answers how many have any.
+async fn spare(app: &App, source: i64, found: &Backups) -> anyhow::Result<usize> {
+    // The name in the list, before Mako took the quality out of it, is the one Dispatcharr knows it by.
+    let mine: Vec<(String, String, String, String)> = sqlx::query_as("SELECT id, url, alt, name FROM channels WHERE source_id = ?").bind(source).fetch_all(&app.db).await?;
+    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?; let mut n = 0;
+    for (id, url, alt, name) in mine {
+        let s = found.get(&(url.clone(), alt)).or_else(|| found.get(&(url, name))); n += s.is_some() as usize;
+        sqlx::query("UPDATE channels SET spares = ? WHERE id = ?").bind(s.map(|s| json!(s).to_string())).bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(n)
 }
 /// A playlist that names its own guide gets that guide added for it.
 async fn guide_child(app: &Arc<App>, s: &Source, url: &str) -> anyhow::Result<()> {
@@ -386,11 +431,14 @@ pub async fn keep_fresh(app: Arc<App>) {
 pub async fn sources(State(app): S, _: Admin) -> R<Json<Value>> {
     let s: Vec<Source> = sqlx::query_as("SELECT * FROM sources ORDER BY COALESCE(parent, id), parent IS NOT NULL, id").fetch_all(&app.db).await?;
     let busy = app.live.busy.lock().unwrap().clone(); let used = crate::tuner::used(&app).await;
+    let spares: HashMap<i64, i64> = sqlx::query_as("SELECT source_id, COUNT(spares) FROM channels GROUP BY source_id").fetch_all(&app.db).await?.into_iter().collect();
     let matched: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM channels WHERE guide IS NOT NULL").fetch_one(&app.db).await?;
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM channels").fetch_one(&app.db).await?;
     // Addresses can hold provider passwords, so only the host goes back out.
     let host = |u: &str| u.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).and_then(|h| h.rsplit('@').next()).unwrap_or("Uploaded file").to_string();
-    Ok(Json(json!({ "matched": matched, "channels": total, "sources": s.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "name": s.name, "host": host(&s.url), "shift": s.shift, "parent": s.parent, "count": s.count, "error": s.error, "refreshed": s.refreshed, "busy": busy.get(&s.id), "streams": s.streams, "streamsSet": s.streams_set, "used": used.get(&s.id).unwrap_or(&0) })).collect::<Vec<_>>() })))
+    Ok(Json(json!({ "matched": matched, "channels": total, "sources": s.iter().map(|s| json!({ "id": s.id, "kind": s.kind, "name": s.name, "host": host(&s.url), "shift": s.shift, "parent": s.parent, "count": s.count, "error": s.error, "refreshed": s.refreshed, "busy": busy.get(&s.id), "streams": s.streams, "streamsSet": s.streams_set, "used": used.get(&s.id).unwrap_or(&0),
+        // Null when there is nothing to ask for backups, 0 with `key` off when the owner has not given a key yet.
+        "backups": dispatcharr(s).map(|_| json!({ "key": s.password.is_some(), "channels": spares.get(&s.id).unwrap_or(&0) })) })).collect::<Vec<_>>() })))
 }
 #[derive(Deserialize)]
 pub struct NewSource { #[serde(default)] kind: String, #[serde(default)] name: String, #[serde(default)] url: String, username: Option<String>, password: Option<String>, text: Option<String> }
@@ -413,8 +461,17 @@ pub async fn add_source(State(app): S, _: Admin, Json(b): Json<NewSource>) -> R<
 }
 #[derive(Deserialize)]
 pub struct EditSource { shift: Option<f64>, name: Option<String>, /// 0 goes back to what the source says
-    streams: Option<i64> }
+    streams: Option<i64>, /// Dispatcharr's API key, to ask it for the other addresses of its channels. Empty forgets it
+    key: Option<String> }
 pub async fn edit_source(State(app): S, _: Admin, Path(id): Path<i64>, Json(b): Json<EditSource>) -> R<Json<Value>> {
+    if let Some(k) = b.key {
+        let Some(s): Option<Source> = sqlx::query_as("SELECT * FROM sources WHERE id = ?").bind(id).fetch_optional(&app.db).await? else { return Err(E(axum::http::StatusCode::NOT_FOUND, "This source is gone.".into())) };
+        let k = k.trim();
+        // Asked right away, so that a wrong key is noticed while somebody is looking.
+        let found = if k.is_empty() { Backups::new() } else { backups(&app, &s, k).await.map_err(|e| E::bad(&e.to_string()))? };
+        sqlx::query("UPDATE sources SET password = ?, error = NULL WHERE id = ?").bind((!k.is_empty()).then_some(k)).bind(id).execute(&app.db).await?;
+        return Ok(Json(json!({ "channels": spare(&app, id, &found).await? })));
+    }
     if let Some(n) = b.name { sqlx::query("UPDATE sources SET name = ? WHERE id = ?").bind(n.trim()).bind(id).execute(&app.db).await?; }
     if let Some(n) = b.streams { sqlx::query("UPDATE sources SET streams_set = ? WHERE id = ?").bind((n > 0).then_some(n.min(1000))).bind(id).execute(&app.db).await?; if b.shift.is_none() { return Ok(Json(json!({}))); } }
     if let Some(s) = b.shift { sqlx::query("UPDATE sources SET shift = ? WHERE id = ?").bind(s.clamp(-24.0, 24.0)).bind(id).execute(&app.db).await?; }
@@ -558,4 +615,17 @@ mod tests {
         assert_eq!((onscreen("Season 3 Episode 11"), onscreen("Part one")), ((Some(3), Some(11)), (None, None)));
     }
     #[test] fn names() { assert_eq!(norm("US: Comedy Central HD (1080p) [Geo-blocked]"), "comedycentral"); assert_eq!(genre("Science Fiction"), "series"); assert_eq!(genre("Sports, HD"), "sports"); }
+    #[test] fn dispatcharr_backups() {
+        let v = json!([
+            { "name": "TNT", "effective_name": "TNT", "streams": [{ "url": "http://p/1.ts" }, { "url": "http://p/2.ts", "is_stale": true }, { "url": "http://p/3.ts", "is_stale": false }, { "url": null }, { "url": "http://p/1.ts" }] },
+            { "name": "Alone", "streams": [{ "url": "http://p/4.ts" }] }, { "name": "Empty", "streams": [] }]);
+        let b = alternatives(&v);
+        assert_eq!(b.len(), 1); assert_eq!(b[&("http://p/1.ts".to_string(), "TNT".to_string())], ["http://p/3.ts"]);
+        assert_eq!(alternatives(&json!({ "results": v })).len(), 1);
+        let s = |url: &str| Source { id: 1, kind: "playlist".into(), name: String::new(), url: url.into(), username: None, password: None, shift: 0.0, parent: None, count: 0, error: None, refreshed: None, streams: 0, streams_set: None };
+        assert_eq!(dispatcharr(&s("http://h:9191/output/m3u?direct=true&x=1")), Some("http://h:9191"));
+        assert_eq!(dispatcharr(&s("http://h:9191/output/m3u/Home?x=1&direct=true")), Some("http://h:9191"));
+        assert_eq!(dispatcharr(&s("http://h:9191/output/m3u")), None);
+        assert_eq!(dispatcharr(&s("http://h/get.php?type=m3u")), None);
+    }
 }

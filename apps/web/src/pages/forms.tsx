@@ -28,6 +28,17 @@ export function LibraryForm({ edit, ads: can, done }: { edit?: Library; /** The 
     <div className="acts end"><button className="btn main" disabled={!paths.length || save.busy}>{edit ? 'Save' : 'Add library'}</button></div>
     </form>{pick && <FolderPicker start={paths.at(-1)} onPick={(p) => setPaths([...new Set([...paths, p])])} onClose={() => setPick(false)} />}</>;
 }
+/** Dispatcharr knows more than one stream for many channels, but its playlist only has the first. */
+export function BackupsForm({ id, on, done }: { id: number; /** There is a key already */ on: boolean; done: () => void }) {
+  const api = useApi(), { fresh } = useAct(), [key, setKey] = useState('');
+  const save = useSend(async (k: string) => ({ k, ...await api.patch<{ channels: number }>(`/live/sources/${id}`, { key: k }) }), ({ k, ...r }) => { void fresh('sources'); toast(!k ? 'Backups are off' : r.channels ? `${r.channels.toLocaleString()} ${r.channels === 1 ? 'channel has' : 'channels have'} a backup` : 'Connected, but no channel has a second stream'); done(); });
+  return <form style={{ display: 'grid', gap: 16 }} onSubmit={(e) => { e.preventDefault(); save.send(key); }}>
+    <p className="soft">When a channel does not answer, Mako can go on with the other streams it has in Dispatcharr, in the same order. For that it needs an API key.</p>
+    <Field label="API key" type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="new-password" spellCheck={false} required placeholder={on ? 'Saved. Enter another to replace it' : undefined} hint="In Dispatcharr, open your own user and generate one there. It has to be an admin." />
+    {save.error && <p className="err" role="alert">{save.error}</p>}
+    <div className="acts end">{on && <button type="button" className="btn" disabled={save.busy} onClick={() => save.send('')}>Turn off</button>}<button className="btn main" disabled={!key.trim() || save.busy}>{save.busy ? 'Connecting' : 'Connect'}</button></div>
+  </form>;
+}
 type SourceKind = '' | 'xtream' | 'hdhomerun' | 'file';
 export function SourceForm({ done }: { done: () => void }) {
   const api = useApi(), { fresh } = useAct(), [kind, setKind] = useState<SourceKind>(''), [f, setF] = useState({ url: '', username: '', password: '', name: '' }), [file, setFile] = useState<File | null>(null);

@@ -153,7 +153,7 @@ impl App {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(12).connect_with(opts).await?;
         sqlx::raw_sql(include_str!("schema.sql")).execute(&db).await?;
         for (table, column, kind) in [
-            ("sources", "streams", "INTEGER NOT NULL DEFAULT 0"), ("sources", "streams_set", "INTEGER"), ("libraries", "ads", "INTEGER NOT NULL DEFAULT 0"), ("playlists", "music", "INTEGER NOT NULL DEFAULT 0"),
+            ("sources", "streams", "INTEGER NOT NULL DEFAULT 0"), ("channels", "spares", "TEXT"), ("sources", "streams_set", "INTEGER"), ("libraries", "ads", "INTEGER NOT NULL DEFAULT 0"), ("playlists", "music", "INTEGER NOT NULL DEFAULT 0"),
             ("users", "remote", "INTEGER NOT NULL DEFAULT 1"), ("users", "record", "INTEGER NOT NULL DEFAULT 1"), ("users", "streams", "INTEGER NOT NULL DEFAULT 0"), ("users", "paused", "INTEGER NOT NULL DEFAULT 0"),
             ("invites", "remote", "INTEGER NOT NULL DEFAULT 1"), ("invites", "record", "INTEGER NOT NULL DEFAULT 1"), ("invites", "streams", "INTEGER NOT NULL DEFAULT 0"),
             ("users", "request", "INTEGER NOT NULL DEFAULT 1"), ("users", "look", "TEXT"), ("users", "apart", "INTEGER NOT NULL DEFAULT 0"), ("users", "face", "TEXT NOT NULL DEFAULT ''"), ("invites", "request", "INTEGER NOT NULL DEFAULT 1"),

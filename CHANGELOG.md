@@ -4,6 +4,8 @@
 
 - **New cards for games on the On now page.** Each team has its own half in its own color, with a large logo that was drawn for that color, and the clock or the start time in the corner. The teams, the score and the channel are below. When both teams wear the same color, the guests change, as they would on the field. In the browser, on phones, computers and TVs. The colors and logos come from the server, so update it too.
 - **Fixed: on Linux, the blurred artwork behind a page could be missing in places,** with hard edges around the text. The web and desktop apps now blur the artwork once instead of every time a part of the page is drawn, which is also easier on the graphics card.
+- **Live TV goes on with a backup when a channel is down.** Providers take channels away for minutes at a time. If your playlist comes from Dispatcharr with direct links, Mako can now use the other streams a channel has there: a channel that does not answer opens from the next one, usually without a delay you notice, and one that dies halfway starts again from a backup. Turn it on under Settings, Live TV, "Use backups", with an API key from Dispatcharr.
+- **A clearer message when a channel is down.** "This channel is no longer at its address" sounded as if it was gone for good. The server's log now says which channels failed and why.
 
 ## 0.11.0
 
