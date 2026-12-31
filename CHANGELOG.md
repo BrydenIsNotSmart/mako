@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.0
+
+- **Watch together across Mako and Jellyfin.** Open Watch together in the player and choose Start SyncPlay. Other viewers can join from Home in Mako or the SyncPlay menu in compatible Jellyfin apps. Anyone in the group can pause, play or seek. Mako apps can still watch together with the Jellyfin bridge turned off.
+- **Live TV and finished recordings** now work with Watch together on web, desktop, mobile and TV, including Roku. Late joiners see the same moment in the broadcast, even when the group is paused. How far you can rewind depends on the server’s live buffer.
+- **Quick Connect for Jellyfin.** Enter the six digits from a Jellyfin app in Mako’s Sign in a TV screen to sign in without typing your password on the TV.
+- **Remote control between Jellyfin apps.** Choose a compatible player signed in to your Mako account to control its playback.
+- **Updated Jellyfin compatibility.** The bridge now reports version 12.4.0 and improves browsing, playback, guide listings and recording support for newer clients.
+- **Update the server and your Mako apps** for the new features. If you use a reverse proxy, allow WebSocket connections to the Jellyfin socket. Groups that include music tracks require Jellyfin clients.
+
 ## 0.12.0
 
 - **A home page that knows what you like.** "Top picks for you" and "Because you watched" come from what you watched, saved and rated, and there are rows for highly rated titles, for short films and for things worth seeing again. "More like this" on every movie and show now goes by the people who made it, the actors and the subject, not only the genre. All of it is worked out on your own server.
