@@ -613,7 +613,7 @@ sub quiet(what as string, at as dynamic)
     if what = "pause" then pause()
     if what = "seek" and m.top.session <> invalid
         never("seek")
-        at = larger(0, smaller(at, m.top.duration - 1))
+        if m.live then at = larger(at, m.top.from) else at = larger(0, smaller(at, m.top.duration - 1))
         m.top.seeking = at
         m.top.position = at
         onSeek()
@@ -666,7 +666,7 @@ end sub
 sub onSeek()
     at = m.top.seeking
     if at < 0 then return
-    if not m.live then did("seek", at)
+    did("seek", at)
     to_ = at - m.offset
     made = 0
     if m.video.duration <> invalid then made = m.video.duration
@@ -692,6 +692,8 @@ sub onSeek()
 end sub
 sub goLive()
     never("seek")
+    did("seek", m.top.edge)
+    if not m.want then did("play", 0)
     m.want = true
     m.top.seeking = -1
     m.top.behind = 0

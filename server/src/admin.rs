@@ -81,6 +81,7 @@ pub async fn edit(State(app): S, _: Admin, Json(b): Json<Edit>) -> R<Json<Value>
         if s.external_port != old.external_port { crate::remote::unmap(&app).await; }
         app.remote.retry();
     }
+    if old.jellyfin && !s.jellyfin { app.jellyfin.reset_clients(); crate::auth::clear_quick_links(&app); }
     if (s.jellyfin, s.jellyfin_port) != (old.jellyfin, old.jellyfin_port) { app.jellyfin.wake.notify_one(); }
     Ok(Json(json!({})))
 }

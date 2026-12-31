@@ -94,6 +94,22 @@ WantedBy=multi-user.target
 | `MAKO_COMSKIP` | from the path | Finds commercials in recordings and libraries. The Docker image has it |
 | `MAKO_LOG` | `info` | For example `info,mako=debug` |
 
+## Jellyfin apps
+
+In **Settings → General → Jellyfin apps**, turn on **Let Jellyfin apps connect**. Enter the address shown there in the client, then sign in with your Mako username and password. On your home network the default is `http://<server>:8096`. You can also use `http://<server>:8470/jellyfin`. Setting the Jellyfin port to `0` leaves only the second address. For remote access, use Mako’s HTTPS address with `/jellyfin` appended.
+
+The bridge targets the [Jellyfin 12.4 client API](https://repo.jellyfin.org/files/openapi/stable/jellyfin-openapi-12.4.json) and keeps older user-scoped routes. It covers library browsing, movies, shows, music, playlists, direct streaming, HLS playback, watch progress, favorites, ratings, live channels, guide listings and recordings. Device profile matching covers common containers, codecs and bitrate limits. The bridge does not host Jellyfin Web or provide Jellyfin server administration. Use Mako to schedule recordings.
+
+- **Quick Connect** lets you sign in without typing a password on your TV. Enter the six digits shown by the Jellyfin app in Mako’s **Sign in a TV** screen or in Quick Connect on another signed-in Jellyfin client. Codes expire after ten minutes and work once. Only approve a device you recognize.
+- **Remote control** works between Jellyfin apps signed in to the same Mako account. Keep the receiving app open and choose it from the controller’s device list. The receiving app must advertise media control support.
+- **SyncPlay** lets people on the same server create or join a group in compatible Jellyfin apps. Everyone in the group needs access to the whole queue. Queues support up to 500 movies, episodes, music tracks, live channels or completed recordings. Groups disappear when the last player leaves or Mako restarts.
+
+For **live TV**, start a channel in a Jellyfin app that supports SyncPlay for live streams, then create a group. You can also pick a channel in an existing group. Everyone needs Live TV access. Late joiners start at the group’s broadcast time, even when the group is paused. Seeking depends on the player and Mako’s rolling buffer. If a pause outlasts the buffer, playback resumes at the oldest available point.
+
+If you use a reverse proxy, forward WebSocket upgrades for remote control and SyncPlay at `/jellyfin/socket` on the main server or `/socket` on the dedicated Jellyfin port.
+
+If an app still reports an old version after updating and restarting Mako, open `/System/Info/Public` under the same server address the app uses. Check that `Version` is `12.4.0` and that the server name is yours. If those match, refresh the app’s saved server connection.
+
 ## Live TV
 
 Settings, Live TV takes an M3U playlist (address or file), an Xtream login, or an HDHomeRun tuner. XMLTV guides named in a playlist are found by themselves; others can be added.
@@ -139,14 +155,16 @@ Live channels have them too, for everything that can be rewound to. Those are ma
 
 ## Watching together
 
-Press Watch together in the player (on Android, Android TV and Roku it is under Options). Everyone else with an account who may see the title then finds "Join" on their Home page, or opens the link. From there all of you see the same moment, on any mix of browsers, computers, phones and TVs.
+Start a movie, episode, live channel or finished recording. Open **Watch together** and choose **Start SyncPlay**. Look for the people button on web and desktop, or open **Options** on phones, tablets and TVs, including Roku.
 
-- **Anyone can pause, play, jump and go to the next episode,** and it counts for all. The player says who did it.
-- **Nobody is left behind.** After a jump it goes on when everyone is ready, and when somebody's connection stalls, the others wait for up to 20 seconds. Somebody who joins later catches up without holding the rest up.
-- **Staying together** happens quietly: a player that is a little off runs a few percent faster or slower. In two browsers on one computer that stayed within a third of a second. A Roku cannot change its speed, so it jumps when it is more than 1.5 seconds off.
-- **Everyone keeps their own** quality, sound and subtitles, and their own place in the title.
+Other viewers on the same server can choose **Join** on Home. On the web, you can also copy a link from the player. Everyone needs access to every item in the group’s queue, including Live TV access for channels and recordings.
 
-The server keeps the clock and forgets the group when the last one leaves. It also ends when the server restarts; everybody's player then just carries on.
+- Anyone can pause, play, seek or choose another episode for the group. Each viewer keeps their own quality, audio and subtitle settings.
+- After a jump or a stall, the group waits up to 20 seconds for players to catch up. Players correct drift by adjusting speed or seeking.
+- Live TV uses the same broadcast time for everyone. Seeking is limited to the channel’s rolling buffer. If a pause outlasts the buffer, playback resumes at the oldest available point.
+- Choose **Carry on alone** to leave. The group ends when the last player leaves or the server restarts.
+
+Mako apps can watch together with the Jellyfin bridge switched off. With the bridge enabled, compatible Jellyfin clients can join from their SyncPlay menu, and Mako viewers can join Jellyfin video groups from Home. Queues containing music require Jellyfin clients.
 
 ## Playlists and shuffle
 
@@ -360,7 +378,6 @@ A release: `node scripts/version.mjs 0.3.0`, write what changed in `CHANGELOG.md
 - Photos.
 - Music: used on a real Roku TV; the Android apps have only run in emulators so far. No downloads of songs yet, and the remote in the phone app does not control music on a TV. On Roku the loudness cannot be evened out, and music ends when the app closes.
 - A download on a phone keeps its own place: it does not know how far you got on another device.
-- Watching live TV or recordings together. Movies and episodes work.
 - Teletext and DVB subtitles on live channels.
 - NVIDIA, Intel Quick Sync and Apple encoders are chosen automatically if they pass a test clip, but only VAAPI and the processor have been used for real.
 

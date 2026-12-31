@@ -10,7 +10,7 @@ use super::{auth::JfUser, ids::{self, Id, iso_time, premiere_date, secs_to_ticks
 
 /// Case-insensitive query parameter bag.
 #[derive(Default, Debug)]
-pub struct Params(HashMap<String, String>);
+pub struct Params(pub(super) HashMap<String, String>);
 
 impl Params {
     pub fn parse(raw: Option<&str>) -> Self {
@@ -51,6 +51,7 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+const ROOT: i64 = 0;
 pub const VIRTUAL_BOXSETS: i64 = 1;
 pub const VIRTUAL_PLAYLISTS: i64 = 2;
 pub const VIRTUAL_LIVETV: i64 = 3;
@@ -117,7 +118,7 @@ fn parse_genres(raw: &str) -> (Vec<String>, Vec<Value>) {
     (names, items)
 }
 
-pub fn user_data_dto(played: bool, position_secs: f64, duration_secs: f64, favorite: bool, unplayed_count: Option<i64>, play_count: i64, updated: Option<i64>) -> Value {
+fn user_data_dto(id: &str, played: bool, position_secs: f64, duration_secs: f64, favorite: bool, unplayed_count: Option<i64>, play_count: i64, updated: Option<i64>) -> Value {
     let ticks = secs_to_ticks(position_secs);
     let pct = if duration_secs > 0.0 && position_secs > 0.0 { Some(((position_secs / duration_secs) * 100.0).min(100.0)) } else { None };
     let mut v = json!({
@@ -125,7 +126,8 @@ pub fn user_data_dto(played: bool, position_secs: f64, duration_secs: f64, favor
         "PlayCount": if play_count > 0 { play_count } else if played { 1 } else { 0 },
         "IsFavorite": favorite,
         "Played": played,
-        "Key": ""
+        "Key": id,
+        "ItemId": id
     });
     if let Some(p) = pct { v["PlayedPercentage"] = json!(p); }
     if let Some(u) = unplayed_count { v["UnplayedItemCount"] = json!(u); }
@@ -162,6 +164,7 @@ pub struct TitleRow {
     pub duration: Option<f64>,
     pub updated: Option<i64>,
     pub favorite: bool,
+    pub likes: Option<bool>,
     pub file_duration: Option<f64>,
 }
 
@@ -173,13 +176,14 @@ fn title_select(u: &User) -> String {
          CASE t.kind WHEN 'movie' THEN 1 ELSE (SELECT COUNT(*) FROM episodes e WHERE e.title_id = t.id AND e.season > 0) END AS total, \
          CASE t.kind WHEN 'movie' THEN COALESCE(p.watched, 0) ELSE (SELECT COUNT(*) FROM episodes e JOIN progress q ON q.kind = 'episode' AND q.item_id = e.id AND q.user_id = {uid} WHERE e.title_id = t.id AND e.season > 0 AND q.watched) END AS seen, \
          p.position, p.duration, p.updated, \
+         (SELECT up FROM thumbs WHERE user_id = {uid} AND title_id = t.id) AS likes, \
          EXISTS(SELECT 1 FROM mylist m WHERE m.user_id = {uid} AND m.title_id = t.id) AS favorite, \
          (SELECT f.duration FROM files f WHERE f.title_id = t.id AND f.episode_id IS NULL ORDER BY f.size DESC LIMIT 1) AS file_duration \
          FROM titles t LEFT JOIN progress p ON p.user_id = {uid} AND p.kind = 'movie' AND p.item_id = t.id AND t.kind = 'movie'"
     )
 }
 
-pub fn title_dto(app: &App, r: &TitleRow, detailed: bool) -> Value {
+fn title_dto(app: &App, u: &User, r: &TitleRow, detailed: bool) -> Value {
     let is_movie = r.kind == "movie";
     let jf_id = if is_movie { Id::Movie(r.id).encode() } else { Id::Series(r.id).encode() };
     let sid = ids::server_id(app);
@@ -209,11 +213,12 @@ pub fn title_dto(app: &App, r: &TitleRow, detailed: bool) -> Value {
         "ProviderIds": provider_ids(r.provider.as_deref(), r.provider_id.as_deref()),
         "ImageTags": image_tags(r.poster.as_deref(), r.logo.as_deref()),
         "BackdropImageTags": backdrop_tags(r.backdrop.as_deref()),
-        "CanDownload": is_movie,
+        "CanDownload": is_movie && u.may_download().is_ok(),
         "CanDelete": false,
-        "UserData": user_data_dto(played, r.position.unwrap_or(0.0), dur, r.favorite, unplayed, i64::from(played), r.updated),
+        "UserData": user_data_dto(&jf_id, played, r.position.unwrap_or(0.0), dur, r.favorite, unplayed, i64::from(played), r.updated),
     });
     if dur > 0.0 { v["RunTimeTicks"] = json!(secs_to_ticks(dur)); }
+    if let Some(likes) = r.likes { v["UserData"]["Likes"] = json!(likes); }
     if detailed {
         v["People"] = json!(parse_people(&r.people));
     }
@@ -255,7 +260,7 @@ fn ep_select(u: &User) -> String {
     )
 }
 
-pub fn episode_dto(app: &App, e: &EpRow) -> Value {
+fn episode_dto(app: &App, u: &User, e: &EpRow) -> Value {
     let sid = ids::server_id(app);
     let series_id = Id::Series(e.title_id).encode();
     let season_id = Id::Season(e.title_id, e.season as i32).encode();
@@ -286,9 +291,9 @@ pub fn episode_dto(app: &App, e: &EpRow) -> Value {
         "ParentBackdropItemId": series_id,
         "ParentBackdropImageTags": backdrop_tags(e.show_backdrop.as_deref()),
         "SeriesPrimaryImageTag": e.show_poster.as_deref().map(ids::image_tag),
-        "CanDownload": true,
+        "CanDownload": u.may_download().is_ok(),
         "CanDelete": false,
-        "UserData": user_data_dto(played, e.position.unwrap_or(0.0), dur, false, None, i64::from(played), e.updated),
+        "UserData": user_data_dto(&Id::Episode(e.id).encode(), played, e.position.unwrap_or(0.0), dur, false, None, i64::from(played), e.updated),
     });
     if dur > 0.0 { v["RunTimeTicks"] = json!(secs_to_ticks(dur)); }
     v
@@ -318,6 +323,7 @@ pub fn artist_dto(app: &App, a: &ArtistRow) -> Value {
         "Id": Id::Artist(a.id).encode(),
         "ParentId": Id::Library(a.library_id).encode(),
         "Type": "MusicArtist",
+        "MediaType": "Unknown",
         "IsFolder": true,
         "LocationType": "FileSystem",
         "Overview": a.bio,
@@ -326,7 +332,7 @@ pub fn artist_dto(app: &App, a: &ArtistRow) -> Value {
         "ProviderIds": prov,
         "ImageTags": image_tags(a.image.as_deref(), None),
         "BackdropImageTags": [],
-        "UserData": user_data_dto(false, 0.0, 0.0, a.liked, None, 0, None),
+        "UserData": user_data_dto(&Id::Artist(a.id).encode(), false, 0.0, 0.0, a.liked, None, 0, None),
     })
 }
 
@@ -357,6 +363,7 @@ pub fn album_dto(app: &App, a: &AlbumRow) -> Value {
         "Id": Id::Album(a.id).encode(),
         "ParentId": Id::Library(a.library_id).encode(),
         "Type": "MusicAlbum",
+        "MediaType": "Unknown",
         "IsFolder": true,
         "LocationType": "FileSystem",
         "ProductionYear": a.year,
@@ -372,7 +379,7 @@ pub fn album_dto(app: &App, a: &AlbumRow) -> Value {
         "GenreItems": genre_items,
         "ImageTags": image_tags(a.cover.as_deref(), None),
         "BackdropImageTags": [],
-        "UserData": user_data_dto(false, 0.0, 0.0, a.liked, None, 0, None),
+        "UserData": user_data_dto(&Id::Album(a.id).encode(), false, 0.0, 0.0, a.liked, None, 0, None),
     })
 }
 
@@ -402,7 +409,7 @@ pub struct TrackRow {
     pub plays: i64,
 }
 
-pub fn track_dto(app: &App, t: &TrackRow) -> Value {
+fn track_dto(app: &App, u: &User, t: &TrackRow) -> Value {
     let (genres, genre_items) = parse_genres(&t.genres);
     let album_guid = Id::Album(t.album_id).encode();
     let artist_guid = Id::Artist(t.artist_id).encode();
@@ -434,9 +441,9 @@ pub fn track_dto(app: &App, t: &TrackRow) -> Value {
         "GenreItems": genre_items,
         "ImageTags": image_tags(t.cover.as_deref(), None),
         "BackdropImageTags": [],
-        "CanDownload": true,
+        "CanDownload": u.may_download().is_ok(),
         "CanDelete": false,
-        "UserData": user_data_dto(t.plays > 0, 0.0, t.duration, t.liked, None, t.plays, None),
+        "UserData": user_data_dto(&Id::Track(t.id).encode(), t.plays > 0, 0.0, t.duration, t.liked, None, t.plays, None),
     })
 }
 
@@ -447,13 +454,15 @@ fn collection_folder_dto(app: &App, id: String, name: &str, collection_type: &st
         "ServerId": ids::server_id(app),
         "Id": id,
         "Type": "CollectionFolder",
+        "ParentId": Id::Virtual(ROOT).encode(),
+        "MediaType": "Unknown",
         "CollectionType": collection_type,
         "IsFolder": true,
         "LocationType": "FileSystem",
         "ChildCount": child_count,
         "ImageTags": {},
         "BackdropImageTags": [],
-        "UserData": user_data_dto(false, 0.0, 0.0, false, None, 0, None),
+        "UserData": user_data_dto(&id, false, 0.0, 0.0, false, None, 0, None),
     });
     // Jellyfin leaves the type out for a folder with movies and shows, and strict clients know no word for it.
     if collection_type == "mixed" { v.as_object_mut().unwrap().remove("CollectionType"); }
@@ -463,36 +472,69 @@ fn collection_folder_dto(app: &App, id: String, name: &str, collection_type: &st
 /* ---------- Views & Counts ---------- */
 
 pub async fn user_views(State(app): S, u: JfUser) -> R<Json<Value>> {
+    Ok(Json(view_page(views(&app, &u.user).await?, 0, usize::MAX)))
+}
+
+fn view_page(views: Vec<Value>, start: usize, limit: usize) -> Value {
+    let total = views.len();
+    let items: Vec<_> = views.into_iter().skip(start).take(limit).collect();
+    json!({ "Items": items, "TotalRecordCount": total, "StartIndex": start })
+}
+
+pub async fn grouping_options(State(app): S, u: JfUser) -> R<Json<Value>> {
+    let libraries: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM libraries ORDER BY id").fetch_all(&app.db).await?;
+    let options = libraries.into_iter().filter(|(id, _)| u.user.may_open(*id))
+        .map(|(id, name)| json!({ "Name": name, "Id": Id::Library(id).encode() })).collect();
+    Ok(Json(Value::Array(options)))
+}
+
+fn root_dto(app: &App) -> Value {
+    json!({ "Name": app.settings().name, "ServerId": ids::server_id(app), "Id": Id::Virtual(ROOT).encode(),
+        "Type": "UserRootFolder", "MediaType": "Unknown", "IsFolder": true, "ImageTags": {}, "BackdropImageTags": [] })
+}
+
+pub async fn root(State(app): S, _u: JfUser) -> Json<Value> { Json(root_dto(&app)) }
+
+pub async fn ancestors(State(app): S, u: JfUser, Path(id): Path<String>) -> R<Json<Value>> {
+    let mut item = fetch_single_item(&app, &u.user, &id, false).await?;
+    let mut parents = vec![];
+    while let Some(parent) = item["ParentId"].as_str() {
+        item = fetch_single_item(&app, &u.user, parent, false).await?;
+        parents.push(item.clone());
+    }
+    Ok(Json(Value::Array(parents)))
+}
+
+async fn views(app: &App, u: &User) -> R<Vec<Value>> {
     let libs: Vec<(i64, String, String)> = sqlx::query_as(
         "SELECT id, name, kind FROM libraries ORDER BY CASE kind WHEN 'movie' THEN 0 WHEN 'show' THEN 1 ELSE 2 END, id"
     ).fetch_all(&app.db).await?;
     let mut items = vec![];
     for (id, name, kind) in libs {
-        if !u.user.may_open(id) { continue; }
+        if !u.may_open(id) { continue; }
         let ctype = match kind.as_str() { "movie" => "movies", "show" => "tvshows", "music" => "music", _ => "mixed" };
         let cnt: i64 = if kind == "music" {
-            sqlx::query_scalar("SELECT COUNT(*) FROM albums WHERE library_id = ?").bind(id).fetch_one(&app.db).await?
+            sqlx::query_scalar(&format!("SELECT COUNT(*) FROM albums a WHERE a.library_id = ? AND {}", listen::sees_album(u))).bind(id).fetch_one(&app.db).await?
         } else {
-            sqlx::query_scalar("SELECT COUNT(*) FROM titles WHERE library_id = ?").bind(id).fetch_one(&app.db).await?
+            sqlx::query_scalar(&format!("SELECT COUNT(*) FROM titles t WHERE library_id = ? AND {}", u.sees())).bind(id).fetch_one(&app.db).await?
         };
-        items.push(collection_folder_dto(&app, Id::Library(id).encode(), &name, ctype, cnt));
+        items.push(collection_folder_dto(app, Id::Library(id).encode(), &name, ctype, cnt));
     }
-    let colls: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM collections c WHERE EXISTS (SELECT 1 FROM titles t WHERE t.set_key = c.key AND {})", u.user.sees())).fetch_one(&app.db).await?;
+    let colls: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM collections c WHERE EXISTS (SELECT 1 FROM titles t WHERE t.set_key = c.key AND {})", u.sees())).fetch_one(&app.db).await?;
     if colls > 0 {
-        items.push(collection_folder_dto(&app, Id::Virtual(VIRTUAL_BOXSETS).encode(), "Collections", "boxsets", colls));
+        items.push(collection_folder_dto(app, Id::Virtual(VIRTUAL_BOXSETS).encode(), "Collections", "boxsets", colls));
     }
-    let pls: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM playlists WHERE user_id = ? OR shared").bind(u.user.id).fetch_one(&app.db).await?;
+    let pls: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM playlists WHERE user_id = ? OR shared").bind(u.id).fetch_one(&app.db).await?;
     if pls > 0 {
-        items.push(collection_folder_dto(&app, Id::Virtual(VIRTUAL_PLAYLISTS).encode(), "Playlists", "playlists", pls));
+        items.push(collection_folder_dto(app, Id::Virtual(VIRTUAL_PLAYLISTS).encode(), "Playlists", "playlists", pls));
     }
-    if u.user.live().is_ok() {
+    if u.live().is_ok() {
         let chs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM channels WHERE stale = 0").fetch_one(&app.db).await?;
         if chs > 0 {
-            items.push(collection_folder_dto(&app, Id::Virtual(VIRTUAL_LIVETV).encode(), "Live TV", "livetv", chs));
+            items.push(collection_folder_dto(app, Id::Virtual(VIRTUAL_LIVETV).encode(), "Live TV", "livetv", chs));
         }
     }
-    let total = items.len();
-    Ok(Json(json!({ "Items": items, "TotalRecordCount": total, "StartIndex": 0 })))
+    Ok(items)
 }
 
 pub async fn virtual_folders(State(app): S, u: JfUser) -> R<Json<Value>> {
@@ -502,7 +544,7 @@ pub async fn virtual_folders(State(app): S, u: JfUser) -> R<Json<Value>> {
         json!({
             "Name": name,
             "ItemId": Id::Library(id).encode(),
-            "CollectionType": match kind.as_str() { "movie" => "movies", "show" => "tvshows", "music" => "music", _ => "mixed" },
+            "CollectionType": match kind.as_str() { "movie" => "movies", "show" => "tvshows", "music" => "music", _ => "unknown" },
             "Locations": locs
         })
     }).collect();
@@ -546,17 +588,16 @@ pub async fn get_user_item(State(app): S, u: JfUser, Path((_uid, id)): Path<(Str
 pub async fn fetch_single_item(app: &App, u: &User, raw_id: &str, detailed: bool) -> R<Value> {
     let Some(id) = Id::decode(raw_id) else { return Err(E::not_found()); };
     match id {
-        Id::Library(lib_id) => {
-            if !u.may_open(lib_id) { return Err(E::not_found()); }
-            let (name, kind): (String, String) = sqlx::query_as("SELECT name, kind FROM libraries WHERE id = ?").bind(lib_id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-            let ctype = match kind.as_str() { "movie" => "movies", "show" => "tvshows", "music" => "music", _ => "mixed" };
-            Ok(collection_folder_dto(app, Id::Library(lib_id).encode(), &name, ctype, 0))
+        Id::Virtual(ROOT) => Ok(root_dto(app)),
+        Id::Library(_) | Id::Virtual(_) => {
+            let guid = id.encode();
+            views(app, u).await?.into_iter().find(|v| v["Id"] == guid).ok_or_else(E::not_found)
         }
         Id::Movie(tid) | Id::Series(tid) => {
             let r: TitleRow = sqlx::query_as(&format!("{} WHERE t.id = ? AND {}", title_select(u), u.sees())).bind(tid).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-            let mut v = title_dto(app, &r, detailed);
+            let mut v = title_dto(app, u, &r, detailed);
             if r.kind == "movie" && detailed {
-                if let Ok(ms) = super::playback::media_sources_for_video(app, u, "movie", tid, None).await {
+                if let Ok(ms) = super::playback::media_sources_for_video(app, u, "movie", tid).await {
                     if let Some(first) = ms.first() {
                         v["MediaStreams"] = first["MediaStreams"].clone();
                         v["Path"] = first["Path"].clone();
@@ -574,9 +615,9 @@ pub async fn fetch_single_item(app: &App, u: &User, raw_id: &str, detailed: bool
         }
         Id::Episode(eid) => {
             let e: EpRow = sqlx::query_as(&format!("{} WHERE e.id = ? AND {}", ep_select(u), u.sees())).bind(eid).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-            let mut v = episode_dto(app, &e);
+            let mut v = episode_dto(app, u, &e);
             if detailed {
-                if let Ok(ms) = super::playback::media_sources_for_video(app, u, "episode", eid, None).await {
+                if let Ok(ms) = super::playback::media_sources_for_video(app, u, "episode", eid).await {
                     if let Some(first) = ms.first() {
                         v["MediaStreams"] = first["MediaStreams"].clone();
                         v["Path"] = first["Path"].clone();
@@ -609,7 +650,7 @@ pub async fn fetch_single_item(app: &App, u: &User, raw_id: &str, detailed: bool
         }
         Id::Track(kid) => {
             let t = fetch_track_row(app, u, kid).await?.ok_or_else(E::not_found)?;
-            let mut v = track_dto(app, &t);
+            let mut v = track_dto(app, u, &t);
             if detailed {
                 if let Ok(ms) = super::playback::media_sources_for_audio(app, u, kid).await {
                     if let Some(first) = ms.first() { v["MediaStreams"] = first["MediaStreams"].clone(); }
@@ -630,27 +671,20 @@ pub async fn fetch_single_item(app: &App, u: &User, raw_id: &str, detailed: bool
             ).bind(pid).bind(u.id).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
             Ok(playlist_dto(app, row.0, &row.1, row.2, row.3))
         }
-        Id::Channel(ch_prefix) => {
+        Id::Program(ch, pid) => { u.live()?; super::guide::one(app, &ch, pid).await }
+        Id::Channel(ch) => {
             u.live()?;
             let row: (String, i64, String, String, String) = sqlx::query_as(
-                "SELECT id, num, name, logo, genre FROM channels WHERE id LIKE ? AND stale = 0 LIMIT 1"
-            ).bind(format!("{ch_prefix}%")).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+                "SELECT id, num, name, logo, genre FROM channels WHERE id = ? AND stale = 0 LIMIT 1"
+            ).bind(ch).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
             Ok(channel_dto(app, u, &row.0, row.1, &row.2, &row.3, &row.4).await?)
-        }
-        Id::Virtual(v) => {
-            let (name, ct) = match v {
-                VIRTUAL_BOXSETS => ("Collections", "boxsets"),
-                VIRTUAL_PLAYLISTS => ("Playlists", "playlists"),
-                VIRTUAL_LIVETV => ("Live TV", "livetv"),
-                _ => return Err(E::not_found()),
-            };
-            Ok(collection_folder_dto(app, Id::Virtual(v).encode(), name, ct, 0))
         }
         Id::Recording(rid) => {
             u.live()?;
-            let row: (i64, String, String, String, f64, i64) = sqlx::query_as(
-                "SELECT id, title, sub, descr, duration, start FROM recordings WHERE id = ? AND state = 'done'"
+            let row: (i64, String, String, String, f64, i64, Option<i64>) = sqlx::query_as(
+                "SELECT id, title, sub, descr, duration, start, library_id FROM recordings WHERE id = ? AND state = 'done'"
             ).bind(rid).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+            if !u.may_open(row.6.unwrap_or(0)) { return Err(E::not_found()); }
             Ok(recording_dto(app, row.0, &row.1, &row.2, &row.3, row.4, row.5))
         }
         Id::User(_) => Err(E::not_found()),
@@ -690,6 +724,7 @@ async fn season_dto(app: &App, u: &User, show: &TitleRow, season: i64) -> R<Valu
         "ServerId": ids::server_id(app),
         "Id": Id::Season(show.id, season as i32).encode(),
         "Type": "Season",
+        "MediaType": "Unknown",
         "IsFolder": true,
         "IndexNumber": season,
         "SeriesId": series_id,
@@ -701,7 +736,7 @@ async fn season_dto(app: &App, u: &User, show: &TitleRow, season: i64) -> R<Valu
         "ParentBackdropItemId": series_id,
         "ParentBackdropImageTags": backdrop_tags(show.backdrop.as_deref()),
         "SeriesPrimaryImageTag": show.poster.as_deref().map(ids::image_tag),
-        "UserData": user_data_dto(total > 0 && seen >= total, 0.0, 0.0, false, Some((total - seen).max(0)), i64::from(total > 0 && seen >= total), None),
+        "UserData": user_data_dto(&Id::Season(show.id, season as i32).encode(), total > 0 && seen >= total, 0.0, 0.0, false, Some((total - seen).max(0)), i64::from(total > 0 && seen >= total), None),
     }))
 }
 
@@ -713,12 +748,13 @@ fn boxset_dto(app: &App, id: i64, name: &str, overview: &str, poster: Option<&st
         "Id": Id::BoxSet(id).encode(),
         "ParentId": Id::Virtual(VIRTUAL_BOXSETS).encode(),
         "Type": "BoxSet",
+        "MediaType": "Unknown",
         "IsFolder": true,
         "LocationType": "FileSystem",
         "Overview": overview,
         "ImageTags": image_tags(poster, None),
         "BackdropImageTags": backdrop_tags(backdrop),
-        "UserData": user_data_dto(false, 0.0, 0.0, false, None, 0, None),
+        "UserData": user_data_dto(&Id::BoxSet(id).encode(), false, 0.0, 0.0, false, None, 0, None),
     })
 }
 
@@ -735,16 +771,12 @@ fn playlist_dto(app: &App, id: i64, name: &str, updated: i64, music: bool) -> Va
         "DateCreated": iso_time(updated),
         "ImageTags": {},
         "BackdropImageTags": [],
-        "UserData": user_data_dto(false, 0.0, 0.0, false, None, 0, None),
+        "UserData": user_data_dto(&Id::Playlist(id).encode(), false, 0.0, 0.0, false, None, 0, None),
     })
 }
 
 async fn channel_dto(app: &App, u: &User, id: &str, num: i64, name: &str, logo: &str, genre: &str) -> R<Value> {
     let fav: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM favorites WHERE user_id = ? AND channel_id = ?)").bind(u.id).bind(id).fetch_one(&app.db).await?;
-    let t = now();
-    let prog: Option<(i64, i64, i64, String, String, String)> = sqlx::query_as(
-        "SELECT p.id, p.start, p.stop, p.title, p.sub, p.descr FROM programmes p JOIN channels c ON c.guide = p.ch WHERE c.id = ? AND p.start <= ? AND p.stop > ? ORDER BY p.start DESC LIMIT 1"
-    ).bind(id).bind(t).bind(t).fetch_optional(&app.db).await?;
     let mut v = json!({
         "Name": name,
         "ServerId": ids::server_id(app),
@@ -758,21 +790,9 @@ async fn channel_dto(app: &App, u: &User, id: &str, num: i64, name: &str, logo: 
         "Genres": if genre.is_empty() { json!([]) } else { json!([genre]) },
         "ImageTags": image_tags((!logo.is_empty()).then_some(logo), None),
         "BackdropImageTags": [],
-        "UserData": user_data_dto(false, 0.0, 0.0, fav, None, 0, None),
+        "UserData": user_data_dto(&Id::Channel(id.into()).encode(), false, 0.0, 0.0, fav, None, 0, None),
     });
-    if let Some((pid, start, stop, title, sub, descr)) = prog {
-        v["CurrentProgram"] = json!({
-            "Name": title,
-            "EpisodeTitle": sub,
-            "Overview": descr,
-            "Id": ids::named_guid("prog", &pid.to_string()),
-            "ChannelId": Id::Channel(id.into()).encode(),
-            "Type": "Program",
-            "StartDate": iso_time(start),
-            "EndDate": iso_time(stop),
-            "RunTimeTicks": secs_to_ticks((stop - start) as f64)
-        });
-    }
+    if let Some(program) = super::guide::current(app, id).await? { v["CurrentProgram"] = program; }
     Ok(v)
 }
 
@@ -790,7 +810,7 @@ fn recording_dto(app: &App, id: i64, title: &str, sub: &str, descr: &str, durati
         "RunTimeTicks": secs_to_ticks(duration),
         "ImageTags": image_tags(Some(&rec_art), None),
         "BackdropImageTags": [],
-        "UserData": user_data_dto(false, 0.0, duration, false, None, 0, None),
+        "UserData": user_data_dto(&Id::Recording(id).encode(), false, 0.0, duration, false, None, 0, None),
     })
 }
 
@@ -820,7 +840,8 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
     let exclude: HashSet<String> = p.list("excludeitemtypes").into_iter().map(|s| s.to_ascii_lowercase()).collect();
     let recursive = p.bool("recursive").unwrap_or(false);
     let search = p.get("searchterm").unwrap_or("").trim().to_string();
-    let genres: Vec<String> = p.list("genres");
+    let genres = p.list("genres");
+    let genre_ids = p.list("genreids").into_iter().map(|id| id.replace('-', "").to_ascii_lowercase()).collect::<HashSet<_>>();
     let years: Vec<i64> = p.list("years").into_iter().filter_map(|y| y.parse().ok()).collect();
     let filters: HashSet<String> = p.list("filters").into_iter().map(|s| s.to_ascii_lowercase()).collect();
     let is_favorite = p.bool("isfavorite").or_else(|| filters.contains("isfavorite").then_some(true));
@@ -837,6 +858,11 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
     let artist_ids: Vec<i64> = p.list("artistids").into_iter().chain(p.list("albumartistids")).filter_map(|s| match Id::decode(&s) { Some(Id::Artist(id)) => Some(id), _ => None }).collect();
     let album_ids: Vec<i64> = p.list("albumids").into_iter().filter_map(|s| match Id::decode(&s) { Some(Id::Album(id)) => Some(id), _ => None }).collect();
 
+    if !recursive && (types.is_empty() || types.contains("collectionfolder")) && search.is_empty()
+        && matches!(parent, Some(Id::Virtual(ROOT))) {
+        return Ok(view_page(views(app, u).await?, start_idx, limit));
+    }
+
     // Direct parent-specific children
     match &parent {
         Some(Id::Series(tid)) if !recursive && (types.is_empty() || types.contains("season")) => {
@@ -850,7 +876,7 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
             let Some(key) = key else { return Ok(json!({ "Items": [], "TotalRecordCount": 0, "StartIndex": 0 })); };
             let rows: Vec<TitleRow> = sqlx::query_as(&format!("{} WHERE t.set_key = ? AND {} ORDER BY t.year, t.sort", title_select(u), u.sees())).bind(key).fetch_all(&app.db).await?;
             let total = rows.len();
-            let items: Vec<Value> = rows.into_iter().skip(start_idx).take(limit).map(|r| title_dto(app, &r, false)).collect();
+            let items: Vec<Value> = rows.into_iter().skip(start_idx).take(limit).map(|r| title_dto(app, u, &r, false)).collect();
             return Ok(json!({ "Items": items, "TotalRecordCount": total, "StartIndex": start_idx }));
         }
         Some(Id::Playlist(pid)) => {
@@ -893,7 +919,12 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
             Some("show") => t == "series",
             Some("music") => if !album_ids.is_empty() || matches!(parent, Some(Id::Album(_))) { t == "audio" } else if !artist_ids.is_empty() || matches!(parent, Some(Id::Artist(_))) { t == "musicalbum" } else { t == "musicalbum" },
             Some("mixed") => t == "movie" || t == "series",
-            None => matches!(parent, Some(Id::Artist(_)) | Some(Id::Album(_))) || t == "movie" || t == "series",
+            None => match parent {
+                Some(Id::Artist(_)) => t == "musicalbum",
+                Some(Id::Album(_)) => t == "audio",
+                Some(Id::Series(_)) => t == "episode",
+                _ => t == "movie" || t == "series",
+            },
             _ => false,
         }
     };
@@ -920,7 +951,7 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
         let rows: Vec<TitleRow> = sqlx::query_as(&format!("{} WHERE {} AND {kind_cond}", title_select(&scoped_user), scoped_user.sees())).fetch_all(&app.db).await?;
         for r in rows {
             if !search.is_empty() && !matches_search(&r.title, &r.sort, &search) { continue; }
-            if !genres.is_empty() && !has_any_genre(&r.genres, &genres) { continue; }
+            if !matches_genres(&r.genres, &genres, &genre_ids) { continue; }
             if !years.is_empty() && !r.year.is_some_and(|y| years.contains(&y)) { continue; }
             let played = r.total > 0 && r.seen >= r.total;
             if let Some(f) = is_favorite && r.favorite != f { continue; }
@@ -934,7 +965,7 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
                 "runtime" => format!("{:010}", r.file_duration.unwrap_or(0.0) as i64),
                 _ => r.sort.clone(),
             };
-            all.push((sort_val, r.added, r.rating.unwrap_or(0.0), title_dto(app, &r, false)));
+            all.push((sort_val, r.added, r.rating.unwrap_or(0.0), title_dto(app, u, &r, false)));
         }
     }
 
@@ -949,7 +980,7 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
             if let Some(pl) = is_played && played != pl { continue; }
             if is_resumable && e.position.unwrap_or(0.0) <= 0.0 { continue; }
             let sk = format!("{:06}-{:06}-{}", e.season, e.number, e.name.to_lowercase());
-            all.push((sk, e.added, 0.0, episode_dto(app, &e)));
+            all.push((sk, e.added, 0.0, episode_dto(app, u, &e)));
         }
     }
 
@@ -986,7 +1017,7 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
         )).fetch_all(&app.db).await?;
         for a in rows {
             if !search.is_empty() && !matches_search(&a.title, &a.artist, &search) { continue; }
-            if !genres.is_empty() && !has_any_genre(&a.genres, &genres) { continue; }
+            if !matches_genres(&a.genres, &genres, &genre_ids) { continue; }
             if !years.is_empty() && !a.year.is_some_and(|y| years.contains(&y)) { continue; }
             if let Some(f) = is_favorite && a.liked != f { continue; }
             if let Some(sw) = &starts_with && !a.sort.starts_with(sw.as_str()) { continue; }
@@ -1023,7 +1054,7 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
         )).fetch_all(&app.db).await?;
         for t in rows {
             if !search.is_empty() && !matches_search(&t.title, &t.artist, &search) { continue; }
-            if !genres.is_empty() && !has_any_genre(&t.genres, &genres) { continue; }
+            if !matches_genres(&t.genres, &genres, &genre_ids) { continue; }
             if let Some(f) = is_favorite && t.liked != f { continue; }
             let sk = match sort_by.as_str() {
                 "datecreated" => format!("{:020}", t.added),
@@ -1031,7 +1062,7 @@ async fn run_items_query(app: &App, u: &User, p: &Params) -> R<Value> {
                 "indexnumber" | "parentindexnumber" | "sortname" if matches!(parent, Some(Id::Album(_))) || !album_ids.is_empty() => format!("{:04}-{:06}-{}", t.disc, t.number, t.sort),
                 _ => t.sort.clone(),
             };
-            all.push((sk, t.added, 0.0, track_dto(app, &t)));
+            all.push((sk, t.added, 0.0, track_dto(app, u, &t)));
         }
     }
 
@@ -1070,9 +1101,11 @@ fn matches_search(a: &str, b: &str, q: &str) -> bool {
     let q = q.to_ascii_lowercase();
     a.to_ascii_lowercase().contains(&q) || b.to_ascii_lowercase().contains(&q)
 }
-fn has_any_genre(json_genres: &str, want: &[String]) -> bool {
+fn matches_genres(json_genres: &str, want: &[String], genre_ids: &HashSet<String>) -> bool {
+    if want.is_empty() && genre_ids.is_empty() { return true; }
     let list: Vec<String> = serde_json::from_str(json_genres).unwrap_or_default();
-    want.iter().any(|w| list.iter().any(|g| g.eq_ignore_ascii_case(w)))
+    (want.is_empty() || want.iter().any(|w| list.iter().any(|g| g.eq_ignore_ascii_case(w))))
+        && (genre_ids.is_empty() || list.iter().any(|g| genre_ids.contains(&ids::named_guid("genre", g))))
 }
 
 /* ---------- Latest, Resume, NextUp, Seasons, Episodes ---------- */
@@ -1110,7 +1143,7 @@ async fn latest_inner(app: &App, u: &User, p: &Params) -> R<Value> {
         _ => "",
     };
     let rows: Vec<TitleRow> = sqlx::query_as(&format!("{} WHERE {} {kind_cond} ORDER BY t.added DESC, t.id DESC LIMIT {limit}", title_select(&scoped), scoped.sees())).fetch_all(&app.db).await?;
-    Ok(json!(rows.iter().map(|r| title_dto(app, r, false)).collect::<Vec<_>>()))
+    Ok(json!(rows.iter().map(|r| title_dto(app, u, r, false)).collect::<Vec<_>>()))
 }
 
 pub async fn resume_items(State(app): S, u: JfUser, RawQuery(raw): RawQuery) -> R<Json<Value>> {
@@ -1129,8 +1162,8 @@ async fn resume_inner(app: &App, u: &User, p: &Params) -> R<Value> {
         "{} WHERE {} AND p.position > 0 AND COALESCE(p.watched, 0) = 0 ORDER BY p.updated DESC LIMIT {limit}", ep_select(u), u.sees()
     )).fetch_all(&app.db).await?;
     let mut combined: Vec<(i64, Value)> = vec![];
-    for m in movies { combined.push((m.updated.unwrap_or(0), title_dto(app, &m, false))); }
-    for e in eps { combined.push((e.updated.unwrap_or(0), episode_dto(app, &e))); }
+    for m in movies { combined.push((m.updated.unwrap_or(0), title_dto(app, u, &m, false))); }
+    for e in eps { combined.push((e.updated.unwrap_or(0), episode_dto(app, u, &e))); }
     combined.sort_by(|a, b| b.0.cmp(&a.0));
     combined.truncate(limit);
     let total = combined.len();
@@ -1161,7 +1194,7 @@ pub async fn next_up(State(app): S, u: JfUser, RawQuery(raw): RawQuery) -> R<Jso
             Some((i, e)) if e.position.unwrap_or(0.0) > 0.0 && e.watched != Some(true) => eps.get(i),
             Some((i, _)) => eps[i + 1..].iter().find(|e| e.watched != Some(true)),
         };
-        if let Some(ep) = pick { items.push(episode_dto(&app, ep)); }
+        if let Some(ep) = pick { items.push(episode_dto(&app, &u.user, ep)); }
     }
     let total = items.len();
     Ok(Json(json!({ "Items": items, "TotalRecordCount": total, "StartIndex": 0 })))
@@ -1194,7 +1227,7 @@ async fn episodes_of_show(app: &App, u: &User, tid: i64, season: Option<i64>, st
     let extra = season.map(|s| format!("AND e.season = {s}")).unwrap_or_default();
     let rows: Vec<EpRow> = sqlx::query_as(&format!("{} WHERE e.title_id = ? AND {} {extra} ORDER BY e.season = 0, e.season, e.number", ep_select(u), u.sees())).bind(tid).fetch_all(&app.db).await?;
     let total = rows.len();
-    let items: Vec<Value> = rows.into_iter().skip(start).take(limit).map(|e| episode_dto(app, &e)).collect();
+    let items: Vec<Value> = rows.into_iter().skip(start).take(limit).map(|e| episode_dto(app, u, &e)).collect();
     Ok(json!({ "Items": items, "TotalRecordCount": total, "StartIndex": start }))
 }
 
@@ -1202,19 +1235,19 @@ async fn episodes_of_show(app: &App, u: &User, tid: i64, season: Option<i64>, st
 
 pub async fn similar_items(State(app): S, u: JfUser, Path(id): Path<String>, RawQuery(raw): RawQuery) -> R<Json<Value>> {
     let limit = Params::parse(raw.as_deref()).usize("limit").unwrap_or(12).min(50);
-    let Some(decoded) = Id::decode(&id) else { return Ok(Json(json!({ "Items": [], "TotalRecordCount": 0 }))); };
+    let Some(decoded) = Id::decode(&id) else { return Ok(Json(json!({ "Items": [], "TotalRecordCount": 0, "StartIndex": 0 }))); };
     match decoded {
         Id::Movie(tid) | Id::Series(tid) => {
             let cur: Option<(String, String, Option<i64>)> = sqlx::query_as("SELECT kind, genres, year FROM titles WHERE id = ?").bind(tid).fetch_optional(&app.db).await?;
-            let Some((kind, genres, year)) = cur else { return Ok(Json(json!({ "Items": [], "TotalRecordCount": 0 }))); };
+            let Some((kind, genres, year)) = cur else { return Ok(Json(json!({ "Items": [], "TotalRecordCount": 0, "StartIndex": 0 }))); };
             let rows: Vec<TitleRow> = sqlx::query_as(&format!(
                 "{} WHERE {} AND t.kind = ?1 AND t.id != ?2 \
                  ORDER BY (SELECT COUNT(*) FROM json_each(t.genres) a JOIN json_each(?3) b ON a.value = b.value) DESC, ABS(COALESCE(t.year, 0) - ?4) LIMIT {limit}", title_select(&u.user), u.user.sees()
             )).bind(kind).bind(tid).bind(genres).bind(year.unwrap_or(0)).fetch_all(&app.db).await?;
             let total = rows.len();
-            Ok(Json(json!({ "Items": rows.iter().map(|r| title_dto(&app, r, false)).collect::<Vec<_>>(), "TotalRecordCount": total })))
+            Ok(Json(json!({ "Items": rows.iter().map(|r| title_dto(&app, &u.user, r, false)).collect::<Vec<_>>(), "TotalRecordCount": total, "StartIndex": 0 })))
         }
-        _ => Ok(Json(json!({ "Items": [], "TotalRecordCount": 0 }))),
+        _ => Ok(Json(json!({ "Items": [], "TotalRecordCount": 0, "StartIndex": 0 }))),
     }
 }
 
@@ -1235,6 +1268,20 @@ pub async fn filters(State(app): S, u: JfUser) -> R<Json<Value>> {
     Ok(Json(json!({ "Genres": genres, "Tags": [], "OfficialRatings": ratings, "Years": years })))
 }
 
+pub async fn filters2(State(app): S, u: JfUser, RawQuery(raw): RawQuery) -> R<Json<Value>> {
+    let p = Params::parse(raw.as_deref());
+    let mut user = u.user;
+    if let Some(Id::Library(lid)) = p.get("parentid").and_then(Id::decode) {
+        if !user.may_open(lid) { return Err(E::not_found()); }
+        user = user.within(lid);
+    }
+    let names: Vec<String> = sqlx::query_scalar(&format!(
+        "SELECT DISTINCT g.value FROM titles t, json_each(t.genres) g WHERE {} ORDER BY g.value COLLATE NOCASE", user.sees()
+    )).fetch_all(&app.db).await?;
+    let genres: Vec<_> = names.iter().map(|g| json!({ "Name": g, "Id": ids::named_guid("genre", g) })).collect();
+    Ok(Json(json!({ "Genres": genres, "Tags": [], "AudioLanguages": [], "SubtitleLanguages": [] })))
+}
+
 pub async fn genres_list(State(app): S, u: JfUser, RawQuery(raw): RawQuery) -> R<Json<Value>> {
     let p = Params::parse(raw.as_deref());
     let start = p.usize("startindex").unwrap_or(0);
@@ -1246,6 +1293,7 @@ pub async fn genres_list(State(app): S, u: JfUser, RawQuery(raw): RawQuery) -> R
         "ServerId": ids::server_id(&app),
         "Id": ids::named_guid("genre", &g),
         "Type": "Genre",
+        "MediaType": "Unknown",
         "IsFolder": true,
         "ImageTags": {},
         "BackdropImageTags": []
@@ -1264,6 +1312,7 @@ pub async fn music_genres_list(State(app): S, u: JfUser, RawQuery(raw): RawQuery
         "ServerId": ids::server_id(&app),
         "Id": ids::named_guid("genre", &g),
         "Type": "MusicGenre",
+        "MediaType": "Unknown",
         "IsFolder": true,
         "ImageTags": {},
         "BackdropImageTags": []
@@ -1394,14 +1443,14 @@ pub async fn instant_mix(State(app): S, u: JfUser, Path(id): Path<String>, RawQu
          FROM tracks k JOIN albums a ON a.id = k.album_id JOIN music_artists m ON m.id = a.artist_id WHERE {cond} ORDER BY RANDOM() LIMIT {limit}", u.user.id, u.user.id
     )).fetch_all(&app.db).await?;
     let total = rows.len();
-    Ok(Json(json!({ "Items": rows.iter().map(|t| track_dto(&app, t)).collect::<Vec<_>>(), "TotalRecordCount": total, "StartIndex": 0 })))
+    Ok(Json(json!({ "Items": rows.iter().map(|t| track_dto(&app, &u.user, t)).collect::<Vec<_>>(), "TotalRecordCount": total, "StartIndex": 0 })))
 }
 
 pub async fn media_segments(State(app): S, u: JfUser, Path(id): Path<String>) -> R<Json<Value>> {
     let (file_id, probe_json): (i64, String) = match Id::decode(&id) {
         Some(Id::Movie(tid)) => sqlx::query_as(&format!("SELECT f.id, f.probe FROM files f JOIN titles t ON t.id = f.title_id WHERE t.id = ? AND f.episode_id IS NULL AND {} ORDER BY f.size DESC LIMIT 1", u.user.sees())).bind(tid).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?,
         Some(Id::Episode(eid)) => sqlx::query_as(&format!("SELECT f.id, f.probe FROM files f JOIN titles t ON t.id = f.title_id WHERE f.episode_id = ? AND {} ORDER BY f.size DESC LIMIT 1", u.user.sees())).bind(eid).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?,
-        _ => return Ok(Json(json!({ "Items": [], "TotalRecordCount": 0 }))),
+        _ => return Ok(Json(json!({ "Items": [], "TotalRecordCount": 0, "StartIndex": 0 }))),
     };
     let probe: Probe = serde_json::from_str(&probe_json).unwrap_or_default();
     let marks = crate::marks::of(&app, file_id, &probe).await;
@@ -1422,7 +1471,7 @@ pub async fn media_segments(State(app): S, u: JfUser, Path(id): Path<String>) ->
         })
     }).collect();
     let total = items.len();
-    Ok(Json(json!({ "Items": items, "TotalRecordCount": total })))
+    Ok(Json(json!({ "Items": items, "TotalRecordCount": total, "StartIndex": 0 })))
 }
 
 /* ---------- Live TV ---------- */
@@ -1430,6 +1479,11 @@ pub async fn media_segments(State(app): S, u: JfUser, Path(id): Path<String>) ->
 pub async fn livetv_info(State(app): S, u: JfUser) -> R<Json<Value>> {
     let enabled = u.user.live().is_ok() && sqlx::query_scalar::<_, i64>("SELECT EXISTS(SELECT 1 FROM channels WHERE stale = 0)").fetch_one(&app.db).await? == 1;
     Ok(Json(json!({ "IsEnabled": enabled, "EnabledUsers": [Id::User(u.user.id).encode()], "Services": [] })))
+}
+
+pub async fn live_item(State(app): S, u: JfUser, Path(id): Path<String>) -> R<Json<Value>> {
+    if !matches!(Id::decode(&id), Some(Id::Channel(_) | Id::Program(..) | Id::Recording(_))) { return Err(E::not_found()); }
+    Ok(Json(fetch_single_item(&app, &u.user, &id, false).await?))
 }
 
 pub async fn livetv_channels(State(app): S, u: JfUser, RawQuery(raw): RawQuery) -> R<Json<Value>> {
@@ -1463,8 +1517,7 @@ pub async fn livetv_recordings(State(app): S, u: JfUser) -> R<Json<Value>> {
 /* ---------- UserData (Played / Favorite) ---------- */
 
 pub async fn get_userdata(State(app): S, u: JfUser, Path((_uid, id)): Path<(String, String)>) -> R<Json<Value>> {
-    let item = fetch_single_item(&app, &u.user, &id, false).await?;
-    Ok(Json(item["UserData"].clone()))
+    read_data(&app, &u.user, &id).await
 }
 
 pub async fn mark_played(State(app): S, u: JfUser, Path((_uid, id)): Path<(String, String)>) -> R<Json<Value>> {
@@ -1480,28 +1533,6 @@ pub async fn mark_unplayed_short(State(app): S, u: JfUser, Path(id): Path<String
     set_played(&app, &u.user, &id, false).await
 }
 
-async fn set_played(app: &App, u: &User, raw_id: &str, watched: bool) -> R<Json<Value>> {
-    let (kind, ids): (&str, Vec<i64>) = match Id::decode(raw_id) {
-        Some(Id::Movie(id)) => ("movie", vec![id]),
-        Some(Id::Episode(id)) => ("episode", vec![id]),
-        Some(Id::Series(tid)) => ("episode", sqlx::query_scalar("SELECT id FROM episodes WHERE title_id = ? AND season > 0").bind(tid).fetch_all(&app.db).await?),
-        Some(Id::Season(tid, sn)) => ("episode", sqlx::query_scalar("SELECT id FROM episodes WHERE title_id = ? AND season = ?").bind(tid).bind(sn).fetch_all(&app.db).await?),
-        _ => return Err(E::not_found()),
-    };
-    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
-    for id in ids {
-        if watched {
-            sqlx::query("INSERT INTO progress (user_id, kind, item_id, position, watched, updated) VALUES (?,?,?,0,1,?) ON CONFLICT DO UPDATE SET position = 0, watched = 1, updated = excluded.updated")
-                .bind(u.id).bind(kind).bind(id).bind(now()).execute(&mut *tx).await?;
-        } else {
-            sqlx::query("DELETE FROM progress WHERE user_id = ? AND kind = ? AND item_id = ?").bind(u.id).bind(kind).bind(id).execute(&mut *tx).await?;
-        }
-    }
-    tx.commit().await?;
-    let item = fetch_single_item(app, u, raw_id, false).await?;
-    Ok(Json(item["UserData"].clone()))
-}
-
 pub async fn mark_favorite(State(app): S, u: JfUser, Path((_uid, id)): Path<(String, String)>) -> R<Json<Value>> {
     set_favorite(&app, &u.user, &id, true).await
 }
@@ -1515,32 +1546,109 @@ pub async fn unmark_favorite_short(State(app): S, u: JfUser, Path(id): Path<Stri
     set_favorite(&app, &u.user, &id, false).await
 }
 
-async fn set_favorite(app: &App, u: &User, raw_id: &str, fav: bool) -> R<Json<Value>> {
-    match Id::decode(raw_id) {
-        Some(Id::Movie(tid) | Id::Series(tid)) => {
-            if fav { sqlx::query("INSERT OR IGNORE INTO mylist VALUES (?,?,?)").bind(u.id).bind(tid).bind(now()).execute(&app.db).await?; }
-            else { sqlx::query("DELETE FROM mylist WHERE user_id = ? AND title_id = ?").bind(u.id).bind(tid).execute(&app.db).await?; }
-        }
-        Some(Id::Artist(id)) => toggle_heart(app, u.id, "artist", id, fav).await?,
-        Some(Id::Album(id)) => toggle_heart(app, u.id, "album", id, fav).await?,
-        Some(Id::Track(id)) => toggle_heart(app, u.id, "track", id, fav).await?,
-        Some(Id::Channel(ch)) => {
-            let full: Option<String> = sqlx::query_scalar("SELECT id FROM channels WHERE id LIKE ? AND stale = 0 LIMIT 1").bind(format!("{ch}%")).fetch_optional(&app.db).await?;
-            if let Some(cid) = full {
-                if fav { sqlx::query("INSERT OR IGNORE INTO favorites VALUES (?,?,?)").bind(u.id).bind(cid).bind(now()).execute(&app.db).await?; }
-                else { sqlx::query("DELETE FROM favorites WHERE user_id = ? AND channel_id = ?").bind(u.id).bind(cid).execute(&app.db).await?; }
-            }
-        }
-        _ => return Err(E::not_found()),
-    }
-    let item = fetch_single_item(app, u, raw_id, false).await?;
-    Ok(Json(item["UserData"].clone()))
+#[derive(Default, serde::Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct UserUpdate {
+    #[serde(alias = "played")]
+    played: Option<bool>,
+    #[serde(alias = "playbackPositionTicks")]
+    playback_position_ticks: Option<i64>,
+    #[serde(alias = "isFavorite")]
+    is_favorite: Option<bool>,
+    #[serde(alias = "likes")]
+    likes: Option<bool>,
 }
 
-async fn toggle_heart(app: &App, uid: i64, kind: &str, id: i64, fav: bool) -> R<()> {
-    if fav { sqlx::query("INSERT OR IGNORE INTO hearts VALUES (?,?,?,?)").bind(uid).bind(kind).bind(id).bind(now()).execute(&app.db).await?; }
-    else { sqlx::query("DELETE FROM hearts WHERE user_id = ? AND kind = ? AND item_id = ?").bind(uid).bind(kind).bind(id).execute(&app.db).await?; }
-    Ok(())
+pub async fn user_data(State(app): S, u: JfUser, Path(id): Path<String>) -> R<Json<Value>> {
+    read_data(&app, &u.user, &id).await
+}
+
+async fn read_data(app: &App, u: &User, id: &str) -> R<Json<Value>> {
+    let mut item = fetch_single_item(app, u, id, false).await?;
+    if !item["UserData"].is_object() { return Err(E::not_found()); }
+    Ok(Json(item["UserData"].take()))
+}
+
+pub async fn update_user_data(State(app): S, u: JfUser, Path(id): Path<String>, Json(update): Json<UserUpdate>) -> R<Json<Value>> {
+    apply_update(&app, &u.user, &id, update, false).await
+}
+
+pub async fn rating(State(app): S, u: JfUser, Path(id): Path<String>, RawQuery(raw): RawQuery) -> R<Json<Value>> {
+    let likes = Params::parse(raw.as_deref()).bool("likes").ok_or_else(|| E::bad("Missing likes."))?;
+    apply_update(&app, &u.user, &id, UserUpdate { likes: Some(likes), ..Default::default() }, false).await
+}
+
+pub async fn clear_rating(State(app): S, u: JfUser, Path(id): Path<String>) -> R<Json<Value>> {
+    apply_update(&app, &u.user, &id, UserUpdate::default(), true).await
+}
+
+async fn set_played(app: &App, u: &User, id: &str, played: bool) -> R<Json<Value>> {
+    apply_update(app, u, id, UserUpdate { played: Some(played), ..Default::default() }, false).await
+}
+
+async fn set_favorite(app: &App, u: &User, id: &str, fav: bool) -> R<Json<Value>> {
+    apply_update(app, u, id, UserUpdate { is_favorite: Some(fav), ..Default::default() }, false).await
+}
+
+// Validate visibility before writing, and apply combined client edits atomically.
+async fn apply_update(app: &App, u: &User, raw: &str, update: UserUpdate, clear_rating: bool) -> R<Json<Value>> {
+    let item = fetch_single_item(app, u, raw, false).await?;
+    let id = Id::decode(raw).ok_or_else(E::not_found)?;
+    if item["Id"] != id.encode() { return Err(E::not_found()); }
+    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
+    let video = matches!(id, Id::Movie(_) | Id::Episode(_));
+    if update.played.is_some() || (video && update.playback_position_ticks.is_some()) {
+        let (kind, ids): (&str, Vec<i64>) = match id {
+            Id::Movie(id) => ("movie", vec![id]),
+            Id::Episode(id) => ("episode", vec![id]),
+            Id::Series(tid) => ("episode", sqlx::query_scalar("SELECT id FROM episodes WHERE title_id = ? AND season > 0").bind(tid).fetch_all(&mut *tx).await?),
+            Id::Season(tid, sn) => ("episode", sqlx::query_scalar("SELECT id FROM episodes WHERE title_id = ? AND season = ?").bind(tid).bind(sn).fetch_all(&mut *tx).await?),
+            _ => return Err(E::not_found()),
+        };
+        let watched = update.played.unwrap_or(item["UserData"]["Played"] == true);
+        let position = if watched || !video { 0.0 }
+            else { ids::ticks_to_secs(update.playback_position_ticks.unwrap_or(0)) };
+        let duration = if video { ids::ticks_to_secs(item["RunTimeTicks"].as_i64().unwrap_or(0)) } else { 0.0 };
+        for key in ids {
+            if !watched && position == 0.0 {
+                sqlx::query("DELETE FROM progress WHERE user_id = ? AND kind = ? AND item_id = ?")
+                    .bind(u.id).bind(kind).bind(key).execute(&mut *tx).await?;
+            } else {
+                sqlx::query("INSERT INTO progress (user_id, kind, item_id, position, duration, watched, updated) VALUES (?,?,?,?,?,?,?)
+                    ON CONFLICT DO UPDATE SET position = excluded.position, duration = excluded.duration, watched = excluded.watched, updated = excluded.updated")
+                    .bind(u.id).bind(kind).bind(key).bind(position).bind(duration).bind(watched).bind(now()).execute(&mut *tx).await?;
+            }
+        }
+    }
+    if update.likes.is_some() || clear_rating {
+        let (Id::Movie(tid) | Id::Series(tid)) = id else { return Err(E::not_found()); };
+        if let Some(up) = update.likes {
+            sqlx::query("INSERT INTO thumbs VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET up = excluded.up, at = excluded.at")
+                .bind(u.id).bind(tid).bind(up).bind(now()).execute(&mut *tx).await?;
+        } else {
+            sqlx::query("DELETE FROM thumbs WHERE user_id = ? AND title_id = ?").bind(u.id).bind(tid).execute(&mut *tx).await?;
+        }
+    }
+    if let Some(fav) = update.is_favorite {
+        match id {
+            Id::Movie(tid) | Id::Series(tid) => {
+                if fav { sqlx::query("INSERT OR IGNORE INTO mylist VALUES (?,?,?)").bind(u.id).bind(tid).bind(now()).execute(&mut *tx).await?; }
+                else { sqlx::query("DELETE FROM mylist WHERE user_id = ? AND title_id = ?").bind(u.id).bind(tid).execute(&mut *tx).await?; }
+            }
+            Id::Artist(key) | Id::Album(key) | Id::Track(key) => {
+                let kind = match id { Id::Artist(_) => "artist", Id::Album(_) => "album", _ => "track" };
+                if fav { sqlx::query("INSERT OR IGNORE INTO hearts VALUES (?,?,?,?)").bind(u.id).bind(kind).bind(key).bind(now()).execute(&mut *tx).await?; }
+                else { sqlx::query("DELETE FROM hearts WHERE user_id = ? AND kind = ? AND item_id = ?").bind(u.id).bind(kind).bind(key).execute(&mut *tx).await?; }
+            }
+            Id::Channel(cid) => {
+                if fav { sqlx::query("INSERT OR IGNORE INTO favorites VALUES (?,?,?)").bind(u.id).bind(cid).bind(now()).execute(&mut *tx).await?; }
+                else { sqlx::query("DELETE FROM favorites WHERE user_id = ? AND channel_id = ?").bind(u.id).bind(cid).execute(&mut *tx).await?; }
+            }
+            _ => return Err(E::not_found()),
+        }
+    }
+    tx.commit().await?;
+    read_data(app, u, raw).await
 }
 
 pub async fn create_playlist(State(app): S, u: JfUser, RawQuery(raw): RawQuery, body: Option<Json<Value>>) -> R<Json<Value>> {

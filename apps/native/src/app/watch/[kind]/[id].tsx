@@ -6,18 +6,19 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { clock, SKIP_NAMES, useAct, useApi, useMe, usePlayback, useQuiet, useTogether, type PlayKind } from '@mako/core';
+import { Epg, useAir, clock, SKIP_NAMES, useAct, useApi, useMe, usePlayback, useQuiet, useTogether, type PlayKind } from '@mako/core';
 import { createPlayer } from '../../../engine.ts';
 import { Episodes, Still } from '../../../episodes.tsx';
 import { Big, Btn, Icon, st, T, Tap, toast, TV } from '../../../kit.tsx';
 import { onStage } from '../../../link.tsx';
-import { Captions, Now, Options, Screen, State, StreamDetails, stride, Subtitles, Touch, Track, UpNext, useAwake, useBackground, useFill, useLooking, useRemote, useSideways, useStreamDetails } from '../../../player.tsx';
+import { AirTrack, Captions, Now, Options, Screen, State, StreamDetails, stride, Subtitles, Touch, Track, UpNext, useAwake, useBackground, useFill, useLooking, useRemote, useSideways, useStreamDetails } from '../../../player.tsx';
 import { prefs } from '../../../store.ts';
 
 export default function Watch() {
   const { kind, id, from, with: code, queue, seed } = useLocalSearchParams<{ kind: PlayKind; id: string; from?: string; with?: string; queue?: string; seed?: string }>(), api = useApi(), act = useAct(), [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), x = s.session, { height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails(), [fill] = useFill();
   const [menu, setMenu] = useState<'subs' | 'options' | 'episodes' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), together = useRef(false), looking = useLooking(p, together.current), look = looking.look, wake = useAwake(!!menu || scrub || look !== null || s.status === 'paused' && (TV || !details[0]) || s.status === 'ended' || s.status === 'error', TV ? 4500 : 3500);
-  const open = () => { void p.open({ kind, id: kind === 'extra' ? id : Number(id), queue, seed: Number(seed) || undefined }, from === undefined ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
+  const [epg] = useState(() => new Epg(api)), air = useAir(p, epg, 0, look);
+  const open = () => { void p.open({ kind, id: kind === 'extra' || kind === 'channel' ? id : Number(id), queue, seed: Number(seed) || undefined }, from === undefined ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
   const group = useTogether(p, code, {
     go: (k, i) => { if (k !== here.current.kind || String(i) !== here.current.id) router.setParams({ kind: k, id: String(i) }); },
     enter: (c) => router.setParams({ with: c }), gone: (text) => { toast(text); if (!p.state.item) open(); router.setParams({ with: undefined }); },
@@ -55,7 +56,10 @@ export default function Watch() {
       <View style={[st.row, { position: 'absolute', top: TV ? 28 : safe.top + 12, left: TV ? 48 : safe.left + 16, right: TV ? 48 : safe.right + 16, gap: 12 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<View style={{ flex: 1 }}><T w={700} s={TV ? 22 : 17} numberOfLines={1}>{x?.title}</T>{!!x?.subtitle && <T s={14} c="#dfe5f2" numberOfLines={1}>{x.subtitle}</T>}</View>{group.people.length > 1 && <View style={[st.row, { gap: 7, maxWidth: '40%' }]}><Icon n="people" size={18} /><T w={600} s={14} numberOfLines={1} style={{ flexShrink: 1 }}>{group.people.join(', ')}</T></View>}</View>
       {!TV && s.status !== 'loading' && s.seeking === null && <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 44 }]}><Big n="back10" label="Back 10 seconds" go={() => { p.skip(-10); wake.poke(); }} /><Big n={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} size={44} go={() => { p.toggle(); wake.poke(); }} /><Big n="forward30" label="Forward 30 seconds" go={() => { p.skip(30); wake.poke(); }} /></View>}
       <View style={{ position: 'absolute', bottom: TV ? 26 : safe.bottom + 10, left: TV ? 48 : safe.left + 18, right: TV ? 48 : safe.right + 18, gap: TV ? 12 : 4 }}>
-        <View style={[st.row, { gap: 14 }]}><Now player={player} look={look} /><Track first={!offer && !skip} spot={look} go={look === null ? undefined : () => { looking.go(); wake.poke(); }} player={player} focus={setOnBar} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>
+        {air ? <View style={[st.row, { gap: 12 }]}>
+          <View style={{ flex: 1 }}>{TV ? <Tap first accessibilityLabel="Position on the channel" onFocus={() => setOnBar(true)} onBlur={() => setOnBar(false)} onPress={() => look !== null ? looking.go() : p.toggle()}><AirTrack player={player} air={air} hold={setScrub} looking={look !== null} lit={onBar} /></Tap> : <AirTrack player={player} air={air} hold={setScrub} />}</View>
+          <Btn quiet label={air.behind ? `${clock(air.behind)} behind live` : 'Live'} onPress={() => p.goLive()} />
+        </View> : <View style={[st.row, { gap: 14 }]}><Now player={player} look={look} /><Track first={!offer && !skip} spot={look} go={look === null ? undefined : () => { looking.go(); wake.poke(); }} player={player} focus={setOnBar} hold={setScrub} /><T w={600} s={14} soft>{clock(s.duration)}</T></View>}
         <TVFocusGuideView autoFocus style={[st.row, { gap: 8 }]}>
           {TV && <><Btn icon={playing ? 'pause' : 'play'} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => p.toggle()} onFocus={wake.poke} style={{ width: 44 }} /></>}<View style={{ flex: 1 }} />
           {show && <Btn quiet={!TV} icon="episodes" label="Episodes" onPress={() => { p.stir(); setMenu('episodes'); }} onFocus={wake.poke} />}{next && <Btn quiet={!TV} icon="next" label="Next" onPress={playNext} onFocus={wake.poke} />}{!!x && (x.subs.length > 0 || finds) && <Btn quiet={!TV} icon="captions" label="Subtitles" on={!!s.subtitle} onPress={() => setMenu('subs')} onFocus={wake.poke} />}<Btn quiet={!TV} icon="sliders" label="Options" onPress={() => setMenu('options')} onFocus={wake.poke} />
@@ -68,6 +72,6 @@ export default function Watch() {
     {skip && !offer && <Btn key={`${skip.kind}${skip.start}`} first main big label={SKIP_NAMES[skip.kind]} onPress={() => p.seek(skip.end)} style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 130 : 40 }} />}
     {s.asking && next && <Still p={p} next={next} go={playNext} stop={() => router.back()} />}
     {offer && next && !s.asking && <View style={{ position: 'absolute', right: TV ? 48 : safe.right + 20, bottom: wake.awake ? 124 : 32 }}><UpNext player={player} next={next} auto={auto} go={playNext} stay={() => setStay(true)} ended={s.status === 'ended'} /></View>}
-    {show > 0 && <Episodes show={show} now={Number(id)} open={menu === 'episodes'} onClose={() => { setMenu(null); wake.poke(); }} play={playOne} />}<Subtitles player={player} finds={finds} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} group={kind === 'movie' || kind === 'episode' ? group : undefined} leave={() => router.setParams({ with: undefined })} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
+    {show > 0 && <Episodes show={show} now={Number(id)} open={menu === 'episodes'} onClose={() => { setMenu(null); wake.poke(); }} play={playOne} />}<Subtitles player={player} finds={finds} open={menu === 'subs'} onClose={() => { setMenu(null); wake.poke(); }} /><Options player={player} group={kind !== 'extra' ? group : undefined} leave={() => router.setParams({ with: undefined })} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={menu === 'options'} onClose={() => { setMenu(null); wake.poke(); }} />
   </View>;
 }

@@ -1,14 +1,16 @@
 //! Jellyfin authentication, authorization header parsing, system info, and user DTOs.
 use std::sync::Arc;
 
-use axum::{Json, extract::{FromRequestParts, Path, State}, http::{HeaderMap, StatusCode, header, request::Parts}, response::IntoResponse};
+use axum::{Json, extract::{FromRequestParts, Path, RawQuery, State}, http::{HeaderMap, StatusCode, header, request::Parts}, response::IntoResponse};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{app::{App, E, R, S}, auth::{self, Origin, User}};
+use super::items::Params;
 use super::ids::{self, Id};
 
-pub const JF_VERSION: &str = "10.10.7";
+/// Compatibility target for client APIs, from Jellyfin's stable OpenAPI spec.
+pub const JF_VERSION: &str = "12.4.0";
 pub const JF_PRODUCT: &str = "Jellyfin Server";
 
 /// Parsed `MediaBrowser` / `Emby` authorization header metadata.
@@ -23,14 +25,15 @@ pub struct ClientInfo {
 
 pub fn parse_auth_header(h: &HeaderMap) -> ClientInfo {
     let mut info = ClientInfo::default();
-    let raw = h.get("x-emby-authorization")
+    let raw = h.get(header::AUTHORIZATION)
+        .filter(|v| v.to_str().is_ok_and(|s| s.to_ascii_lowercase().starts_with("mediabrowser ")))
+        .or_else(|| h.get("x-emby-authorization"))
         .or_else(|| h.get(header::AUTHORIZATION))
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let rest = raw.trim()
-        .strip_prefix("MediaBrowser").or_else(|| raw.trim().strip_prefix("Emby"))
-        .or_else(|| raw.trim().strip_prefix("mediabrowser")).or_else(|| raw.trim().strip_prefix("emby"))
-        .unwrap_or(raw).trim();
+    let rest = raw.trim().split_once(char::is_whitespace)
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("MediaBrowser") || scheme.eq_ignore_ascii_case("Emby"))
+        .map_or(raw, |(_, rest)| rest).trim();
     // Parse comma-separated Key="Value" or Key=Value pairs.
     let mut s = rest;
     while !s.is_empty() {
@@ -133,6 +136,41 @@ impl FromRequestParts<Arc<App>> for JfUserOpt {
 pub fn user_dto(app: &App, u: &User) -> Value {
     let uid = Id::User(u.id).encode();
     let sid = ids::server_id(app);
+    let policy = json!({
+        "IsAdministrator": u.admin,
+        "IsHidden": false,
+        "IsDisabled": u.paused,
+        "EnableCollectionManagement": false,
+        "EnableSubtitleManagement": false,
+        "EnableLyricManagement": false,
+        "EnablePublicSharing": false,
+        "LoginAttemptsBeforeLockout": 0,
+        "RemoteClientBitrateLimit": i64::from(app.settings().remote_kbps) * 1000,
+        "EnableUserPreferenceAccess": true,
+        "EnableRemoteControlOfOtherUsers": false,
+        "EnableSharedDeviceControl": false,
+        "EnableRemoteAccess": u.remote || u.admin,
+        "EnableLiveTvManagement": false,
+        "EnableLiveTvAccess": u.live || u.admin,
+        "EnableMediaPlayback": true,
+        "EnableAudioPlaybackTranscoding": true,
+        "EnableVideoPlaybackTranscoding": true,
+        "EnablePlaybackRemuxing": true,
+        "ForceRemoteSourceTranscoding": false,
+        "EnableContentDeletion": false,
+        "EnableContentDownloading": u.download || u.admin,
+        "EnableSyncTranscoding": false,
+        "EnableMediaConversion": false,
+        "EnableAllDevices": true,
+        "EnableAllChannels": true,
+        "EnableAllFolders": u.admin || u.libraries.is_none(),
+        "EnabledFolders": u.libs().unwrap_or_default().into_iter().map(|id| Id::Library(id).encode()).collect::<Vec<_>>(),
+        "InvalidLoginAttemptCount": 0,
+        "MaxActiveSessions": u.streams,
+        "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider",
+        "PasswordResetProviderId": "Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider",
+        "SyncPlayAccess": "CreateAndJoinGroups"
+    });
     let mut v = json!({
         "Name": u.name,
         "ServerId": sid,
@@ -157,35 +195,7 @@ pub fn user_dto(app: &App, u: &User) -> Value {
             "RememberSubtitleSelections": true,
             "EnableNextEpisodeAutoPlay": true
         },
-        "Policy": {
-            "IsAdministrator": u.admin,
-            "IsHidden": false,
-            "IsDisabled": u.paused,
-            "EnableUserPreferenceAccess": true,
-            "EnableRemoteControlOfOtherUsers": false,
-            "EnableSharedDeviceControl": false,
-            "EnableRemoteAccess": u.remote || u.admin,
-            "EnableLiveTvManagement": u.admin,
-            "EnableLiveTvAccess": u.live || u.admin,
-            "EnableMediaPlayback": true,
-            "EnableAudioPlaybackTranscoding": true,
-            "EnableVideoPlaybackTranscoding": true,
-            "EnablePlaybackRemuxing": true,
-            "ForceRemoteSourceTranscoding": false,
-            "EnableContentDeletion": false,
-            "EnableContentDownloading": u.download || u.admin,
-            "EnableSyncTranscoding": false,
-            "EnableMediaConversion": false,
-            "EnableAllDevices": true,
-            "EnableAllChannels": true,
-            "EnableAllFolders": u.admin || u.libraries.is_none(),
-            "EnabledFolders": u.libs().unwrap_or_default().into_iter().map(|id| Id::Library(id).encode()).collect::<Vec<_>>(),
-            "InvalidLoginAttemptCount": 0,
-            "MaxActiveSessions": u.streams,
-            "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider",
-            "PasswordResetProviderId": "Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider",
-            "SyncPlayAccess": "None"
-        }
+        "Policy": policy
     });
     if u.face.starts_with("photo:") {
         v["PrimaryImageTag"] = json!(ids::image_tag(&u.face));
@@ -193,12 +203,18 @@ pub fn user_dto(app: &App, u: &User) -> Value {
     v
 }
 
-pub fn session_dto(app: &App, u: &User, c: &ClientInfo, from: Origin) -> Value {
+pub(super) fn default_play_state() -> Value {
+    json!({"CanSeek":true, "IsPaused":false, "IsMuted":false, "PlaybackOrder":"Default", "RepeatMode":"RepeatNone"})
+}
+
+pub(super) fn session_dto(app: &App, u: &User, c: &ClientInfo, from: Origin, id: &str) -> Value {
     let device_name = if !c.device.is_empty() { c.device.clone() } else { u.device.clone() };
     let client_name = if !c.client.is_empty() { c.client.clone() } else { "Jellyfin Client".into() };
     let device_id = if !c.device_id.is_empty() { c.device_id.clone() } else { format!("mako-session-{}", u.session) };
     json!({
-        "Id": format!("mako-session-{}", u.session),
+        "Id": id,
+        "AdditionalUsers": [],
+        "NowPlayingQueue": [],
         "UserId": Id::User(u.id).encode(),
         "UserName": u.name,
         "Client": client_name,
@@ -215,12 +231,7 @@ pub fn session_dto(app: &App, u: &User, c: &ClientInfo, from: Origin) -> Value {
         "RemoteEndPoint": from.ip.to_string(),
         "PlayableMediaTypes": ["Audio", "Video"],
         "SupportedCommands": [],
-        "PlayState": {
-            "CanSeek": true,
-            "IsPaused": false,
-            "IsMuted": false,
-            "RepeatMode": "RepeatNone"
-        }
+        "PlayState": default_play_state()
     })
 }
 
@@ -229,7 +240,7 @@ pub fn session_dto(app: &App, u: &User, c: &ClientInfo, from: Origin) -> Value {
 pub fn local_address(app: &App) -> String {
     let s = app.settings();
     let host = crate::remote::lan_ip().map(|i| i.to_string()).unwrap_or_else(|| "127.0.0.1".into());
-    if s.jellyfin_port > 0 {
+    if s.jellyfin_port > 0 && app.jellyfin.error().is_none() {
         format!("http://{host}:{}", s.jellyfin_port)
     } else {
         format!("http://{host}:{}/jellyfin", app.cfg.port)
@@ -263,7 +274,7 @@ pub async fn system_info(State(app): S, _u: JfUser) -> Json<Value> {
         "HasPendingRestart": false,
         "IsShuttingDown": false,
         "SupportsLibraryMonitor": true,
-        "WebSocketPortNumber": if s.jellyfin_port > 0 { s.jellyfin_port } else { app.cfg.port },
+        "WebSocketPortNumber": if s.jellyfin_port > 0 && app.jellyfin.error().is_none() { s.jellyfin_port } else { app.cfg.port },
         "CanSelfRestart": false,
         "CanLaunchWebBrowser": false,
         "HasUpdateAvailable": false,
@@ -272,7 +283,13 @@ pub async fn system_info(State(app): S, _u: JfUser) -> Json<Value> {
     }))
 }
 
-pub async fn system_ping() -> Json<Value> { Json(json!(JF_PRODUCT)) }
+pub async fn system_ping(headers: HeaderMap) -> axum::response::Response {
+    if headers.get(header::ACCEPT).and_then(|h| h.to_str().ok()).is_some_and(|h| h.contains("application/json")) {
+        Json(JF_PRODUCT).into_response()
+    } else {
+        JF_PRODUCT.into_response()
+    }
+}
 pub async fn health() -> &'static str { "Healthy" }
 pub async fn system_endpoint(from: Origin) -> Json<Value> {
     Json(json!({ "IsLocal": from.local, "IsInNetwork": from.local }))
@@ -281,11 +298,55 @@ pub async fn branding() -> Json<Value> {
     Json(json!({ "LoginDisclaimer": "", "CustomCss": "", "SplashscreenEnabled": false }))
 }
 pub async fn branding_css() -> &'static str { "" }
-pub async fn quick_connect_enabled() -> Json<Value> { Json(json!(false)) }
-pub async fn display_prefs(Path(id): Path<String>) -> Json<Value> {
-    Json(json!({ "Id": id, "SortBy": "SortName", "SortOrder": "Ascending", "CustomPrefs": {} }))
+pub async fn quick_connect_enabled() -> Json<bool> { Json(true) }
+
+fn quick_result(c: &ClientInfo, code: &str, secret: &str, created: i64, authorized: bool) -> Json<Value> {
+    Json(json!({ "Authenticated": authorized, "Secret": secret, "Code": code,
+        "DeviceId": c.device_id, "DeviceName": c.device, "AppName": c.client,
+        "AppVersion": c.version, "DateAdded": ids::iso_time(created) }))
 }
-pub async fn ok_no_content() -> StatusCode { StatusCode::NO_CONTENT }
+
+pub async fn initiate(State(app): S, from: Origin, headers: HeaderMap) -> R<Json<Value>> {
+    let mut client = parse_auth_header(&headers);
+    client.token = None;
+    let (code, secret, created) = auth::begin_link(&app, from, device(&client), Some(client.clone()))?;
+    Ok(quick_result(&client, &code, &secret, created, false))
+}
+
+pub async fn connect(State(app): S, RawQuery(raw): RawQuery) -> R<Json<Value>> {
+    let params = Params::parse(raw.as_deref());
+    let secret = params.get("secret").ok_or_else(E::not_found)?;
+    let (client, code, created, user) = auth::quick_link(&app, secret, false)?;
+    Ok(quick_result(&client, &code, secret, created, user.is_some()))
+}
+
+pub async fn authorize(State(app): S, u: JfUser, RawQuery(raw): RawQuery) -> R<Json<bool>> {
+    let p = Params::parse(raw.as_deref());
+    if let Some(uid) = p.get("userid") && Id::decode(uid) != Some(Id::User(u.user.id)) {
+        return Err(E::denied("Only your own account can approve this sign-in."));
+    }
+    match auth::approve_link(&app, &u.user, p.get("code").unwrap_or_default(), true) {
+        Ok(_) => Ok(Json(true)),
+        Err(E(StatusCode::BAD_REQUEST, _)) => Ok(Json(false)),
+        Err(e) => Err(e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct QuickSecret { #[serde(alias = "Secret")] secret: String }
+
+pub async fn exchange(State(app): S, from: Origin, Json(b): Json<QuickSecret>) -> R<Json<Value>> {
+    let (client, _, _, user) = auth::quick_link(&app, &b.secret, true)?;
+    let uid = user.ok_or_else(|| E(StatusCode::UNAUTHORIZED, "Approval is pending.".into()))?;
+    sign_in(&app, uid, client, from).await
+}
+
+pub async fn display_prefs(_u: JfUser, Path(id): Path<String>) -> Json<Value> {
+    Json(json!({ "Id": id, "SortBy": "SortName", "SortOrder": "Ascending", "CustomPrefs": {},
+        "RememberIndexing": false, "RememberSorting": false, "PrimaryImageHeight": 250, "PrimaryImageWidth": 250,
+        "ScrollDirection": "Vertical", "ShowBackdrop": true, "ShowSidebar": false }))
+}
+pub async fn ok_no_content(_u: JfUser) -> StatusCode { StatusCode::NO_CONTENT }
 
 pub async fn users_public(State(app): S, from: Origin) -> R<Json<Value>> {
     let s = app.settings();
@@ -296,9 +357,9 @@ pub async fn users_public(State(app): S, from: Origin) -> R<Json<Value>> {
 
 #[derive(Deserialize)]
 pub struct AuthByName {
-    #[serde(alias = "Username", alias = "username")]
+    #[serde(alias = "Username", alias = "UserName", alias = "userName")]
     username: String,
-    #[serde(default, alias = "Pw", alias = "pw", alias = "Password", alias = "password")]
+    #[serde(default, alias = "Pw", alias = "Password", alias = "password")]
     pw: String,
 }
 
@@ -312,7 +373,10 @@ pub async fn authenticate_by_name(State(app): S, from: Origin, headers: HeaderMa
     let (id, hash) = row.unzip();
     if !auth::verify(b.pw, hash).await? { return Err(wrong()); }
     for k in &keys { app.auth.clear(k); }
-    let c = parse_auth_header(&headers);
+    sign_in(&app, id.unwrap(), parse_auth_header(&headers), from).await
+}
+
+fn device(c: &ClientInfo) -> auth::Device {
     let device = match (c.client.as_str(), c.device.as_str()) {
         ("", "") => "Jellyfin Client".into(),
         (cl, "") => cl.into(),
@@ -329,10 +393,17 @@ pub async fn authenticate_by_name(State(app): S, from: Origin, headers: HeaderMa
     } else {
         "phone"
     };
-    let (token, u) = auth::create_session(&app, id.unwrap(), &device, platform, from).await?;
+    auth::Device { device, platform: platform.into() }
+}
+
+async fn sign_in(app: &App, id: i64, mut c: ClientInfo, from: Origin) -> R<Json<Value>> {
+    let d = device(&c);
+    let (token, u) = auth::create_session(app, id, &d.device, &d.platform, from).await?;
+    c.token = Some(token.clone());
+    let session = super::sessions::register(app, &u, &c, from);
     Ok(Json(json!({
         "User": user_dto(&app, &u),
-        "SessionInfo": session_dto(&app, &u, &c, from),
+        "SessionInfo": session,
         "AccessToken": token,
         "ServerId": ids::server_id(&app)
     })))

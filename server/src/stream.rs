@@ -182,6 +182,9 @@ impl Plays {
         let n = s.live.as_ref().unwrap().segs.lock().unwrap().at(at);
         let p = make(s, n); m.insert(p.id.clone(), Arc::new(p)); true
     }
+    pub(crate) fn live_source(&self, session: i64, channel: &str) -> Option<Arc<tuner::Tuner>> {
+        self.all().into_iter().find(|p| p.session == session && p.kind == "channel" && p.item == channel)?.tuner()
+    }
     pub fn watching(&self, channel: &str) -> usize { self.map.lock().unwrap().values().filter(|p| p.kind == "channel" && p.item == channel).count() }
 }
 
@@ -619,7 +622,12 @@ pub async fn tidy(app: Arc<App>) {
         tuner::tidy(&app).await;
     }
 }
+pub(crate) fn keep_alive(app: &App, id: &str) {
+    if let Ok(p) = app.plays.get(id) { p.state.lock().unwrap().at = now(); }
+}
+
 pub(crate) async fn end(app: &App, id: &str) {
+    app.jellyfin.forget(id);
     let last = {
         let mut m = app.plays.map.lock().unwrap();
         let Some(s) = m.remove(id).and_then(|p| p.stream.clone()) else { return };
@@ -629,9 +637,9 @@ pub(crate) async fn end(app: &App, id: &str) {
     last.stop().await;
 }
 /// Everything one person has open, on every device.
-pub async fn end_person(app: &App, user: i64) { app.listens.end_person(user); for p in app.plays.all() { if p.user == user { end(app, &p.id).await; } } }
+pub async fn end_person(app: &App, user: i64) { app.jellyfin.disconnect(None, Some(user)); app.listens.end_person(user); for p in app.plays.all() { if p.user == user { end(app, &p.id).await; } } }
 /// Signed out, so what it was playing ends too.
-pub async fn end_session(app: &App, session: i64) { app.listens.end_session(session); for p in app.plays.all() { if p.session == session { end(app, &p.id).await; } } }
+pub async fn end_session(app: &App, session: i64) { app.jellyfin.disconnect(Some(session), None); app.listens.end_session(session); for p in app.plays.all() { if p.session == session { end(app, &p.id).await; } } }
 pub async fn end_all(app: &App) { for p in app.plays.all() { end(app, &p.id).await; } tuner::stop_all(app).await; }
 
 /* ---------- Subtitles that sit next to the file ---------- */
@@ -695,7 +703,11 @@ pub struct Ask {
     #[serde(default)] pub lang: String, /// Index of a picture-based subtitle to draw into the video
     #[serde(default)] pub burn: Option<usize>, /// 0 means original
     #[serde(default)] pub quality: i64, /// "remux" or "transcode" after the simpler way failed
-    #[serde(default)] pub mode: String, /// The playlist or show this belongs to, and how it is shuffled. See playlists::after.
+    #[serde(default)] pub mode: String,
+    /// Client bandwidth cap supplied by the Jellyfin playback profile.
+    #[serde(skip)] pub max_kbps: i64,
+    /// Jellyfin measures live playback from the start of a viewing session.
+    #[serde(skip)] pub(crate) live_clock: Option<Arc<tuner::LiveClock>>, /// The playlist or show this belongs to, and how it is shuffled. See playlists::after.
     #[serde(default)] pub queue: String, #[serde(default)] pub seed: i64,
 }
 
@@ -794,6 +806,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     for p in mine.iter().take(mine.len().saturating_sub(3)) { end(&app, &p.id).await; }
     if app.plays.all().iter().filter(|p| p.user == u.id).count() > 40 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many streams are open on this account.".into())); }
     let limit = if from.local { 0 } else { app.settings().remote_kbps as i64 };
+    let limit = if a.max_kbps > 0 && (limit == 0 || a.max_kbps < limit) { a.max_kbps } else { limit };
     if a.kind == "channel" { return play_channel(&app, u, from, a, limit).await; }
     let id = if a.kind == "extra" { 0 } else { a.id.as_i64().ok_or_else(|| E::bad("Unknown item."))? };
     let (path, probe_json, file_id, label, sub, art, title_id): (String, String, i64, String, String, Option<String>, Option<i64>);
@@ -921,7 +934,14 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64)
     let key = format!("{id}|{}|{audio:?}|{surround}|{}", if a.caps.ts { "ts" } else { "mp4" }, match &video { Vid::Copy { .. } => "copy".into(), Vid::Encode { h, kbps, fluid, .. } => format!("{h}-{kbps}-{fluid}") });
     let w = t.window();
     let live = t.live(copy);
-    let at = a.start.map(|s| s.clamp(w.from, live)).unwrap_or(live).max(a.seen.map_or(f64::MIN, |s| s.min(w.edge)));
+    let at = if let Some(clock) = &a.live_clock {
+        clock.at(&t, a.start.unwrap_or(0.0))
+    } else {
+        let limit = if a.start.is_some_and(|s| s > live) {
+            crate::jellyfin::native::live_edge(app, u.session, &id).unwrap_or(live).min(w.edge)
+        } else { live };
+        a.start.map(|s| s.clamp(w.from, limit.max(w.from))).unwrap_or(live).max(a.seen.map_or(f64::MIN, |s| s.min(w.edge)))
+    };
     let pid = random_id(24);
     let mode = if copy { "remux" } else { "transcode" };
     t.about(&v);
@@ -1185,7 +1205,7 @@ mod tests {
     use super::*;
     use crate::probe::Audio;
     fn file(v: &str, a: &str, f: &str) -> Probe { Probe { format: f.into(), duration: 100.0, kbps: 5000, video: Some(Video { codec: v.into(), width: 1920, height: 1080, bits: 8, ..Default::default() }), audio: vec![Audio { codec: a.into(), channels: 6, default: true, ..Default::default() }, Audio { codec: "aac".into(), ..Default::default() }], ..Default::default() } }
-    fn ask() -> Ask { Ask { kind: "movie".into(), id: json!(1), file: None, start: None, seen: None, queue: String::new(), seed: 0, caps: Caps { containers: vec!["mp4".into()], video: vec!["h264".into()], audio: vec!["aac".into()], ..Default::default() }, audio: None, lang: String::new(), burn: None, quality: 0, mode: String::new() } }
+    fn ask() -> Ask { Ask { kind: "movie".into(), id: json!(1), file: None, start: None, seen: None, queue: String::new(), seed: 0, caps: Caps { containers: vec!["mp4".into()], video: vec!["h264".into()], audio: vec!["aac".into()], ..Default::default() }, audio: None, lang: String::new(), burn: None, quality: 0, max_kbps: 0, live_clock: None, mode: String::new() } }
     #[test] fn opening_segments_and_encoder_queues() {
         let mut job = Job { uhd: false, auto: false, fps: 24.0, input: vec![], src: "pipe:0".into(), seek: None, lead: 0.0,
             video: Vid::Encode { w: 1280, h: 720, kbps: 4000, hdr: Hdr::No, name: None, deint: false, fluid: false, slow: false, burn: None },

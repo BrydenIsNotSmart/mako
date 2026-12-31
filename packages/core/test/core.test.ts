@@ -253,7 +253,7 @@ test('scrub pictures come out of a BIF file one by one', async () => {
 test('watching together', async () => {
   const { p, engine } = rig({}) as any, sent: any[] = [], wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   let view: any = { code: 'c', rev: 5, kind: 'movie', id: 1, playing: true, moving: true, position: 100, moved: 3, you: 1, people: [{ n: 1, name: 'Ann', device: 'TV' }, { n: 2, name: 'Ben', device: 'Phone' }], waiting: [], note: null }, answer: any;
-  const api: any = { call: (_m: string, _p: string, b: any) => (b.rev === undefined ? Promise.resolve(view) : new Promise((r) => { answer = r; })), post: async (path: string, b: any) => { sent.push({ path, ...b }); return view; } }, gone: string[] = [], went: number[] = [];
+  const api: any = { call: (_m: string, _p: string, b: any) => (b.rev === undefined ? Promise.resolve(view) : new Promise((r) => { answer = r; })), post: async (path: string, b: any) => { sent.push({ path, ...b }); return view; } }, gone: string[] = [], went: (number | string)[] = [];
   const t = new Together(api, p, 'c', { go: (_k, i) => went.push(i), gone: (x) => gone.push(x) });
   t.start(); await wait(30);
   assert.deepEqual(went, [1]); assert.ok(Math.abs(engine.loads.at(-1).start - 100) < 0.5, 'starts where the others are');
@@ -266,6 +266,42 @@ test('watching together', async () => {
   p.toggle(); await wait(20); assert.ok(sent.some((x) => x.do === 'play'));
   p.seek(300); p.seek(310); await wait(420); assert.deepEqual(sent.filter((x) => x.do === 'seek').map((x) => x.to), [310], 'quick steps are one jump');
   t.stop(); assert.equal(p.party, null); assert.ok(sent.at(-1).path.endsWith('/leave')); void p.close();
+});
+
+test('SyncPlay keeps channel IDs and absolute live times across jumps', async () => {
+  const from = 1_800_000_000, id = '00abc1234567';
+  const { p, plays, seeks } = rig({ live: true, duration: 0, window: { from, edge: from + 100, now: from + 100 } });
+  let view: any = { code: 'live', rev: 1, kind: 'channel', id, playing: true, moving: true, position: from + 20, moved: 1, you: 1, people: [{ n: 1, name: 'Ann' }, { n: 2, name: 'Ben' }], waiting: [], note: null };
+  const sent: any[] = [];
+  let answer: any;
+  const api: any = { call: (_: string, _path: string, b: any) => b.rev === undefined ? Promise.resolve(view) : new Promise((r) => { answer = r; }), post: async (_path: string, b: any) => { sent.push(b); return view; } };
+  const t = new Together(api, p, 'live', { go: () => {}, gone: () => {} });
+  try {
+    t.start(); await wait(20);
+    assert.equal(plays[0].id, id);
+    assert.ok(Math.abs(plays[0].start - from - 20) < 1);
+    p.playing(); p.time(from + 20, from + 80, from + 90, from);
+    view = { ...view, rev: 2, moved: 2, moving: false, position: from + 40 };
+    answer(view); await wait(30);
+    assert.equal(seeks.at(-1), from + 40);
+    assert.ok(!sent.some((x) => x.do));
+    p.seek(from + 12); await wait(410);
+    assert.equal(sent.find((x) => x.do === 'seek')?.to, from + 12);
+    p.goLive(); await wait(400);
+    assert.ok(sent.filter((x) => x.do === 'seek').at(-1).to > from + 60);
+  } finally { t.stop(false); await p.close(); }
+});
+
+test('a SyncPlay jump near live keeps the group timestamp instead of going to the local live edge', async () => {
+  const from = 1_800_000_000;
+  const { p, plays } = rig({ live: true, duration: 0, window: { from, edge: from + 100, now: from + 100 } });
+  try {
+    await p.open({ kind: 'channel', id: '00abc1234567' }, from + 20);
+    p.playing(); p.time(from + 20, from + 50, from + 60, from);
+    const target = from + 94.125;
+    p.quietly(() => p.seek(target)); await wait(420);
+    assert.equal(plays[1].start, target);
+  } finally { await p.close(); }
 });
 
 test('which update to offer, and what to say about it', () => {

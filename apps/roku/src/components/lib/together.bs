@@ -40,14 +40,15 @@ sub groupListen()
     if m.tg = invalid or not m.groupLine.ready then return
     b = { "me": m.tg.me }
     if m.tg.view <> invalid then b["rev"] = m.tg.view.rev
-    m.tg.req = api("POST", "/together/" + m.tg.code + "/listen", b, onGroupNews, m.tg.run, { timeout: 40000, over: m.groupLine })
+    m.tg.req = api("POST", "/together/" + m.tg.code + "/listen", b, onGroupNews, m.tg.run, { timeout: 40000, over: m.groupLine, as: "moments" })
 end sub
 sub onGroupNews(res as object, turn as integer)
     if m.tg = invalid or m.tg.run <> turn then return
     if not res.ok
         if res.status >= 400 and res.status < 500
             fresh = m.p.itemId = ""
-            groupEnd()
+            if res.status = 410 then m.p.callFunc("quiet", "pause", 0)
+            groupStop()
             toast(pick(res.status = 404, "Watching together has ended.", res.error))
             a = m.top.args
             a.with = invalid
@@ -68,6 +69,7 @@ sub groupHeard(v as object, lag as float)
     if g.view <> invalid and v.rev < g.view.rev then return
     g.view = v
     g.got = g.clock.totalMilliseconds() - lag * 1000
+    if v.delay <> invalid then g.got += v.delay
     n = v.note
     if n <> invalid and n.n > g.noted
         if n.by <> v.you and (g.noted > 0 or n.what = "pause")
@@ -95,8 +97,9 @@ function groupWords(n as object) as string
     who = groupName(n.by, n.who)
     if n.what = "play" then return who + " pressed play"
     if n.what = "pause" then return who + " paused"
+    if n.what = "seek" and m.tg.view.kind = "channel" then return who + " moved on the live timeline"
     if n.what = "seek" then return who + " went to " + clockOf(n.to)
-    if n.what = "open" then return who + " went to the next episode"
+    if n.what = "open" then return who + " changed what is playing"
     if n.what = "join" then return who + " is watching too"
     return who + " left"
 end function
@@ -104,6 +107,11 @@ end function
 function groupTarget() as float
     v = m.tg.view
     at = v.position * 1.0
+    if v.kind = "channel"
+        if v.position = 0 then return m.p.position
+        at = (v.position - m.p.base) * 1.0
+        if v.position_f <> invalid then at += v.position_f
+    end if
     if v.moving = true then at += larger(0, m.tg.clock.totalMilliseconds() - m.tg.got) / 1000
     return at
 end function
@@ -133,15 +141,17 @@ sub groupTell(o as object)
     o["seen"] = g.applied
     o["ready"] = groupReady()
     o["on"] = g.view.id
-    if p.session <> invalid and p.status <> "loading" and p.itemId = g.view.id.toStr() then o["position"] = p.position
+    o["onKind"] = g.view.kind
+    if p.session <> invalid and p.status <> "loading" and p.kind = g.view.kind and p.itemId = strOf(g.view.id) then o["position"] = p.position
     g.toldAt = g.clock.totalMilliseconds()
-    api("POST", "/together/" + g.code, o, onGroupTold, { run: g.run, at: g.toldAt, ordered: ordered })
+    api("POST", "/together/" + g.code, togetherBody(o), onGroupTold, { run: g.run, at: g.toldAt, ordered: ordered }, { as: "moments" })
 end sub
 sub onGroupTold(res as object, c as object)
     g = m.tg
     if g = invalid or g.run <> c.run then return
     if c.ordered then g.pending -= 1
     if not res.ok
+        if c.ordered then toast("Couldn’t send that change to the group.")
         g.told = ""
         return
     end if
@@ -179,7 +189,7 @@ sub groupTick()
     p = m.p
     t = g.clock.totalMilliseconds()
     if g.pending <= 0
-        if p.itemId <> v.id.toStr()
+        if p.kind <> v.kind or p.itemId <> strOf(v.id)
             g.applied = v.moved
             g.jumped = t
             g.caught = false
@@ -187,7 +197,10 @@ sub groupTick()
             m.leapt = invalid
             m.was = invalid
             m.top.args = { kind: v.kind, id: v.id, with: g.code }
-            p.callFunc("open", v.kind, v.id.toStr(), larger(0, groupTarget()))
+            if v.kind = "channel" and v.position > 0 then p.base = v.position - 86400
+            start = larger(0, groupTarget())
+            if v.kind = "channel" and v.position = 0 then start = invalid
+            p.callFunc("open", v.kind, strOf(v.id), start)
         else
             groupFollow(v, t)
         end if
@@ -212,7 +225,9 @@ sub groupFollow(v as object, t as integer)
     p = m.p
     st = p.status
     if p.session = invalid or st = "error" then return
-    target = smaller(groupTarget(), p.duration)
+    limit = p.duration
+    target = groupTarget()
+    if v.kind <> "channel" then target = smaller(target, limit)
     off = target - p.position
     if v.moved <> g.applied
         g.applied = v.moved
@@ -224,13 +239,13 @@ sub groupFollow(v as object, t as integer)
         end if
     end if
     if st = "ended" or p.seeking >= 0 then return
-    if v.moving = true
+    if v.moving = true and t >= g.got
         if st = "paused" or st = "loading" then p.callFunc("quiet", "play", 0)
     else if st = "playing" or v.playing <> true
         if st <> "paused" then p.callFunc("quiet", "pause", 0)
     end if
     ' One person alone sets the clock. At the very end there is nothing left to catch up with.
-    if v.people.count() < 2 or st = "loading" or v.moving <> true or target > p.duration - 5 then return
+    if v.people.count() < 2 or st = "loading" or v.moving <> true or (v.kind <> "channel" and target > limit - 5) then return
     if t - g.jumped < 2000 then return
     ' Still behind after the last try: this Roku needs a head start.
     if g.caught
@@ -240,7 +255,7 @@ sub groupFollow(v as object, t as integer)
     if abs(off) > 1.5 and t - g.jumped > g.rest
         g.rest = smaller(g.rest * 2, 60000)
         g.caught = true
-        groupJump(smaller(target + g.lead, p.duration - 1), t)
+        if v.kind = "channel" then groupJump(target, t) else groupJump(smaller(target + g.lead, limit - 1), t)
     end if
 end sub
 sub groupJump(at as float, t as integer)

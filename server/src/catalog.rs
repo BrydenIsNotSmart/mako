@@ -88,8 +88,7 @@ pub async fn home(State(app): S, u: User) -> R<Json<Value>> {
     let row = |id: &str, title: &str, items: Vec<Value>| json!({ "id": id, "title": title, "items": items });
     let js = |v: &[Card]| v.iter().map(Card::json).collect::<Vec<_>>();
     // Others are watching something together: that comes first, because it does not wait.
-    let mut joins = vec![];
-    for (t, p) in crate::together::open(&app, &u).await? { for c in fetch(&app, &u, &format!("AND t.id = {t}")).await? { let mut v = c.json(); v["together"] = p.clone(); joins.push(v); } }
+    let joins = crate::together::cards(&app, &u).await?;
     if !joins.is_empty() { rows.push(row("together", "Join them", joins)); }
     let mine = fetch(&app, &u, &format!("AND t.id IN (SELECT title_id FROM mylist WHERE user_id = {0}) ORDER BY (SELECT added FROM mylist WHERE user_id = {0} AND title_id = t.id) DESC LIMIT 30", u.id)).await?;
     if !mine.is_empty() { rows.push(row("list", "My list", js(&mine))); }

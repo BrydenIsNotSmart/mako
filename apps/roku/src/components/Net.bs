@@ -96,7 +96,7 @@ end sub
 ' Moments on a channel are seconds since 1970 with decimals, more digits than a Roku number keeps.
 ' 1798127257.703 becomes 1798127257 and, next to it, "…_f": 0.703
 function split(body as string) as string
-    r = CreateObject("roRegex", chr(34) + "(from|edge|now|start|to)" + chr(34) + ":(\d{9,})(\.\d+)?", "g")
+    r = CreateObject("roRegex", chr(34) + "(from|edge|now|start|to|position)" + chr(34) + ":(\d{9,})(\.\d+)?", "g")
     return r.replaceAll(body, chr(34) + "\1" + chr(34) + ":\2," + chr(34) + "\1_f" + chr(34) + ":0\3")
 end function
 

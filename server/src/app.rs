@@ -114,7 +114,6 @@ pub struct App {
     pub live: crate::live::Live,
     pub tuners: crate::tuner::Tuners,
     pub controls: crate::control::Controls,
-    pub parties: crate::together::Parties,
     pub health: crate::insight::Health,
     pub arr: crate::arr::Watch,
     pub marks: crate::marks::Marks,
@@ -184,7 +183,7 @@ impl App {
         let settings: Settings = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
         let plays = crate::stream::Plays::default();
-        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), parties: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), picks: Default::default(), finds: Default::default(), signals: Default::default(), games: Default::default(), subtitles: Default::default(), downloads: Default::default(), listens: Default::default(), jellyfin: Default::default(), started: now(), again: Default::default() });
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), picks: Default::default(), finds: Default::default(), signals: Default::default(), games: Default::default(), subtitles: Default::default(), downloads: Default::default(), listens: Default::default(), jellyfin: Default::default(), started: now(), again: Default::default() });
         app.save_settings(settings).await?;
         Ok(app)
     }

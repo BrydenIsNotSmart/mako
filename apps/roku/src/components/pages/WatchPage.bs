@@ -99,7 +99,7 @@ sub onTick()
         m.more.text = pick(some(s.subtitle), s.subtitle, "")
         place(m.title, 48, 28 + 22 * 0.131)
         before = widthOf(m.ends)
-        m.ends.text = clockOf(p.duration)
+        m.ends.text = pick(p.kind = "channel", "Live", clockOf(p.duration))
         w = widthOf(m.ends)
         if w < 1 then w = before
         endAt(m.ends, 912, 436)
@@ -159,6 +159,10 @@ sub drawBar(given = invalid as dynamic)
     m.at.text = clockOf(here)
     at = 0
     if p.duration > 0 then at = clamp(here / p.duration, 0, 1)
+    if p.kind = "channel"
+        at = clamp((here - p.from) / larger(1, p.edge - p.from), 0, 1)
+        m.at.text = "-" + clockOf(larger(0, p.edge - here))
+    end if
     lit = m.on = "bar" and m.top.isInFocusChain() and m.err = invalid
     h = pick(lit, 8, 5)
     for each n in [m.back, m.done]
@@ -182,6 +186,10 @@ sub drawBar(given = invalid as dynamic)
         ' Each picture is from the middle of its stretch.
         if m.shotBox.visible then m.shotPic.uri = m.global.base + shots.url + clamp(Int(spot / shots.every), 0, shots.count - 1).toStr() + ".jpg"
         m.shotTime.text = clockOf(spot)
+        if p.kind = "channel"
+            if m.shotBox.visible then m.shotPic.uri = m.global.base + shots.url + ((p.base + int(spot)) \ int(shots.every)).toStr() + ".jpg"
+            m.shotTime.text = "-" + clockOf(larger(0, p.edge - spot))
+        end if
         place(m.shot, clamp(m.x0 + at * m.wide - 120, 48, 672), 285)
         m.shot.visible = true
     else
@@ -409,7 +417,7 @@ end function
 sub lookBy(k as string, times as integer)
     p = m.p
     s = p.session
-    if s = invalid or p.duration <= 0 then return
+    if s = invalid or (p.duration <= 0 and p.kind <> "channel") then return
     if m.browse = invalid
         m.browse = p.position
         if p.seeking >= 0 then m.browse = p.seeking
@@ -421,6 +429,10 @@ sub lookBy(k as string, times as integer)
     every = 10
     if s.previews <> invalid and s.previews.every > 0 then every = s.previews.every
     n = larger(1, cint(10 / every)) * lookSteps(k, times)
+    if p.kind = "channel"
+        m.browse = clamp(m.browse + n * every, p.from, p.edge)
+        return
+    end if
     m.browse = clamp((Int(m.browse / every) + n + 0.5) * every, 0, larger(0, p.duration - 1))
 end sub
 sub lookGo()
@@ -593,10 +605,10 @@ function onKey(k as string, times as integer) as boolean
 end function
 function watchChoices() as object
     o = optionSheet()
-    if m.p.kind <> "movie" and m.p.kind <> "episode" then return o
+    if m.p.kind = "extra" then return o
     o.items.push({ group: "Watch together" })
     if m.tg = invalid
-        o.items.push({ id: "together", icon: "people", label: "Start watching together", hint: "Others join from their Home page" })
+        o.items.push({ id: "together", icon: "people", label: "Start SyncPlay", hint: "Others join from their Home page" })
     else
         with_ = ""
         if m.tg.view <> invalid
@@ -632,7 +644,7 @@ sub onSheet(id as string)
         end if
     end if
     if playerAnswer(id) = "sheet" then return
-    if id = "together" then api("POST", "/together", { "kind": m.p.kind, "id": val(m.p.itemId, 10), "position": m.p.position, "playing": m.p.status <> "paused" }, onTogether)
+    if id = "together" then startTogether(onTogether)
     if id = "alone"
         ' Somebody who leaves does not wait for the others any more.
         on = m.tg <> invalid and m.tg.view <> invalid and m.tg.view.playing = true

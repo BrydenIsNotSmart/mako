@@ -113,7 +113,7 @@ impl FromRequestParts<Arc<App>> for Admin {
     }
 }
 
-struct Link { ip: IpAddr, code: String, device: String, platform: String, expires: i64, user: Option<i64>, tries: u32 }
+struct Link { quick: Option<crate::jellyfin::ClientInfo>, ip: IpAddr, code: String, device: String, platform: String, expires: i64, user: Option<i64>, tries: u32 }
 #[derive(Default)]
 pub struct Guards { fails: Mutex<HashMap<String, (u32, i64)>>, seen: Mutex<HashMap<i64, i64>>, links: Mutex<HashMap<String, Link>>, setup: tokio::sync::Mutex<()> }
 impl Guards {
@@ -250,6 +250,7 @@ async fn rename(app: &App, id: i64, n: &str) -> R<()> {
 }
 async fn set_password(app: &App, id: i64, p: String, keep: i64) -> R<()> {
     sqlx::query("UPDATE users SET hash = ? WHERE id = ?").bind(hash_password(p).await?).bind(id).execute(&app.db).await?;
+    app.auth.links.lock().unwrap().retain(|_, l| l.user != Some(id));
     let out: Vec<i64> = sqlx::query_scalar("DELETE FROM sessions WHERE user_id = ? AND id != ? RETURNING id").bind(id).bind(keep).fetch_all(&app.db).await?;
     for s in out { app.controls.forget(s); crate::stream::end_session(app, s).await; }
     Ok(())
@@ -282,6 +283,11 @@ pub async fn sessions(State(app): S, a: Admin) -> R<Json<Value>> {
 /* ---------- Linking a TV: it shows a code, a signed-in phone approves it ---------- */
 
 pub async fn link_start(State(app): S, from: Origin, Json(d): Json<Device>) -> R<Json<Value>> {
+    let (code, secret, created) = begin_link(&app, from, d, None)?;
+    Ok(Json(json!({ "code": code, "secret": secret, "expires": created + 600 })))
+}
+
+pub(crate) fn begin_link(app: &App, from: Origin, d: Device, quick: Option<crate::jellyfin::ClientInfo>) -> R<(String, String, i64)> {
     let mut m = app.auth.links.lock().unwrap();
     let t = now();
     m.retain(|_, l| l.expires > t);
@@ -293,8 +299,22 @@ pub async fn link_start(State(app): S, from: Origin, Json(d): Json<Device>) -> R
     if m.len() > 1000 { return Err(E(StatusCode::TOO_MANY_REQUESTS, "Too many devices are waiting. Try again in a few minutes.".into())); }
     let code = loop { let c = format!("{:06}", rand::random_range(0..1_000_000)); if !m.values().any(|l| l.code == c) { break c; } };
     let secret = random_id(40);
-    m.insert(secret.clone(), Link { ip: from.ip, code: code.clone(), device: d.device.chars().take(60).collect(), platform: d.platform.chars().take(60).collect(), expires: t + 600, user: None, tries: 0 });
-    Ok(Json(json!({ "code": code, "secret": secret, "expires": t + 600 })))
+    m.insert(secret.clone(), Link { quick, ip: from.ip, code: code.clone(), device: d.device.chars().take(60).collect(), platform: d.platform.chars().take(60).collect(), expires: t + 600, user: None, tries: 0 });
+    Ok((code, secret, t))
+}
+
+// Quick Connect polls without consuming the approval. Only the exchange can take it, once.
+pub(crate) fn quick_link(app: &App, secret: &str, exchange: bool) -> R<(crate::jellyfin::ClientInfo, String, i64, Option<i64>)> {
+    let mut links = app.auth.links.lock().unwrap();
+    let link = links.get(secret).filter(|l| l.expires > now()).ok_or_else(E::not_found)?;
+    let client = link.quick.clone().ok_or_else(E::not_found)?;
+    let result = (client, link.code.clone(), link.expires - 600, link.user);
+    if exchange && link.user.is_some() { links.remove(secret); }
+    Ok(result)
+}
+
+pub(crate) fn clear_quick_links(app: &App) {
+    app.auth.links.lock().unwrap().retain(|_, l| l.quick.is_none());
 }
 #[derive(Deserialize)]
 pub struct Secret { secret: String }
@@ -303,6 +323,7 @@ pub async fn link_poll(State(app): S, from: Origin, Json(b): Json<Secret>) -> R<
         let mut m = app.auth.links.lock().unwrap();
         match m.get(&b.secret) {
             None => return Err(E(StatusCode::GONE, "That code has expired.".into())),
+            Some(l) if l.quick.is_some() => return Err(E::not_found()),
             Some(l) if l.expires < now() => { m.remove(&b.secret); return Err(E(StatusCode::GONE, "That code has expired.".into())); }
             Some(l) if l.user.is_none() => return Ok(Json(json!({ "pending": true })).into_response()),
             _ => m.remove(&b.secret).unwrap(),
@@ -313,13 +334,18 @@ pub async fn link_poll(State(app): S, from: Origin, Json(b): Json<Secret>) -> R<
 #[derive(Deserialize)]
 pub struct Code { code: String }
 pub async fn link_approve(State(app): S, u: User, Json(b): Json<Code>) -> R<Json<Value>> {
+    let device = approve_link(&app, &u, &b.code, false)?;
+    Ok(Json(json!({ "device": device })))
+}
+
+pub(crate) fn approve_link(app: &App, u: &User, code: &str, quick_only: bool) -> R<String> {
     let key = format!("link:{}", u.id);
     app.auth.attempt(&key)?;
-    let code: String = b.code.chars().filter(char::is_ascii_digit).collect();
+    let code: String = code.chars().filter(char::is_ascii_digit).collect();
     let mut m = app.auth.links.lock().unwrap();
-    let hit = m.values_mut().find(|l| l.code == code && l.expires > now() && l.user.is_none());
+    let hit = m.values_mut().find(|l| l.code == code && l.expires > now() && l.user.is_none() && (!quick_only || l.quick.is_some()));
     match hit {
-        Some(l) => { l.tries += 1; l.user = Some(u.id); Ok(Json(json!({ "device": l.device }))) }
+        Some(l) => { l.tries += 1; l.user = Some(u.id); Ok(l.device.clone()) }
         None => { Err(E::bad("No device is waiting with that code. Check the numbers on the TV.")) }
     }
 }
@@ -394,6 +420,7 @@ pub async fn edit_user(State(app): S, a: Admin, Path(id): Path<i64>, Json(b): Js
 pub async fn drop_user(State(app): S, a: Admin, Path(id): Path<i64>) -> R<Json<Value>> {
     if id == a.0.id { return Err(E::bad("You cannot remove your own account.")); }
     crate::stream::end_person(&app, id).await;
+    app.auth.links.lock().unwrap().retain(|_, l| l.user != Some(id));
     sqlx::query("DELETE FROM users WHERE id = ?").bind(id).execute(&app.db).await?;
     Ok(Json(json!({})))
 }

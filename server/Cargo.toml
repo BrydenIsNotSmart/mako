@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 argon2 = { version = "0.5", features = ["std"] }
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 flate2 = "1"
@@ -59,3 +59,6 @@ strip = true
 opt-level = 2
 [profile.dev]
 debug = "line-tables-only"
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"

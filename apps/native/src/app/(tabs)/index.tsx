@@ -69,14 +69,14 @@ const Shelf = memo(function Shelf({ r, first, step }: { r: Row; first: boolean; 
   return <View collapsable={false} scrollSnapAlign="start">{r.kind === 'now' ? <Rail title={r.title} data={r.items as Props['now']} width={WIDE} id={(c) => c.id} render={(c) => <Now c={c} />} />
     : r.kind === 'tunes' ? <MusicRail r={{ id: r.id, title: r.title, kind: 'album', items: r.items }} onFocus={go} />
     : r.kind === 'going' ? <Rail title={r.title} data={r.items as Card[]} width={WIDE} id={(c) => c.id} render={(c, i) => <Going c={c} first={first && i === 0} onFocus={go} />} />
-      : <Rail title={r.title} data={r.items as Card[]} width={POSTER} id={(c) => c.id} render={(c, i) => <Poster c={c} first={first && i === 0} onFocus={go} />} />}</View>;
+      : <Rail title={r.title} data={r.items as Card[]} width={POSTER} id={(c) => c.together?.code ?? c.id} render={(c, i) => <Poster c={c} first={first && i === 0} onFocus={go} />} />}</View>;
 });
 function Spot({ first, show }: { first: Card | Album; show: RefObject<(c: Card | Album) => void> }) {
   const [c, set] = useState<Card | Album>(first); show.current = set;
   return 'artist' in c ? <><CrownArt src={c.cover} /><Crown title={c.title} line={albumLine(c)} /></> : <Showing c={c} />;
 }
 function Showing({ c }: { c: Card }) {
-  const C = useC(), slow = useDebounced(c, 160), more = useTitle(slow.id).data, e = c.episode, text = e?.overview || (more?.id === c.id ? more.overview : c.overview) || '';
+  const C = useC(), slow = useDebounced(c, 160), more = useTitle(slow.id, slow.id > 0).data, e = c.episode, text = e?.overview || (more?.id === c.id ? more.overview : c.overview) || '';
   return <><CrownArt src={slow.backdrop} />
-    <Crown title={c.title} line={e ? `${episodeCode(e)} · ${e.name}${e.runtime ? ` · ${span(e.runtime * 60 * (1 - (c.progress ?? 0)))}${c.progress ? ' left' : ''}` : ''}` : facts(c).join('   ')} text={text} /></>;
+    <Crown title={c.title} line={c.together?.kind === 'channel' ? 'Live TV' : c.together?.kind === 'recording' ? 'Recording' : e ? `${episodeCode(e)} · ${e.name}${e.runtime ? ` · ${span(e.runtime * 60 * (1 - (c.progress ?? 0)))}${c.progress ? ' left' : ''}` : ''}` : facts(c).join('   ')} text={text} /></>;
 }

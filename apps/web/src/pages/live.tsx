@@ -1,12 +1,12 @@
 import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { airing, clock, day, Epg, filterChannels, nowS, span, tagOf, time, useAct, useApi, useLineup, useMe, usePlayback, usePlaybackOf, useQuiet, useAir, useAirHue, useWeakSignal, useRecordings, useTick, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, span, tagOf, time, useAct, useApi, useLineup, useMe, usePlayback, usePlaybackOf, useQuiet, useAir, useAirHue, useWeakSignal, useRecordings, useTick, useStartTogether, type Air, type Channel, type Filter, type Programme, type Recording, type ShowRow } from '@mako/core';
 import { Guide } from '../guide.ts';
 import { inCorner, keepOn, taken } from '../mini.tsx';
 import { RemindButton } from '../remind.tsx';
 import { createPlayer, fullscreen, isFull, leaveFull, useFull, useNowPlaying } from '../platform.tsx';
-import { AirBar, SignalBars, Middle, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useFill, useStreamDetails, Volume } from '../player.tsx';
+import { AirBar, TogetherMenu, SignalBars, Middle, Screen, SettingsMenu, StreamDetails, SubtitleMenu, Captions, typing, Unmute, useAwake, useFill, useStreamDetails, Volume } from '../player.tsx';
 import { attempt, Bar, Chips, Dialog, Empty, I, Loading, Logo, prefs, Problem, toast, useHue, useTitleTag } from '../ui.tsx';
 import Dvr, { LiveTabs, RecordDialog } from './dvr.tsx';
 import { OnNow } from './on.tsx';
@@ -24,6 +24,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const api = useApi(), act = useAct(), [q, setQ] = useSearchParams(), recs = useRecordings().data;
   // One that went on in the corner comes back as it is, so the picture does not stop.
   const [player] = useState(() => inCorner()?.player ?? createPlayer(api)), [epg] = useState(() => inCorner()?.epg ?? new Epg(api)), p = player.playback, { status, session: ses, seeking, item, signal } = usePlayback(p), held = usePlaybackOf(p, () => player.engine.paused);
+  const go = useNavigate(), group = useStartTogether(p, (code) => { void p.close(); go(`/watch/channel/${id}?with=${code}`); });
   const [recents, setRecents] = useState<string[]>(() => prefs.get('recents', [])), [filter, setFilter] = useState<Filter>(() => prefs.get('filter', { type: 'all' })), [guided, setGuided] = useState(() => prefs.get('guided', false));
   const [id, setId] = useState(() => q.get('ch') ?? inCorner()?.ch.id ?? recents.find((x) => lineup.byId.has(x)) ?? favorites.find((x) => lineup.byId.has(x)) ?? lineup.channels[0]?.id ?? ''), ch = lineup.byId.get(id) ?? lineup.channels[0];
   const [theater, setTheater] = useState(false), [over, setOver] = useState(false), [tall, setTall] = useState(() => prefs.get('tall', false)), [menu, setMenu] = useState(false), [info, setInfo] = useState<{ c: Channel; p: ShowRow } | null>(null), [digits, setDigits] = useState('');
@@ -73,7 +74,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
           <button className="ctl keep" onClick={() => p.toggle()} aria-label={playing ? 'Pause' : 'Play'}><I n={playing ? 'pause' : 'play'} /></button><button className="ctl" onClick={() => p.skip(-10)} aria-label="Back 10 seconds" title="Back 10 seconds (←)"><I n="back10" /></button><button className="ctl" disabled={!late} onClick={() => p.skip(30)} aria-label="Forward 30 seconds" title="Forward 30 seconds (→)"><I n="forward30" /></button>
           {air?.restart && <button className="ctl wide" onClick={() => p.seek(p.moment(air.restart!))} aria-label="Start over" title="Start over"><I n="replay" /></button>}<Volume player={player} />
           <button className={late ? 'live-tag late' : 'live-tag'} onClick={() => p.goLive()} title={late ? 'Jump to live (L)' : 'You are watching live'}><i />{late ? 'Go to live' : 'Live'}</button>{late && <span className="times wide">{clock(air!.behind)} behind</span>}{signal && !late && <SignalBars x={signal} />}<span className="grow" />
-          <SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} details={details} fill={theater ? fill : undefined} />
+          {ses && <TogetherMenu group={group} onOpen={setMenu} />}<SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} details={details} fill={theater ? fill : undefined} />
           {theater && <button className={`ctl${over ? ' lit' : ''}`} onClick={() => setOver(!over)} aria-label="Guide" title="Guide (G)"><I n="guide" /></button>}
           {player.engine.floats && <Link className="ctl wide" to={`/live/multi?ch=${encodeURIComponent(ch.id)}`} aria-label="Multiview" title="Multiview: several channels at once"><I n="grid" /></Link>}
           {player.engine.small && <button className="ctl wide" onClick={player.engine.small} aria-label="Picture in picture" title="Picture in picture"><I n="pip" /></button>}

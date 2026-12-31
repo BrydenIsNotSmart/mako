@@ -49,17 +49,18 @@ sub askGroups()
     if m.top.visible then api("GET", "/together", invalid, onGroups)
 end sub
 sub onGroups(res as object, ctx as dynamic)
-    if not res.ok or not m.top.visible then return
+    if not m.top.visible then return
+    later("group", 15000, "askGroups")
+    if not res.ok then return
     k = ""
     for each x in res.data
-        k += x.code + x.id.toStr()
+        k += x.code + x.kind + strOf(x.id) + x.who.join(",")
     end for
     if m.groups = invalid then m.groups = ""
     if k <> m.groups
         m.groups = k
         api("GET", "/home", invalid, onHome)
     end if
-    later("group", 15000, "askGroups")
 end sub
 sub onNow(res as object, ctx as dynamic)
     m.now = []
@@ -169,6 +170,8 @@ sub spot(now = false as boolean)
             t += " · " + span(e.runtime * 60 * (1 - at)) + pick(at > 0, " left", "")
         end if
         m.line.text = t
+    else if c.together <> invalid and c.id < 0
+        m.line.text = pick(c.together.kind = "channel", "Live TV", "Recording")
     else
         m.line.text = joined(facts(c), "   ")
     end if
@@ -190,7 +193,7 @@ sub onSettled()
         showArt(c.cover)
         return
     end if
-    if m.stories[c.id.toStr()] = invalid then api("GET", "/titles/" + c.id.toStr(), invalid, onStory, c.id)
+    if c.id > 0 and m.stories[c.id.toStr()] = invalid then api("GET", "/titles/" + c.id.toStr(), invalid, onStory, c.id)
     showArt(c.backdrop)
 end sub
 sub onStory(res as object, id as dynamic)

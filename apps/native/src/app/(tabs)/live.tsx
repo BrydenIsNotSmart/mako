@@ -7,7 +7,7 @@ import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useAirHue, useGuide, useWeakSignal, useApi, useDebounced, useLineup, useMe, usePlayback, useQuiet, useRecordings, useTick, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow, type Signal } from '@mako/core';
+import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useAirHue, useGuide, useWeakSignal, useApi, useDebounced, useLineup, useMe, usePlayback, useQuiet, useRecordings, useTick, useStartTogether, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow, type Signal } from '@mako/core';
 import { createPlayer, type Player } from '../../engine.ts';
 import { Guide } from '../../guide.tsx';
 import { RecordSheet } from '../../dvr.tsx';
@@ -27,6 +27,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   const [player] = useState(() => createPlayer(api)), [epg] = useState(() => new Epg(api)), p = player.playback, s = usePlayback(p), [recents, setRecents] = useState<string[]>(() => prefs.get('recents', [])), [filter, setFilter] = useState<Filter>(() => prefs.get('filter', { type: 'all' })), here = useRef(false), [aim, setAim] = useState(TV), was = useRef(false), [digits, setDigits] = useState('');
   const [id, setId] = useState(() => [asked, ...recents, ...favorites].find((x) => x && lineup.byId.has(x)) ?? lineup.channels[0].id), ch = lineup.byId.get(id) ?? lineup.channels[0], [full, setFull] = useState(false), [options, setOptions] = useState(false), [info, setInfo] = useState<{ c: Channel; p?: ShowRow } | null>(null), spot = useRef<(x: Shown) => void>(() => {}), [held, setHeld] = useState(false), [onBar, setOnBar] = useState(false), [note, setNote] = useState(''), [scrub, setScrub] = useState(false), looking = useLooking(p), look = looking.look, wake = useAwake(options || scrub || look !== null || s.status === 'paused' && (TV || !details[0]), TV ? 6000 : 4500), air = useAir(p, epg, s.item?.id === ch.id ? ch.guide : 0, look), hue = useAirHue(epg, ch.guide, air);
   useEffect(() => { lean(hue); }, [hue]); useEffect(() => () => lean(null), []);
+  const group = useStartTogether(p, (code) => router.push({ pathname: '/watch/[kind]/[id]', params: { kind: 'channel', id, with: code } }));
   useWeakSignal(p, toast); useBackground(player); useQuiet(s.status === 'playing' || s.status === 'loading', () => p.pause());
   /** The remote is on the controls. When it is not, up and down change the channel. */
   const using = TV && full && held && wake.awake && s.status !== 'error';
@@ -88,7 +89,7 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
       {!full && !!air?.behind && <View style={{ position: 'absolute', left: 8, bottom: 8 }}><LiveTag behind={air.behind} go={() => p.goLive()} /></View>}
     </View>
     {!!digits && <View pointerEvents="none" style={{ position: 'absolute', right: 48, top: 24, backgroundColor: C.raise, borderRadius: C.r(14), paddingHorizontal: 20, paddingVertical: 12 }}><T w={800} s={34}>{digits}</T><T soft s={14}>{lineup.channels.find((x) => x.num === Number(digits))?.name ?? 'No such channel'}</T></View>}
-    <Options player={player} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={options} onClose={() => setOptions(false)} />
+    <Options player={player} group={s.session ? group : undefined} details={[details[0], () => { details[1](); if (!TV) setTimeout(wake.rest, 80); }]} open={options} onClose={() => setOptions(false)} />
     {info && <Showing {...info} replay={air && info.p && info.c.id === id && info.p[1] < air.edge && info.p[2] > air.from + 30 ? () => { const at = Math.max(info.p![1], air.from); setInfo(null); p.seek(p.moment(at)); setFull(true); } : undefined} whole={!!air && !!info.p && info.p[1] >= air.from} favorite={favs.has(info.c.id)} recorded={!!info.p && recorded.has(`${info.c.id}:${info.p[1]}`)} onClose={() => setInfo(null)} watch={() => { setInfo(null); tune(info.c); }} />}
   </View>;
 }

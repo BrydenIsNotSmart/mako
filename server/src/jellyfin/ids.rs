@@ -43,6 +43,8 @@ pub enum Id {
     Virtual(i64),
     /// Live TV channel (hex hash or raw channel id mapped via hash).
     Channel(String),
+    /// The same guide can be mapped to multiple channels.
+    Program(String, i64),
 }
 
 const MAGIC: &str = "6d616b6f"; // "mako" in hex
@@ -67,8 +69,9 @@ impl Id {
             Id::Playlist(n) => pack_i64(0x0b, *n),
             Id::Recording(n) => pack_i64(0x0d, *n),
             Id::Virtual(n) => pack_i64(0x0e, *n),
+            Id::Program(ch, id) => format!("{MAGIC}0f{ch}{id:010x}"),
             Id::Channel(ch) => {
-                // Mako channel IDs are 16-char lowercase hex (from sha), so embed directly!
+                // Mako channel IDs are 12-char lowercase hex (from sha), so embed directly!
                 let clean: String = ch.chars().filter(|c| c.is_ascii_hexdigit()).take(22).collect();
                 format!("{MAGIC}0c{:0<22}", clean.to_lowercase())
             }
@@ -98,7 +101,8 @@ impl Id {
             0x09 => Some(Id::Track(val()?)),
             0x0a => Some(Id::BoxSet(val()?)),
             0x0b => Some(Id::Playlist(val()?)),
-            0x0c => Some(Id::Channel(s[10..32].trim_end_matches('0').to_string())),
+            0x0c => Some(Id::Channel(s[10..22].to_string())),
+            0x0f => Some(Id::Program(s[10..22].to_owned(), i64::from_str_radix(&s[22..], 16).ok()?)),
             0x0d => Some(Id::Recording(val()?)),
             0x0e => Some(Id::Virtual(val()?)),
             _ => None,

@@ -286,3 +286,31 @@ end function
 function soundQualities() as object
     return [[0, "Original"], [320, "High, 320 kbps"], [192, "Medium, 192 kbps"], [128, "Low, 128 kbps"]]
 end function
+
+' Keep the whole seconds separate until JSON serialization. A Roku float
+' cannot represent fractions of a second on the channel's absolute clock.
+function togetherBody(b as object) as string
+    p = m.p
+    if p.kind <> "channel" then return FormatJson(b)
+    values = {}
+    for each key in ["position", "to"]
+        if b[key] <> invalid
+            whole = int(b[key])
+            ms_ = int((b[key] - whole) * 1000)
+            values[key] = (p.base + whole).toStr() + "." + right("000" + ms_.toStr(), 3)
+            b[key] = "@" + key
+        end if
+    end for
+    body = FormatJson(b)
+    for each key in values
+        body = body.replace(chr(34) + "@" + key + chr(34), values[key])
+    end for
+    return body
+end function
+
+sub startTogether(done as dynamic)
+    p = m.p
+    id = p.itemId
+    if p.kind <> "channel" then id = val(id, 10)
+    api("POST", "/together", togetherBody({ "kind": p.kind, "id": id, "position": p.position, "playing": p.status <> "paused" }), done, p.itemId)
+end sub

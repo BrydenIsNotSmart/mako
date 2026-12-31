@@ -152,6 +152,52 @@ pub struct Window { /// The oldest moment that can still be watched
 impl Window { /// Clock time minus stream time
     pub fn lag(&self) -> f64 { self.now - self.edge } }
 
+/// Translate elapsed player time to the channel's timestamp. The first player
+/// chooses the starting keyframe. A later join must not choose a new live edge.
+/// A group alone never keeps a tuner (or its rolling buffer) alive.
+#[derive(Default)]
+pub(crate) struct LiveClock {
+    anchor: Mutex<Option<(Weak<Tuner>, f64)>>,
+}
+impl LiveClock {
+    pub fn origin(&self) -> Option<f64> { self.anchor.lock().unwrap().as_ref().map(|(_, origin)| *origin) }
+
+    /// Native players already have an absolute timestamp from their HLS playlist.
+    pub fn bind(&self, tuner: &Arc<Tuner>) -> f64 {
+        let mut anchor = self.anchor.lock().unwrap();
+        anchor.get_or_insert_with(|| (Arc::downgrade(tuner), tuner.window().from)).1
+    }
+
+    pub fn at(&self, tuner: &Arc<Tuner>, elapsed: f64) -> f64 {
+        let mut anchor = self.anchor.lock().unwrap();
+        let live = tuner.live(true);
+        let origin = match &*anchor {
+            Some((source, origin)) if source.ptr_eq(&Arc::downgrade(tuner)) => *origin,
+            _ => {
+                let origin = tuner.mark(live).map_or(live, |m| m.t) - elapsed;
+                *anchor = Some((Arc::downgrade(tuner), origin));
+                origin
+            }
+        };
+        let (from, edge) = Self::range(tuner, origin);
+        origin + elapsed.clamp(from, edge)
+    }
+
+    /// Paused content can fall out of the buffer. Cap forward seeks at the
+    /// playable edge, allowing room for the encoder to finish its segments.
+    pub fn bounds(&self) -> Option<(f64, f64)> {
+        let (source, origin) = self.anchor.lock().unwrap().clone()?;
+        let tuner = source.upgrade()?;
+        Some(Self::range(&tuner, origin))
+    }
+
+    fn range(tuner: &Tuner, origin: f64) -> (f64, f64) {
+        let w = tuner.window();
+        let from = (w.from - origin).max(0.0);
+        (from, (w.edge - 2.0 * stream::LIVE_SEG - origin).max(from))
+    }
+}
+
 pub fn clock() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() }
 
 impl Tuner {
@@ -690,6 +736,25 @@ mod tests {
             for n in 0..to { w.write(&frame(n, clock), 600.0).await.unwrap(); }
         }
         let x = t.window(); assert!((x.edge - x.from - 120.0).abs() < 0.5, "{}", x.edge - x.from);
+    }
+    #[test] fn live_clock_tracks_the_rolling_window() {
+        let t = tuner();
+        let timeline = LiveClock::default();
+        let set_window = |from: i64, edge: i64| {
+            let mut tape = t.tape.lock().unwrap();
+            tape.edge = edge as f64;
+            tape.marks = (from..edge).map(|s| Mark { t: s as f64, n: 0, at: 0 }).collect();
+        };
+        set_window(100, 150);
+        let start = timeline.at(&t, 0.0);
+        assert!(start > 100.0 && start < 150.0);
+        set_window(130, 180);
+        assert_eq!(timeline.at(&t, 3.0), start + 3.0);
+        set_window(160, 200);
+        assert_eq!(timeline.at(&t, 3.0), 160.0);
+        assert_eq!(timeline.at(&t, 1000.0), 200.0 - 2.0 * stream::LIVE_SEG);
+        drop(t);
+        assert!(timeline.bounds().is_none());
     }
     #[test] fn leaves_room_for_silences() {
         // Arrives all the time, like an antenna: a little is enough once that is known.

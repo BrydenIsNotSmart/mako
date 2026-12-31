@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { clock, episodeDay, facts, nextLine, RATES, seasonName, SKIP_NAMES, span, useAct, useApi, usePlayback, usePlaybackOf, useQuiet, useTitle, useTogether, type Episode, type IconName, type PlayKind, type Title } from '@mako/core';
+import { Epg, useAir, clock, episodeDay, facts, nextLine, RATES, seasonName, SKIP_NAMES, span, useAct, useApi, usePlayback, usePlaybackOf, useQuiet, useTitle, useTogether, type Episode, type IconName, type PlayKind, type Title } from '@mako/core';
 import { createPlayer, fullscreen, leaveFull, useFull, useLastWord, useNowPlaying } from '../platform.tsx';
 import type { Player } from '../engine.ts';
-import { Captions, Middle, Screen, Scrubber, SettingsMenu, StreamDetails, SubtitleMenu, Times, TogetherMenu, typing, Unmute, useAwake, useFill, useStreamDetails, Volume } from '../player.tsx';
+import { AirBar, Captions, Middle, Screen, Scrubber, SettingsMenu, StreamDetails, SubtitleMenu, Times, TogetherMenu, typing, Unmute, useAwake, useFill, useStreamDetails, Volume } from '../player.tsx';
 import { Art, Bar, Chips, I, prefs, toast, useTitleTag } from '../ui.tsx';
 
 function Countdown({ player, what }: { player: Player; what: string }) { const p = player.playback, left = usePlaybackOf(p, () => Math.floor(p.upNext ?? 0)); return left > 0 && prefs.get('autoplay', true) ? `${what} in ${clock(left)}` : what; }
@@ -26,6 +26,7 @@ function Resting({ t, e, left }: { t: Title; e?: Episode; left: number }) {
 export default function Watch() {
   const { kind, id } = useParams() as { kind: PlayKind; id: string }, [q] = useSearchParams(), api = useApi(), act = useAct(), go = useNavigate(), at = useLocation();
   const [player] = useState(() => createPlayer(api)), p = player.playback, { status, session: ses } = usePlayback(p), held = usePlaybackOf(p, () => player.engine.paused), marker = p.marker, box = useRef<HTMLDivElement>(null), full = useFull(), details = useStreamDetails(), fill = useFill(player);
+  const [epg] = useState(() => new Epg(api)), air = useAir(p, epg, 0);
   const [menu, setMenu] = useState(false), [stay, setStay] = useState(false), [listed, setListed] = useState(false), [flash, setFlash] = useState<Flash | null>(null), [rest, setRest] = useState(false), waker = useAwake(menu || listed || (status !== 'playing' && !rest));
   const wake = { awake: waker.awake && !rest, poke: () => { p.stir(); setRest(false); waker.poke(); } }, show = (icon: IconName, text?: string, side?: Flash['side']) => setFlash((f) => ({ n: (f?.n ?? 0) + 1, icon, text, side }));
   const about = useTitle(ses?.titleId ?? 0, !!ses?.titleId && (kind === 'episode' || kind === 'movie')).data, episode = kind === 'episode' ? about?.episodes?.find((e) => e.id === Number(id)) : undefined, asking = usePlaybackOf(p, (x) => x.asking);
@@ -34,7 +35,7 @@ export default function Watch() {
   useEffect(() => { if (status !== 'paused' || menu || listed) { setRest(false); return; } if (rest) return; const t = setTimeout(() => setRest(true), 6000); return () => clearTimeout(t); }, [status, menu, listed, rest, waker.moves]);
   useQuiet(status === 'playing' || status === 'loading', () => p.pause()); useLastWord(player); useTitleTag(ses?.title);
   const queue = q.get('queue') ?? undefined, seed = Number(q.get('seed')) || undefined, along = queue ? `?queue=${queue}${seed ? `&seed=${seed}` : ''}` : '';
-  const open = () => { const from = q.get('from'); void p.open({ kind, id: kind === 'extra' ? id : Number(id), queue, seed }, from === null ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
+  const open = () => { const from = q.get('from'); void p.open({ kind, id: kind === 'extra' || kind === 'channel' ? id : Number(id), queue, seed }, from === null ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
   const code = q.get('with'), group = useTogether(p, code, {
     go: (k, i) => { if (k !== here.current.kind || String(i) !== here.current.id) go(`/watch/${k}/${i}?with=${code}`, { replace: true }); },
     enter: (c) => go(`/watch/${kind}/${id}?with=${c}`, { replace: true }), gone: (text) => { toast(text); if (!p.state.item) open(); go(`/watch/${here.current.kind}/${here.current.id}`, { replace: true }); },
@@ -43,7 +44,7 @@ export default function Watch() {
   useEffect(() => { setStay(false); setListed(false); if (!code) open(); void act.fresh('home', 'title', 'titles'); }, [kind, id]);
   useEffect(() => () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings')); }, []);
   const back = () => { leaveFull(); if (at.key !== 'default') go(-1); else go(ses?.titleId ? `/title/${ses.titleId}` : kind === 'recording' ? '/live/recordings' : '/', { replace: true }); };
-  const jumpTo = (k: PlayKind, i: number, with_ = along) => { if (group.party) group.party.open(k as 'episode', i); else go(`/watch/${k}/${i}${with_}`, { replace: true }); };
+  const jumpTo = (k: PlayKind, i: number, with_ = along) => { if (group.party) group.party.open(k, i); else go(`/watch/${k}/${i}${with_}`, { replace: true }); };
   const next = ses?.next, playNext = () => { if (next) jumpTo(next.kind ?? 'episode', next.id); }, episodes = kind === 'episode' && (about?.episodes?.length ?? 0) > 1;
   const press = () => { show(p.wants && status !== 'ended' ? 'pause' : 'play'); p.toggle(); }, skip = (by: number) => { show(by < 0 ? 'back10' : 'forward30', undefined, by < 0 ? 'back' : 'on'); p.skip(by); };
   const twice = (e: MouseEvent) => { if (matchMedia('(hover: hover)').matches) { fullscreen(box.current); return; } const r = box.current!.getBoundingClientRect(), at = (e.clientX - r.left) / r.width; if (at < 0.4) skip(-10); else if (at > 0.6) skip(30); };
@@ -74,13 +75,13 @@ export default function Watch() {
     {marker && !(marker.kind === 'credits' && offer) && <button className="btn main corner-card" style={{ height: 46 }} onClick={() => p.seek(marker.end)}>{SKIP_NAMES[marker.kind]}</button>}
     {asking && next && <div className="still" role="alertdialog" aria-label="Are you still watching?"><h2>Are you still watching?</h2><p>{ses?.title}: {nextLine(next)}</p><div className="acts"><button className="btn main" autoFocus onClick={() => { p.stir(); playNext(); }}><I n="play" />Keep watching</button><button className="btn" onClick={back}>I am done</button></div></div>}
     {offer && !asking && <div className="upnext corner-card"><p className="kicker"><Countdown player={player} what={next.kind ? 'Next' : 'Next episode'} /></p><Art title={next.name} src={next.still} wide /><b>{nextLine(next)}</b><div className="acts"><button className="btn main" onClick={playNext}><I n="play" />Play now</button><button className="btn" onClick={() => setStay(true)}>{status === 'ended' ? 'Close' : 'Keep watching'}</button></div></div>}
-    <div className="wbot"><Scrubber player={player} on={wake.awake} />
+    <div className="wbot">{air ? <AirBar player={player} air={air} /> : <Scrubber player={player} on={wake.awake} />}
       <div className="ctl-row">
         <button className="ctl" onClick={() => p.toggle()} aria-label={playing ? 'Pause' : 'Play'} title={playing ? 'Pause (Space)' : 'Play (Space)'}><I n={status === 'ended' ? 'replay' : playing ? 'pause' : 'play'} /></button>
         <button className="ctl" onClick={() => skip(-10)} aria-label="Back 10 seconds" title="Back 10 seconds (←)"><I n="back10" /></button><button className="ctl" onClick={() => skip(30)} aria-label="Forward 30 seconds" title="Forward 30 seconds (→)"><I n="forward30" /></button>
         {next && <button className="ctl" onClick={playNext} aria-label={next.kind ? 'Next' : 'Next episode'} title={`${nextLine(next)} (N)`}><I n="next" /></button>}
-        <Volume player={player} /><Times player={player} on={wake.awake} /><span className="grow" />
-        {(kind === 'movie' || kind === 'episode') && <TogetherMenu group={group} onOpen={setMenu} leave={() => go(`/watch/${kind}/${id}`, { replace: true })} />}{episodes && <button className={listed ? 'ctl lit' : 'ctl'} onClick={() => setListed(!listed)} aria-expanded={listed} aria-label="Episodes" title="Episodes (E)"><I n="episodes" /></button>}<SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} details={details} fill={fill} />
+        <Volume player={player} />{air ? <><button className={air.behind ? 'live-tag late' : 'live-tag'} onClick={() => p.goLive()} aria-label="Go live"><i />{air.behind ? 'Go to live' : 'Live'}</button>{!!air.behind && <span className="times wide">{clock(air.behind)} behind</span>}</> : <Times player={player} on={wake.awake} />}<span className="grow" />
+        {kind !== 'extra' && <TogetherMenu group={group} onOpen={setMenu} leave={() => go(`/watch/${kind}/${id}`, { replace: true })} />}{episodes && <button className={listed ? 'ctl lit' : 'ctl'} onClick={() => setListed(!listed)} aria-expanded={listed} aria-label="Episodes" title="Episodes (E)"><I n="episodes" /></button>}<SubtitleMenu player={player} onOpen={setMenu} /><SettingsMenu player={player} onOpen={setMenu} details={details} fill={fill} />
         {player.engine.small && <button className="ctl wide" onClick={player.engine.small} aria-label="Picture in picture" title="Picture in picture"><I n="pip" /></button>}
         <button className="ctl" onClick={() => fullscreen(box.current)} aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen (F)' : 'Full screen (F)'}><I n={full ? 'small' : 'full'} /></button>
       </div></div>

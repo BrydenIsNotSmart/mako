@@ -18,7 +18,7 @@ export const useServer = () => useGet<ServerInfo>(['server'], '/server');
 /** Being signed out is an answer, not a failure to try again each time a screen asks. */
 export const useMe = () => useGet<Me>(['me'], '/me', { calm: true });
 export function useHome() {
-  const q = useGet<Home>(['home'], '/home', { stale: 5_000 }), { refetch } = q, t = useGet<{ code: string; id: number }[]>(['together'], '/together', { poll: 15_000, stale: 0 }).data?.map((x) => x.code + x.id).join();
+  const q = useGet<Home>(['home'], '/home', { stale: 5_000 }), { refetch } = q, t = useGet<{ code: string; kind: string; id: number | string; who: string[] }[]>(['together'], '/together', { poll: 15_000, stale: 0 }).data?.map((x) => JSON.stringify([x.code, x.kind, x.id, x.who])).join();
   // Somebody who starts watching together shows up while others look at this page.
   const seen = useRef(t); useEffect(() => { if (t !== undefined && seen.current !== t) { if (seen.current !== undefined || t) void refetch(); seen.current = t; } }, [t, refetch]);
   return q;

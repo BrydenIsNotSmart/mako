@@ -1046,7 +1046,7 @@ function keyFull(k as string, times as integer) as boolean
             if id = "record" and m.show <> invalid then record(m.ch, m.show, false)
             if id = "options"
                 m.sheetFor = "options"
-                sheet(optionSheet())
+                sheet(liveOptions())
                 return true
             end if
             if id <> "toggle" then m.part = "bar"
@@ -1056,7 +1056,7 @@ function keyFull(k as string, times as integer) as boolean
     end if
     if k = "hold"
         m.sheetFor = "options"
-        sheet(optionSheet())
+        sheet(liveOptions())
         return true
     end if
     return false
@@ -1112,12 +1112,31 @@ sub showing(c as object, p as dynamic)
     end if
     sheet({ title: title, text: words, items: items, first: first })
 end sub
+function liveOptions() as object
+    o = optionSheet()
+    if m.p.session <> invalid
+        o.items.push({ group: "Watch together" })
+        o.items.push({ id: "together", icon: "people", label: "Start SyncPlay", hint: "Others join from Home" })
+    end if
+    return o
+end function
+
+sub onLiveTogether(res as object, id as dynamic)
+    if not m.here or m.p.itemId <> id then return
+    if not res.ok
+        toast(res.error)
+        return
+    end if
+    go("Watch", { kind: "channel", id: id, with: res.data.code })
+end sub
+
 sub onSheet(id as string)
     if m.sheetFor = "record"
         howAnswered(id)
         return
     end if
     if m.sheetFor = "options"
+        if id = "together" then startTogether(onLiveTogether)
         if playerAnswer(id) = "sheet" then return
         if m.full then poke()
         return

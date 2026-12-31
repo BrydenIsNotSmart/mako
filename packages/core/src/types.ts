@@ -14,7 +14,7 @@ export interface ServerInfo { app: 'mako'; id: string; name: string; version: st
 export interface Card {
   id: number; kind: Kind; title: string; year: number | null; poster: string | null; backdrop: string | null; logo: string | null; hue: number | null;
   genres: string[]; certificate: string | null; runtime: number | null; rating: number | null; watched: boolean; left: number; progress: number | null;
-  overview?: string; episode?: Episode; /** On the home row of collections: which one it continues */ partOf?: string; /** What is new about a show, on the home page */ note?: string; /** The next episode, on the row and the page of what is coming */ coming?: Coming | null; /** Others are watching this right now */ together?: { code: string; kind: 'movie' | 'episode'; id: number; who: string[] };
+  overview?: string; episode?: Episode; /** On the home row of collections: which one it continues */ partOf?: string; /** What is new about a show, on the home page */ note?: string; /** The next episode, on the row and the page of what is coming */ coming?: Coming | null; /** Others are watching this right now */ together?: { code: string; kind: 'movie' | 'episode' | 'recording' | 'channel'; id: number | string; who: string[] };
 }
 /** What airs next of a show, or when a film comes out. `when` is the day in words, like "Tomorrow". */
 export interface Coming { date: string; when: string; season?: number; number?: number; name?: string; still?: string | null; network?: string }

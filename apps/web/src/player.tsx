@@ -84,13 +84,13 @@ export function SettingsMenu({ player, onOpen, details, fill }: { player: Player
     <h3>{how(ses)}</h3><button role="menuitemcheckbox" aria-checked={details[0]} onClick={() => { close(); details[1](); }}>Stream details</button></>}</Pop>;
 }
 /** Starts a group, shows who is in it, and leaves it. */
-export function TogetherMenu({ group, leave, onOpen }: { group: ReturnType<typeof useTogether>; leave: () => void; onOpen?: (o: boolean) => void }) {
+export function TogetherMenu({ group, leave, onOpen }: { group: ReturnType<typeof useTogether>; leave?: () => void; onOpen?: (o: boolean) => void }) {
   const link = who.platform === 'web';
-  return <Pop onToggle={onOpen} button={(b) => <button className={group.party ? 'ctl lit' : 'ctl'} {...b} aria-label="Watch together" title="Watch together"><I n="people" /></button>}>{(close) => group.party ? <>
-    <h3>Watching together</h3>{group.people.map((x, i) => <p key={i} className="one">{x}</p>)}{group.people.length < 2 && <p className="one">Others see this on their Home page and can join there.</p>}
+  return <Pop onToggle={onOpen} button={(b) => <button className={group.party ? 'ctl lit' : 'ctl'} {...b} aria-label="Watch together" title="Watch together · SyncPlay"><I n="people" /></button>}>{(close) => group.party ? <>
+    <h3>SyncPlay</h3>{group.people.map((x, i) => <p key={i} className="one">{x}</p>)}{group.people.length < 2 && <p className="one">Others see this on their Home page and can join there.</p>}
     {link && <button onClick={() => { close(); copy(location.href); }}><I n="copy" />Copy link</button>}
-    <button onClick={() => { close(); leave(); }}><I n="close" />Carry on alone</button></> : <>
-    <h3>Watch together</h3><p className="one">Everyone who joins sees the same moment. Pausing and jumping count for all of you.</p><button onClick={() => { close(); attempt(group.begin()); }}><I n="people" />Start watching together</button></>}</Pop>;
+    <button onClick={() => { close(); leave?.(); }}><I n="close" />Carry on alone</button></> : <>
+    <h3>Watch together</h3><p className="one">Everyone who joins sees the same moment. Pausing and jumping count for all of you.</p><button onClick={() => { close(); attempt(group.begin()); }}><I n="people" />Start SyncPlay</button></>}</Pop>;
 }
 const how = (s: PlaySession) => (s.mode === 'direct' ? 'Playing the original file' : s.mode === 'remux' ? 'Playing the original video' : 'Converted for this device');
 

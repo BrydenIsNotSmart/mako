@@ -259,9 +259,10 @@ export class Playback implements EngineEvents {
     clearTimeout(this.seeker);
     if (s.live) {
       const { from, edge } = this.state;
-      if (to >= edge - 3) { this.goLive(); return; }
-      const t = Math.max(to, from + 1), near = t >= this.first && t <= this.seekable - 3;
-      this.follow = false;
+      // A group seek has an exact broadcast time, even inside our usual live cushion.
+      if (!this.hush && to >= edge - 3) { this.goLive(); return; }
+      const t = Math.max(to, this.hush ? from : from + 1), near = t >= this.first && t <= this.seekable - 3;
+      this.follow = false; this.did('seek', t);
       this.set({ position: t, behind: Math.max(0, edge - t) }); if (near) this.jump(t, t); else { this.set({ seeking: t }); this.seeker = setTimeout(() => void this.begin(t), 350); }
       return;
     }
@@ -276,7 +277,7 @@ export class Playback implements EngineEvents {
     const s = this.state.session; if (!s) return;
     if (s.live) {
       const off = !this.want || this.state.status === 'paused', t = Math.max(to, this.state.from + 1), near = t >= this.first && t <= this.seekable - 3; this.seek(to);
-      if (off && to < this.state.edge - 3) { if (near) this.play(); else this.want = true; }
+      if (off && to < this.state.edge - 3) { if (near) this.play(); else { this.want = true; this.did('play'); } }
       return;
     }
     const rel = Math.max(0, Math.min(to, s.duration - 1)) - s.offset, here = !s.hls || (rel >= 0 && rel <= this.seekable + 1), on = this.want && this.state.status !== 'paused';
@@ -290,7 +291,8 @@ export class Playback implements EngineEvents {
   }
   private jumped = 0; private target: number | null = null;
   goLive() {
-    clearTimeout(this.seeker); this.target = null; const { edge, status } = this.state; this.want = true;
+    clearTimeout(this.seeker); this.target = null; const { edge, status } = this.state;
+    this.did('seek', edge); if (!this.want) this.did('play'); this.want = true;
     this.set({ position: edge, seeking: null, behind: 0 });
     if (status !== 'error' && this.started && edge >= this.first && edge <= this.seekable - 1) { this.follow = true; this.settle(); this.moved = Date.now(); this.engine.seek(edge); this.engine.play(); } else void this.begin();
   }

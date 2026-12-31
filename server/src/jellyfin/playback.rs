@@ -59,7 +59,7 @@ async fn video_file(app: &App, u: &User, kind: &str, id: i64) -> R<(i64, PathBuf
 }
 
 /// Build Jellyfin `MediaSourceInfo` list for a movie, episode, or recording.
-pub async fn media_sources_for_video(app: &App, u: &User, kind: &str, id: i64, play_session: Option<(&str, Option<&str>, i64)>) -> R<Vec<Value>> {
+pub async fn media_sources_for_video(app: &App, u: &User, kind: &str, id: i64) -> R<Vec<Value>> {
     let (file_id, path, size, p) = video_file(app, u, kind, id).await?;
     let ext = container_of(&path, &p);
     let item_guid = match kind {
@@ -182,7 +182,7 @@ pub async fn media_sources_for_video(app: &App, u: &User, kind: &str, id: i64, p
         }
     }
 
-    let mut ms = json!({
+    let ms = json!({
         "Protocol": "File",
         "Id": source_id,
         "Path": path.to_string_lossy(),
@@ -206,18 +206,7 @@ pub async fn media_sources_for_video(app: &App, u: &User, kind: &str, id: i64, p
         "DefaultSubtitleStreamIndex": default_sub,
         "DirectStreamUrl": format!("/Videos/{item_guid}/stream.{ext}?static=true&mediaSourceId={source_id}"),
     });
-    if let Some((ps_id, tok, max_bps)) = play_session {
-        let mut turl = format!("/Videos/{item_guid}/master.m3u8?MediaSourceId={source_id}&PlaySessionId={ps_id}");
-        if let Some(t) = tok { turl.push_str(&format!("&api_key={t}")); }
-        if max_bps > 0 { turl.push_str(&format!("&VideoBitrate={max_bps}")); }
-        ms["TranscodingUrl"] = json!(turl);
-        ms["TranscodingSubProtocol"] = json!("hls");
-        ms["TranscodingContainer"] = json!("mp4");
-        if let Some(t) = tok {
-            ms["DirectStreamUrl"] = json!(format!("/Videos/{item_guid}/stream.{ext}?static=true&mediaSourceId={source_id}&api_key={t}"));
-        }
-    }
-    Ok(vec![ms])
+    Ok(vec![media_source(ms)])
 }
 
 pub async fn media_sources_for_audio(app: &App, u: &User, kid: i64) -> R<Vec<Value>> {
@@ -225,7 +214,7 @@ pub async fn media_sources_for_audio(app: &App, u: &User, kid: i64) -> R<Vec<Val
     let path: String = sqlx::query_scalar("SELECT path FROM tracks WHERE id = ?").bind(kid).fetch_one(&app.db).await?;
     let id_str = Id::Track(kid).encode();
     let container = t.format.to_ascii_lowercase();
-    Ok(vec![json!({
+    Ok(vec![media_source(json!({
         "Protocol": "File",
         "Id": id_str,
         "Path": path,
@@ -249,53 +238,129 @@ pub async fn media_sources_for_audio(app: &App, u: &User, kid: i64) -> R<Vec<Val
             "IsDefault": true
         }],
         "DirectStreamUrl": format!("/Audio/{id_str}/stream.{container}?static=true"),
-    })])
+    }))])
 }
 
 /* ---------- PlaybackInfo ---------- */
 
+// Keep non-nullable fields present even when the probe has no value for them.
+// Generated clients can reject a whole playback response on a missing boolean.
+fn media_source(mut source: Value) -> Value {
+    for key in ["ReadAtNativeFramerate", "IgnoreDts", "IgnoreIndex", "GenPtsInput", "IsInfiniteStream",
+                "UseMostCompatibleTranscodingProfile", "RequiresOpening", "RequiresClosing", "RequiresLooping",
+                "SupportsProbing", "HasSegments"] {
+        if source[key].is_null() { source[key] = json!(false); }
+    }
+    if source["TranscodingSubProtocol"].is_null() { source["TranscodingSubProtocol"] = json!("http"); }
+    if let Some(streams) = source["MediaStreams"].as_array_mut() {
+        for stream in streams {
+            for key in ["IsInterlaced", "IsDefault", "IsForced", "IsHearingImpaired", "IsOriginal", "IsExternal",
+                        "IsTextSubtitleStream", "SupportsExternalStream"] {
+                if stream[key].is_null() { stream[key] = json!(false); }
+            }
+            for key in ["VideoRange", "VideoRangeType"] {
+                if stream[key].is_null() { stream[key] = json!("Unknown"); }
+            }
+            stream["AudioSpatialFormat"] = json!("None");
+        }
+    }
+    source
+}
+
+use super::sessions::field;
+
+fn direct_profile(profile: &Value, source: &Value, audio: bool, track: Option<i64>) -> bool {
+    let Some(profiles) = field(profile, "DirectPlayProfiles").as_array() else { return true; };
+    let streams = source["MediaStreams"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let codec = |kind: &str, index: Option<i64>| streams.iter()
+        .find(|s| s["Type"] == kind && index.is_none_or(|i| s["Index"] == i))
+        .and_then(|s| s["Codec"].as_str());
+    let video = codec("Video", None);
+    let sound = codec("Audio", track.or_else(|| source["DefaultAudioStreamIndex"].as_i64()));
+    profiles.iter().any(|p| {
+        let supports = |key: &str, value: Option<&str>| {
+            let allowed = field(p, key).as_str().unwrap_or("");
+            allowed.is_empty() || value.is_none_or(|v| allowed.split(',').any(|x| x.trim().eq_ignore_ascii_case(v)))
+        };
+        supports("Type", Some(if audio { "Audio" } else { "Video" }))
+            && supports("Container", source["Container"].as_str())
+            && supports("VideoCodec", video) && supports("AudioCodec", sound)
+    })
+}
+
 pub async fn playback_info(State(app): S, u: JfUser, Path(id): Path<String>, RawQuery(raw): RawQuery, body: Option<Json<Value>>) -> R<Json<Value>> {
     let p = Params::parse(raw.as_deref());
-    let b = body.map(|j| j.0).unwrap_or(json!({}));
-    let max_bps = b["MaxStreamingBitrate"].as_i64().or_else(|| p.i64("maxstreamingbitrate")).unwrap_or(0);
-    let play_session_id = random_id(24).to_ascii_lowercase();
-    let tok = u.client.token.as_deref();
-
-    let sources = match Id::decode(&id) {
-        Some(Id::Movie(tid)) => media_sources_for_video(&app, &u.user, "movie", tid, Some((&play_session_id, tok, max_bps))).await?,
-        Some(Id::Episode(eid)) => media_sources_for_video(&app, &u.user, "episode", eid, Some((&play_session_id, tok, max_bps))).await?,
-        Some(Id::Recording(rid)) => media_sources_for_video(&app, &u.user, "recording", rid, Some((&play_session_id, tok, max_bps))).await?,
-        Some(Id::Track(kid)) => media_sources_for_audio(&app, &u.user, kid).await?,
-        Some(Id::Channel(ch)) => {
+    let b = body.map(|j| j.0).unwrap_or(Value::Null);
+    let number = |key: &str| p.i64(key).or_else(|| field(&b, key).as_i64());
+    let enabled = |key: &str| p.bool(key).or_else(|| field(&b, key).as_bool()).unwrap_or(true);
+    let profile = field(&b, "DeviceProfile");
+    let max_bps = [number("MaxStreamingBitrate"), field(profile, "MaxStreamingBitrate").as_i64(),
+        (!u.from.local).then(|| i64::from(app.settings().remote_kbps) * 1000)]
+        .into_iter().flatten().filter(|n| *n > 0).min().unwrap_or(0);
+    let play_session_id = format!("{:032x}", rand::random::<u128>());
+    let token = u.client.token.as_deref().unwrap_or_default();
+    let item = Id::decode(&id).ok_or_else(E::not_found)?;
+    let id = item.encode();
+    let audio = matches!(item, Id::Track(_));
+    let live = matches!(item, Id::Channel(_));
+    let mut sources = match item {
+        Id::Movie(tid) => media_sources_for_video(&app, &u.user, "movie", tid).await?,
+        Id::Episode(eid) => media_sources_for_video(&app, &u.user, "episode", eid).await?,
+        Id::Recording(rid) => media_sources_for_video(&app, &u.user, "recording", rid).await?,
+        Id::Track(kid) => media_sources_for_audio(&app, &u.user, kid).await?,
+        Id::Channel(ch) => {
             u.user.live()?;
-            let full: String = sqlx::query_scalar("SELECT id FROM channels WHERE id LIKE ? AND stale = 0 LIMIT 1").bind(format!("{ch}%")).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-            let mut turl = format!("/Videos/{id}/live.m3u8?PlaySessionId={play_session_id}");
-            if let Some(t) = tok { turl.push_str(&format!("&api_key={t}")); }
-            vec![json!({
-                "Protocol": "Http",
-                "Id": full,
-                "Type": "Default",
-                "Container": "ts",
-                "IsInfiniteStream": true,
-                "SupportsDirectPlay": false,
-                "SupportsDirectStream": false,
-                "SupportsTranscoding": true,
-                "TranscodingUrl": turl,
-                "TranscodingSubProtocol": "hls",
-                "TranscodingContainer": "ts",
-                "MediaStreams": []
-            })]
+            let full: String = sqlx::query_scalar("SELECT id FROM channels WHERE id = ? AND stale = 0").bind(ch).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+            vec![media_source(json!({ "Protocol": "Http", "Id": full, "Type": "Default", "Container": "ts",
+                "IsInfiniteStream": true, "IsRemote": true, "MediaStreams": [] }))]
         }
         _ => return Err(E::not_found()),
     };
-
-    Ok(Json(json!({
-        "MediaSources": sources,
-        "PlaySessionId": play_session_id
-    })))
+    for source in &mut sources {
+        let track = number("AudioStreamIndex").filter(|i| *i >= 0);
+        let direct = !live && (max_bps == 0 || source["Bitrate"].as_i64().unwrap_or(0) <= max_bps)
+            && direct_profile(profile, source, audio, track);
+        source["SupportsDirectPlay"] = json!(direct && enabled("EnableDirectPlay"));
+        source["SupportsDirectStream"] = json!(direct && enabled("EnableDirectStream"));
+        source["SupportsTranscoding"] = json!(enabled("EnableTranscoding"));
+        if let Some(url) = source["DirectStreamUrl"].as_str() {
+            source["DirectStreamUrl"] = json!(format!("{url}&api_key={token}"));
+        }
+        if let Some(streams) = source["MediaStreams"].as_array_mut() {
+            for stream in streams {
+                if let Some(url) = stream["DeliveryUrl"].as_str() {
+                    stream["DeliveryUrl"] = json!(format!("{url}?api_key={token}"));
+                }
+            }
+        }
+        if !enabled("EnableTranscoding") { continue; }
+        let mut url = if audio {
+            let rate = if max_bps > 0 { max_bps.clamp(96000, 320000) } else { 320000 };
+            format!("/Audio/{id}/stream.mp3?AudioBitrate={rate}")
+        } else {
+            let playlist = if live { "live" } else { "master" };
+            let mut url = format!("/Videos/{id}/{playlist}.m3u8?MediaSourceId={id}");
+            if max_bps > 0 { url.push_str(&format!("&VideoBitrate={max_bps}")); }
+            if let Some(start) = number("StartTimeTicks") { url.push_str(&format!("&StartTimeTicks={start}")); }
+            if let Some(i) = track { url.push_str(&format!("&AudioStreamIndex={i}")); }
+            if !enabled("AllowVideoStreamCopy") { url.push_str("&AllowVideoStreamCopy=false"); }
+            if !enabled("AllowAudioStreamCopy") { url.push_str("&AllowAudioStreamCopy=false"); }
+            url
+        };
+        url.push_str(&format!("&PlaySessionId={play_session_id}&api_key={token}"));
+        source["TranscodingUrl"] = json!(url);
+        source["TranscodingSubProtocol"] = json!(if audio { "http" } else { "hls" });
+        source["TranscodingContainer"] = json!(if audio { "mp3" } else { "mp4" });
+    }
+    Ok(Json(json!({ "MediaSources": sources, "PlaySessionId": play_session_id })))
 }
 
 /* ---------- Direct Video Stream & Download ---------- */
+
+pub async fn download(State(app): S, u: JfUser, Path(id): Path<String>, req: Request) -> R<Response> {
+    u.user.may_download()?;
+    serve_video_file(&app, &u.user, &id, req).await
+}
 
 pub async fn video_stream(State(app): S, u: JfUser, Path(id): Path<String>, req: Request) -> R<Response> {
     serve_video_file(&app, &u.user, &id, req).await
@@ -324,43 +389,64 @@ async fn serve_video_file(app: &Arc<App>, u: &User, raw_id: &str, req: Request) 
 
 pub async fn video_hls_master(State(app): S, u: JfUser, Path(id): Path<String>, RawQuery(raw): RawQuery) -> R<Response> {
     let p = Params::parse(raw.as_deref());
-    let ps_id = p.get("playsessionid").map(str::to_ascii_lowercase).unwrap_or_else(|| random_id(24).to_ascii_lowercase());
-    let mako_id = ensure_mako_stream(&app, &u, &id, &ps_id, &p).await?;
-    let tok = u.client.token.as_deref().map(|t| format!("?api_key={t}")).unwrap_or_default();
+    let ps_id = p.get("playsessionid").map(str::to_owned).unwrap_or_else(|| random_id(24));
+    let playlist = ensure_mako_stream(&app, &u, &id, &ps_id, &p).await?;
     let bw = p.i64("videobitrate").or_else(|| p.i64("maxstreamingbitrate")).unwrap_or(8_000_000).clamp(500_000, 40_000_000);
     let body = format!(
-        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH={bw},CODECS=\"avc1.640028,mp4a.40.2\"\nhls/{mako_id}/index.m3u8{tok}\n"
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH={bw}\n{playlist}\n"
     );
     Ok(([(header::CONTENT_TYPE, "application/vnd.apple.mpegurl"), (header::CACHE_CONTROL, "no-store")], body).into_response())
 }
 
-pub async fn video_hls_main(State(app): S, u: JfUser, Path(id): Path<String>, RawQuery(raw): RawQuery, req: Request) -> R<Response> {
+pub async fn video_hls_main(State(app): S, u: JfUser, Path(id): Path<String>, RawQuery(raw): RawQuery) -> R<Response> {
     let p = Params::parse(raw.as_deref());
-    let ps_id = p.get("playsessionid").map(str::to_ascii_lowercase).unwrap_or_else(|| random_id(24).to_ascii_lowercase());
-    let mako_id = ensure_mako_stream(&app, &u, &id, &ps_id, &p).await?;
-    stream::serve_file(&app, &mako_id, "index.m3u8", req).await
+    let ps_id = p.get("playsessionid").map(str::to_owned).unwrap_or_else(|| random_id(24));
+    let playlist = ensure_mako_stream(&app, &u, &id, &ps_id, &p).await?;
+    // Resolve the media playlist's relative segment paths in its own directory.
+    Ok(axum::response::Redirect::temporary(&playlist).into_response())
 }
 
-pub async fn video_hls_segment(State(app): S, Path((_id, mako_id, file)): Path<(String, String, String)>, req: Request) -> R<Response> {
-    let real_id = app.jellyfin.mako_id(&mako_id).unwrap_or(mako_id);
+pub async fn video_hls_segment(State(app): S, Path((id, key, file)): Path<(String, String, String)>, req: Request) -> R<Response> {
+    let item = Id::decode(&id).ok_or_else(E::not_found)?;
+    let real_id = app.jellyfin.sessions.lock().unwrap().get(&key)
+        .filter(|s| s.item == item).map(|s| s.mako_id.clone()).ok_or_else(E::not_found)?;
     stream::serve_file(&app, &real_id, &file, req).await
 }
 
 async fn ensure_mako_stream(app: &Arc<App>, u: &JfUser, raw_id: &str, ps_id: &str, p: &Params) -> R<String> {
-    if app.jellyfin.mako_id(ps_id).is_some() {
-        return Ok(ps_id.to_string());
+    let item = Id::decode(raw_id).ok_or_else(E::not_found)?;
+    let owner = u.user.session;
+    let group = if matches!(item, Id::Channel(_)) {
+        app.jellyfin.hub.lock().unwrap().live_playback(&u.key(), &item)
+    } else { None };
+    let requested = p.i64("starttimeticks");
+    let previous = app.jellyfin.sessions.lock().unwrap().iter()
+        .find(|(_, s)| s.owner == owner && s.play_session.eq_ignore_ascii_case(ps_id))
+        .map(|(key, s)| {
+            let reuse = s.item == item && s.live.as_ref().is_none_or(|live| {
+                group.as_ref().is_none_or(|(clock, _, seek)| Arc::ptr_eq(clock, &live.clock) && *seek == live.seek)
+                    && (requested.is_none() || live.requested == requested)
+            });
+            (s.playlist(key), s.mako_id.clone(), reuse)
+        });
+    if let Some((path, old, reuse)) = previous {
+        if reuse { return Ok(path); }
+        stream::end(app, &old).await;
     }
-    let (kind, item_val) = match Id::decode(raw_id) {
-        Some(Id::Movie(tid)) => ("movie".into(), json!(tid)),
-        Some(Id::Episode(eid)) => ("episode".into(), json!(eid)),
-        Some(Id::Recording(rid)) => ("recording".into(), json!(rid)),
-        Some(Id::Channel(ch)) => {
-            let full: String = sqlx::query_scalar("SELECT id FROM channels WHERE id LIKE ? AND stale = 0 LIMIT 1").bind(format!("{ch}%")).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-            ("channel".into(), json!(full))
-        }
+    let (kind, item_val) = match &item {
+        Id::Movie(tid) => ("movie".into(), json!(tid)),
+        Id::Episode(eid) => ("episode".into(), json!(eid)),
+        Id::Recording(rid) => ("recording".into(), json!(rid)),
+        Id::Channel(ch) => ("channel".into(), json!(ch)),
         _ => return Err(E::not_found()),
     };
-    let start = p.i64("starttimeticks").map(ticks_to_secs);
+    // A channel has no file offset. Ordinary viewers tune in live. A group
+    // uses its own clock, even if the joining client requests position zero.
+    let (live_clock, start, seek) = match group {
+        Some((clock, position, seek)) => (Some(clock), Some(ticks_to_secs(position)), seek),
+        None if matches!(item, Id::Channel(_)) => (Some(Arc::default()), None, 0),
+        None => (None, Some(ticks_to_secs(requested.unwrap_or(0))), 0),
+    };
     let max_bps = p.i64("videobitrate").or_else(|| p.i64("maxstreamingbitrate")).unwrap_or(0);
     let quality = if max_bps > 0 {
         let kbps = max_bps / 1000;
@@ -370,22 +456,29 @@ async fn ensure_mako_stream(app: &Arc<App>, u: &JfUser, raw_id: &str, ps_id: &st
     let mut caps = stream::Caps::default();
     caps.containers = vec!["mp4".into()];
     caps.video = vec!["h264".into()];
-    caps.audio = vec!["aac".into(), "ac3".into(), "eac3".into()];
-    caps.surround = true;
+    if p.bool("allowaudiostreamcopy") != Some(false) { caps.audio = vec!["aac".into()]; }
     let ask = stream::Ask {
         kind,
         id: item_val,
+        live_clock: live_clock.clone(),
         start,
         audio,
         quality,
-        mode: "remux".into(),
+        max_kbps: max_bps / 1000,
+        mode: if p.bool("allowvideostreamcopy") == Some(false) { "transcode" } else { "remux" }.into(),
         caps,
         ..Default::default()
     };
     let Json(res) = stream::play(State(app.clone()), u.user.clone(), u.from, Json(ask)).await?;
     let mako_id = res["id"].as_str().ok_or_else(|| E::bad("Could not start stream."))?.to_string();
-    app.jellyfin.bind_session(ps_id, &mako_id);
-    Ok(ps_id.to_string())
+    let key = format!("{:032x}", rand::random::<u128>());
+    let live = live_clock.map(|clock| super::LivePlayback {
+        clock, at: res["start"].as_f64().unwrap_or_default(), requested, seek,
+    });
+    let session = super::HlsSession { owner, play_session: ps_id.into(), item, mako_id, live };
+    let playlist = session.playlist(&key);
+    app.jellyfin.sessions.lock().unwrap().insert(key, session);
+    Ok(playlist)
 }
 
 /* ---------- Audio Streaming ---------- */
@@ -407,28 +500,21 @@ async fn serve_audio(app: &Arc<App>, u: &User, raw_id: &str, p: &Params, req: Re
 
 /* ---------- Subtitles ---------- */
 
-pub async fn subtitle_stream(State(app): S, u: JfUserOpt, Path((id, _ms, index, _fmt)): Path<(String, String, usize, String)>) -> R<Response> {
-    serve_subtitle(&app, u.0.as_ref().map(|x| &x.user), &id, index).await
+pub async fn subtitle_stream(State(app): S, u: JfUser, Path((id, _ms, index, _fmt)): Path<(String, String, usize, String)>) -> R<Response> {
+    serve_subtitle(&app, &u.user, &id, index).await
 }
-pub async fn subtitle_stream_pos(State(app): S, u: JfUserOpt, Path((id, _ms, index, _pos, _fmt)): Path<(String, String, usize, String, String)>) -> R<Response> {
-    serve_subtitle(&app, u.0.as_ref().map(|x| &x.user), &id, index).await
+pub async fn subtitle_stream_pos(State(app): S, u: JfUser, Path((id, _ms, index, _pos, _fmt)): Path<(String, String, usize, String, String)>) -> R<Response> {
+    serve_subtitle(&app, &u.user, &id, index).await
 }
 
-async fn serve_subtitle(app: &App, u: Option<&User>, raw_id: &str, index: usize) -> R<Response> {
-    // Allow subtitle fetch without auth if needed (matching Jellyfin's subtitle delivery URLs), or enforce user visibility if authenticated.
-    let (file_id, path, p): (i64, PathBuf, Probe) = match Id::decode(raw_id) {
-        Some(Id::Movie(tid)) => {
-            let sees = u.map_or("1".into(), User::sees);
-            let r: (i64, String, String) = sqlx::query_as(&format!("SELECT f.id, f.path, f.probe FROM files f JOIN titles t ON t.id = f.title_id WHERE t.id = ? AND f.episode_id IS NULL AND {sees} ORDER BY f.size DESC LIMIT 1")).bind(tid).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-            (r.0, PathBuf::from(r.1), serde_json::from_str(&r.2).unwrap_or_default())
-        }
-        Some(Id::Episode(eid)) => {
-            let sees = u.map_or("1".into(), User::sees);
-            let r: (i64, String, String) = sqlx::query_as(&format!("SELECT f.id, f.path, f.probe FROM files f JOIN titles t ON t.id = f.title_id WHERE f.episode_id = ? AND {sees} ORDER BY f.size DESC LIMIT 1")).bind(eid).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
-            (r.0, PathBuf::from(r.1), serde_json::from_str(&r.2).unwrap_or_default())
-        }
+async fn serve_subtitle(app: &App, u: &User, raw_id: &str, index: usize) -> R<Response> {
+    let (kind, id) = match Id::decode(raw_id) {
+        Some(Id::Movie(id)) => ("movie", id),
+        Some(Id::Episode(id)) => ("episode", id),
+        Some(Id::Recording(id)) => ("recording", id),
         _ => return Err(E::not_found()),
     };
+    let (file_id, path, _, p) = video_file(app, u, kind, id).await?;
     let base = usize::from(p.video.is_some()) + p.audio.len();
     if index < base { return Err(E::not_found()); }
     let rel = index - base;
@@ -496,7 +582,7 @@ async fn serve_item_image(app: &App, u: Option<&User>, raw_id: &str, kind: &str,
             start.map(|s| format!("rec:{rid}.{s}"))
         }
         Some(Id::Channel(ch)) => {
-            let logo: Option<String> = sqlx::query_scalar("SELECT logo FROM channels WHERE id LIKE ? AND stale = 0 LIMIT 1").bind(format!("{ch}%")).fetch_optional(&app.db).await?;
+            let logo: Option<String> = sqlx::query_scalar("SELECT logo FROM channels WHERE id = ? AND stale = 0 LIMIT 1").bind(ch).fetch_optional(&app.db).await?;
             let Some(logo) = logo.filter(|l| l.starts_with("http")) else { return Err(E::not_found()); };
             let bytes = images::download(app, &logo).await.map_err(|_| E::not_found())?;
             return Ok(images::send(bytes, "image/png"));
@@ -521,34 +607,79 @@ pub async fn user_image(State(app): S, Path(id): Path<String>) -> R<Response> {
 #[serde(default)]
 pub struct PlayReport {
     #[serde(alias = "ItemId", alias = "itemId")]
-    item_id: String,
+    pub(super) item_id: String,
     #[serde(alias = "PositionTicks", alias = "positionTicks")]
     position_ticks: Option<i64>,
     #[serde(alias = "PlaySessionId", alias = "playSessionId")]
-    play_session_id: Option<String>,
+    pub(super) play_session_id: Option<String>,
     #[serde(alias = "IsPaused", alias = "isPaused")]
     is_paused: bool,
+    #[serde(alias = "IsMuted", alias = "isMuted")]
+    is_muted: Option<bool>,
+    #[serde(alias = "VolumeLevel", alias = "volumeLevel")]
+    volume_level: Option<i32>,
+    #[serde(alias = "CanSeek", alias = "canSeek")]
+    can_seek: Option<bool>,
+    #[serde(alias = "AudioStreamIndex", alias = "audioStreamIndex")]
+    audio_stream_index: Option<i32>,
+    #[serde(alias = "SubtitleStreamIndex", alias = "subtitleStreamIndex")]
+    subtitle_stream_index: Option<i32>,
+    #[serde(alias = "PlayMethod", alias = "playMethod")]
+    play_method: Option<String>,
+    #[serde(alias = "RepeatMode", alias = "repeatMode")]
+    repeat_mode: Option<String>,
+    #[serde(alias = "PlaybackOrder", alias = "playbackOrder")]
+    playback_order: Option<String>,
+    #[serde(alias = "NowPlayingQueue", alias = "nowPlayingQueue")]
+    pub(super) now_playing_queue: Option<Vec<Value>>,
+    #[serde(alias = "PlaylistItemId", alias = "playlistItemId")]
+    pub(super) playlist_item_id: Option<String>,
+}
+
+impl PlayReport {
+    pub(super) fn state(&self) -> Value {
+        json!({
+            "PositionTicks": self.position_ticks.unwrap_or_default().max(0),
+            "IsPaused": self.is_paused,
+            "IsMuted": self.is_muted,
+            "VolumeLevel": self.volume_level.map(|n| n.clamp(0, 100)),
+            "CanSeek": self.can_seek,
+            "AudioStreamIndex": self.audio_stream_index,
+            "SubtitleStreamIndex": self.subtitle_stream_index,
+            "PlayMethod": self.play_method.as_deref().filter(|s| s.len() < 64),
+            "RepeatMode": self.repeat_mode.as_deref().filter(|s| s.len() < 64),
+            "PlaybackOrder": self.playback_order.as_deref().filter(|s| s.len() < 64)
+        })
+    }
+}
+
+pub async fn playing_ping(State(app): S, u: JfUser, RawQuery(raw): RawQuery) -> StatusCode {
+    let p = Params::parse(raw.as_deref());
+    if let Some(ps) = p.get("playsessionid") && let Some(id) = app.jellyfin.stream_id(u.user.session, ps) {
+        stream::keep_alive(&app, &id);
+    }
+    StatusCode::NO_CONTENT
 }
 
 pub async fn playing_start(State(app): S, u: JfUser, body: Option<Json<PlayReport>>) -> R<StatusCode> {
     if let Some(Json(r)) = body {
-        save_report(&app, &u.user, &r, false).await?;
+        save_report(&app, &u, &r, false).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn playing_progress(State(app): S, u: JfUser, body: Option<Json<PlayReport>>) -> R<StatusCode> {
     if let Some(Json(r)) = body {
-        save_report(&app, &u.user, &r, false).await?;
+        save_report(&app, &u, &r, false).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn playing_stopped(State(app): S, u: JfUser, body: Option<Json<PlayReport>>) -> R<StatusCode> {
     if let Some(Json(r)) = body {
-        save_report(&app, &u.user, &r, true).await?;
+        save_report(&app, &u, &r, true).await?;
         if let Some(ps) = &r.play_session_id {
-            if let Some(mid) = app.jellyfin.take_session(ps) {
+            if let Some(mid) = app.jellyfin.stream_id(u.user.session, ps) {
                 stream::end(&app, &mid).await;
             }
         }
@@ -556,38 +687,42 @@ pub async fn playing_stopped(State(app): S, u: JfUser, body: Option<Json<PlayRep
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn stop_encodings(State(app): S, _u: JfUser, RawQuery(raw): RawQuery) -> R<StatusCode> {
+pub async fn stop_encodings(State(app): S, u: JfUser, RawQuery(raw): RawQuery) -> R<StatusCode> {
     let p = Params::parse(raw.as_deref());
     if let Some(ps) = p.get("playsessionid") {
-        if let Some(mid) = app.jellyfin.take_session(ps) {
+        if let Some(mid) = app.jellyfin.stream_id(u.user.session, ps) {
             stream::end(&app, &mid).await;
         }
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn save_report(app: &App, u: &User, r: &PlayReport, stopped: bool) -> R<()> {
-    let pos = r.position_ticks.map(ticks_to_secs).unwrap_or(0.0);
+async fn save_report(app: &App, client: &JfUser, r: &PlayReport, stopped: bool) -> R<()> {
+    super::sessions::report(app, client, r, stopped).await?;
+    let u = &client.user;
+    if let Some(ps) = &r.play_session_id && let Some(id) = app.jellyfin.stream_id(u.session, ps) {
+        stream::keep_alive(app, &id);
+    }
+    let Some(pos) = r.position_ticks.map(ticks_to_secs) else { return Ok(()); };
     match Id::decode(&r.item_id) {
-        Some(Id::Movie(tid)) => {
-            let dur: f64 = sqlx::query_scalar("SELECT COALESCE(duration, 0) FROM files WHERE title_id = ? AND episode_id IS NULL ORDER BY size DESC LIMIT 1").bind(tid).fetch_optional(&app.db).await?.unwrap_or(0.0);
-            if dur > 0.0 { catalog::save_progress(app, u.id, "movie", tid, pos, dur, None).await?; }
-        }
-        Some(Id::Episode(eid)) => {
-            let dur: f64 = sqlx::query_scalar("SELECT COALESCE(duration, 0) FROM files WHERE episode_id = ? ORDER BY size DESC LIMIT 1").bind(eid).fetch_optional(&app.db).await?.unwrap_or(0.0);
-            if dur > 0.0 { catalog::save_progress(app, u.id, "episode", eid, pos, dur, None).await?; }
+        Some(item @ (Id::Movie(_) | Id::Episode(_))) => {
+            let (kind, key, filter) = match item {
+                Id::Movie(id) => ("movie", id, "t.id = ? AND f.episode_id IS NULL"),
+                Id::Episode(id) => ("episode", id, "f.episode_id = ?"),
+                _ => unreachable!(),
+            };
+            let duration: Option<f64> = sqlx::query_scalar(&format!(
+                "SELECT COALESCE(f.duration, 0) FROM files f JOIN titles t ON t.id = f.title_id WHERE {filter} AND {} ORDER BY f.size DESC LIMIT 1", u.sees()
+            )).bind(key).fetch_optional(&app.db).await?;
+            if let Some(dur) = duration { catalog::save_progress(app, u.id, kind, key, pos, dur, None).await?; }
         }
         Some(Id::Track(kid)) if stopped => {
-            let dur: f64 = sqlx::query_scalar("SELECT duration FROM tracks WHERE id = ?").bind(kid).fetch_optional(&app.db).await?.unwrap_or(0.0);
-            if dur > 0.0 && pos >= (dur / 2.0).min(240.0) {
-                let _ = sqlx::query("INSERT INTO spins VALUES (?,?,?)").bind(u.id).bind(kid).bind(now()).execute(&app.db).await;
+            if let Some(track) = super::items::fetch_track_row(app, u, kid).await?
+                && track.duration > 0.0 && pos >= (track.duration / 2.0).min(240.0) {
+                sqlx::query("INSERT INTO spins VALUES (?,?,?)").bind(u.id).bind(kid).bind(now()).execute(&app.db).await?;
             }
         }
         _ => {}
     }
     Ok(())
-}
-
-pub async fn sessions_list(State(app): S, u: JfUser) -> Json<Value> {
-    Json(json!([super::auth::session_dto(&app, &u.user, &u.client, u.from)]))
 }
