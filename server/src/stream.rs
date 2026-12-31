@@ -36,8 +36,8 @@ impl Hw { pub fn label(&self) -> &'static str { match self { Hw::Off => "Process
 
 #[derive(Default)]
 pub struct Plays { vulkan: Mutex<Option<String>>, map: Mutex<HashMap<String, Arc<Play>>>, hw: Mutex<Option<Hw>>, /// Whether the graphics card also reads AV1. Older ones do not, and ffmpeg gives up instead of using the processor.
-    av1: std::sync::atomic::AtomicBool, /// Devices whose stream the owner stopped, until when and why: players try again by themselves
-    halted: Mutex<HashMap<i64, (i64, String)>>, /// What is being started right now: its number, whose device, and whether it is converted
+    av1: std::sync::atomic::AtomicBool, /// Streams the owner stopped on a device, until when and why: players try again by themselves
+    halted: Mutex<HashMap<(i64, String, String), (i64, String)>>, /// What is being started right now: its number, whose device, and whether it is converted
     starting: Mutex<Vec<(u64, i64, bool)>> }
 /// A place in line while something starts, which takes seconds. Many at once would otherwise all find that there is room.
 struct Turn<'a>(&'a Plays, u64);
@@ -795,12 +795,21 @@ fn reason(v: &Video, a: &Ask, limit: i64, kbps: i64) -> &'static str {
     else if !has(&a.caps.video, &v.codec) || v.bits > 8 || v.fine || v.dolby == 5 { "The device cannot play this kind of video" }
     else { "Playing the original failed" }
 }
-/// Why this device may not play anything for the moment, if so.
-pub fn halted(app: &App, session: i64) -> Option<String> { let mut h = app.plays.halted.lock().unwrap(); h.retain(|_, (t, _)| *t > now()); h.get(&session).map(|x| x.1.clone()) }
+/// Why this device may not start this stream again for the moment, if so.
+pub fn halted(app: &App, session: i64, kind: &str, item: &str) -> Option<String> {
+    let mut h = app.plays.halted.lock().unwrap();
+    if h.is_empty() { return None; }
+    h.retain(|_, (t, _)| *t > now());
+    h.get(&(session, kind.into(), item.into())).map(|x| x.1.clone())
+}
+fn item_key(kind: &str, id: &Value) -> String {
+    if kind == "channel" { id.as_str().unwrap_or("").into() }
+    else if kind == "extra" { "0".into() }
+    else { id.as_i64().map(|n| n.to_string()).unwrap_or_default() }
+}
 /// The limits the owner set. This device's own streams do not count: they are about to end.
 pub fn room(app: &App, u: &User) -> R<()> {
     let s = app.settings(); let full = |m: String| Err(E(StatusCode::TOO_MANY_REQUESTS, m));
-    if let Some(m) = halted(app, u.session) { return Err(E::denied(m)); }
     let mut mine = std::collections::HashSet::new(); let mut all = std::collections::HashSet::new();
     for p in app.plays.all() { if p.session == u.session { continue; } all.insert(p.session); if p.user == u.id { mine.insert(p.session); } }
     for (session, user) in app.listens.busy() { if session == u.session { continue; } all.insert(session); if user == u.id { mine.insert(session); } }
@@ -817,6 +826,7 @@ fn find_room(app: &App, u: &User, turn: Option<&Turn>) -> R<()> {
 }
 
 pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) -> R<Json<Value>> {
+    if let Some(m) = halted(&app, u.session, &a.kind, &item_key(&a.kind, &a.id)) { return Err(E::denied(m)); }
     room(&app, &u)?; let turn = app.plays.turn(&u)?;
     // One device plays one thing. One that keeps starting more loses its own oldest, and does not lock out the rest of the account.
     let mine = { let mut v: Vec<_> = app.plays.all().into_iter().filter(|p| p.user == u.id && p.session == u.session).collect(); v.sort_by_key(|p| p.started); v };
@@ -1017,9 +1027,12 @@ pub fn rates(app: &App, secs: u64) { app.listens.rates(secs); for p in app.plays
 pub struct Bye { #[serde(default)] message: String }
 /// The owner stops someone's stream. It stays stopped for a minute, or the player would simply start it again.
 pub async fn end_for(State(app): S, _: Admin, P(id): P<String>, Json(b): Json<Bye>) -> R<Json<Value>> {
-    let session = match app.listens.session_of(&id) { Some(s) => s, None => app.plays.get(&id)?.session };
+    let (session, kind, item) = match app.listens.session_of(&id) {
+        Some(s) => (s, "track".into(), String::new()),
+        None => { let p = app.plays.get(&id)?; (p.session, p.kind.clone(), p.item.clone()) }
+    };
     let m: String = b.message.trim().chars().take(200).collect();
-    app.plays.halted.lock().unwrap().insert(session, (now() + 60, if m.is_empty() { "The owner of this server stopped this stream.".into() } else { m }));
+    { let mut h = app.plays.halted.lock().unwrap(); h.retain(|_, (t, _)| *t > now()); h.insert((session, kind, item), (now() + 60, if m.is_empty() { "The owner of this server stopped this stream.".into() } else { m })); }
     end_session(&app, session).await;
     Ok(Json(json!({})))
 }

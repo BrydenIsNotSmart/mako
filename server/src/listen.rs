@@ -364,6 +364,7 @@ async fn song(app: &App, k: &Key, id: i64) -> R<Arc<Song>> {
 }
 /// Gives a player its key. What it may fetch is checked with every new song.
 pub async fn open(State(app): S, u: User, from: Origin) -> R<Json<Value>> {
+    if let Some(m) = stream::halted(&app, u.session, "track", "") { return Err(E::denied(m)); }
     stream::room(&app, &u)?; let limit = if from.local { 0 } else { app.settings().remote_kbps as i64 }; let session = u.session;
     let k = Arc::new(Key { id: random_id(24), user: u, local: from.local, limit, at: AtomicI64::new(now()), bytes: Default::default(), before: Default::default(), kbps: Default::default(), may: Default::default(), now: Default::default() });
     let mut m = app.listens.map.lock().unwrap(); let mut mine: Vec<(i64, String)> = m.values().filter(|k| k.user.session == session).map(|k| (k.at.load(Relaxed), k.id.clone())).collect(); mine.sort();
@@ -377,7 +378,7 @@ pub struct Heard { id: i64, position: f64, #[serde(default)] paused: bool, /// T
     #[serde(default)] bye: bool }
 /// A player says what it plays, every few seconds and when something changes. Half a song, or four minutes of it, count as heard.
 pub async fn heard(State(app): S, u: User, from: Origin, P(id): P<String>, Json(b): Json<Heard>) -> R<Json<Value>> {
-    if let Some(m) = stream::halted(&app, u.session) { return Err(E::denied(m)); }
+    if let Some(m) = stream::halted(&app, u.session, "track", "") { return Err(E::denied(m)); }
     let k = app.listens.get(&id)?; if k.user.id != u.id { return Err(E::not_found()); }
     let s = song(&app, &k, b.id).await?; k.at.store(now(), Relaxed); let mut spun = None;
     { let mut g = k.now.lock().unwrap(); if let Some(n) = g.as_mut() {

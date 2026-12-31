@@ -153,3 +153,31 @@ fn ids(v: &Value) -> Vec<i64> { v.as_array().unwrap().iter().map(|x| x["id"].as_
     let (s, v) = l.ask("kid", "POST", "/jellyfin/Playlists", json!({ "Name": "P", "Ids": [id(3, 1), id(6, 1), id(9, 1)], "MediaType": "Video" })).await; assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(l.count("SELECT COUNT(*) FROM playlist_items").await, 1);
 }
+#[tokio::test] async fn stopping_a_stream_only_halts_that_item() {
+    let l = lab().await;
+    let probe = serde_json::to_string(&crate::probe::Probe {
+        read: crate::probe::READS, format: "mov,mp4,m4a,3gp,3g2,mj2".into(), duration: 100.0, kbps: 1000,
+        video: Some(crate::probe::Video { codec: "h264".into(), width: 1920, height: 1080, bits: 8, ..Default::default() }),
+        audio: vec![crate::probe::Audio { codec: "aac".into(), channels: 2, default: true, ..Default::default() }],
+        ..Default::default()
+    }).unwrap();
+    for (id, name) in [(1, "alpha.mp4"), (2, "beta.mp4")] {
+        let p = l.app.cfg.data.join(name); std::fs::write(&p, b"mp4").unwrap();
+        sqlx::query("UPDATE files SET path = ?, probe = ? WHERE id = ?").bind(p.to_str().unwrap()).bind(&probe).bind(id).execute(&l.app.db).await.unwrap();
+    }
+    let play = async |id: i64| l.ask("ann", "POST", "/api/play", json!({ "kind": "movie", "id": id, "caps": { "containers": ["mp4"], "video": ["h264"], "audio": ["aac"] } })).await;
+    let (s, v) = play(1).await; assert_eq!(s, StatusCode::OK, "{v}");
+    let pid = v["id"].as_str().unwrap();
+    // Owner stops movie 1 on ann's device.
+    assert_eq!(l.ask("boss", "POST", &format!("/api/streams/{pid}/end"), json!({ "message": "Stopped" })).await.0, StatusCode::OK);
+    // Retrying the stopped movie is blocked with the owner's message.
+    let (s, v) = play(1).await; assert_eq!((s, v["error"].as_str()), (StatusCode::FORBIDDEN, Some("Stopped")));
+    // Starting a different movie or music on the same device is allowed.
+    let (s, v) = play(2).await; assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = l.ask("ann", "POST", "/api/music/play", Value::Null).await; assert_eq!(s, StatusCode::OK, "{v}");
+    let lid = v["key"].as_str().unwrap();
+    // Stopping music blocks music on that device, without blocking video.
+    assert_eq!(l.ask("boss", "POST", &format!("/api/streams/{lid}/end"), json!({})).await.0, StatusCode::OK);
+    assert_eq!(l.ask("ann", "POST", "/api/music/play", Value::Null).await.0, StatusCode::FORBIDDEN);
+    let (s, v) = play(2).await; assert_eq!(s, StatusCode::OK, "{v}");
+}
