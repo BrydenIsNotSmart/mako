@@ -115,7 +115,8 @@ fn main() {
     let front = |app: &tauri::AppHandle| if let Some(w) = app.get_webview_window("main") { let _ = w.unminimize(); let _ = w.show(); let _ = w.set_focus(); };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(move |app, _, _| front(app)))
-        .plugin(tauri_plugin_opener::init())
+        // Its own way with links asks for a permission the page does not have, and then nothing happens. `on_new_window` below opens them.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_window_state::Builder::new().with_state_flags(if cfg!(target_os = "linux") { tauri_plugin_window_state::StateFlags::empty() } else { tauri_plugin_window_state::StateFlags::SIZE } | tauri_plugin_window_state::StateFlags::POSITION | tauri_plugin_window_state::StateFlags::MAXIMIZED).build())
         .register_asynchronous_uri_scheme_protocol("mako", |c, r, answer| {
             let app = c.app_handle().clone(); let path = r.uri().path().to_string();

@@ -35,8 +35,9 @@ export function Screen({ player, style, pip, fill }: { player: Player; style?: S
 }
 export function State({ player, first, plain, children }: { player: Player; first?: boolean; /** Only says what is wrong */ plain?: boolean; children?: React.ReactNode }) {
   const s = usePlayback(player.playback);
-  if (s.status === 'error') return <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 }]}><T w={700} s={17} center>{s.error}</T>{!plain && <View style={{ flexDirection: 'row', gap: 9 }}><Btn main first={first} label="Try again" onPress={() => player.playback.toggle()} />{children}</View>}</View>;
-  return s.status === 'loading' || s.seeking !== null ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}><Late key={s.seeking === null ? 'l' : 's'}><Spin /></Late></View> : null;
+  // Two different views, never one that turns into the other: React Native leaves out views that draw nothing, and the app closed when this one changed from left out to drawn.
+  if (s.status === 'error') return <View key="error" collapsable={false} pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 }]}><T w={700} s={17} center>{s.error}</T>{!plain && <View style={{ flexDirection: 'row', gap: 9 }}><Btn main first={first} label="Try again" onPress={() => player.playback.toggle()} />{children}</View>}</View>;
+  return s.status === 'loading' || s.seeking !== null ? <View key="wait" collapsable={false} pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}><Late key={s.seeking === null ? 'l' : 's'}><Spin /></Late></View> : null;
 }
 /** Whether the stream's details lie over the picture. Remembered. */
 export function useStreamDetails() { const [on, set] = useState(() => prefs.get('details', false)); return [on, () => { prefs.set('details', !on); set(!on); }] as const; }

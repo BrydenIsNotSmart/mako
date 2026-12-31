@@ -242,7 +242,12 @@ class Art
     ' "watched", a number of episodes left, or nothing. sign is another picture than the check.
     sub mark(watched as boolean, count = 0 as integer, sign = "check" as string)
         if not watched and count <= 0
-            if m.badge <> invalid then m.badge.visible = false
+            ' The sign and the number do not lie in the badge, so they go by themselves.
+            if m.badge <> invalid
+                m.badge.visible = false
+                m.tick.visible = false
+                m.badgeText.visible = false
+            end if
             return
         end if
         if m.badge = invalid
