@@ -29,6 +29,8 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
 import expo.modules.video.player.VideoPlayer
 import java.util.WeakHashMap
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +43,8 @@ private class Ear : AnalyticsListener {
   override fun onVideoDecoderInitialized(t: AnalyticsListener.EventTime, name: String, at: Long, took: Long) { decoder = name }
   override fun onBandwidthEstimate(t: AnalyticsListener.EventTime, ms: Int, bytes: Long, estimate: Long) { bandwidth = estimate }
 }
+
+class LogoRecord : Record { @Field var address: String = ""; @Field var headers: Map<String, String> = emptyMap() }
 
 /** What this device decodes, and what the TV or receiver behind it accepts. */
 class CapsModule : Module() {
@@ -71,12 +75,26 @@ class CapsModule : Module() {
     // Where the remote is, drawn without waiting for JavaScript.
     OnActivityEntersForeground { appContext.currentActivity?.let { if (Light.wanted) Light.start(it) } }
     AsyncFunction("light") { Light.wanted = true; appContext.currentActivity?.let { Light.start(it) } }.runOnQueue(Queues.MAIN)
-    AsyncFunction("nowAt") { x: Float -> Light.nowAt(x) }.runOnQueue(Queues.MAIN)
     AsyncFunction("soundLoad") { now: SongRecord, next: SongRecord?, start: Double, play: Boolean, headers: Map<String, String> -> Sound.load(context, now, next, start, play, headers) }.runOnQueue(Queues.MAIN)
     AsyncFunction("soundNext") { next: SongRecord? -> Sound.next(next) }.runOnQueue(Queues.MAIN)
     AsyncFunction("soundPlay") { Sound.play() }.runOnQueue(Queues.MAIN)
     AsyncFunction("soundPause") { Sound.pause() }.runOnQueue(Queues.MAIN)
     AsyncFunction("soundSeek") { to: Double -> Sound.seek(to) }.runOnQueue(Queues.MAIN)
+    View(GuideView::class) {
+      Events("onNeed", "onSpot", "onPlay", "onInfo")
+      Prop("choice") { v: GuideView, x: String -> v.choice(x) }
+      Prop("current") { v: GuideView, x: String -> v.current(x) }
+      Prop("favorites") { v: GuideView, x: List<String> -> v.favorites(x) }
+      Prop("recorded") { v: GuideView, x: List<String> -> v.recorded(x) }
+      Prop("horizon") { v: GuideView, x: Double -> v.horizon(x) }
+      Prop("colours") { v: GuideView, x: List<Double> -> v.colours(x) }
+      Prop("genres") { v: GuideView, x: Map<String, Double>? -> v.genres(x) }
+      Prop("corners") { v: GuideView, x: Float -> v.corners(x) }
+      Prop("logos") { v: GuideView, x: LogoRecord -> v.logos(x.address, x.headers) }
+      Prop("channels") { v: GuideView, x: String -> v.channels(x) }
+      Prop("aim") { v: GuideView, x: Boolean -> v.aim(x) }
+      AsyncFunction("put") { v: GuideView, block: Double, guides: List<Int>, json: String -> v.put(block.toLong(), guides, json) }
+    }
     // Out of the way, but not closed: closing would end the music.
     AsyncFunction("aside") { appContext.currentActivity?.moveTaskToBack(true) }.runOnQueue(Queues.MAIN)
     AsyncFunction("soundStop") { Sound.stop(context) }.runOnQueue(Queues.MAIN)

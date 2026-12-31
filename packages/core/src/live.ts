@@ -8,6 +8,8 @@ export function lineup(d: LineupData): Lineup {
   const channels = d.channels.map(([id, num, name, quality, group, genre, guide, logo]: ChannelRow) => { counts[group]++; return { id, num, name, quality, group, genre, guide, logo: !!logo, key: name.toLowerCase() }; });
   return { channels, byId: new Map(channels.map((c) => [c.id, c])), groups: d.groups.map((name, ix) => ({ name: name || 'Other', ix, count: counts[ix] })), horizon: d.horizon ?? 0, guided: channels.filter((c) => c.guide).length };
 }
+/** The rows somebody is about to get to are asked for together with the ones they see: `first` and `last` are the channels that lack something. */
+export const around = (list: Channel[], first: number, last: number, back = 10, on = 40): number[] => [...new Set(list.slice(Math.max(0, first - back), last + on + 1).map((c) => c.guide).filter(Boolean))];
 export type Filter = { type: 'all' | 'favorites' | 'recent' } | { type: 'group'; group: string };
 export function filterChannels(l: Lineup, f: Filter, favorites: string[], recents: string[], guidedOnly: boolean): Channel[] {
   const pick = (ids: string[]) => ids.map((id) => l.byId.get(id)).filter((c): c is Channel => !!c);
@@ -45,6 +47,8 @@ export class Epg {
   want(map: Map<number, Set<number>>) { this.wanted = map; clearTimeout(this.timer); this.timer = setTimeout(() => { for (const [b, g] of this.wanted) void this.fetch(b, [...g]); }, 50); }
   /** Fetches all of it now. Anything already on its way is not asked for twice. */
   need(map: Map<number, Set<number>>) { for (const [b, g] of map) void this.fetch(b, [...g]); }
+  /** One block of these guides. What could not be fetched is left out. */
+  async block(b: number, guides: number[]): Promise<Record<number, ShowRow[]>> { await this.fetch(b, guides); const out: Record<number, ShowRow[]> = {}; for (const g of guides) { const l = this.blocks.get(`${g}:${b}`); if (l) out[g] = l; } return out; }
   async load(guide: number, from: number, to: number) { if (!guide) return []; await Promise.all(this.range(guide, from, to).missing.map((b) => this.fetch(b, [guide]))); return this.range(guide, from, to).list; }
   private async fetch(b: number, guides: number[]) {
     const waits: Promise<void>[] = [], need: number[] = [];

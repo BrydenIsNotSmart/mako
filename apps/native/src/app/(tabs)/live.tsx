@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { airing, clock, day, Epg, filterChannels, nowS, plural, span, time, useAct, useAir, useAirHue, useGuide, useWeakSignal, useApi, useDebounced, useLineup, useMe, usePlayback, useQuiet, useRecordings, useTick, useStartTogether, type Air as AirData, type Channel, type Filter, type Programme, type ShowRow, type Signal } from '@mako/core';
 import { createPlayer, type Player } from '../../engine.ts';
 import { Guide } from '../../guide.tsx';
+import { TvGuide } from '../../../modules/caps';
 import { RecordSheet } from '../../dvr.tsx';
 import { RemindLine } from '../../ontv.tsx';
 import { attempt, Bar, Big, Btn, Chip, Failed, Icon, lean, Leaning, Line, Logo, Middle, PAD, Sheet, st, STEPS, T, Tap, toast, TV, useC, useCalm } from '../../kit.tsx';
@@ -66,13 +67,14 @@ function Station({ lineup, favorites }: { lineup: NonNullable<ReturnType<typeof 
   useRemote((k, n) => { if (!here.current || options || info) return; if (/^\d$/.test(k)) setDigits((d) => (d + k).slice(-4)); else if (k === 'channelUp') zap(-1); else if (k === 'channelDown') zap(1); else if (!full) return; else if (k === 'fastForward' || k === 'rewind') { setHeld(true); says(looking.by(k, n)); } else if (['playPause', 'play', 'pause'].includes(k)) { looking.slip(); wake.poke(); }
     else if ((k === 'left' || k === 'right') && (!using || onBar || look !== null)) { setHeld(true); if (looking.hop(n, !using)) skip(k, n); else says(looking.by(k, n)); } else if (look !== null && (k === 'up' || k === 'down')) { looking.away(); wake.poke(); } else if (using) wake.poke(); else if (k === 'up') zap(-1); else if (k === 'down') zap(1); });
   const wide = !TV && width > height, stage = TV ? 155 : wide ? Math.min(height * 0.45 - LIVE_TABS, 330) : (width * 9) / 16, box = full ? StyleSheet.absoluteFill : TV || wide ? { position: 'absolute' as const, left: PAD, top: LIVE_TABS, width: (stage * 16) / 9, height: stage } : { position: 'absolute' as const, left: 0, top: LIVE_TABS, width, height: stage };
+  const choice = filter.type === 'group' ? `group:${filter.group}` : filter.type;
   return <View style={{ flex: 1 }}>
     {!full && <LiveTabs now="guide" chip={chip} />}
     {!full && <View style={{ height: stage + (TV ? 2 : 0), paddingLeft: TV || wide ? PAD + (stage * 16) / 9 + 24 : 0, paddingRight: PAD }}>{(TV || wide) && <Beside c={ch} epg={epg} show={spot} />}</View>}
     {!full && !TV && !wide && <Air c={ch} epg={epg} small favorite={favs.has(ch.id)} more={() => setInfo({ c: ch, p: epg.at(ch.guide, nowS()) })} />}
     <View style={[{ flex: 1 }, full && { display: 'none' }]}>
       <TVFocusGuideView autoFocus trapFocusLeft trapFocusRight style={[st.row, { paddingLeft: PAD - 3, paddingRight: PAD, paddingVertical: TV ? 5 : 8, gap: 8 }]}><Filters lineup={lineup} favorites={favorites.length > 0} recents={recents.length > 0} filter={filter} pick={setFilter} chip={chip} /></TVFocusGuideView>
-      {list.length ? <Guide key={filter.type === 'group' ? filter.group : filter.type} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} away={away} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
+      {list.length ? <Guide key={TvGuide ? 'guide' : choice} choice={choice} list={list} horizon={lineup.horizon} epg={epg} current={id} favorites={favs} recorded={recorded} onPlay={onPlay} onInfo={onInfo} onCell={TV ? onCell : undefined} autoFocus={aim} away={away} /> : <Middle text="Nothing here. Hold a channel in the guide to add it to your favorites." />}
     </View>
     <View style={[box, { backgroundColor: '#000', overflow: 'hidden' }]}>
       <Screen player={player} fill={full && fill} /><Captions player={player} raised={full && wake.awake} size={full ? 22 : 13} />

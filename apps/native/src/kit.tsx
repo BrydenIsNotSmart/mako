@@ -5,7 +5,7 @@ import { Image, type ImageProps } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { light } from '../modules/caps/index.ts';
+import { light } from '../modules/caps';
 import { avatar, colors, CORNERS, faces, icons, initials, mark, posterColors, STYLE, useApi, type Card, type Colors, type FaceName, type IconName, type Style, type Who } from '@mako/core';
 
 export const TV = Platform.isTV;

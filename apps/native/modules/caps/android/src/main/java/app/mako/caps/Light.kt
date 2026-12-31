@@ -16,7 +16,6 @@ import android.view.ViewTreeObserver
 import android.widget.ScrollView
 import com.facebook.react.uimanager.BackgroundStyleApplicator
 import java.lang.ref.WeakReference
-import kotlin.math.abs
 
 /** How something looks with the remote on it, as the app wrote it on the view: `tap;grow;ring;corners;colour;inner colour;fill`. `ring` is 0 for none of its own, 1 for one around it, 2 for one inside it, which is a cell of the guide. */
 private class Look(s: String) {
@@ -42,13 +41,11 @@ private class Halo(private val out: Float, private val r: Float, private val ink
 
 /**
  * Shows where the remote is, on a TV. JavaScript hears about it a moment later than the screen moves, and much later while it is busy drawing rows. So the border is put on here, in the same frame as the focus and the scrolling.
- * It also goes up and down in lists, because Android looks for the next thing on its own terms: in the guide it would leave the time somebody is at, and where rows are not drawn yet it would leave the list.
+ * It also goes up and down in lists, because Android looks for the next thing on its own terms: where rows are not drawn yet it would leave the list. The guide looks after itself (`GuideView.kt`).
  */
 object Light : ViewTreeObserver.OnGlobalFocusChangeListener, ViewTreeObserver.OnPreDrawListener, View.OnKeyListener {
   private var root = WeakReference<View>(null)
   private var on: View? = null; private var said = ""; private var ringed: View? = null; private var halo: Halo? = null; private var filled: Int? = null; private var before: Int? = null
-  /** Where now is in the guide, and the column somebody goes up and down in, both in points from its beginning. `landed` is where this put the remote last. */
-  private var now = 0f; private var column = 0f; private var landed: View? = null
 
   /** Only the app for TVs asks for it. */
   var wanted = false
@@ -60,9 +57,8 @@ object Light : ViewTreeObserver.OnGlobalFocusChangeListener, ViewTreeObserver.On
   /** Lets go of the screen it was on, which would stay in memory otherwise. */
   fun stop() {
     root.get()?.viewTreeObserver?.let { if (it.isAlive) { it.removeOnGlobalFocusChangeListener(this); it.removeOnPreDrawListener(this) } }
-    off(); landed = null; root = WeakReference(null)
+    off(); root = WeakReference(null)
   }
-  fun nowAt(x: Float) { if (x != now) { now = x; landed = null } }
 
   private fun note(v: View?) = v?.getTag(com.facebook.react.R.id.view_tag_native_id) as? String
   private fun tap(v: View?) = note(v)?.takeIf { it.startsWith("tap;") }
@@ -101,7 +97,7 @@ object Light : ViewTreeObserver.OnGlobalFocusChangeListener, ViewTreeObserver.On
     val d = when (code) { KeyEvent.KEYCODE_DPAD_UP -> -1; KeyEvent.KEYCODE_DPAD_DOWN -> 1; else -> return false }
     var up = v.parent; while (up is View && !(up is ScrollView && note(up) == "list")) up = up.parent
     val list = up as? ScrollView ?: return false; val page = list.getChildAt(0) as? ViewGroup ?: return false
-    return if (Look(said).ring == 2) row(page, v, d) else next(list, page, v, d)
+    return next(list, page, v, d)
   }
   private fun top(page: ViewGroup, v: View) = Rect().also { v.getDrawingRect(it); page.offsetDescendantRectToMyCoords(v, it) }
   private fun go(v: View, d: Int): Boolean { val way = if (d > 0) View.FOCUS_DOWN else View.FOCUS_UP; if (!v.requestFocus(way)) return false; v.playSoundEffect(SoundEffectConstants.getContantForFocusDirection(way)); return true }
@@ -112,21 +108,4 @@ object Light : ViewTreeObserver.OnGlobalFocusChangeListener, ViewTreeObserver.On
     if (to != null && to !== v && to !== list) return go(to, d)
     val at = top(page, v); return (if (d > 0) page.height - at.bottom else at.top) > at.height() + 60 * v.resources.displayMetrics.density
   }
-  /** Up or down in the guide: to what is on at the same time on the next channel. */
-  private fun row(page: ViewGroup, v: View, d: Int): Boolean {
-    val dp = v.resources.displayMetrics.density; var mine: View = v; while (mine.parent !== page) mine = mine.parent as? View ?: return false
-    // After going sideways the column is now, or what is on first after it.
-    if (v !== landed) column = (now * dp).coerceIn(v.left.toFloat(), maxOf(v.left, v.right - 1).toFloat())
-    val at = top(page, v); var i = page.indexOfChild(mine) + d
-    while (i in 0 until page.childCount) {
-      val cells = ArrayList<View>(); (page.getChildAt(i) as? ViewGroup)?.let { gather(it, cells) }; i += d
-      if (cells.isEmpty()) continue
-      if (abs(top(page, cells[0]).top - at.top) > at.height() * 1.6f) return true // the rows in between are still on their way
-      val to = cells.minBy { if (column < it.left) it.left - column else if (column >= it.right) column - it.right + 1 else 0f }
-      if (go(to, d)) landed = to
-      return true
-    }
-    return (if (d > 0) page.height - at.bottom else at.top) > at.height() * 1.6f
-  }
-  private fun gather(g: ViewGroup, into: ArrayList<View>) { for (i in 0 until g.childCount) { val c = g.getChildAt(i); if (c.isFocusable && tap(c) != null) into.add(c) else if (c is ViewGroup) gather(c, into) } }
 }
