@@ -54,7 +54,7 @@ The image is for x86 and ARM computers with 64 bits. In the setup, choose folder
 
 - **Files that cannot be read:** set `user:` in [compose.yaml](compose.yaml) to the owner of your media.
 - **Converting on the graphics card (AMD, Intel):** uncomment the `devices` and `group_add` lines there.
-- **Converting on the graphics card (NVIDIA):** install the [container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then uncomment `runtime: nvidia` and the two `NVIDIA_` lines.
+- **Converting on the graphics card (NVIDIA):** install the [container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then uncomment `runtime: nvidia` and the two `NVIDIA_` lines. `graphics` in the second one is for HDR: some versions of the toolkit need it to let the card work out the colors.
 - **Networking:** the container uses the host's network. Apps find the server that way, and it is how Mako opens the router's port and tells people at home from people away. With a port mapping instead, visitors from outside can look like they are at home, so do not use one together with remote access. That applies to Docker Desktop on Windows and Mac too; run Mako directly there.
 
 ### Without Docker
