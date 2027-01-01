@@ -110,6 +110,7 @@ pub struct App {
     /// Held while settings are read, changed and written, so that two changes at once do not undo each other.
     pub saving: tokio::sync::Mutex<()>,
     pub auth: crate::auth::Guards,
+    pub backups: crate::backups::Backups,
     pub tasks: crate::library::Tasks,
     pub plays: crate::stream::Plays,
     pub remote: crate::remote::Remote,
@@ -155,6 +156,7 @@ impl App {
             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal).synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
             .busy_timeout(std::time::Duration::from_secs(20)).foreign_keys(true).pragma("cache_size", "-8000");
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(12).connect_with(opts).await?;
+        let unsaved = crate::backups::before_update(&db, &cfg.data).await;
         sqlx::raw_sql(include_str!("schema.sql")).execute(&db).await?;
         for (table, column, kind) in [
             ("sources", "streams", "INTEGER NOT NULL DEFAULT 0"), ("channels", "spares", "TEXT"), ("sources", "streams_set", "INTEGER"), ("libraries", "ads", "INTEGER NOT NULL DEFAULT 0"), ("playlists", "music", "INTEGER NOT NULL DEFAULT 0"),
@@ -192,7 +194,8 @@ impl App {
         let http = reqwest::Client::builder().user_agent("Mako/0.1").connect_timeout(std::time::Duration::from_secs(15)).build()?;
         let plays = crate::stream::Plays::default();
         crate::jellyfin::prepare(&db).await?;
-        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), saving: Default::default(), auth: Default::default(), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), picks: Default::default(), finds: Default::default(), signals: Default::default(), games: Default::default(), subtitles: Default::default(), downloads: Default::default(), listens: Default::default(), jellyfin: Default::default(), started: now(), again: Default::default() });
+        crate::backups::updated(&db).await?;
+        let app = Arc::new(App { db, cfg, http, settings: RwLock::new(settings.clone()), saving: Default::default(), auth: Default::default(), backups: crate::backups::state(unsaved), tasks: Default::default(), plays, remote: Default::default(), live: Default::default(), tuners: Default::default(), controls: Default::default(), health: Default::default(), arr: Default::default(), marks: Default::default(), ads: Default::default(), previews: Default::default(), picks: Default::default(), finds: Default::default(), signals: Default::default(), games: Default::default(), subtitles: Default::default(), downloads: Default::default(), listens: Default::default(), jellyfin: Default::default(), started: now(), again: Default::default() });
         app.save_settings(settings).await?;
         Ok(app)
     }

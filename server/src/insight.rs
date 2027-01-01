@@ -1,7 +1,7 @@
 //! What the owner sees about the server: who watched what, how busy the machine is, where the space went, and the log.
 use std::{collections::VecDeque, path::{Path, PathBuf}, sync::{Arc, LazyLock, Mutex, atomic::{AtomicU64, Ordering::Relaxed}}, time::Duration};
 
-use axum::{Json, body::Body, extract::{Query, State}, http::header, response::{IntoResponse, Response}};
+use axum::{Json, extract::{Query, State}, http::header, response::{IntoResponse, Response}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::FromRow;
@@ -76,7 +76,7 @@ pub async fn storage(State(app): S, _: Admin) -> R<Json<Value>> {
         json!({
             "drives": drives.iter().map(|d| json!({ "holds": d.1, "free": d.2.free, "total": d.2.total })).collect::<Vec<_>>(),
             "libraries": libs.iter().map(|l| json!({ "name": l.0, "kind": l.1, "size": l.3, "files": l.4 })).collect::<Vec<_>>(),
-            "recordings": size(&rec), "rewind": size(&data.join("cache")), "artwork": size(&data.join("images")) + size(&data.join("subs")), "database": db,
+            "recordings": size(&rec), "rewind": size(&data.join("cache")), "artwork": size(&data.join("images")) + size(&data.join("subs")), "database": db, "backups": size(&data.join("backups")),
         })
     }).await?))
 }
@@ -216,9 +216,8 @@ pub async fn backup(State(app): S, _: Admin) -> R<Response> {
     let len = f.metadata().await?.len();
     // The open file stays readable; its name can go already.
     #[cfg(unix)] let _ = tokio::fs::remove_file(&p).await;
-    let body = futures::stream::try_unfold(f, |mut f| async move { use tokio::io::AsyncReadExt; let mut b = vec![0; 1 << 17]; let n = f.read(&mut b).await?; b.truncate(n); Ok::<_, std::io::Error>((n > 0).then_some((b, f))) });
     let name = format!("mako-{}.db", chrono::Local::now().format("%Y-%m-%d"));
-    Ok(([(header::CONTENT_TYPE, "application/vnd.sqlite3".to_string()), (header::CONTENT_LENGTH, len.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], Body::from_stream(body)).into_response())
+    Ok(([(header::CONTENT_LENGTH, len.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], crate::backups::body(f)).into_response())
 }
 pub async fn restart(State(app): S, _: Admin) -> R<Json<Value>> {
     let busy: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM recordings WHERE state IN ('recording', 'saving')").fetch_one(&app.db).await?;

@@ -6,7 +6,7 @@ import { airline, lineup, type Air, type Epg } from './live.ts';
 import { details, WEAK, type Facts } from './details.ts';
 import { STYLE, styleOf, type Style } from './theme.ts';
 import type { Playback, PlayState } from './playback.ts';
-import type { ComingItem, Reminder, Leagues, OnPage, Player, Team, ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, LibraryKind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Signals, Sources, Status, Title, User } from './types.ts';
+import type { Backups, ComingItem, Reminder, Leagues, OnPage, Player, Team, ArtChoice, Extras, FoundSub, PersonPage, Playlist, PlaylistPage, QueueItem, Seen, Collection, CollectionPage, Recap, Device, Discover, DiscoverKind, Find, FindFull, FindKind, FindPage, GetApp, Request, Requests, Health, History, Home, LogLine, SignedIn, Stats, Storage, Kind, LibraryKind, Library, LineupData, Look, Match, Me, OnNow, Page, RecordOptions, Recordings, SearchResult, ServerInfo, Shelf, Shelves, Settings, Signals, Sources, Status, Title, User } from './types.ts';
 
 export const newQueryClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: true, retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500) } } });
 /** Drops everything that was asked for as somebody else. The key of an answer says which server it came from, not who it was for. */
@@ -92,6 +92,8 @@ export const useInvites = () => useGet<{ code: string; expires: number; maxAge: 
 export const useDevices = () => useGet<{ current: number; devices: Device[] }>(['devices'], '/devices', { stale: 0 });
 export const useSessions = (poll?: number) => useGet<SignedIn[]>(['sessions'], '/sessions', { poll, stale: 0 });
 export const useHealth = (poll = 5_000) => useGet<Health>(['health'], '/health', { poll, stale: 0 });
+/** Empty on servers from before there were any. */
+export const useBackups = () => useGet<Backups>(['backups'], '/backups', { stale: 60_000 });
 export const useStorage = () => useGet<Storage>(['storage'], '/storage', { stale: 60_000 });
 export const useStats = (days: number, user: number) => useGet<Stats>(['stats', days, user], `/stats${query({ days, user: user || undefined })}`, { keep: true, stale: 10_000 });
 export const useHistory = (user: number, offset: number, rough = false) => useGet<History>(['history', user, offset, rough], `/history${query({ user: user || undefined, offset: offset || undefined, rough: rough || undefined })}`, { keep: true, stale: 5_000 });

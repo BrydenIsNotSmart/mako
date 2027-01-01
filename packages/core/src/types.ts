@@ -129,7 +129,9 @@ export interface Match { provider: string; id: string; title: string; year: numb
 export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; request: Asking; download?: boolean; streams: number }
 export interface SignedIn extends Device { user: string; hue: number; face?: string; current: boolean; on: boolean }
 export interface Health { every: number; past: { t: number; cpu: number; mem: number; kbps: number }[]; memory: number | null; cores: number; started: number; known: boolean }
-export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: LibraryKind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number }
+export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: LibraryKind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number; backups?: number }
+/** Copies of the database the server made by itself. `before` is the version whose update it came before. */
+export interface Backups { copies: { name: string; at: number; size: number; before: string | null }[]; failed: string | null }
 export interface Sum { secs: number; plays: number; people: number; converted: number; away: number; bytes: number }
 export interface Stats {
   from: number; days: number; /** The day it is where the server is */ today?: string; since: number | null; total: Sum; before: Sum; /** Day, kind, seconds */ byDay: [string, PlayKind, number][]; /** Weekday (0 is Sunday), hour, seconds */ hours: [number, number, number][];

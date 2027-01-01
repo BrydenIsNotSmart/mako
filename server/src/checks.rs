@@ -181,3 +181,12 @@ fn ids(v: &Value) -> Vec<i64> { v.as_array().unwrap().iter().map(|x| x["id"].as_
     assert_eq!(l.ask("ann", "POST", "/api/music/play", Value::Null).await.0, StatusCode::FORBIDDEN);
     let (s, v) = play(2).await; assert_eq!(s, StatusCode::OK, "{v}");
 }
+#[tokio::test] async fn backups_are_the_owners() {
+    let l = lab().await;
+    for (method, path) in [("GET", "/api/backups"), ("POST", "/api/backups"), ("GET", "/api/backups/mako-2026-12-31-1830.db")] { for who in ["ann", "kid", ""] { let s = l.ask(who, method, path, Value::Null).await.0; assert!(s == StatusCode::FORBIDDEN || s == StatusCode::UNAUTHORIZED, "{who} {path}: {s}"); } }
+    let (s, v) = l.ask("boss", "POST", "/api/backups", Value::Null).await; assert_eq!(s, StatusCode::OK, "{v}"); let name = v["name"].as_str().unwrap();
+    let v = l.get("boss", "/api/backups").await; assert_eq!((v["copies"].as_array().unwrap().len(), &v["copies"][0]["name"], &v["failed"]), (1, &json!(name), &Value::Null));
+    let (s, b) = l.raw(HOME, "boss", "GET", &format!("/api/backups/{name}"), Value::Null).await; assert!(s == StatusCode::OK && b.starts_with(b"SQLite format 3"));
+    std::fs::write(l.app.cfg.data.join("backups/other.db"), "x").unwrap();
+    for n in ["other.db", "..%2Fmako.db", "%2E%2E%2Fmako.db", "..", "mako.db", "%2Fetc%2Fpasswd"] { assert_ne!(l.raw(HOME, "boss", "GET", &format!("/api/backups/{n}"), Value::Null).await.0, StatusCode::OK, "{n}"); }
+}
