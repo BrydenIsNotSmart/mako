@@ -189,6 +189,8 @@ struct Seek { from: f64, cut: f64, /// To the picture, for conversions. Copies b
 impl Plays {
     fn get(&self, id: &str) -> R<Arc<Play>> { self.map.lock().unwrap().get(id).cloned().ok_or(E(StatusCode::GONE, "This stream has ended.".into())) }
     pub fn hw(&self) -> Hw { self.hw.lock().unwrap().clone().unwrap_or(Hw::Off) }
+    /// Give even a direct stream time to fill its first buffer.
+    pub fn busy(&self) -> bool { !self.starting.lock().unwrap().is_empty() || self.map.lock().unwrap().values().any(|p| p.mode == "transcode" || p.started > now() - 10) }
     pub fn converting(&self) -> bool { self.all().iter().any(|p| p.mode == "transcode") }
     pub fn on(&self, id: &str) -> bool { self.map.lock().unwrap().contains_key(id) }
     fn all(&self) -> Vec<Arc<Play>> { self.map.lock().unwrap().values().cloned().collect() }
