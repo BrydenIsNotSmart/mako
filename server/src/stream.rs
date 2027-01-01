@@ -766,6 +766,8 @@ pub struct Ask {
     #[serde(default)] pub burn: Option<usize>, /// 0 means original
     #[serde(default)] pub quality: i64, /// "remux" or "transcode" after the simpler way failed
     #[serde(default)] pub mode: String,
+    /// The player is keeping the previous stream until the new one is ready.
+    pub overlap: bool,
     /// Client bandwidth cap supplied by the Jellyfin playback profile.
     #[serde(skip)] pub max_kbps: i64,
     /// Jellyfin measures live playback from the start of a viewing session.
@@ -928,7 +930,17 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     if a.audio.is_none() && !a.lang.is_empty() { a.audio = p.audio.iter().position(|x| x.lang == a.lang && x.default).or_else(|| p.audio.iter().position(|x| x.lang == a.lang)); }
     let way = decide(&p, &ext, &a, limit);
-    let why = if way == Way::Transcode { find_room(&app, &u, Some(&turn))?; reason(&v, &a, limit, p.kbps) } else { "" };
+    let why = if way == Way::Transcode {
+        find_room(&app, &u, Some(&turn))?;
+        // The normal limit assumes this device stops first. Count it too while our turn holds the new place.
+        let max = app.settings().max_converts;
+        if a.overlap && max > 0 {
+            let starting = app.plays.starting.lock().unwrap();
+            let used = app.plays.all().iter().filter(|p| p.mode == "transcode").count() + starting.iter().filter(|x| x.2 && x.0 != turn.1).count();
+            if used as i64 >= max { return Err(E(StatusCode::CONFLICT, "Stop the previous conversion first.".into())); }
+        }
+        reason(&v, &a, limit, p.kbps)
+    } else { "" };
     let audio = if p.audio.is_empty() { None } else { Some(a.audio.unwrap_or_else(|| p.audio.iter().position(|x| x.default).unwrap_or(0)).min(p.audio.len() - 1)) };
     let codec = audio.map(|i| p.audio[i].codec.as_str()).unwrap_or("");
     let scan_path = path.clone();
@@ -980,7 +992,7 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
         "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/{}", if mode == "direct" { format!("file.{ext}") } else { "index.m3u8".into() }), "hls": mode != "direct",
         "offset": offset, "start": start, "duration": p.duration, "title": label, "subtitle": sub, "titleId": title_id, "file": (file_id > 0).then_some(file_id), "art": art, "next": next,
         "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers, "chapters": p.chapters, "height": lines(&v),
-        "previews": previews,
+        "previews": previews, "local": from.local, "kbps": p.kbps, "overlap": true,
     });
     let note = Note::new(&u, &label, &sub, title_id, why);
     app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides, previews: file_id }), stream, duration: p.duration, over, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), keen: a.seen.is_some(), seen: a.seen.is_some_and(|s| s > 0.0), few: !a.caps.whole, note, probe: p, ext, track: audio, diary: Default::default() }));
@@ -1050,7 +1062,8 @@ pub async fn ping(State(app): S, u: User, from: Origin, P(id): P<String>, Json(b
     let again = p.device_local != from.local && app.settings().remote_kbps > 0;
     if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { let tuner = l.hold.lock().unwrap().as_ref().map(|h| h.tuner.clone()); return Ok(Json(json!({ "again": again, "window": tuner.as_ref().map(|t| t.steady()), "signal": tuner.as_ref().and_then(|t| t.meter.lock().unwrap().json()) }))); }
     if p.kind == "movie" || p.kind == "episode" { catalog::save_progress(&app, u.id, &p.kind, p.item_id, b.position, p.duration, p.over).await?; }
-    Ok(Json(json!({ "again": again })))
+    // No pieces in reserve can mean the conversion itself is holding up playback.
+    Ok(Json(json!({ "again": again, "ahead": p.ahead() })))
 }
 /// Adds the time since the last word from the player to the history.
 async fn record(app: &App, p: &Play, watching: bool) {
@@ -1286,7 +1299,7 @@ mod tests {
     use super::*;
     use crate::probe::Audio;
     fn file(v: &str, a: &str, f: &str) -> Probe { Probe { format: f.into(), duration: 100.0, kbps: 5000, video: Some(Video { codec: v.into(), width: 1920, height: 1080, bits: 8, ..Default::default() }), audio: vec![Audio { codec: a.into(), channels: 6, default: true, ..Default::default() }, Audio { codec: "aac".into(), ..Default::default() }], ..Default::default() } }
-    fn ask() -> Ask { Ask { kind: "movie".into(), id: json!(1), file: None, start: None, seen: None, queue: String::new(), seed: 0, caps: Caps { containers: vec!["mp4".into()], video: vec!["h264".into()], audio: vec!["aac".into()], ..Default::default() }, audio: None, lang: String::new(), burn: None, quality: 0, max_kbps: 0, live_clock: None, mode: String::new() } }
+    fn ask() -> Ask { Ask { kind: "movie".into(), id: json!(1), file: None, start: None, seen: None, queue: String::new(), seed: 0, caps: Caps { containers: vec!["mp4".into()], video: vec!["h264".into()], audio: vec!["aac".into()], ..Default::default() }, audio: None, lang: String::new(), burn: None, quality: 0, overlap: false, max_kbps: 0, live_clock: None, mode: String::new() } }
     #[test] fn opening_segments_and_encoder_queues() {
         let mut job = Job { uhd: false, auto: false, fps: 24.0, input: vec![], src: "pipe:0".into(), seek: None, lead: 0.0,
             video: Vid::Encode { w: 1280, h: 720, kbps: 4000, hdr: Hdr::No, name: None, deint: false, fluid: false, slow: false, burn: None },

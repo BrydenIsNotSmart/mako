@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Image, PanResponder, Pressable, ScrollView, StyleSheet, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 import * as Orientation from 'expo-screen-orientation';
 import { VideoView } from 'expo-video';
-import { audioLabel, clock, moment, nextLine, nowS, previewIndex, QUALITIES, RATES, SLEEPS, stepAir, stepTo, time, useApi, useDetails, usePlayback, usePlaybackOf, type Air, type Playback, type PlaySession, type Together, type useTogether } from '@mako/core';
+import { audioLabel, clock, moment, nextLine, nowS, previewIndex, RATES, SLEEPS, stepAir, stepTo, time, useApi, useDetails, usePlayback, usePlaybackOf, type Air, type Playback, type PlaySession, type Together, type useTogether } from '@mako/core';
 import type { Player } from './engine.ts';
 import { Art, attempt, Btn, Group, Icon, Late, Line, Sheet, Spin, T, Tap, TV, toast, useC } from './kit.tsx';
 import { prefs } from './store.ts';
@@ -35,6 +35,7 @@ export function Screen({ player, style, pip, fill }: { player: Player; style?: S
 }
 export function State({ player, first, plain, children }: { player: Player; first?: boolean; /** Only says what is wrong */ plain?: boolean; children?: React.ReactNode }) {
   const s = usePlayback(player.playback);
+  useEffect(() => { const p = player.playback; if (p.notice) { toast(p.notice); p.notice = ''; } }, [player, s.session]);
   // Two different views, never one that turns into the other: React Native leaves out views that draw nothing, and the app closed when this one changed from left out to drawn.
   if (s.status === 'error') return <View key="error" collapsable={false} pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 }]}><T w={700} s={17} center>{s.error}</T>{!plain && <View style={{ flexDirection: 'row', gap: 9 }}><Btn main first={first} label="Try again" onPress={() => player.playback.toggle()} />{children}</View>}</View>;
   return s.status === 'loading' || s.seeking !== null ? <View key="wait" collapsable={false} pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}><Late key={s.seeking === null ? 'l' : 's'}><Spin /></Late></View> : null;
@@ -61,7 +62,7 @@ export function Options({ player, open, onClose, details, group, leave }: { play
     {SLEEPS.map((m) => <Line key={m} label={`In ${m} minutes`} onPress={() => { shut(); p.setSleep(m); toast(`Turns itself off in ${m} minutes`); }} />)}{!x?.live && <Line first={s.sleep === 'end'} label="When this ends" on={s.sleep === 'end'} onPress={() => { shut(); p.setSleep('end'); toast('Stops when this is over'); }} />}</Sheet>;
   return <Sheet open={open} title="Playback" onClose={shut}>
     {x && x.audio.length > 1 && <><Group title="Audio" />{x.audio.map((a) => <Line key={a.index} label={audioLabel(a)} on={a.index === (x.audioIndex ?? 0)} onPress={() => { shut(); p.setAudio(a.index); }} />)}</>}
-    {details && <><Group title="Quality" />{QUALITIES.filter((q) => !q.value || !x?.height || q.value < x.height || q.value === s.quality).map((q) => <Line key={q.value} label={q.label + (!q.value && x?.height ? ` (${x.height}p)` : '')} hint={!q.value ? how : undefined} on={s.quality === q.value} onPress={() => { shut(); p.setQuality(q.value); }} />)}</>}
+    {details && <><Group title="Quality" />{p.choices.map((q) => <Line key={q.value} label={q.label} hint={!q.value ? how : undefined} on={q.on} onPress={() => { shut(); p.setQuality(q.value); }} />)}</>}
     {!x?.live && !p.party && <><Group title="Speed" />{RATES.map((r) => <Line key={r} label={r === 1 ? 'Normal' : `${r}×`} on={s.rate === r} onPress={() => { shut(); p.setRate(r); }} />)}</>}
     {group && <><Group title="Watch together · SyncPlay" />{group.party ? <Line icon="close" label="Carry on alone" hint={group.people.length > 1 ? `Now with ${group.people.join(', ')}` : 'Nobody else yet. Others can join from their Home page.'} onPress={() => { shut(); leave?.(); }} /> : <Line icon="people" label="Start SyncPlay" hint="Others join from their Home page and see the same moment" onPress={() => { shut(); attempt(group.begin(), 'Others can now join from their Home page'); }} />}</>}
     <Group title="More" /><Line first={napped} icon="moon" label="Sleep timer" hint={s.sleep === 'end' ? 'Stops when this is over' : left ? `${left} min left` : 'Off'} onPress={() => setNap(true)} />

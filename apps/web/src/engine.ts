@@ -30,24 +30,30 @@ let reader: Promise<typeof Hls> | null = null;
 const read = () => (reader ??= import('hls.js/light').then((m) => m.default as unknown as typeof Hls, (e) => { reader = null; throw e; }));
 /** One video element with hls.js in front of it when the stream needs it. */
 export class WebEngine implements Viewer {
-  readonly video = document.createElement('video');
+  readonly view = document.createElement('div');
+  private soundListeners = new Set<() => void>();
+  video = document.createElement('video');
   blocked = false; floats = true; private hushed = false;
   small = document.pictureInPictureEnabled ? () => void (document.pictureInPictureElement ? document.exitPictureInPicture() : this.video.requestPictureInPicture?.())?.catch(() => {}) : undefined;
   private on: EngineEvents; private hls: Hls | null = null; /** The reader is still on its way */ private coming = 0; private loads = 0; private want = false; private live = false; private recovered = 0; private saved = 0; private clock?: ReturnType<typeof setInterval>;
   constructor(on: EngineEvents) {
     this.on = on; const v = this.video; void read().catch(() => {});
+    this.view.style.display = 'contents'; this.view.append(v); this.listen(v);
     v.playsInline = true; v.volume = prefs.get('volume', 1); v.muted = prefs.get('muted', false);
+  }
+  private listen(v: HTMLVideoElement) {
+    const on = this.on;
     const report = () => { if (v.readyState < 1 || !v.currentSrc) return; if (this.live) { this.air(); return; } const b = v.buffered, s = v.seekable; on.time(v.currentTime, b.length ? b.end(b.length - 1) : 0, s.length ? s.end(s.length - 1) : 0); };
     v.onplaying = () => { on.playing(); clearInterval(this.clock); this.clock = setInterval(report, 200); };
     v.onpause = () => { clearInterval(this.clock); if (!v.ended && v.currentSrc) on.paused(); };
     v.oncanplay = () => { if (v.paused && v.currentSrc) on.paused(); };
     v.onwaiting = () => on.waiting(); v.onended = () => { clearInterval(this.clock); on.ended(); }; v.onseeked = report; v.onprogress = report;
     v.onerror = () => { if (!this.hls && v.getAttribute('src')) on.failed(v.error?.code === MediaError.MEDIA_ERR_NETWORK); };
-    v.onvolumechange = () => { if (!this.blocked && !this.hushed) { prefs.set('volume', v.volume); prefs.set('muted', v.muted); } };
+    v.onvolumechange = () => { for (const f of this.soundListeners) f(); if (!this.blocked && !this.hushed) { prefs.set('volume', v.volume); prefs.set('muted', v.muted); } };
   }
-  get view() { return this.video; } get paused() { return this.coming ? !this.want : this.video.paused; } get volume() { return this.video.volume; } get muted() { return this.video.muted; }
+  get paused() { return this.coming ? !this.want : this.video.paused; } get volume() { return this.video.volume; } get muted() { return this.video.muted; }
   setVolume(v: number) { this.blocked = false; this.video.muted = false; this.video.volume = Math.min(1, Math.max(0, v)); }
-  onSound(fn: () => void) { this.video.addEventListener('volumechange', fn); return () => this.video.removeEventListener('volumechange', fn); }
+  onSound(fn: () => void) { this.soundListeners.add(fn); return () => { this.soundListeners.delete(fn); }; }
   /** The dated pieces of a live playlist. They tie the player's own clock to the channel's timeline. */
   private get pieces() { return (this.hls?.latestLevelDetails?.fragments ?? []).filter((f) => f.programDateTime); }
   /** Safari plays these lists by itself, and then only says when the first piece was. */
@@ -69,13 +75,51 @@ export class WebEngine implements Viewer {
   }
   private attach(H: typeof Hls, url: string, live: boolean, start: number) {
     this.coming = 0; const v = this.video; if (!H.isSupported()) { this.file(url, start); if (this.want) this.play(); return; }
-    const h = this.hls = new H({ startPosition: live ? -1 : start, liveDurationInfinity: true, maxBufferLength: 40, maxMaxBufferLength: 90, backBufferLength: live ? 120 : 60, liveSyncDurationCount: 3, manifestLoadPolicy: { default: { maxTimeToFirstByteMs: 40_000, maxLoadTimeMs: 45_000, timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 }, errorRetry: { maxNumRetry: 3, retryDelayMs: 500, maxRetryDelayMs: 2000 } } } });
+    const h = this.hls = this.reader(H, start, live);
+    h.loadSource(url); h.attachMedia(v); if (this.want) this.play();
+  }
+  private reader(H: typeof Hls, start: number, live: boolean, fail?: () => void) {
+    const h = new H({ startPosition: live ? -1 : start, liveDurationInfinity: true, maxBufferLength: 40, maxMaxBufferLength: 90, backBufferLength: live ? 120 : 60, liveSyncDurationCount: 3, manifestLoadPolicy: { default: { maxTimeToFirstByteMs: 40_000, maxLoadTimeMs: 45_000, timeoutRetry: { maxNumRetry: 1, retryDelayMs: 0, maxRetryDelayMs: 0 }, errorRetry: { maxNumRetry: 3, retryDelayMs: 500, maxRetryDelayMs: 2000 } } } });
     h.on(H.Events.ERROR, (_e, d) => {
       if (!d.fatal) return;
+      if (h !== this.hls) { fail?.(); return; }
       if (d.type === H.ErrorTypes.MEDIA_ERROR && this.recovered++ < 2) { this.saved++; h.recoverMediaError(); return; }
       this.on.failed(d.type === H.ErrorTypes.NETWORK_ERROR);
     });
-    h.loadSource(url); h.attachMedia(v); if (this.want) this.play();
+    return h;
+  }
+  /** TV apps put the video itself on screen, so it has to stay the same element there. */
+  get prepare() { return this.video.parentElement === this.view && document.pictureInPictureElement !== this.video && typeof MediaSource !== 'undefined' ? this.warm : undefined; }
+  /** The second element is silent and off the page. The first may advance several seconds while ffmpeg starts. */
+  private async warm(url: string, hls: boolean, offset: number, signal: AbortSignal): Promise<() => number> {
+    const H = await read();
+    if (signal.aborted || !H.isSupported() || document.pictureInPictureElement === this.video) throw new Error();
+    const old = this.video, v = document.createElement('video'), position = () => Math.max(0, old.currentTime - offset);
+    v.playsInline = true; v.preload = 'auto'; v.muted = true;
+    return new Promise((resolve, reject) => {
+      let h: Hls | null = null;
+      const clear = () => { clearInterval(check); clearTimeout(timeout); signal.removeEventListener('abort', fail); v.onerror = v.onloadedmetadata = null; };
+      const fail = () => { clear(); h?.destroy(); v.removeAttribute('src'); v.load(); reject(new Error()); };
+      const timeout = setTimeout(fail, 30_000);
+      const check = setInterval(() => {
+        const t = position(), b = v.buffered;
+        if (v.readyState < 2) return;
+        let ready = false;
+        for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.1 && b.end(i) >= t + 0.5) ready = true;
+        if (!ready) return;
+        resolve(() => {
+          clear(); const at = position();
+          v.volume = old.volume; v.muted = old.muted; v.style.objectFit = old.style.objectFit; v.currentTime = at;
+          old.onpause = old.onplaying = old.onwaiting = old.onended = old.oncanplay = old.onseeked = old.onprogress = old.onerror = old.onvolumechange = null;
+          this.stop(); this.hls = h; this.recovered = this.saved = 0;
+          this.video = v; this.listen(v); this.view.replaceChildren(v);
+          return at;
+        });
+      }, 50);
+      signal.addEventListener('abort', fail); v.onerror = fail;
+      if (hls) { h = this.reader(H, position(), false, fail); h.loadSource(url); h.attachMedia(v); }
+      else { v.onloadedmetadata = () => { v.currentTime = position(); }; v.src = url; }
+    });
   }
   play() {
     this.want = true; if (this.coming) return; const v = this.video;
@@ -98,7 +142,7 @@ export class WebEngine implements Viewer {
   stats(): Engaged {
     const v = this.video, q = v.getVideoPlaybackQuality?.(), b = v.buffered; let ready = 0;
     for (let i = 0; i < b.length; i++) if (b.start(i) <= v.currentTime + 0.5 && b.end(i) > v.currentTime) ready = b.end(i) - v.currentTime;
-    const speed = ready && this.hls ? this.hls.bandwidthEstimate / 1000 : NaN;
+    const speed = this.hls ? this.hls.bandwidthEstimate / 1000 : NaN;
     return { buffer: Math.round(ready * 10) / 10, dropped: q?.droppedVideoFrames, frames: q?.totalVideoFrames, width: v.videoWidth || undefined, height: v.videoHeight || undefined, bandwidth: Number.isFinite(speed) ? Math.round(speed) : undefined, recovered: this.saved };
   }
   stop() { this.coming = 0; this.want = false; clearInterval(this.clock); this.hls?.destroy(); this.hls = null; const v = this.video; v.onloadedmetadata = null; if (v.getAttribute('src')) { v.pause(); v.removeAttribute('src'); v.load(); } }
