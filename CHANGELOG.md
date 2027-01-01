@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.14.0
 
 - **HDR movies need far less of the processor.** The graphics card now turns HDR colors into ordinary ones by itself. On the AMD and NVIDIA cards we tried, that took about a tenth of the processor time. Intel cards use it too if they pass the test at the start, which nobody has tried yet. The log says at the start which one does it ("HDR colours"). If that is the processor on a server in Docker with an NVIDIA card, add `graphics` to `NVIDIA_DRIVER_CAPABILITIES`.
 - **Automatic quality.** Movies and episodes step down when the connection cannot keep up, and back up when it can. It is used unless you have picked a quality yourself. On the web and in the Android app.
@@ -12,6 +12,7 @@
 - **Seek pictures** are made several times faster for most files, and wait while somebody starts or converts a video.
 - **Opening a title** wakes the drive and reads the beginning, so that it starts sooner.
 - Fixed: wide movies, such as 1920x800, stayed at 1080p when you picked 720p.
+- Update the server first, then your apps for automatic quality and versions.
 
 ## 0.13.2
 

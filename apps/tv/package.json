@@ -1,6 +1,6 @@
 {
   "name": "@mako/tv",
-  "version": "0.13.2",
+  "version": "0.14.0",
   "private": true,
   "type": "module",
   "scripts": { "package": "node build.mjs", "check": "node --check src/find.js" },
