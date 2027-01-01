@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ApiError, type Api } from '../src/api.ts';
 import { airline, around, Epg, lineup, stepAir } from '../src/live.ts';
-import { airedOn, clock, date, facts, midnight, span } from '../src/format.ts';
+import { airedOn, chosenFile, clock, date, facts, fileEdition, midnight, quality, savedVersion, saveVersion, span, versionLabels } from '../src/format.ts';
 import { episodeOf, finished, moved, playOf, recordForm, ruleLine, schedule, startWith, tagOf, turn } from '../src/recording.ts';
 import { findTeams, onSections, teamBack, onViews } from '../src/onnow.ts';
 import { details, dropped } from '../src/details.ts';
-import type { Airing, Game, OnPage, Player, Find, FindFull, Look, Recording, Recordings, Rule, Signal } from '../src/types.ts';
+import type { Airing, Game, MediaFile, OnPage, Player, Find, FindFull, Look, Recording, Recordings, Rule, Signal } from '../src/types.ts';
 import { Playback, type Engine } from '../src/playback.ts';
 import { TvLink } from '../src/tvs.ts';
 import { Together } from '../src/together.ts';
@@ -394,4 +394,34 @@ test('one block of the guide', async () => {
   assert.equal((await e.block(0, [1, 2]))[2][0][3], 'Show 2'); await e.block(0, [2, 1]); assert.equal(asked, 1);
   broken = true; assert.deepEqual(Object.keys(await e.block(0, [2, 3])), ['2']); // what did not arrive is not there, so it can be asked for again
   broken = false; assert.deepEqual(Object.keys(await e.block(0, [2, 3])), ['2', '3']);
+});
+
+test('version labels show only what differs', () => {
+  const mf = (id: number, o: { w?: number; codec?: string; hdr?: boolean; dolby?: number; size?: number; ch?: number; edition?: string; path?: string } = {}): MediaFile => ({
+    id, size: o.size ?? 8e9, duration: 7200, edition: o.edition, path: o.path,
+    video: { codec: o.codec ?? 'hevc', width: o.w ?? 3840, height: (o.w ?? 3840) > 2600 ? 2160 : 1080, hdr: !!o.hdr, dolby: o.dolby ?? 0, bits: o.hdr || o.dolby ? 10 : 8 },
+    audio: [{ codec: 'eac3', channels: o.ch ?? 6, lang: 'en', title: '' }], subs: [],
+  });
+  assert.deepEqual(versionLabels([mf(1, { w: 3840, hdr: true, size: 24e9 }), mf(2, { w: 1920, codec: 'h264', size: 6e9 })]), ['4K · HDR', '1080p']);
+  assert.deepEqual(versionLabels([mf(1, { w: 3840, dolby: 8 }), mf(2, { w: 3840, hdr: true }), mf(3, { w: 3840 })]), ['4K · Dolby Vision', '4K · HDR', '4K · SDR']);
+  assert.deepEqual(versionLabels([mf(1, { w: 1920, codec: 'hevc', size: 4e9 }), mf(2, { w: 1920, codec: 'h264', size: 9e9 })]), ['1080p · HEVC', '1080p · H.264']);
+  assert.deepEqual(versionLabels([mf(1, { w: 3840, hdr: true, size: 52e9 }), mf(2, { w: 3840, hdr: true, size: 14e9 })]), ['4K · 52 GB', '4K · 14 GB']);
+  assert.deepEqual(versionLabels([mf(1, { w: 1920, edition: "Director's Cut" }), mf(2, { w: 1920, edition: 'Extended' })]), ["Director's Cut", 'Extended']);
+  assert.deepEqual(versionLabels([mf(1, { w: 3840, edition: "Director's Cut" }), mf(2, { w: 1920, edition: 'Theatrical' })]), ["Director's Cut · 4K", 'Theatrical · 1080p']);
+  assert.deepEqual(versionLabels([mf(1, { w: 1920, path: '/movies/Alien.1979.Directors.Cut.1080p.mkv' }), mf(2, { w: 1920, path: '/movies/Alien.1979.1080p.mkv' })]), ["Director's Cut · 1080p", '1080p']);
+  assert.deepEqual(versionLabels([mf(1, { w: 1920, size: 4e9 }), mf(2, { w: 1920, size: 4e9 })]), ['1080p · #1', '1080p · #2']);
+  assert.equal(fileEdition({ path: '/private/extended/Dune.2021.mkv' }), '');
+  assert.equal(fileEdition({ path: '/private/Dune (2021) {edition-IMAX}.mkv' }), 'IMAX');
+  assert.deepEqual(quality(mf(1, { w: 3840, hdr: true, dolby: 8 })), ['4K', 'Dolby Vision', '5.1']);
+
+  const bag = new Map<string, unknown>(), store = { get: <T,>(k: string, d: T) => (bag.has(k) ? (bag.get(k) as T) : d), set: (k: string, v: unknown) => void bag.set(k, v) };
+  const pair = [mf(10, { w: 3840 }), mf(20, { w: 1920 })];
+  assert.equal(chosenFile(store, 1, 'movie', 99, pair)?.id, 10);
+  saveVersion(store, 1, 'movie', 99, 20, 10);
+  assert.equal(chosenFile(store, 1, 'movie', 99, pair)?.id, 20);
+  assert.equal(chosenFile(store, 2, 'movie', 99, pair)?.id, 10, 'choices are per person');
+  assert.equal(savedVersion(store, 1, 'movie', 99), 20);
+  assert.equal(chosenFile(store, 1, 'movie', 99, [mf(10), mf(30)])?.id, 10, 'missing file falls back to default');
+  saveVersion(store, 1, 'movie', 99, 10, 10);
+  assert.equal(savedVersion(store, 1, 'movie', 99), undefined, 'picking the default clears the override');
 });

@@ -52,7 +52,7 @@ impl Ep {
 async fn episodes(app: &App, user: i64, titles: &[i64]) -> R<Vec<Ep>> {
     if titles.is_empty() { return Ok(vec![]); }
     let ids = titles.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-    Ok(sqlx::query_as(&format!("SELECT e.id, e.title_id, e.season, e.number, e.name, e.overview, e.aired, e.still, e.runtime, (SELECT id FROM files WHERE episode_id = e.id LIMIT 1) AS file, (SELECT duration FROM files WHERE episode_id = e.id LIMIT 1) AS length, p.position, p.watched, p.updated
+    Ok(sqlx::query_as(&format!("SELECT e.id, e.title_id, e.season, e.number, e.name, e.overview, e.aired, e.still, e.runtime, (SELECT id FROM files WHERE episode_id = e.id ORDER BY size DESC, id ASC LIMIT 1) AS file, (SELECT duration FROM files WHERE episode_id = e.id ORDER BY size DESC, id ASC LIMIT 1) AS length, p.position, p.watched, p.updated
         FROM episodes e LEFT JOIN progress p ON p.kind = 'episode' AND p.item_id = e.id AND p.user_id = {user} WHERE e.title_id IN ({ids}) ORDER BY e.title_id, e.season = 0, e.season, e.number")).fetch_all(&app.db).await?)
 }
 /// Which of these shows are about today, like the news. The latest episode matters there, not the first.
@@ -230,29 +230,63 @@ pub async fn titles(State(app): S, u: User, Query(q): Query<Browse>) -> R<Json<V
     Ok(Json(json!({ "total": total, "items": items.iter().map(Card::json).collect::<Vec<_>>(), "genres": genres, "decades": decades, "letters": letters })))
 }
 
+/// An edition named in the file itself (Director's Cut, Extended, ...), without exposing folder paths.
+pub(crate) fn edition(path: &str) -> Option<String> {
+    let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
+    // Explicit tag such as `{edition-Director's Cut}` or `[edition-Extended]`.
+    static TAG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)[\[{]edition[-=:\s]+([^\]}]+)[\]}]").unwrap());
+    if let Some(c) = TAG.captures(stem) {
+        let s = c[1].replace(['.', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        let s: String = s.chars().take(40).collect();
+        if !s.is_empty() { return Some(s); }
+    }
+    let clean = format!(" {} ", stem.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else if matches!(c, '\'' | '’') { '\'' } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" "));
+    let no_apos = clean.replace('\'', "");
+    const KNOWN: &[(&str, &str)] = &[
+        ("directors cut", "Director's Cut"), ("director cut", "Director's Cut"),
+        ("extended cut", "Extended"), ("extended edition", "Extended"), ("extended", "Extended"),
+        ("theatrical cut", "Theatrical"), ("theatrical edition", "Theatrical"), ("theatrical", "Theatrical"),
+        ("final cut", "Final Cut"), ("ultimate cut", "Ultimate Cut"), ("ultimate edition", "Ultimate Edition"),
+        ("special edition", "Special Edition"), ("collectors edition", "Collector's Edition"),
+        ("unrated cut", "Unrated"), ("unrated edition", "Unrated"), ("unrated", "Unrated"),
+        ("assembly cut", "Assembly Cut"), ("open matte", "Open Matte"), ("imax enhanced", "IMAX"), ("imax", "IMAX"),
+        ("remastered", "Remastered"), ("uncut", "Uncut"), ("criterion", "Criterion"), ("redux", "Redux"), ("workprint", "Workprint"), ("3d", "3D"),
+    ];
+    KNOWN.iter().find_map(|(k, label)| no_apos.contains(&format!(" {k} ")).then(|| (*label).to_string()))
+}
+
 pub async fn title(State(app): S, u: User, Path(id): Path<i64>) -> R<Json<Value>> {
     let c = fetch(&app, &u, &format!("AND t.id = {id}")).await?.into_iter().next().ok_or_else(E::not_found)?;
     let (people, tagline, state): (String, String, String) = sqlx::query_as("SELECT people, tagline, state FROM titles WHERE id = ?").bind(id).fetch_one(&app.db).await?;
     let mut v = c.full();
     v["people"] = list(&people); v["tagline"] = json!(tagline); v["state"] = json!(state);
     v["listed"] = json!(sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM mylist WHERE user_id = ? AND title_id = ?)").bind(u.id).bind(id).fetch_one(&app.db).await? == 1);
-    let files: Vec<(i64, String, i64, f64, String)> = sqlx::query_as("SELECT id, path, size, duration, probe FROM files WHERE title_id = ? ORDER BY size DESC").bind(id).fetch_all(&app.db).await?;
-    let info = |(fid, path, size, dur, probe): &(i64, String, i64, f64, String)| {
+    let files: Vec<(i64, Option<i64>, String, i64, f64, String)> = sqlx::query_as("SELECT id, episode_id, path, size, duration, probe FROM files WHERE title_id = ? ORDER BY size DESC, id ASC").bind(id).fetch_all(&app.db).await?;
+    let info = |(fid, _, path, size, dur, probe): &(i64, Option<i64>, String, i64, f64, String)| {
         let p: Probe = serde_json::from_str(probe).unwrap_or_default();
         let mut f = json!({ "id": fid, "size": size, "duration": dur, "video": p.video, "audio": p.audio, "subs": p.subs });
+        if let Some(ed) = edition(path) { f["edition"] = json!(ed); }
         // Folder names can be private; only the owner sees them.
         if u.admin { f["path"] = json!(path); }
         f
     };
     if c.kind == "movie" {
         v["files"] = json!(files.iter().map(info).collect::<Vec<_>>());
-        if c.runtime.is_none() { v["runtime"] = json!(files.first().map(|f| (f.3 / 60.0).round() as i64)); }
+        if c.runtime.is_none() { v["runtime"] = json!(files.first().map(|f| (f.4 / 60.0).round() as i64)); }
         v["position"] = json!(c.position.unwrap_or(0.0));
     } else {
+        let mut by_ep: HashMap<i64, Vec<Value>> = HashMap::new();
+        for f in &files { if let Some(eid) = f.1 { by_ep.entry(eid).or_default().push(info(f)); } }
+        let ep_json = |e: &Ep| {
+            let mut j = e.json();
+            if let Some(list) = by_ep.get(&e.id) && list.len() > 1 { j["files"] = json!(list); }
+            j
+        };
         let mut eps = episodes(&app, u.id, &[id]).await?; let daily = !dailies(&app, &[id]).await?.is_empty();
-        v["next"] = json!(up_next(&eps, daily).map(Ep::json));
+        v["next"] = json!(up_next(&eps, daily).map(ep_json));
         if daily { eps.sort_by_key(|e| (e.season == 0, std::cmp::Reverse((e.season, e.number)))); }
-        v["episodes"] = json!(eps.iter().map(Ep::json).collect::<Vec<_>>());
+        v["episodes"] = json!(eps.iter().map(ep_json).collect::<Vec<_>>());
         v["files"] = json!(files.iter().take(1).map(info).collect::<Vec<_>>());
         let (coming, over) = crate::soon::of(&app, id).await?; v["coming"] = json!(coming); v["over"] = json!(over);
         // Where to ask for the seasons that are not here.
@@ -339,21 +373,21 @@ pub async fn late(State(app): S, u: User, Json(b): Json<Vec<Late>>) -> R<Json<Va
 #[derive(Deserialize)]
 pub struct Search { q: String }
 pub async fn search(State(app): S, u: User, Query(q): Query<Search>) -> R<Json<Value>> {
-    let f = crate::parse::fold(&q.q);
-    if f.is_empty() { return Ok(Json(json!({ "titles": [], "episodes": [], "channels": [], "programmes": [], "music": null }))); }
-    let like = |s: &str| format!("%{}%", s.replace('%', "").replace('_', " "));
-    let words = f.split(' ').take(6).collect::<Vec<_>>();
-    // `sort` has no accents or punctuation, so it is what gets searched; people are matched by plain name.
-    let cond = words.iter().enumerate().map(|(i, _)| format!("(t.sort LIKE ?{0} OR t.key LIKE ?{0})", i + 2)).collect::<Vec<_>>().join(" AND ");
-    let sql = format!("{} WHERE {} AND (({cond}) OR (LENGTH(?1) > 5 AND t.people LIKE ?1)) ORDER BY (({cond})) DESC, t.sort LIKE '{}%' DESC, t.rating DESC LIMIT 40", cards(&u), u.sees(), words[0]);
-    let mut sq = sqlx::query_as::<_, Card>(&sql).bind(like(q.q.trim()));
-    for w in &words { sq = sq.bind(like(w)); }
-    let titles = sq.fetch_all(&app.db).await?;
-    let eps: Vec<(i64, i64, i64, i64, String, String, Option<String>, i64)> = sqlx::query_as(&format!("SELECT e.id, e.title_id, e.season, e.number, e.name, t.title, e.still, (SELECT id FROM files WHERE episode_id = e.id LIMIT 1) FROM episodes e JOIN titles t ON t.id = e.title_id WHERE {} AND e.name LIKE ? ORDER BY t.sort, e.season, e.number LIMIT 12", u.sees())).bind(like(q.q.trim())).fetch_all(&app.db).await?;
+    if crate::parse::fold(&q.q).is_empty() { return Ok(Json(json!({ "titles": [], "episodes": [], "channels": [], "programmes": [], "music": null }))); }
+    let hits = crate::search::find(&app, &u, &q.q).await?;
+    let titles = in_order(&app, &u, &hits.titles).await?;
+    let eps: Vec<Value> = if hits.episodes.is_empty() { vec![] } else {
+        let at: HashMap<i64, usize> = hits.episodes.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        let ids = hits.episodes.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let mut rows: Vec<(i64, i64, i64, i64, String, String, Option<String>, Option<i64>)> = sqlx::query_as(&format!(
+            "SELECT e.id, e.title_id, e.season, e.number, e.name, t.title, e.still, (SELECT id FROM files WHERE episode_id = e.id ORDER BY size DESC, id ASC LIMIT 1) FROM episodes e JOIN titles t ON t.id = e.title_id WHERE {} AND e.id IN ({ids})",
+            u.sees()
+        )).fetch_all(&app.db).await?;
+        rows.sort_by_key(|r| at.get(&r.0).copied());
+        rows.into_iter().map(|(id, t, s, n, name, show, still, file)| json!({ "id": id, "titleId": t, "season": s, "number": n, "name": crate::parse::called(&name, s, n), "show": show, "still": still.or_else(|| file.map(|f| format!("frame:{f}"))).unwrap_or_default() })).collect()
+    };
     let (channels, programmes) = if u.live().is_ok() { crate::live::search(&app, &q.q).await? } else { (json!([]), json!([])) };
-    let mut seen = HashSet::new();
-    Ok(Json(json!({ "titles": titles.iter().filter(|c| seen.insert(c.id)).map(Card::json).collect::<Vec<_>>(),
-        "episodes": eps.into_iter().map(|(id, t, s, n, name, show, still, file)| json!({ "id": id, "titleId": t, "season": s, "number": n, "name": crate::parse::called(&name, s, n), "show": show, "still": still.unwrap_or(format!("frame:{file}")) })).collect::<Vec<_>>(),
+    Ok(Json(json!({ "titles": titles.iter().map(Card::json).collect::<Vec<_>>(), "episodes": eps,
         "channels": channels, "programmes": programmes, "music": crate::listen::search(&app, &u, &q.q).await? })))
 }
 
@@ -363,5 +397,13 @@ mod tests {
     fn letters_begin_where_their_first_title_is() {
         let l: Vec<String> = ["1", "3", "a", "a", "c", "z", "é"].iter().map(|s| s.to_string()).collect();
         assert_eq!(super::letters(l.iter()), vec![('#', 0), ('A', 2), ('C', 4), ('Z', 5)]);
+    }
+    #[test]
+    fn edition_from_filename_ignores_folder_path() {
+        assert_eq!(super::edition("/private/directors-cut/Alien (1979).mkv"), None);
+        assert_eq!(super::edition("/movies/Alien (1979) - Director's Cut.mkv").as_deref(), Some("Director's Cut"));
+        assert_eq!(super::edition("/movies/LOTR.2001.Extended.2160p.mkv").as_deref(), Some("Extended"));
+        assert_eq!(super::edition("/movies/Blade Runner (1982) {edition-Final Cut}.mkv").as_deref(), Some("Final Cut"));
+        assert_eq!(super::edition("/movies/Dune.2021.IMAX.2160p.mkv").as_deref(), Some("IMAX"));
     }
 }

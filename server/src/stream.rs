@@ -902,7 +902,8 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     } else if a.kind == "movie" || a.kind == "episode" {
         let (col, season) = if a.kind == "movie" { ("t.id", "NULL, NULL, NULL") } else { ("e.id", "e.season, e.number, e.name") };
         type Row = (String, String, i64, String, Option<String>, i64, Option<i64>, Option<i64>, Option<String>);
-        let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, t.title, t.backdrop, t.id, {season} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} AND (?2 IS NULL OR f.id = ?2) ORDER BY f.size DESC LIMIT 1", u.sees()))
+        // The version somebody picked can be gone, for example because a better one replaced it. The largest takes its place.
+        let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, t.title, t.backdrop, t.id, {season} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} ORDER BY f.id IS ?2 DESC, f.size DESC, f.id LIMIT 1", u.sees()))
             .bind(id).bind(a.file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
         (path, probe_json, file_id, label, art, title_id) = (r.0, r.1, r.2, r.3, r.4, Some(r.5));
         sub = match (r.6, r.7) { (Some(s), Some(n)) if crate::parse::day_of(s, n).is_some() => crate::parse::called(r.8.as_deref().unwrap_or(""), s, n), (Some(s), Some(n)) => format!("S{s} E{n}{}", r.8.filter(|x| !x.is_empty()).map(|x| format!(" · {x}")).unwrap_or_default()), _ => String::new() };
@@ -1237,7 +1238,7 @@ pub struct Taken { pub path: PathBuf, pub ext: String, pub name: String, pub lon
 pub async fn to_take(app: &App, u: &User, kind: &str, id: i64, file: Option<i64>, key: &str) -> R<Taken> {
     let (col, more) = match kind { "movie" => ("t.kind = 'movie' AND t.id", "NULL, NULL, NULL, NULL"), "episode" => ("e.id", "e.season, e.number, e.name, e.still"), _ => return Err(E::bad("Movies and episodes can be downloaded.")) };
     type Row = (String, String, i64, i64, i64, String, Option<i64>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<String>, Option<String>);
-    let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, f.size, t.id, t.title, t.year, t.poster, t.backdrop, {more} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} AND (?2 IS NULL OR f.id = ?2) ORDER BY f.size DESC LIMIT 1", u.sees())).bind(id).bind(file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, f.size, t.id, t.title, t.year, t.poster, t.backdrop, {more} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} ORDER BY f.id IS ?2 DESC, f.size DESC, f.id LIMIT 1", u.sees())).bind(id).bind(file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
     let path = PathBuf::from(&r.0); if !path.is_file() { return Err(E(StatusCode::NOT_FOUND, "The file is not where it used to be. Is the drive connected?".into())); }
     let probe: Probe = serde_json::from_str(&r.1)?; let mut markers = crate::marks::of(app, r.2, &probe).await;
     let ads = crate::ads::of(app, r.2, &path, &markers).await; markers.extend(ads);

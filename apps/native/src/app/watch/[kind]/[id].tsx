@@ -6,7 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { NavigationBar } from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Epg, useAir, clock, SKIP_NAMES, useAct, useApi, useMe, usePlayback, useQuiet, useTogether, type PlayKind } from '@mako/core';
+import { Epg, useAir, clock, savedVersion, SKIP_NAMES, useAct, useApi, useMe, usePlayback, useQuiet, useTogether, type PlayKind } from '@mako/core';
 import { createPlayer } from '../../../engine.ts';
 import { Episodes, Still } from '../../../episodes.tsx';
 import { Big, Btn, Icon, st, T, Tap, toast, TV } from '../../../kit.tsx';
@@ -15,10 +15,11 @@ import { AirTrack, Captions, Now, Options, Screen, State, StreamDetails, stride,
 import { prefs } from '../../../store.ts';
 
 export default function Watch() {
-  const { kind, id, from, with: code, queue, seed } = useLocalSearchParams<{ kind: PlayKind; id: string; from?: string; with?: string; queue?: string; seed?: string }>(), api = useApi(), act = useAct(), [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), x = s.session, { height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails(), [fill] = useFill();
+  const { kind, id, from, file: fileParam, with: code, queue, seed } = useLocalSearchParams<{ kind: PlayKind; id: string; from?: string; file?: string; with?: string; queue?: string; seed?: string }>(), api = useApi(), act = useAct(), me = useMe().data, [player] = useState(() => createPlayer(api)), p = player.playback, s = usePlayback(p), x = s.session, { height } = useWindowDimensions(), safe = useSafeAreaInsets(), details = useStreamDetails(), [fill] = useFill();
   const [menu, setMenu] = useState<'subs' | 'options' | 'episodes' | null>(null), [stay, setStay] = useState(false), [scrub, setScrub] = useState(false), together = useRef(false), looking = useLooking(p, together.current), look = looking.look, wake = useAwake(!!menu || scrub || look !== null || s.status === 'paused' && (TV || !details[0]) || s.status === 'ended' || s.status === 'error', TV ? 4500 : 3500);
   const [epg] = useState(() => new Epg(api)), air = useAir(p, epg, 0, look);
-  const open = () => { void p.open({ kind, id: kind === 'extra' || kind === 'channel' ? id : Number(id), queue, seed: Number(seed) || undefined }, from === undefined ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
+  const file = Number(fileParam) || (kind === 'movie' || kind === 'episode' ? savedVersion(prefs, me?.id, kind, Number(id)) : undefined);
+  const open = () => { void p.open({ kind, id: kind === 'extra' || kind === 'channel' ? id : Number(id), file, queue, seed: Number(seed) || undefined }, from === undefined ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
   const group = useTogether(p, code, {
     go: (k, i) => { if (k !== here.current.kind || String(i) !== here.current.id) router.setParams({ kind: k, id: String(i) }); },
     enter: (c) => router.setParams({ with: c }), gone: (text) => { toast(text); if (!p.state.item) open(); router.setParams({ with: undefined }); },
@@ -26,10 +27,10 @@ export default function Watch() {
   together.current = !!group.party; useKeepAwake(); useBackground(player, group.party); useQuiet(s.status === 'playing' || s.status === 'loading', () => p.pause());
   useEffect(() => () => { player.engine.release(); }, []);
   // In a group, what plays and from where comes from the group.
-  useEffect(() => { setStay(false); looking.stop(); if (!code) open(); void act.fresh('home', 'title', 'titles'); }, [kind, id]);
+  useEffect(() => { setStay(false); looking.stop(); if (!code) open(); void act.fresh('home', 'title', 'titles'); }, [kind, id, file]);
   useEffect(() => () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings', 'playlist', 'seen')); }, []);
   useSideways(true);
-  const next = x?.next, offer = !!next && p.upNext !== null && !stay, finds = !!useMe().data?.findsSubs && (kind === 'movie' || kind === 'episode'), playNext = () => { if (!next) return; if (group.party) group.party.open(next.kind ?? 'episode', next.id); else router.replace(`/watch/${next.kind ?? 'episode'}/${next.id}${queue ? `?queue=${queue}${seed ? `&seed=${seed}` : ''}` : ''}`); }, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null;
+  const next = x?.next, offer = !!next && p.upNext !== null && !stay, finds = !!me?.findsSubs && (kind === 'movie' || kind === 'episode'), playNext = () => { if (!next) return; if (group.party) group.party.open(next.kind ?? 'episode', next.id); else router.replace(`/watch/${next.kind ?? 'episode'}/${next.id}${queue ? `?queue=${queue}${seed ? `&seed=${seed}` : ''}` : ''}`); }, auto = prefs.get('autoplay', true), marker = p.marker, skip = marker && !(marker.kind === 'credits' && offer) ? marker : null;
   p.next = next ? playNext : null; const show = kind === 'episode' && x?.titleId ? x.titleId : 0, playOne = (e: number) => { if (group.party) group.party.open('episode', e); else router.replace(`/watch/episode/${e}`); };
   useEffect(() => { if (s.status === 'ended' && offer && auto) p.carryOn(); else if (s.status === 'ended' && !offer) router.back(); }, [s.status]);
   useEffect(() => { const b = BackHandler.addEventListener('hardwareBackPress', () => { if (look !== null) { looking.away(); return true; } if (TV && wake.awake && s.status === 'playing' && !offer) { wake.rest(); return true; } return false; }); return () => b.remove(); });

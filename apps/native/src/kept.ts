@@ -7,7 +7,7 @@ import { prefs } from './store.ts';
 
 export type KeptKind = 'movie' | 'episode';
 export interface Kept {
-  /** Its folder */ key: string; /** Which server and person it belongs to */ owner: string; kind: KeptKind; id: number; titleId: number; title: string; /** Where an episode belongs and what it is called */ season: number | null; number: number | null; name: string | null; quality: number;
+  /** Its folder */ key: string; /** Which server and person it belongs to */ owner: string; kind: KeptKind; id: number; file?: number; titleId: number; title: string; /** Where an episode belongs and what it is called */ season: number | null; number: number | null; name: string | null; quality: number;
   /** waiting: the server has not been asked yet. making: the server converts it. coming: on its way here. */ step: 'waiting' | 'making' | 'coming' | 'paused' | 'ready' | 'failed'; error: string;
   /** What the server said about it */ d: Download | null; /** How far the server is, 0 to 1 */ made: number; /** Bytes that are here */ got: number; size: number; added: number;
   /** Where somebody stopped, in seconds, and when that was */ position: number; seen: number; over: boolean; /** The server has not heard of it yet */ unsent: boolean; /** Paused because the phone left the Wi-Fi */ wifi?: boolean;
@@ -57,7 +57,7 @@ export function attend(a: Api, user: number, then: () => void) {
 }
 export function keep(w: Wish, quality: number) {
   if (keptOf(open().filter((k) => k.owner === owner), w.kind, w.id)) return;
-  const k: Kept = { key: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, owner, kind: w.kind, id: w.id, titleId: w.titleId, title: w.title, season: w.season ?? null, number: w.number ?? null, name: w.name ?? null, quality, step: 'waiting', error: '', d: null, made: 0, got: 0, size: 0, added: nowS(), position: 0, seen: 0, over: false, unsent: false };
+  const k: Kept = { key: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, owner, kind: w.kind, id: w.id, file: w.file, titleId: w.titleId, title: w.title, season: w.season ?? null, number: w.number ?? null, name: w.name ?? null, quality, step: 'waiting', error: '', d: null, made: 0, got: 0, size: 0, added: nowS(), position: 0, seen: 0, over: false, unsent: false };
   all = [...open(), k]; save(); told(); go();
 }
 export function hold(key: string) { const m = moving; change(key, { step: 'paused', wifi: false }); if (m?.key === key) stop(m); }
@@ -80,7 +80,7 @@ async function tick() {
     // A few at a time: the server makes the next one while this one is on its way.
     for (const k of open().filter((x) => going(x) && x.step === 'waiting').slice(0, Math.max(0, 3 - asked.length))) {
       try {
-        const d = await a.post<Download>('/downloads', { kind: k.kind, id: k.id, quality: k.quality }), now = get(k.key);
+        const d = await a.post<Download>('/downloads', { kind: k.kind, id: k.id, file: k.file, quality: k.quality }), now = get(k.key);
         if (!now) { void a.delete(`/downloads/${d.id}`).catch(() => {}); continue; }
         // The rest of a file only fits what is here if it is the same file.
         if (now.got && (k.quality || now.d?.size !== d.size || now.d.file !== d.file)) { try { video(now).delete(); } catch { /* it was not there */ } now.got = 0; }

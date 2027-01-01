@@ -74,7 +74,7 @@ end function
 ' ---- Starting and stopping ----
 
 ' start: seconds, or invalid to resume where this person stopped
-sub open(kind as string, id as string, start = invalid as dynamic, queue = "" as string, seed = 0 as integer)
+sub open(kind as string, id as string, start = invalid as dynamic, queue = "" as string, seed = 0 as integer, file = 0 as integer)
     ' A video needs what makes the sound.
     m.global.music.callFunc("aside")
     letGo()
@@ -95,6 +95,7 @@ sub open(kind as string, id as string, start = invalid as dynamic, queue = "" as
     m.want = true
     m.queue = queue
     m.seed = seed
+    m.file = file
     m.live = kind = "channel"
     m.top.kind = kind
     m.top.itemId = id
@@ -151,6 +152,7 @@ sub askPlay(c as object)
     if m.top.kind = "channel" or m.top.kind = "extra" then b["id"] = m.top.itemId else b["id"] = val(m.top.itemId, 10)
     if some(m.queue) then b["queue"] = m.queue
     if m.seed <> invalid and m.seed > 0 then b["seed"] = m.seed
+    if m.file <> invalid and m.file > 0 then b["file"] = m.file
     if m.track <> invalid then b["audio"] = m.track
     if m.burn <> invalid then b["burn"] = m.burn
     at = invalid

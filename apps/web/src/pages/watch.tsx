@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { Epg, useAir, clock, episodeDay, facts, nextLine, RATES, seasonName, SKIP_NAMES, span, useAct, useApi, usePlayback, usePlaybackOf, useQuiet, useTitle, useTogether, type Episode, type IconName, type PlayKind, type Title } from '@mako/core';
+import { Epg, useAir, clock, episodeDay, facts, nextLine, RATES, savedVersion, seasonName, SKIP_NAMES, span, useAct, useApi, useMe, usePlayback, usePlaybackOf, useQuiet, useTitle, useTogether, type Episode, type IconName, type PlayKind, type Title } from '@mako/core';
 import { createPlayer, fullscreen, leaveFull, useFull, useLastWord, useNowPlaying } from '../platform.tsx';
 import type { Player } from '../engine.ts';
 import { AirBar, Captions, Middle, Screen, Scrubber, SettingsMenu, StreamDetails, SubtitleMenu, Times, TogetherMenu, typing, Unmute, useAwake, useFill, useStreamDetails, Volume } from '../player.tsx';
@@ -34,14 +34,15 @@ export default function Watch() {
   // Paused for a while with nobody around: the controls make way for what this is.
   useEffect(() => { if (status !== 'paused' || menu || listed) { setRest(false); return; } if (rest) return; const t = setTimeout(() => setRest(true), 6000); return () => clearTimeout(t); }, [status, menu, listed, rest, waker.moves]);
   useQuiet(status === 'playing' || status === 'loading', () => p.pause()); useLastWord(player); useTitleTag(ses?.title);
-  const queue = q.get('queue') ?? undefined, seed = Number(q.get('seed')) || undefined, along = queue ? `?queue=${queue}${seed ? `&seed=${seed}` : ''}` : '';
-  const open = () => { const from = q.get('from'); void p.open({ kind, id: kind === 'extra' || kind === 'channel' ? id : Number(id), queue, seed }, from === null ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
+  const me = useMe().data, queue = q.get('queue') ?? undefined, seed = Number(q.get('seed')) || undefined, along = queue ? `?queue=${queue}${seed ? `&seed=${seed}` : ''}` : '';
+  const file = Number(q.get('file')) || (kind === 'movie' || kind === 'episode' ? savedVersion(prefs, me?.id, kind, Number(id)) : undefined);
+  const open = () => { const from = q.get('from'); void p.open({ kind, id: kind === 'extra' || kind === 'channel' ? id : Number(id), file, queue, seed }, from === null ? undefined : Number(from)); }, here = useRef({ kind, id }); here.current = { kind, id };
   const code = q.get('with'), group = useTogether(p, code, {
     go: (k, i) => { if (k !== here.current.kind || String(i) !== here.current.id) go(`/watch/${k}/${i}?with=${code}`, { replace: true }); },
     enter: (c) => go(`/watch/${kind}/${id}?with=${c}`, { replace: true }), gone: (text) => { toast(text); if (!p.state.item) open(); go(`/watch/${here.current.kind}/${here.current.id}`, { replace: true }); },
   });
   // In a group, what plays and from where comes from the group.
-  useEffect(() => { setStay(false); setListed(false); if (!code) open(); void act.fresh('home', 'title', 'titles'); }, [kind, id]);
+  useEffect(() => { setStay(false); setListed(false); if (!code) open(); void act.fresh('home', 'title', 'titles'); }, [kind, id, file]);
   useEffect(() => () => { void p.close().then(() => act.fresh('home', 'title', 'titles', 'recordings')); }, []);
   const back = () => { leaveFull(); if (at.key !== 'default') go(-1); else go(ses?.titleId ? `/title/${ses.titleId}` : kind === 'recording' ? '/live/recordings' : '/', { replace: true }); };
   const jumpTo = (k: PlayKind, i: number, with_ = along) => { if (group.party) group.party.open(k, i); else go(`/watch/${k}/${i}${with_}`, { replace: true }); };

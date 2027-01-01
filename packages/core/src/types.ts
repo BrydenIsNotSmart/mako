@@ -23,8 +23,8 @@ export type ComingItem = (Omit<Card, 'id'> & { id?: number; coming: Coming; tmdb
 /** When a title is on Live TV. */
 export interface Airtime { id: number; start: number; stop: number; sub: string; season: number | null; episode: number | null; fresh: boolean | null; channelId: string; channel: string; num: number; logo: boolean }
 export interface Reminder { id: number; channelId: string; channel: string; num: number; logo: boolean; start: number; stop: number; title: string; sub: string }
-export interface Episode { id: number; titleId: number; season: number; number: number; name: string; overview: string; aired: string | null; still: string | null; runtime: number | null; watched: boolean; progress: number | null }
-export interface MediaFile { id: number; size: number; duration: number; path?: string; video: { codec: string; width: number; height: number; hdr: boolean; bits: number } | null; audio: { codec: string; channels: number; lang: string; title: string }[]; subs: { lang: string; title: string }[] }
+export interface Episode { id: number; titleId: number; season: number; number: number; name: string; overview: string; aired: string | null; still: string | null; runtime: number | null; watched: boolean; progress: number | null; /** Present when an episode has more than one file */ files?: MediaFile[] }
+export interface MediaFile { id: number; size: number; duration: number; path?: string; /** Edition parsed from the file name (Director's Cut, Extended, …) */ edition?: string | null; video: { codec: string; width: number; height: number; hdr: boolean; hlg?: boolean; dolby?: number; bits: number } | null; audio: { codec: string; channels: number; lang: string; title: string }[]; subs: { lang: string; title: string }[] }
 export interface Person { name: string; role: string; image: string | null }
 /** Somebody in front of or behind the camera, with what they are in here and elsewhere. */
 export interface PersonPage { name: string; image: string | null; bio: string; born: string | null; died: string | null; place: string | null; work: string | null; here: (Card & { role: string })[]; away: Find[] }

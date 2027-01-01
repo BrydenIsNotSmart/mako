@@ -90,7 +90,12 @@ sub fill()
     at = 0
     if movie and some(t.position) then at = t.position
     file = invalid
-    if t.files <> invalid then file = t.files[0]
+    if movie and t.files <> invalid
+        file = chosenFile("movie", t.id, t.files)
+    else if t.files <> invalid
+        file = t.files[0]
+    end if
+    m.file = file
     length = 0
     if file <> invalid then length = file.duration else if some(t.runtime) then length = t.runtime * 60
     if at > 0 and length > 0
@@ -127,11 +132,31 @@ sub fill()
     m.row.set(items)
     place(m.row.root, 40, y)
     y += 38
+    if movie and t.files <> invalid and t.files.count() > 1
+        y += 14
+        if m.versions = invalid then m.versions = new Strip(m.page, 40, y, 880, "chip")
+        place(m.versions.root, 40, y)
+        labels = versionLabels(t.files)
+        vitems = []
+        vix = 0
+        for i = 0 to t.files.count() - 1
+            onV = file <> invalid and t.files[i].id = file.id
+            if onV then vix = i
+            vitems.push({ id: t.files[i].id.toStr(), label: labels[i], on: onV })
+        end for
+        m.versions.set(vitems)
+        if m.on <> "versions" then m.versions.ix = vix
+        y += 36
+    else if m.versions <> invalid
+        m.page.removeChild(m.versions.root)
+        m.versions = invalid
+        if m.on = "versions" then m.on = "row"
+    end if
     if movie and file <> invalid
         q = qualityOf(file)
         q.push(bytesOf(file.size))
-        text(m.head, { t: joined(q), s: 13, c: K.soft, x: 40, y: y + 14 })
-        y += 32
+        text(m.head, { t: joined(q), s: 13, c: K.soft, x: 40, y: y + pick(m.versions <> invalid, 8, 14) })
+        y += pick(m.versions <> invalid, 26, 32)
     end if
     m.rowEnd = y
 
@@ -345,6 +370,7 @@ end sub
 
 function there(where as string) as boolean
     if where = "row" then return m.row <> invalid
+    if where = "versions" then return m.versions <> invalid
     if where = "seasons" then return m.chips <> invalid
     if where = "list" then return m.list <> invalid
     if where = "air" then return m.air <> invalid
@@ -354,7 +380,7 @@ function there(where as string) as boolean
     return false
 end function
 function nextTo(where as string, d as integer) as string
-    all = ["row", "seasons", "list", "air", "people", "extras", "similar"]
+    all = ["row", "versions", "seasons", "list", "air", "people", "extras", "similar"]
     at = -1
     for i = 0 to all.count() - 1
         if all[i] = where then at = i
@@ -370,6 +396,7 @@ sub paint()
     if m.row = invalid then return
     on = m.top.isInFocusChain()
     m.row.focus(on and m.on = "row")
+    if m.versions <> invalid then m.versions.focus(on and m.on = "versions")
     if m.chips <> invalid then m.chips.focus(on and m.on = "seasons")
     if m.list <> invalid then m.list.focus(on and m.on = "list")
     if m.air <> invalid then m.air.focus(on and m.on = "air")
@@ -446,6 +473,7 @@ function onKey(k as string, times as integer) as boolean
     end if
     if d <> 0
         if m.on = "row" then m.row.move(d)
+        if m.on = "versions" then m.versions.move(d)
         if m.on = "people" then m.people.step(d)
         if m.on = "extras" then m.extras.step(d)
         if m.on = "similar" then m.similar.step(d)
@@ -490,6 +518,13 @@ function onKey(k as string, times as integer) as boolean
             else
                 turn("list")
             end if
+        else if m.on = "versions"
+            fid = val(m.versions.id(), 10)
+            if fid > 0 and m.t.files <> invalid and m.t.files.count() > 1
+                saveVersion("movie", m.t.id, fid, m.t.files[0].id)
+                fill()
+                paint()
+            end if
         else if m.on = "row"
             press(m.row.id())
         end if
@@ -505,7 +540,9 @@ sub onSeason()
 end sub
 sub playIt(from as dynamic)
     if m.t.kind = "movie"
-        go("Watch", { kind: "movie", id: m.t.id, from: from })
+        a = { kind: "movie", id: m.t.id, from: from }
+        if m.t.files <> invalid and m.t.files.count() > 1 and m.file <> invalid then a.file = m.file.id
+        go("Watch", a)
     else if m.t.next <> invalid
         go("Watch", { kind: "episode", id: m.t.next.id })
     else if some(m.t.episodes)

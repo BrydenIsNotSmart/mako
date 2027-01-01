@@ -1,4 +1,4 @@
-mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod backups; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod games; mod images; mod insight; mod jellyfin; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod picks; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod remind; mod requests; mod signal; mod soon; mod stream; mod subtitles; mod tunes; mod together; mod tuner;
+mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod backups; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod games; mod images; mod insight; mod jellyfin; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod picks; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod remind; mod requests; mod search; mod signal; mod soon; mod stream; mod subtitles; mod tunes; mod together; mod tuner;
 mod plex;
 #[cfg(test)]
 mod checks;
