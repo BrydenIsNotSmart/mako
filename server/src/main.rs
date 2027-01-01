@@ -1,4 +1,5 @@
 mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod backups; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod games; mod images; mod insight; mod jellyfin; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod picks; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod remind; mod requests; mod signal; mod soon; mod stream; mod subtitles; mod tunes; mod together; mod tuner;
+mod plex;
 #[cfg(test)]
 mod checks;
 
@@ -39,6 +40,7 @@ fn page(name: &str, f: rust_embed::EmbeddedFile, kept: bool) -> Response {
 fn pictures() -> DefaultBodyLimit { DefaultBodyLimit::max(64 << 20) }
 fn router(app: Arc<app::App>) -> Router {
     let api = Router::new()
+        .merge(plex::routes())
         .route("/server", get(auth::server)).route("/setup", post(auth::setup)).route("/login", post(auth::login)).route("/logout", post(auth::logout))
         .route("/me", get(auth::me).patch(auth::edit_me)).route("/me/face", post(look::photo).layer(pictures())).route("/me/recap", get(recap::mine)).route("/me/history", get(insight::mine)).route("/face/{id}", get(look::picture)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
         .route("/tv/listen", post(control::listen)).route("/tv/state", post(control::report)).route("/tvs", get(control::list)).route("/tvs/{id}", get(control::watch).post(control::order)).route("/announce", post(control::announce))

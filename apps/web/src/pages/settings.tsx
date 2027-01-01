@@ -38,9 +38,84 @@ function Libraries() {
     {conf && <section className="group"><h2>Details and artwork</h2><p className="soft">{conf.tmdb && !conf.tmdbOwn ? 'Movies are looked up on TMDB and shows on TVmaze. There is nothing to set up.' : 'Shows use TVmaze and work without an account. Movies use TMDB, which needs a free key.'} NFO files and artwork next to your files always win. Music goes by the tags in the files. Missing covers, pictures and lyrics come from Deezer, Wikipedia and LRCLIB.</p>{conf.tmdb && !conf.tmdbOwn && !key ? <div><button className="btn quiet" style={{ marginLeft: -12 }} onClick={() => setKey(true)}>Use my own TMDB key</button></div> : conf.tmdb && !key ? <div className="line"><span className="dot ok" /><b className="grow">TMDB is connected</b><button className="btn" onClick={() => setKey(true)}>Change key</button><button className="btn quiet" onClick={() => save({ tmdbKey: '' }, 'TMDB key removed')}>Remove</button></div> : <TmdbForm done={() => setKey(false)} />}
       {conf.tmdb && <label className="line"><b className="grow">Language of descriptions</b><Select label="Language" value={conf.language} onChange={(e) => save({ language: e.target.value })}>{[['en-US', 'English'], ['fr-FR', 'French'], ['de-DE', 'German'], ['es-ES', 'Spanish'], ['it-IT', 'Italian'], ['nl-NL', 'Dutch'], ['pt-BR', 'Portuguese (Brazil)'], ['pl-PL', 'Polish'], ['sv-SE', 'Swedish'], ['da-DK', 'Danish'], ['ja-JP', 'Japanese']].map(([v, n]) => <option key={v} value={v}>{n}</option>)}</Select></label>}
       <p className="soft small">This product uses the TMDB API but is not endorsed or certified by TMDB. Show data comes from TVmaze.com under CC BY-SA.</p></section>}
+    <PlexImport />
     {open && <Dialog title={open === 'new' ? 'Add a library' : `Edit ${open.name}`} onClose={() => setOpen(null)}><LibraryForm edit={open === 'new' ? undefined : open} ads={!!conf?.findsAds && q.data.every((l) => l.ads !== undefined)} done={() => setOpen(null)} /></Dialog>}
     {drop && <Confirm title={`Remove ${drop.name}?`} text={`It disappears from Mako for everyone, along with ${drop.kind === 'music' ? 'its places in playlists and what people have played' : 'what people have watched'} in it. Your files stay where they are.`} yes="Remove" run={() => api.delete(`/libraries/${drop.id}`).then(() => fresh('libraries', 'home', 'titles', 'status', 'music', 'me'))} onClose={() => setDrop(null)} />}
   </Pane>;
+}
+type PlexView = {
+  id: string; stage: string; error: string; libraries: { id: number; name: string }[]; accounts: { id: number; name: string }[]; people: Record<number, number>;
+  checked: number; movies: number; episodes: number; resumes: number; ratings: number; missing: number; examples: string[]; total: number; done: number; changed: number;
+};
+function PlexImport() {
+  const api = useApi(), { fresh } = useAct(), [view, setView] = useState<PlexView>(), [busy, setBusy] = useState(false), [error, setError] = useState(''), [open, setOpen] = useState(false);
+  const address = useRef<HTMLInputElement>(null), token = useRef<HTMLInputElement>(null), [picked, setPicked] = useState<Record<number, number>>({});
+  const users = useUsers().data ?? [];
+  useEffect(() => {
+    if (busy) return;
+    let gone = false, timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const v = await api.get<PlexView>('/plex');
+        if (gone || !v) return;
+        setView(v);
+        if (v.done && v.stage !== 'importing') void fresh('home', 'titles', 'title', 'playlist', 'collection', 'seen');
+        if (['looking', 'checking', 'importing', 'stopping', 'choose', 'preview'].includes(v.stage)) timer = setTimeout(read, ['choose', 'preview'].includes(v.stage) ? 5000 : 800);
+      } catch (e) {
+        // Older servers have no importer.
+        if (!gone && (e as { status?: number }).status !== 404) timer = setTimeout(read, 5000);
+      }
+    };
+    void read();
+    return () => { gone = true; clearTimeout(timer); };
+  }, [api, busy]);
+  useEffect(() => { setPicked({}); }, [view?.id]);
+  if (!view) return null;
+  const v = view, active = ['looking', 'checking', 'importing', 'stopping', 'choose', 'preview'].includes(v.stage);
+  const send = async (action: string, body = {}) => {
+    setBusy(true); setError('');
+    try { setView(await api.post<PlexView>('/plex', { id: v.id, action, ...body })); setOpen(false); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  const people: Record<number, number> = {};
+  for (const a of v.accounts) {
+    const matches = users.filter((u) => u.name.toLowerCase() === a.name.toLowerCase());
+    const user = picked[a.id] ?? (matches.length === 1 ? matches[0].id : 0);
+    if (user) people[a.id] = user;
+  }
+  const name = (a: PlexView['accounts'][number]) => (a.name || `Account ${a.id}`) + (a.id === 1 ? ' (owner)' : '');
+  return <section className="group" style={{ overflowWrap: 'anywhere' }}><h2>Import from Plex</h2>
+    <p className="soft">Bring over watched movies and episodes, where you left off and movie ratings. Add your folders to Mako first. Your files stay where they are.</p>
+    {error && <p className="err" role="alert">{error}</p>}
+    {!active && <>
+      {v.error && <p className="err" role="alert">{v.error}</p>}
+      {v.stage && <p role="status">{v.stage === 'done' ? 'Finished.' : 'Stopped.'} {plural(v.changed, 'item')} updated.</p>}
+      {!open ? <div><button className="btn" onClick={() => setOpen(true)}>Connect to Plex</button></div> :
+        <form className="group" autoComplete="off" onSubmit={(e) => { e.preventDefault(); void send('look', { address: address.current!.value.trim(), token: token.current!.value.trim() }); token.current!.value = ''; }}>
+          <Field ref={address} label="Plex server address" type="url" required placeholder="http://plex.local:32400" spellCheck={false} />
+          <Field ref={token} label="Owner’s Plex token" type="password" autoComplete="off" required maxLength={512} hint="In Plex Web, open a movie, choose Get Info → View XML and copy X-Plex-Token from the address." />
+          <p className="small soft">Only connect to a server you trust. Mako uses the token for this import only.</p>
+          <div className="acts"><button className="btn main" disabled={busy}>Find libraries and accounts</button><button type="button" className="btn quiet" onClick={() => setOpen(false)}>Cancel</button></div>
+        </form>}
+    </>}
+    {v.stage === 'choose' && <><b>Libraries</b><p>{v.libraries.map((l) => l.name || `Library ${l.id}`).join(', ')}</p><b>Who watched what?</b>
+      <p className="soft">Choose a Mako person for each Plex account. Only the owner’s resume positions and ratings are available. Other people’s watched history may be incomplete.</p>
+      {v.accounts.map((a) => <div key={a.id} className="line"><span className="grow">{name(a)}</span><Select label={name(a)} value={people[a.id] ?? 0} onChange={(e) => setPicked({ ...picked, [a.id]: Number(e.target.value) })}><option value={0}>Nobody</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></div>)}
+    </>}
+    {v.stage === 'preview' && <><b>Ready to import</b>
+      <p>{v.accounts.filter((a) => v.people[a.id]).map((a) => `${name(a)} → ${users.find((u) => u.id === v.people[a.id])?.name ?? 'Unknown person'}`).join(', ')}</p>
+      <p>Watched in Plex · {plural(v.movies, 'movie')} and {plural(v.episodes, 'episode')}<br />{plural(v.resumes, 'resume position')} · {plural(v.ratings, 'movie rating')}</p>
+      <p className="soft">Mako keeps watched marks, newer positions and existing thumbs. Ratings of 6 or higher become thumbs up, 4 or lower thumbs down.</p>
+      {v.missing > 0 && <details><summary style={{ cursor: 'pointer' }}>{v.missing} not found or unclear{v.missing > v.examples.length ? ' (first 100 shown)' : ''}</summary><ul className="problems">{v.examples.map((s, i) => <li key={i}>{s}</li>)}</ul></details>}
+    </>}
+    {active && <>
+      {v.stage !== 'choose' && v.stage !== 'preview' && <><p role="status">{v.stage === 'looking' ? 'Finding libraries and accounts…' : v.stage === 'checking' ? `${plural(v.checked, 'entry', 'entries')} checked` : v.stage === 'stopping' ? 'Stopping…' : `Importing ${v.done} of ${v.total}. Cancelling keeps changes already made.`}</p><Bar busy={v.stage !== 'importing'} at={v.done / (v.total || 1)} /></>}
+      <div className="acts">{v.stage === 'choose' && <button className="btn main" disabled={busy || !Object.keys(people).length} onClick={() => send('preview', { people })}>Preview</button>}
+        {v.stage === 'preview' && <button className="btn main" disabled={busy || !v.total} onClick={() => send('import')}>Import</button>}
+        <button className="btn quiet" disabled={busy || v.stage === 'stopping'} onClick={() => send('cancel')}>Cancel</button></div>
+    </>}
+  </section>;
 }
 /** Where recordings go unless someone picks another place, and whether to look for commercials. */
 function Shelves({ conf, save }: { conf: Conf; save: ReturnType<typeof useSave> }) {
