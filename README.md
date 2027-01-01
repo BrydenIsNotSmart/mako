@@ -54,7 +54,7 @@ The image is for x86 and ARM computers with 64 bits. In the setup, choose folder
 
 - **Files that cannot be read:** set `user:` in [compose.yaml](compose.yaml) to the owner of your media.
 - **Converting on the graphics card (AMD, Intel):** uncomment the `devices` and `group_add` lines there.
-- **Converting on the graphics card (NVIDIA):** install the [container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then uncomment `runtime: nvidia` and the two `NVIDIA_` lines.
+- **Converting on the graphics card (NVIDIA):** install the [container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then uncomment `runtime: nvidia` and the two `NVIDIA_` lines. `graphics` in the second one is for HDR: some versions of the toolkit need it to let the card work out the colors.
 - **Networking:** the container uses the host's network. Apps find the server that way, and it is how Mako opens the router's port and tells people at home from people away. With a port mapping instead, visitors from outside can look like they are at home, so do not use one together with remote access. That applies to Docker Desktop on Windows and Mac too; run Mako directly there.
 
 ### Without Docker
@@ -258,8 +258,24 @@ Settings opens on a dashboard: who is watching what, on which device, how it is 
 - **Devices:** everything that is signed in, with names you can change and a way to sign it out.
 - **Playback:** limits for streams and conversions at the same time.
 - **Log, backup and restart** from the browser.
+- **Backups:** Mako copies its database every day and before every update. See [Backups](#backups).
 
 The history stays on your server.
+
+## Backups
+
+Once a day Mako writes a copy of its database to `backups` in its data folder and keeps the last three. When a new version starts for the first time, it makes one before changing anything, and keeps those of the last two updates. Settings, Overview lists them, with a button to make one right away and one to download each.
+
+Accounts, settings, libraries, channels, playlists and what everybody watched are in the database. Your videos, music and recordings are not, and neither are pictures, subtitles and certificates; those stay in the data folder. The copies contain password hashes and keys, so keep them to yourself. They are on the same disk as the original: download one now and then, or include the folder in the backup of the computer.
+
+To go back to one:
+
+1. Stop Mako: `docker compose stop mako`.
+2. In the data folder, move `mako.db`, `mako.db-wal` and `mako.db-shm` somewhere else. The last two may not be there.
+3. Copy the backup to `mako.db`, readable and writable by the user Mako runs as.
+4. Start Mako. To undo an update, start the version from before it, with the copy named after that update.
+
+With the `compose.yaml` from here the data folder is the volume `mako`. `docker run --rm -it -v mako_mako:/data debian bash` opens it; `docker volume ls` shows the exact name.
 
 ## Away from home
 

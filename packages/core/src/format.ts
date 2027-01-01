@@ -62,10 +62,92 @@ export function facts(t: Card & Partial<Title>): string[] {
 export function quality(f?: MediaFile): string[] {
   if (!f?.video) return [];
   const w = f.video.width, out = [w > 2600 ? '4K' : w > 1800 ? '1080p' : w > 1200 ? '720p' : 'SD'];
-  if (f.video.hdr) out.push('HDR');
+  if (f.video.dolby) out.push('Dolby Vision');
+  else if (f.video.hdr) out.push('HDR');
   const ch = Math.max(0, ...f.audio.map((a) => a.channels));
   if (ch > 2) out.push(ch > 6 ? '7.1' : '5.1');
   return out;
+}
+
+const EDITIONS: [string, string][] = [
+  ['directors cut', "Director's Cut"], ['director cut', "Director's Cut"],
+  ['extended cut', 'Extended'], ['extended edition', 'Extended'], ['extended', 'Extended'],
+  ['theatrical cut', 'Theatrical'], ['theatrical edition', 'Theatrical'], ['theatrical', 'Theatrical'],
+  ['final cut', 'Final Cut'], ['ultimate cut', 'Ultimate Cut'], ['ultimate edition', 'Ultimate Edition'],
+  ['special edition', 'Special Edition'], ['collectors edition', "Collector's Edition"],
+  ['unrated cut', 'Unrated'], ['unrated edition', 'Unrated'], ['unrated', 'Unrated'],
+  ['assembly cut', 'Assembly Cut'], ['open matte', 'Open Matte'], ['imax enhanced', 'IMAX'], ['imax', 'IMAX'],
+  ['remastered', 'Remastered'], ['uncut', 'Uncut'], ['criterion', 'Criterion'], ['redux', 'Redux'], ['workprint', 'Workprint'], ['3d', '3D'],
+];
+/** Edition named in the file itself. Falls back to `path` for older servers that do not send `edition`. */
+export function fileEdition(f: Pick<MediaFile, 'edition' | 'path'>): string {
+  if (f.edition) return f.edition;
+  if (!f.path) return '';
+  const base = f.path.split(/[\\/]/).pop() ?? '', stem = base.replace(/\.[^.]+$/, '');
+  const tag = stem.match(/[\[{]edition[-=:\s]+([^\]}]+)[\]}]/i);
+  if (tag) { const s = tag[1].replace(/[._]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40); if (s) return s; }
+  const clean = ` ${stem.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+  return EDITIONS.find(([k]) => clean.includes(` ${k} `))?.[1] ?? '';
+}
+const CODECS: Record<string, string> = { hevc: 'HEVC', h265: 'HEVC', h264: 'H.264', avc: 'H.264', av1: 'AV1', vp9: 'VP9', mpeg2video: 'MPEG-2', mpeg4: 'MPEG-4', vc1: 'VC-1' };
+const videoCodec = (c?: string) => (c ? CODECS[c.toLowerCase()] ?? c.toUpperCase() : '');
+const resolution = (f: MediaFile) => { if (!f.video) return ''; const w = f.video.width; return w > 2600 ? '4K' : w > 1800 ? '1080p' : w > 1200 ? '720p' : 'SD'; };
+const dynRange = (f: MediaFile) => (f.video?.dolby ? 'Dolby Vision' : f.video?.hdr ? 'HDR' : '');
+const audioCh = (f: MediaFile) => { const ch = Math.max(0, ...f.audio.map((a) => a.channels)); return ch > 6 ? '7.1' : ch > 2 ? '5.1' : ch === 2 ? 'Stereo' : ch === 1 ? 'Mono' : ''; };
+
+/** Short labels for versions of the same film or episode, showing only what differs. */
+export function versionLabels(files: MediaFile[]): string[] {
+  if (!files.length) return [];
+  const info = files.map((f) => ({ ed: fileEdition(f), res: resolution(f), range: dynRange(f), codec: videoCodec(f.video?.codec), size: f.size > 0 ? bytes(f.size) : '', audio: audioCh(f) }));
+  const varies = <K extends keyof (typeof info)[number]>(k: K) => new Set(info.map((x) => x[k])).size > 1;
+  const edV = varies('ed'), resV = varies('res'), rangeV = varies('range');
+  const allEd = edV && info.every((x) => x.ed) && new Set(info.map((x) => x.ed)).size === info.length;
+  const parts = info.map((x) => {
+    const p: string[] = [];
+    if (edV && x.ed) p.push(x.ed);
+    if (x.res && !(allEd && !resV && !rangeV)) p.push(x.res);
+    if (rangeV) {
+      if (x.range) p.push(x.range);
+      else if (info.some((o) => o.range && o.res === x.res && (!edV || o.ed === x.ed))) p.push('SDR');
+    }
+    return p;
+  });
+  const dups = (rows: string[][]) => rows.length - new Set(rows.map((r) => r.join(' · '))).size;
+  for (const k of ['codec', 'size', 'audio'] as const) {
+    if (dups(parts) === 0) break;
+    if (!varies(k)) continue;
+    const next = parts.map((p, i) => (info[i][k] ? [...p, info[i][k]] : p));
+    if (dups(next) < dups(parts)) next.forEach((p, i) => { parts[i] = p; });
+  }
+  const labels = parts.map((p, i) => p.join(' · ') || info[i].size || `Version ${i + 1}`);
+  const counts = new Map<string, number>();
+  for (const l of labels) counts.set(l, (counts.get(l) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return labels.map((l) => { if ((counts.get(l) ?? 0) <= 1) return l; const n = (seen.get(l) ?? 0) + 1; seen.set(l, n); return `${l} · #${n}`; });
+}
+
+type Store = { get<T>(key: string, or: T): T; set(key: string, value: unknown): void };
+const vKey = (user: number | undefined, kind: 'movie' | 'episode', id: number) => `${user ?? 0}:${kind[0]}:${id}`;
+/** Which file this person last picked on this device for a film or episode. */
+export function savedVersion(store: Store, user: number | undefined, kind: 'movie' | 'episode', id: number): number | undefined {
+  const map = store.get<Record<string, number>>('versions', {}), v = map[vKey(user, kind, id)];
+  return typeof v === 'number' && v > 0 ? v : undefined;
+}
+/** The chosen file from a title's or episode's list, falling back to `files[0]` (the server's own default). */
+export function chosenFile(store: Store, user: number | undefined, kind: 'movie' | 'episode', id: number, files?: MediaFile[]): MediaFile | undefined {
+  if (!files?.length) return undefined;
+  if (files.length === 1) return files[0];
+  const want = savedVersion(store, user, kind, id);
+  return (want ? files.find((f) => f.id === want) : undefined) ?? files[0];
+}
+/** Remembers a chosen file on this device, keeping the stored map small. Picking the default clears the override. */
+export function saveVersion(store: Store, user: number | undefined, kind: 'movie' | 'episode', id: number, fileId: number, defaultId?: number): void {
+  const old = store.get<Record<string, number>>('versions', {}), k = vKey(user, kind, id), next: Record<string, number> = {};
+  for (const [ek, ev] of Object.entries(old)) if (ek !== k) next[ek] = ev;
+  if (defaultId === undefined || fileId !== defaultId) next[k] = fileId;
+  const keys = Object.keys(next);
+  if (keys.length > 100) for (const drop of keys.slice(0, keys.length - 100)) delete next[drop];
+  store.set('versions', next);
 }
 
 export const LANG: Record<string, string> = { en: 'English', eng: 'English', fr: 'French', fre: 'French', fra: 'French', de: 'German', ger: 'German', deu: 'German', es: 'Spanish', spa: 'Spanish', it: 'Italian', ita: 'Italian', pt: 'Portuguese', por: 'Portuguese', nl: 'Dutch', dut: 'Dutch', nld: 'Dutch', sv: 'Swedish', swe: 'Swedish', no: 'Norwegian', nor: 'Norwegian', nob: 'Norwegian', da: 'Danish', dan: 'Danish', fi: 'Finnish', fin: 'Finnish', pl: 'Polish', pol: 'Polish', cs: 'Czech', cze: 'Czech', ces: 'Czech', hu: 'Hungarian', hun: 'Hungarian', ro: 'Romanian', rum: 'Romanian', ron: 'Romanian', ru: 'Russian', rus: 'Russian', uk: 'Ukrainian', ukr: 'Ukrainian', el: 'Greek', gre: 'Greek', ell: 'Greek', tr: 'Turkish', tur: 'Turkish', ar: 'Arabic', ara: 'Arabic', he: 'Hebrew', heb: 'Hebrew', hi: 'Hindi', hin: 'Hindi', ja: 'Japanese', jpn: 'Japanese', ko: 'Korean', kor: 'Korean', zh: 'Chinese', chi: 'Chinese', zho: 'Chinese', th: 'Thai', tha: 'Thai', vi: 'Vietnamese', vie: 'Vietnamese', id: 'Indonesian', ind: 'Indonesian', hr: 'Croatian', hrv: 'Croatian', sr: 'Serbian', srp: 'Serbian', bs: 'Bosnian', bos: 'Bosnian', sl: 'Slovenian', slv: 'Slovenian', bg: 'Bulgarian', bul: 'Bulgarian' };

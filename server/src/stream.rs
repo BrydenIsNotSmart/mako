@@ -31,11 +31,13 @@ const LIVE_BEHIND: f64 = 600.0;
 const FEW: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Hw { Off, Vaapi(String), Vulkan(String), Nvenc, Qsv, VideoToolbox }
-impl Hw { pub fn label(&self) -> &'static str { match self { Hw::Off => "Processor only", Hw::Vaapi(_) => "VAAPI", Hw::Vulkan(_) => "Vulkan", Hw::Nvenc => "NVIDIA NVENC", Hw::Qsv => "Intel Quick Sync", Hw::VideoToolbox => "VideoToolbox" } } }
+pub enum Hw { Off, Vaapi(String), Vulkan(String), Nvenc, Qsv, VideoToolbox, /// VAAPI or NVENC, with the card working out HDR colours too. Only for videos it can read itself.
+    Tone(Box<Hw>) }
+impl Hw { pub fn label(&self) -> &'static str { match self { Hw::Off => "Processor only", Hw::Vaapi(_) => "VAAPI", Hw::Vulkan(_) => "Vulkan", Hw::Nvenc => "NVIDIA NVENC", Hw::Qsv => "Intel Quick Sync", Hw::VideoToolbox => "VideoToolbox", Hw::Tone(h) => h.label() } } }
 
 #[derive(Default)]
-pub struct Plays { vulkan: Mutex<Option<String>>, map: Mutex<HashMap<String, Arc<Play>>>, hw: Mutex<Option<Hw>>, /// Whether the graphics card also reads AV1. Older ones do not, and ffmpeg gives up instead of using the processor.
+pub struct Plays { vulkan: Mutex<Option<String>>, /// Whether the card turned a test picture into the right colours
+    tone: std::sync::atomic::AtomicBool, map: Mutex<HashMap<String, Arc<Play>>>, hw: Mutex<Option<Hw>>, /// Whether the graphics card also reads AV1. Older ones do not, and ffmpeg gives up instead of using the processor.
     av1: std::sync::atomic::AtomicBool, /// Streams the owner stopped on a device, until when and why: players try again by themselves
     halted: Mutex<HashMap<(i64, String, String), (i64, String)>>, /// What is being started right now: its number, whose device, and whether it is converted
     starting: Mutex<Vec<(u64, i64, bool)>> }
@@ -159,7 +161,7 @@ impl Job {
     // VAAPI and software tone mapping both run the 3D LUT on the host, and high-frame-rate UHD
     // software decoding is also heavy. Short opening pieces keep startup under two seconds.
     fn short_open(&self, hw: &Hw) -> bool {
-        self.fast_vod() && matches!(hw, Hw::Off | Hw::Vaapi(_))
+        self.fast_vod() && matches!(hw, Hw::Off | Hw::Vaapi(_) | Hw::Tone(_))
             && matches!(self.video, Vid::Encode { deint: false, burn: None, .. })
             && (matches!(self.video, Vid::Encode { hdr: Hdr::Pq | Hdr::Hlg | Hdr::Dolby, .. })
                 || (*hw == Hw::Off && self.uhd && self.fps >= 50.0))
@@ -187,6 +189,8 @@ struct Seek { from: f64, cut: f64, /// To the picture, for conversions. Copies b
 impl Plays {
     fn get(&self, id: &str) -> R<Arc<Play>> { self.map.lock().unwrap().get(id).cloned().ok_or(E(StatusCode::GONE, "This stream has ended.".into())) }
     pub fn hw(&self) -> Hw { self.hw.lock().unwrap().clone().unwrap_or(Hw::Off) }
+    /// Give even a direct stream time to fill its first buffer.
+    pub fn busy(&self) -> bool { !self.starting.lock().unwrap().is_empty() || self.map.lock().unwrap().values().any(|p| p.mode == "transcode" || p.started > now() - 10) }
     pub fn converting(&self) -> bool { self.all().iter().any(|p| p.mode == "transcode") }
     pub fn on(&self, id: &str) -> bool { self.map.lock().unwrap().contains_key(id) }
     fn all(&self) -> Vec<Arc<Play>> { self.map.lock().unwrap().values().cloned().collect() }
@@ -252,6 +256,9 @@ pub async fn detect(app: &App) {
     tracing::info!("video encoding: {}", found.label());
     app.plays.av1.store(found != Hw::Off && reads_av1(app, &found).await, Relaxed);
     *app.plays.hw.lock().unwrap() = Some(found.clone());
+    let tone = tones(app, &found).await;
+    app.plays.tone.store(tone, Relaxed);
+    if found != Hw::Off { tracing::info!("HDR colours: {}", if tone { "graphics card" } else { "processor" }); }
     let device = match found {
         Hw::Vaapi(d) if want == "auto" && supports_vulkan(app, &d).await => Some(d),
         _ => None,
@@ -259,8 +266,34 @@ pub async fn detect(app: &App) {
     *app.plays.vulkan.lock().unwrap() = device;
 }
 
+const SDR: &str = "colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv";
+const NO_HDR_NOTES: &str = "sidedata=delete:type=MASTERING_DISPLAY_METADATA,sidedata=delete:type=CONTENT_LIGHT_LEVEL,sidedata=delete:type=DOVI_RPU_BUFFER,sidedata=delete:type=DOVI_METADATA";
+/// What opens the card for both its video engine and its colours.
+fn tone_devices(hw: &Hw) -> Option<[String; 6]> {
+    let (card, vulkan) = match hw {
+        Hw::Vaapi(d) => (format!("vaapi=gpu:{d}"), "vulkan=vk@gpu"),
+        // NVIDIA's driver gives nothing but black pictures when Vulkan is derived from CUDA, and reports no error.
+        Hw::Nvenc => ("cuda=gpu".into(), "vulkan=vk:NVIDIA"),
+        _ => return None,
+    };
+    Some(["-init_hw_device".into(), card, "-init_hw_device".into(), vulkan.into(), "-filter_hw_device".into(), "vk".into()])
+}
+/// Shrunken HDR pictures go in and ordinary ones come out, both in normal memory: handing them over inside the card fails with many drivers.
+fn tone_filter() -> String { format!("format=p010le,hwupload,libplacebo=format=nv12:{SDR}:peak_detect=0:apply_dolbyvision=0,hwdownload,format=nv12,{NO_HDR_NOTES}") }
+/// Lets the card turn a few HDR pictures into ordinary ones and looks at the result, because a broken driver can report success over a black picture.
+async fn tones(app: &App, hw: &Hw) -> bool {
+    let Some(devices) = tone_devices(hw) else { return false };
+    let mut c = Command::new(&app.cfg.ffmpeg);
+    // From black to white, as a strip of 64 pixels.
+    c.args(["-v", "error", "-nostdin"]).args(devices).args(["-f", "lavfi", "-i", "color=black:s=640x360:d=0.2:r=25,format=yuv420p10le,geq=lum='64+876*X/W':cb=512:cr=512,setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084:range=tv",
+        "-vf", &format!("{},scale=64:2,format=gray", tone_filter()), "-f", "rawvideo", "-"]).env("MESA_SHADER_CACHE_DIR", app.cfg.data.join("gpu")).stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    tokio::time::timeout(Duration::from_secs(10), c.output()).await.is_ok_and(|r| r.is_ok_and(|o| o.status.success() && ramp(&o.stdout)))
+}
+/// Every picture has to get brighter from left to right.
+fn ramp(gray: &[u8]) -> bool { gray.len() >= 128 && gray.len() % 128 == 0 && gray.chunks(64).all(|l| l[0] < 40 && l[63] > 150 && l.windows(2).all(|w| w[1].saturating_add(4) >= w[0])) }
+
 fn vulkan_filter(w: i64, h: i64) -> String {
-    format!("libplacebo=w={w}:h={h}:format=nv12:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:peak_detect=0:apply_dolbyvision=1,sidedata=delete:type=MASTERING_DISPLAY_METADATA,sidedata=delete:type=CONTENT_LIGHT_LEVEL,sidedata=delete:type=DOVI_RPU_BUFFER,sidedata=delete:type=DOVI_METADATA")
+    format!("libplacebo=w={w}:h={h}:format=nv12:{SDR}:peak_detect=0:apply_dolbyvision=1,{NO_HDR_NOTES}")
 }
 
 // Probe the actual filter and rate control on the selected render node. Older FFmpeg
@@ -275,17 +308,21 @@ async fn supports_vulkan(app: &App, device: &str) -> bool {
 }
 
 impl Hw {
-    fn playback(self, job: &Job, source: &Video, vulkan: Option<&str>) -> Hw {
+    fn playback(self, job: &Job, source: &Video, vulkan: Option<&str>, tone: bool) -> Hw {
         if let Hw::Vaapi(d) = &self && vulkan == Some(d.as_str()) && job.fast_vod()
             && source.codec == "hevc" && source.bits == 10 && !source.fine
             && (source.fps >= 50.0 || matches!(source.dolby, 7 | 8))
             && matches!(job.video, Vid::Encode { hdr: Hdr::Pq | Hdr::Hlg, slow: false, burn: None, deint: false, .. }) {
             return Hw::Vulkan(d.clone());
         }
-        self
+        if tone { self.toned(job) } else { self }
+    }
+    fn toned(self, job: &Job) -> Hw {
+        // Dolby's own colours need its table.
+        if matches!(self, Hw::Vaapi(_) | Hw::Nvenc) && matches!(job.video, Vid::Encode { hdr: Hdr::Pq | Hdr::Hlg, deint: false, slow: false, .. }) { Hw::Tone(Box::new(self)) } else { self }
     }
     fn fallback(&self) -> Option<Hw> {
-        match self { Hw::Vulkan(d) => Some(Hw::Vaapi(d.clone())), Hw::Off => None, _ => Some(Hw::Off) }
+        match self { Hw::Vulkan(d) => Some(Hw::Vaapi(d.clone())), Hw::Tone(h) => Some((**h).clone()), Hw::Off => None, _ => Some(Hw::Off) }
     }
 }
 /// Makes a tiny AV1 clip and lets the graphics card read it.
@@ -303,22 +340,27 @@ async fn reads_av1(app: &App, hw: &Hw) -> bool {
     }
     let _ = tokio::fs::remove_file(clip).await; ok
 }
-fn encoder(hw: &Hw) -> &'static str { match hw { Hw::Off => "libx264", Hw::Vaapi(_) => "h264_vaapi", Hw::Vulkan(_) => "h264_vulkan", Hw::Nvenc => "h264_nvenc", Hw::Qsv => "h264_qsv", Hw::VideoToolbox => "h264_videotoolbox" } }
+fn encoder(hw: &Hw) -> &'static str { match hw { Hw::Off => "libx264", Hw::Vaapi(_) => "h264_vaapi", Hw::Vulkan(_) => "h264_vulkan", Hw::Nvenc => "h264_nvenc", Hw::Qsv => "h264_qsv", Hw::VideoToolbox => "h264_videotoolbox", Hw::Tone(h) => encoder(h) } }
 
 fn args(j: &Job, hw: &Hw, dir: &Path, reduced: bool) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "warning", "-nostdin"].map(String::from).into();
     macro_rules! push { ($($x:expr),* $(,)?) => {{ $( a.push($x.to_string()); )* }} }
+    let short_open = j.short_open(hw);
+    let (hw, placebo) = match hw { Hw::Tone(h) => (&**h, tone_devices(h)), h => (h, None) };
     let gpu_decode = matches!(&j.video, Vid::Encode { deint: false, slow: false, burn: None, .. });
     // The NVIDIA path only pays off for HDR, which has more to shrink.
     let tone = matches!(j.video, Vid::Encode { hdr: Hdr::Pq | Hdr::Hlg | Hdr::Dolby, deint: false, slow: false, .. });
     let hdr_movie = !j.live && j.whole.is_none() && matches!(j.video, Vid::Encode { hdr: Hdr::Pq | Hdr::Hlg, deint: false, .. });
     let cpu_hdr = hdr_movie && *hw == Hw::Off;
-    let short_open = j.short_open(hw);
     let high_rate_cpu = short_open && *hw == Hw::Off && j.fps >= 50.0;
     let cores = if hdr_movie || high_rate_cpu { std::thread::available_parallelism().map_or(4, usize::from) } else { 4 };
     if let Vid::Encode { .. } = j.video {
         match hw {
             Hw::Vulkan(d) => push!("-init_hw_device", format!("vaapi=gpu:{d}"), "-init_hw_device", "vulkan=vk@gpu", "-filter_hw_device", "vk", "-hwaccel", "vulkan", "-hwaccel_device", "vk", "-hwaccel_output_format", "vulkan", "-threads:v", 1),
+            Hw::Vaapi(_) | Hw::Nvenc if placebo.is_some() => {
+                let kind = if *hw == Hw::Nvenc { "cuda" } else { "vaapi" };
+                a.extend(placebo.iter().flatten().cloned()); push!("-hwaccel", kind, "-hwaccel_device", "gpu", "-hwaccel_output_format", kind);
+            }
             Hw::Vaapi(d) if gpu_decode || tone => push!("-init_hw_device", format!("vaapi=gpu:{d}"), "-filter_hw_device", "gpu", "-hwaccel", "vaapi", "-hwaccel_device", "gpu", "-hwaccel_output_format", "vaapi"),
             Hw::Vaapi(d) => push!("-vaapi_device", d),
             Hw::Nvenc if tone => push!("-init_hw_device", "cuda=gpu", "-filter_hw_device", "gpu", "-hwaccel", "cuda", "-hwaccel_device", "gpu", "-hwaccel_output_format", "cuda"),
@@ -368,13 +410,17 @@ fn args(j: &Job, hw: &Hw, dir: &Path, reduced: bool) -> Vec<String> {
             if matches!(hw, Hw::Vulkan(_)) { f.push(vulkan_filter(*w, *h)); }
             else if vaapi && gpu_decode && !tone { f.push(format!("format=nv12|vaapi,hwupload,scale_vaapi=w={w}:h={h}:format=nv12:out_range=tv")); }
             else {
-                if tone && vaapi { f.push(format!("format=p010le|vaapi,hwupload,scale_vaapi=w={w}:h={h}:format=p010,hwdownload,format=p010le")); }
+                if placebo.is_some() {
+                    f.push(if vaapi { format!("scale_vaapi=w={w}:h={h}:format=p010") } else { format!("scale_cuda={w}:{h}:format=p010le") });
+                    f.push(format!("hwdownload,{}", tone_filter()));
+                }
+                else if tone && vaapi { f.push(format!("format=p010le|vaapi,hwupload,scale_vaapi=w={w}:h={h}:format=p010,hwdownload,format=p010le")); }
                 else if tone && *hw == Hw::Nvenc { f.push(format!("format=p010le|cuda,hwupload,scale_cuda={w}:{h}:format=p010le,hwdownload,format=p010le")); }
                 else if !cpu_hdr {
                     let flags = if high_rate_cpu { ":flags=fast_bilinear" } else { "" };
                     f.push(format!("scale={w}:{h}{flags}{}", if *hdr == Hdr::No { ":out_range=tv" } else { "" }));
                 }
-                if *hdr != Hdr::No {
+                if *hdr != Hdr::No && placebo.is_none() {
                     // The planes of Dolby Vision go into its table as they are.
                     let file = match hdr {
                         Hdr::Dolby => {
@@ -394,7 +440,7 @@ fn args(j: &Job, hw: &Hw, dir: &Path, reduced: bool) -> Vec<String> {
                     let out_scale = if cpu_hdr { "flags=fast_bilinear:" } else { "" };
                     f.push(format!("lut3d=file={file}:interp=tetrahedral,scale={out_scale}out_color_matrix=bt709:out_range=tv,format=yuv420p,sidedata=delete:type=MASTERING_DISPLAY_METADATA,sidedata=delete:type=CONTENT_LIGHT_LEVEL,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"));
                 }
-                f.push(if vaapi { "format=nv12,hwupload".into() } else if matches!(hw, Hw::Qsv) { "format=nv12".into() } else { "format=yuv420p".to_string() });
+                f.push(if vaapi { if placebo.is_some() { "format=nv12,hwupload=derive_device=vaapi" } else { "format=nv12,hwupload" }.into() } else if matches!(hw, Hw::Qsv) { "format=nv12".into() } else { "format=yuv420p".to_string() });
             }
             match burn {
                 // Discs draw subtitles for the full frame; lining up the bottoms keeps them visible on cropped films.
@@ -410,6 +456,7 @@ fn args(j: &Job, hw: &Hw, dir: &Path, reduced: bool) -> Vec<String> {
             push!("-c:v", encoder(hw));
             let (max, buf) = (format!("{kbps}k"), format!("{}k", kbps * 2));
             match hw {
+                Hw::Tone(_) => {} // it is its card here, see above
                 Hw::Off => push!("-preset", if reduced { "ultrafast" } else if high_rate_cpu || cpu_hdr { "superfast" } else { "veryfast" }, "-crf", "21", "-profile:v", "high", "-maxrate", max, "-bufsize", buf),
                 // Some drivers for AMD put pictures that lean on later ones in the wrong place: motion jumps back and forth.
                 Hw::Vaapi(_) | Hw::Vulkan(_) => push!("-bf", "0", "-rc_mode", if vaapi { "VBR" } else { "vbr" }, "-b:v", format!("{}k", kbps * 3 / 4), "-maxrate", max, "-bufsize", buf),
@@ -465,7 +512,7 @@ impl Stream {
         let dir = app.cfg.data.join("cache").join(random_id(16));
         tokio::fs::create_dir_all(&dir).await?;
         let live = live.map(|(key, hold, from)| Air { key, hold: Mutex::new(Some(hold)), from, updates: tokio::sync::watch::Sender::new(false), segs: Mutex::new(Segs { fast: job.fast_live(), list: VecDeque::new(), next: 0, end: from.t, longest: 0.0, over: false }) });
-        let hw = app.plays.hw().playback(&job, source, app.plays.vulkan.lock().unwrap().as_deref());
+        let hw = app.plays.hw().playback(&job, source, app.plays.vulkan.lock().unwrap().as_deref(), app.plays.tone.load(Relaxed));
         let s = Arc::new(Stream { dir, job, child: tokio::sync::Mutex::new(None), recovery: Default::default(), run: Mutex::new(Run { stopped: false, asked: 0, encoder: hw.clone(), reduced: None, gone: false, ahead: 0.0 }), live });
         s.spawn(app, &hw).await?;
         if s.live.is_some() { tokio::spawn(s.clone().follow()); }
@@ -477,7 +524,7 @@ impl Stream {
         let a = args(&self.job, hw, &self.dir, reduced.is_some());
         tracing::debug!("ffmpeg {}", a.join(" "));
         let feed = self.live.as_ref().and_then(|l| Some(l.hold.lock().unwrap().as_ref()?.tuner.reader(l.from)));
-        let mut child = Command::new(&app.cfg.ffmpeg).args(a).current_dir(app.cfg.data.join("cache")).env("CUDA_CACHE_PATH", app.cfg.data.join("gpu")).stdin(if feed.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null()).stderr(log).kill_on_drop(true).spawn()?;
+        let mut child = Command::new(&app.cfg.ffmpeg).args(a).current_dir(app.cfg.data.join("cache")).env("CUDA_CACHE_PATH", app.cfg.data.join("gpu")).env("MESA_SHADER_CACHE_DIR", app.cfg.data.join("gpu")).stdin(if feed.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::null()).stderr(log).kill_on_drop(true).spawn()?;
         if let (Some(r), Some(i)) = (feed, child.stdin.take()) { tokio::spawn(self.clone().feed(r, i)); }
         {
             let mut run = self.run.lock().unwrap();
@@ -719,6 +766,8 @@ pub struct Ask {
     #[serde(default)] pub burn: Option<usize>, /// 0 means original
     #[serde(default)] pub quality: i64, /// "remux" or "transcode" after the simpler way failed
     #[serde(default)] pub mode: String,
+    /// The player is keeping the previous stream until the new one is ready.
+    pub overlap: bool,
     /// Client bandwidth cap supplied by the Jellyfin playback profile.
     #[serde(skip)] pub max_kbps: i64,
     /// Jellyfin measures live playback from the start of a viewing session.
@@ -731,6 +780,8 @@ impl Ask { fn surround(&self) -> bool { self.caps.surround && self.mode != "tran
 fn has(list: &[String], x: &str) -> bool { list.iter().any(|c| c == x) }
 /// AAC with more than six channels plays almost nowhere: browsers refuse the whole video over it.
 fn common(a: Option<&crate::probe::Audio>) -> bool { a.is_none_or(|a| a.codec != "aac" || a.channels <= 6) }
+/// The lines of a 16:9 screen this fills. Wide films have fewer of their own: 1920x800 is 1080p.
+fn lines(v: &Video) -> i64 { v.height.max((v.width * 9 + 8) / 16) }
 fn tier(quality: i64) -> (i64, i64) { match quality { 1.. => match quality { ..=480 => (480, 1500), ..=720 => (720, 4000), _ => (1080, 8000) }, _ => (1080, 12000) } }
 fn colors(v: &Video) -> Option<&'static str> { (v.vague && !v.hdr && v.dolby != 5).then(|| if v.height.max(v.width * 9 / 16) > 576 { "bt709" } else if v.height == 576 { "bt470bg" } else { "smpte170m" }) }
 fn fit(v: &Video, max_h: i64) -> (i64, i64) {
@@ -742,7 +793,7 @@ fn fit(v: &Video, max_h: i64) -> (i64, i64) {
 enum Way { Direct, Remux, Transcode }
 fn decide(p: &Probe, ext: &str, a: &Ask, limit: i64) -> Way {
     let Some(v) = &p.video else { return Way::Transcode };
-    let quality_ok = a.quality == 0 || v.height <= a.quality + a.quality / 8;
+    let quality_ok = a.quality == 0 || lines(v) <= a.quality + a.quality / 8;
     let rate_ok = limit == 0 || p.kbps <= limit;
     let video_ok = a.caps.shows(v) && a.burn.is_none() && quality_ok && rate_ok;
     if !video_ok || a.mode == "transcode" { return Way::Transcode; }
@@ -853,7 +904,8 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     } else if a.kind == "movie" || a.kind == "episode" {
         let (col, season) = if a.kind == "movie" { ("t.id", "NULL, NULL, NULL") } else { ("e.id", "e.season, e.number, e.name") };
         type Row = (String, String, i64, String, Option<String>, i64, Option<i64>, Option<i64>, Option<String>);
-        let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, t.title, t.backdrop, t.id, {season} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} AND (?2 IS NULL OR f.id = ?2) ORDER BY f.size DESC LIMIT 1", u.sees()))
+        // The version somebody picked can be gone, for example because a better one replaced it. The largest takes its place.
+        let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, t.title, t.backdrop, t.id, {season} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} ORDER BY f.id IS ?2 DESC, f.size DESC, f.id LIMIT 1", u.sees()))
             .bind(id).bind(a.file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
         (path, probe_json, file_id, label, art, title_id) = (r.0, r.1, r.2, r.3, r.4, Some(r.5));
         sub = match (r.6, r.7) { (Some(s), Some(n)) if crate::parse::day_of(s, n).is_some() => crate::parse::called(r.8.as_deref().unwrap_or(""), s, n), (Some(s), Some(n)) => format!("S{s} E{n}{}", r.8.filter(|x| !x.is_empty()).map(|x| format!(" · {x}")).unwrap_or_default()), _ => String::new() };
@@ -878,7 +930,17 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     if a.audio.is_none() && !a.lang.is_empty() { a.audio = p.audio.iter().position(|x| x.lang == a.lang && x.default).or_else(|| p.audio.iter().position(|x| x.lang == a.lang)); }
     let way = decide(&p, &ext, &a, limit);
-    let why = if way == Way::Transcode { find_room(&app, &u, Some(&turn))?; reason(&v, &a, limit, p.kbps) } else { "" };
+    let why = if way == Way::Transcode {
+        find_room(&app, &u, Some(&turn))?;
+        // The normal limit assumes this device stops first. Count it too while our turn holds the new place.
+        let max = app.settings().max_converts;
+        if a.overlap && max > 0 {
+            let starting = app.plays.starting.lock().unwrap();
+            let used = app.plays.all().iter().filter(|p| p.mode == "transcode").count() + starting.iter().filter(|x| x.2 && x.0 != turn.1).count();
+            if used as i64 >= max { return Err(E(StatusCode::CONFLICT, "Stop the previous conversion first.".into())); }
+        }
+        reason(&v, &a, limit, p.kbps)
+    } else { "" };
     let audio = if p.audio.is_empty() { None } else { Some(a.audio.unwrap_or_else(|| p.audio.iter().position(|x| x.default).unwrap_or(0)).min(p.audio.len() - 1)) };
     let codec = audio.map(|i| p.audio[i].codec.as_str()).unwrap_or("");
     let scan_path = path.clone();
@@ -929,8 +991,8 @@ pub async fn play(State(app): S, u: User, from: Origin, Json(mut a): Json<Ask>) 
     let res = json!({
         "id": pid, "mode": mode, "url": format!("/api/stream/{pid}/{}", if mode == "direct" { format!("file.{ext}") } else { "index.m3u8".into() }), "hls": mode != "direct",
         "offset": offset, "start": start, "duration": p.duration, "title": label, "subtitle": sub, "titleId": title_id, "file": (file_id > 0).then_some(file_id), "art": art, "next": next,
-        "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers, "chapters": p.chapters, "height": v.height,
-        "previews": previews,
+        "audio": describe_audio(&p), "audioIndex": audio, "subs": subs, "markers": markers, "chapters": p.chapters, "height": lines(&v),
+        "previews": previews, "local": from.local, "kbps": p.kbps, "overlap": true,
     });
     let note = Note::new(&u, &label, &sub, title_id, why);
     app.plays.map.lock().unwrap().insert(pid.clone(), Arc::new(Play { id: pid, user: u.id, session: u.session, name: u.name, device_local: from.local, kind: a.kind, item: id.to_string(), item_id: id, label: full, art, mode, source: Some(Source { path, probe: p.clone(), sides, previews: file_id }), stream, duration: p.duration, over, started: now(), state: Mutex::new(Seen { at: now(), position: start, paused: false }), seg: AtomicUsize::new(0), opened: OnceLock::new(), keen: a.seen.is_some(), seen: a.seen.is_some_and(|s| s > 0.0), few: !a.caps.whole, note, probe: p, ext, track: audio, diary: Default::default() }));
@@ -947,7 +1009,7 @@ async fn play_channel(app: &Arc<App>, u: User, from: Origin, a: Ask, limit: i64,
     let _one = t.gate.lock().await;
     let probe = match c.codecs.as_deref().and_then(|c| serde_json::from_str::<Probe>(c).ok()).filter(|_| a.mode.is_empty() && !t.borrowed()) { Some(p) => p, None => t.probe(app).await? };
     let v = probe.video.clone().ok_or_else(|| E(StatusCode::BAD_GATEWAY, "This channel is not sending any video.".into()))?;
-    let copy = a.caps.shows(&v) && a.mode != "transcode" && limit == 0 && (a.quality == 0 || v.height <= a.quality + a.quality / 8);
+    let copy = a.caps.shows(&v) && a.mode != "transcode" && limit == 0 && (a.quality == 0 || lines(&v) <= a.quality + a.quality / 8);
     if !copy { find_room(app, &u, Some(turn))?; }
     let why = if copy { "" } else { reason(&v, &a, limit, i64::MAX) };
     let video = if copy { Vid::Copy { tag: (v.codec == "hevc" && !a.caps.ts).then_some("hvc1"), dolby: 0 } } else {
@@ -1000,7 +1062,8 @@ pub async fn ping(State(app): S, u: User, from: Origin, P(id): P<String>, Json(b
     let again = p.device_local != from.local && app.settings().remote_kbps > 0;
     if let Some(l) = p.stream.as_ref().and_then(|s| s.live.as_ref()) { let tuner = l.hold.lock().unwrap().as_ref().map(|h| h.tuner.clone()); return Ok(Json(json!({ "again": again, "window": tuner.as_ref().map(|t| t.steady()), "signal": tuner.as_ref().and_then(|t| t.meter.lock().unwrap().json()) }))); }
     if p.kind == "movie" || p.kind == "episode" { catalog::save_progress(&app, u.id, &p.kind, p.item_id, b.position, p.duration, p.over).await?; }
-    Ok(Json(json!({ "again": again })))
+    // No pieces in reserve can mean the conversion itself is holding up playback.
+    Ok(Json(json!({ "again": again, "ahead": p.ahead() })))
 }
 /// Adds the time since the last word from the player to the history.
 async fn record(app: &App, p: &Play, watching: bool) {
@@ -1188,7 +1251,7 @@ pub struct Taken { pub path: PathBuf, pub ext: String, pub name: String, pub lon
 pub async fn to_take(app: &App, u: &User, kind: &str, id: i64, file: Option<i64>, key: &str) -> R<Taken> {
     let (col, more) = match kind { "movie" => ("t.kind = 'movie' AND t.id", "NULL, NULL, NULL, NULL"), "episode" => ("e.id", "e.season, e.number, e.name, e.still"), _ => return Err(E::bad("Movies and episodes can be downloaded.")) };
     type Row = (String, String, i64, i64, i64, String, Option<i64>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<String>, Option<String>);
-    let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, f.size, t.id, t.title, t.year, t.poster, t.backdrop, {more} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} AND (?2 IS NULL OR f.id = ?2) ORDER BY f.size DESC LIMIT 1", u.sees())).bind(id).bind(file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let r: Row = sqlx::query_as(&format!("SELECT f.path, f.probe, f.id, f.size, t.id, t.title, t.year, t.poster, t.backdrop, {more} FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} ORDER BY f.id IS ?2 DESC, f.size DESC, f.id LIMIT 1", u.sees())).bind(id).bind(file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
     let path = PathBuf::from(&r.0); if !path.is_file() { return Err(E(StatusCode::NOT_FOUND, "The file is not where it used to be. Is the drive connected?".into())); }
     let probe: Probe = serde_json::from_str(&r.1)?; let mut markers = crate::marks::of(app, r.2, &probe).await;
     let ads = crate::ads::of(app, r.2, &path, &markers).await; markers.extend(ads);
@@ -1214,7 +1277,8 @@ pub fn copy_of(app: &App, t: &Taken, quality: i64, to: &Path, progress: &Path, h
     let video = Vid::Encode { w, h, kbps: if p.kbps > 0 { kbps.min((p.kbps * 2).max(1500)) } else { kbps }, hdr: Hdr::of(&v), name: colors(&v), deint: v.interlaced, fluid: false, slow: v.turned || v.codec == "av1" && !app.plays.av1.load(Relaxed), burn: None };
     let audio = (!p.audio.is_empty()).then(|| p.audio.iter().position(|x| x.default).unwrap_or(0));
     let job = Job { uhd: false, auto: false, fps: v.fps, input: ["-protocol_whitelist", "file"].map(String::from).into(), src: t.path.to_string_lossy().into_owned(), seek: None, lead: 0.0, video, audio, copy_audio: false, adts: false, surround: false, live: false, ts: false, whole: Some((to.into(), progress.into())) };
-    let mut c = Command::new(&app.cfg.ffmpeg); c.args(args(&job, hw, Path::new("."), false)).current_dir(app.cfg.data.join("cache")).env("CUDA_CACHE_PATH", app.cfg.data.join("gpu")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    let hw = if app.plays.tone.load(Relaxed) { &hw.clone().toned(&job) } else { hw };
+    let mut c = Command::new(&app.cfg.ffmpeg); c.args(args(&job, hw, Path::new("."), false)).current_dir(app.cfg.data.join("cache")).env("CUDA_CACHE_PATH", app.cfg.data.join("gpu")).env("MESA_SHADER_CACHE_DIR", app.cfg.data.join("gpu")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     c
 }
 
@@ -1235,7 +1299,7 @@ mod tests {
     use super::*;
     use crate::probe::Audio;
     fn file(v: &str, a: &str, f: &str) -> Probe { Probe { format: f.into(), duration: 100.0, kbps: 5000, video: Some(Video { codec: v.into(), width: 1920, height: 1080, bits: 8, ..Default::default() }), audio: vec![Audio { codec: a.into(), channels: 6, default: true, ..Default::default() }, Audio { codec: "aac".into(), ..Default::default() }], ..Default::default() } }
-    fn ask() -> Ask { Ask { kind: "movie".into(), id: json!(1), file: None, start: None, seen: None, queue: String::new(), seed: 0, caps: Caps { containers: vec!["mp4".into()], video: vec!["h264".into()], audio: vec!["aac".into()], ..Default::default() }, audio: None, lang: String::new(), burn: None, quality: 0, max_kbps: 0, live_clock: None, mode: String::new() } }
+    fn ask() -> Ask { Ask { kind: "movie".into(), id: json!(1), file: None, start: None, seen: None, queue: String::new(), seed: 0, caps: Caps { containers: vec!["mp4".into()], video: vec!["h264".into()], audio: vec!["aac".into()], ..Default::default() }, audio: None, lang: String::new(), burn: None, quality: 0, overlap: false, max_kbps: 0, live_clock: None, mode: String::new() } }
     #[test] fn opening_segments_and_encoder_queues() {
         let mut job = Job { uhd: false, auto: false, fps: 24.0, input: vec![], src: "pipe:0".into(), seek: None, lead: 0.0,
             video: Vid::Encode { w: 1280, h: 720, kbps: 4000, hdr: Hdr::No, name: None, deint: false, fluid: false, slow: false, burn: None },
@@ -1329,7 +1393,7 @@ mod tests {
         let mut v = Video { codec: "hevc".into(), width: 3840, height: 2160, bits: 10, fps: 59.94, hdr: true, ..Default::default() };
         let va = Hw::Vaapi("card".into());
         let vk = Hw::Vulkan("card".into());
-        let choose = |job: &Job, v: &Video| va.clone().playback(job, v, Some("card"));
+        let choose = |job: &Job, v: &Video| va.clone().playback(job, v, Some("card"), false);
         job.fps = v.fps;
         assert_eq!(choose(&job, &v), vk);
         assert!(!job.short_open(&vk));
@@ -1343,8 +1407,8 @@ mod tests {
         job.ts = true;
         assert!(!job.short_open(&va));
         job.ts = false;
-        assert_eq!(va.clone().playback(&job, &v, None), va);
-        assert_eq!(va.clone().playback(&job, &v, Some("another")), va);
+        assert_eq!(va.clone().playback(&job, &v, None, false), va);
+        assert_eq!(va.clone().playback(&job, &v, Some("another"), false), va);
         let flags = args(&job, &vk, Path::new("cache"), false).join(" ");
         assert!(flags.contains("libplacebo=w=1920:h=1080") && flags.contains("apply_dolbyvision=1") && flags.contains("-c:v h264_vulkan"));
         assert!(!flags.contains("hwdownload") && !flags.contains("lut3d") && !flags.contains("-r "));
@@ -1357,6 +1421,41 @@ mod tests {
         assert_eq!(vk.fallback(), Some(va.clone()));
         assert_eq!(va.fallback(), Some(Hw::Off));
         assert_eq!(Hw::Off.fallback(), None);
+    }
+    #[test] fn hdr_colors_on_the_card() {
+        let mut job = Job { uhd: true, auto: false, fps: 24.0, input: vec![], src: "movie.mkv".into(), seek: None, lead: 0.0,
+            video: Vid::Encode { w: 1920, h: 1080, kbps: 12000, hdr: Hdr::Pq, name: None, deint: false, fluid: true, slow: false, burn: None },
+            audio: None, copy_audio: false, adts: false, surround: false, live: false, ts: false, whole: None };
+        let v = Video { codec: "hevc".into(), width: 3840, height: 2160, bits: 10, fps: 24.0, hdr: true, ..Default::default() };
+        let flags = |job: &Job, hw: &Hw| args(job, hw, Path::new("cache"), false).join(" ");
+        for (hw, shrink, code) in [(Hw::Vaapi("card".into()), "-vf scale_vaapi=w=1920:h=1080:format=p010,hwdownload,", "h264_vaapi"), (Hw::Nvenc, "-vf scale_cuda=1920:1080:format=p010le,hwdownload,", "h264_nvenc")] {
+            let tone = hw.clone().playback(&job, &v, None, true);
+            assert_eq!((&tone, tone.fallback(), tone.label()), (&Hw::Tone(Box::new(hw.clone())), Some(hw.clone()), hw.label()));
+            assert!(job.short_open(&tone));
+            let f = flags(&job, &tone);
+            assert!(f.contains(shrink) && f.contains("libplacebo=") && f.contains(code) && !f.contains("lut3d") && !f.contains("scale=1920"), "{f}");
+            // Black pictures, see tone_devices.
+            assert!(hw != Hw::Nvenc || !f.contains("vulkan=vk@gpu"));
+            assert_eq!(hw.clone().playback(&job, &v, None, false), hw);
+            assert!(flags(&job, &hw).contains("lut3d"));
+        }
+        let va = Hw::Vaapi("card".into());
+        if let Vid::Encode { burn, .. } = &mut job.video { *burn = Some((0, 1920)); }
+        let f = flags(&job, &va.clone().toned(&job));
+        assert!(f.contains("libplacebo=") && f.contains("[text]overlay") && f.contains("eof_action=pass,format=nv12,hwupload=derive_device=vaapi[v]"), "{f}");
+        for kind in [Hdr::No, Hdr::Dolby] { if let Vid::Encode { hdr, .. } = &mut job.video { *hdr = kind; } assert_eq!(va.clone().toned(&job), va); }
+        if let Vid::Encode { hdr, slow, .. } = &mut job.video { (*hdr, *slow) = (Hdr::Pq, true); }
+        assert_eq!((va.clone().toned(&job), Hw::Off.toned(&job)), (va, Hw::Off));
+        // A card that reports success over black pictures is not used.
+        let good: Vec<u8> = (0..64u8).map(|x| x * 4).collect();
+        assert!(ramp(&good.repeat(4)) && !ramp(&[0; 256]) && !ramp(&[128; 256]) && !ramp(&[]) && !ramp(&[good, vec![0; 64]].concat()));
+    }
+    #[test] fn wide_films_count_by_their_width() {
+        let mut p = file("h264", "aac", "mov,mp4,m4a,3gp,3g2,mj2"); let v = p.video.as_mut().unwrap(); (v.width, v.height) = (1920, 800);
+        let at = |quality| decide(&p, "mp4", &Ask { quality, ..ask() }, 0);
+        assert_eq!((at(0), at(1080), at(720), at(480)), (Way::Direct, Way::Direct, Way::Transcode, Way::Transcode));
+        let size = |w, h| lines(&Video { width: w, height: h, ..Default::default() });
+        assert_eq!((size(1920, 800), size(3840, 1600), size(1440, 1080), size(1280, 536), size(1920, 1088)), (1080, 2160, 1080, 720, 1088));
     }
     #[test] fn ways() {
         let mp4 = "mov,mp4,m4a,3gp,3g2,mj2"; let mkv = "matroska,webm";

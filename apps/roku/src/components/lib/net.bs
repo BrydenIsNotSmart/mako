@@ -78,3 +78,46 @@ sub keepApart(on as boolean, done as dynamic)
     m.global.me = me
     api("PATCH", "/me", { "apart": on }, done)
 end sub
+' Which file this person last picked on this Roku for a film or episode.
+function versionKey(kind as string, id as dynamic) as string
+    uid = "0"
+    if m.global.me <> invalid and m.global.me.id <> invalid then uid = m.global.me.id.toStr()
+    return uid + ":" + left(kind, 1) + ":" + id.toStr()
+end function
+function savedVersion(kind as string, id as dynamic) as integer
+    v = pref("versions", invalid)
+    if v = invalid then return 0
+    k = versionKey(kind, id)
+    if v[k] <> invalid and v[k] > 0 then return v[k]
+    return 0
+end function
+function chosenFile(kind as string, id as dynamic, files as dynamic) as dynamic
+    if files = invalid or files.count() = 0 then return invalid
+    if files.count() = 1 then return files[0]
+    want = savedVersion(kind, id)
+    if want > 0
+        for each f in files
+            if f.id = want then return f
+        end for
+    end if
+    return files[0]
+end function
+sub saveVersion(kind as string, id as dynamic, fileId as integer, defaultId as integer)
+    old = pref("versions", invalid)
+    nextMap = {}
+    keys = []
+    if old <> invalid
+        for each ek in old
+            keys.push(ek)
+        end for
+    end if
+    k = versionKey(kind, id)
+    fromIx = 0
+    if keys.count() > 40 then fromIx = keys.count() - 40
+    for i = fromIx to keys.count() - 1
+        ek = keys[i]
+        if ek <> k then nextMap[ek] = old[ek]
+    end for
+    if fileId <> defaultId then nextMap[k] = fileId
+    setPref("versions", nextMap)
+end sub

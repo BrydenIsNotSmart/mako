@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as KE, type PointerEvent as PE } from 'react';
-import { audioLabel, bifPictures, clock, language, moment, nowS, previewIndex, time, type Air, QUALITIES, RATES, SLEEPS, SUB_LOOKS, SUB_SIZES, subLabel, useAct, useApi, useFoundSubs, useMe, useSend, useDetails, usePlayback, usePlaybackOf, type useTogether, type Facts, type FoundSub, type PlaySession, type Previews } from '@mako/core';
+import { audioLabel, bifPictures, clock, language, moment, nowS, previewIndex, time, type Air, RATES, SLEEPS, SUB_LOOKS, SUB_SIZES, subLabel, useAct, useApi, useFoundSubs, useMe, useSend, useDetails, usePlayback, usePlaybackOf, type useTogether, type Facts, type FoundSub, type PlaySession, type Previews } from '@mako/core';
 import type { Player } from './engine.ts';
 import { who } from './platform.tsx';
 import { attempt, copy, Dialog, I, Pop, prefs, Select, Spinner, toast, useMuted } from './ui.tsx';
@@ -19,6 +19,7 @@ export function Captions({ player }: { player: Player }) {
 }
 export function Middle({ player, children }: { player: Player; children?: React.ReactNode }) {
   const s = usePlayback(player.playback), busy = s.status === 'loading' || s.seeking !== null, [slow, set] = useState(false);
+  useEffect(() => { const p = player.playback; if (p.notice) { toast(p.notice); p.notice = ''; } }, [player, s.session]);
   useEffect(() => { if (!busy) { set(false); return; } const t = setTimeout(() => set(true), 300); return () => clearTimeout(t); }, [busy]);
   return <div className="mid">{s.status === 'error' ? <div className="fail" role="alert"><b>{s.error}</b><p>{s.item?.kind === 'channel' && s.session ? 'Other channels may still work.' : ''}</p><div className="acts"><button className="btn main" onClick={() => player.playback.toggle()}>Try again</button>{children}</div></div> : busy && slow && <div className="spin" role="status" aria-label="Loading" />}</div>;
 }
@@ -77,7 +78,7 @@ export function SettingsMenu({ player, onOpen, details, fill }: { player: Player
   if (!ses) return null;
   return <Pop onToggle={onOpen} button={(b) => <button className="ctl" {...b} aria-label="Playback options" title="Playback options"><I n="sliders" /></button>}>{(close) => <>
     {ses.audio.length > 1 && <><h3>Audio</h3>{ses.audio.map((a) => <button key={a.index} role="menuitemradio" aria-checked={a.index === (ses.audioIndex ?? 0)} onClick={() => { close(); p.setAudio(a.index); }}>{audioLabel(a)}</button>)}</>}
-    <h3>Quality</h3>{QUALITIES.filter((q) => !q.value || !ses.height || q.value < ses.height || q.value === s.quality).map((q) => <button key={q.value} role="menuitemradio" aria-checked={s.quality === q.value} onClick={() => { close(); p.setQuality(q.value); }}>{q.label}{!q.value && ses.height ? ` (${ses.height}p)` : ''}</button>)}
+    <h3>Quality</h3>{p.choices.map((q) => <button key={q.value} role="menuitemradio" aria-checked={q.on} onClick={() => { close(); p.setQuality(q.value); }}>{q.label}</button>)}
     {!ses.live && !p.party && <><h3>Speed</h3>{RATES.map((r) => <button key={r} role="menuitemradio" aria-checked={s.rate === r} onClick={() => { close(); p.setRate(r); }}>{r === 1 ? 'Normal' : `${r}×`}</button>)}</>}
     <h3>Sleep timer</h3><div className="wraps">{SLEEPS.map((m) => <button key={m} className="chip" onClick={() => { close(); p.setSleep(m); toast(`Turns itself off in ${m} minutes`); }}>{m} min</button>)}{!ses.live && <button className="chip" aria-pressed={s.sleep === 'end'} onClick={() => { close(); p.setSleep('end'); toast('Stops when this is over'); }}>When this ends</button>}</div>{s.sleep !== null && <button onClick={() => { close(); p.setSleep(null); }}><I n="close" />{typeof s.sleep === 'number' ? `Turn it off, ${Math.max(1, Math.round(s.sleep / 60000 - nowS() / 60))} min left` : 'Turn it off'}</button>}
     {fill && <><h3>Picture</h3><button role="menuitemcheckbox" aria-checked={fill[0]} title="Without black bars. The edges of the picture are cut off. (Z)" onClick={() => { close(); fill[1](); }}>Fill the screen</button></>}

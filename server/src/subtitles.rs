@@ -60,7 +60,7 @@ struct Video { file: i64, path: String, movie: bool, title: String, year: Option
 async fn video(app: &App, u: &User, kind: &str, id: i64, file: Option<i64>) -> R<Video> {
     let col = match kind { "movie" => "t.kind = 'movie' AND t.id", "episode" => "e.id", _ => return Err(E::bad("Subtitles can be found for movies and episodes.")) };
     type Row = (i64, String, String, Option<i64>, Option<String>, Option<String>, Option<i64>, Option<i64>);
-    let r: Row = sqlx::query_as(&format!("SELECT f.id, f.path, t.title, t.year, t.provider, t.provider_id, e.season, e.number FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} AND (?2 IS NULL OR f.id = ?2) ORDER BY f.size DESC LIMIT 1", u.sees())).bind(id).bind(file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
+    let r: Row = sqlx::query_as(&format!("SELECT f.id, f.path, t.title, t.year, t.provider, t.provider_id, e.season, e.number FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN episodes e ON e.id = f.episode_id WHERE {col} = ?1 AND {} ORDER BY f.id IS ?2 DESC, f.size DESC, f.id LIMIT 1", u.sees())).bind(id).bind(file).fetch_optional(&app.db).await?.ok_or_else(E::not_found)?;
     Ok(Video { file: r.0, path: r.1, movie: kind == "movie", title: r.2, year: r.3, tmdb: r.5.filter(|_| r.4.as_deref() == Some("tmdb")).and_then(|p| p.parse().ok()), season: r.6, number: r.7 })
 }
 /// Two or three letters, perhaps with a country: `en`, `pt-br`.

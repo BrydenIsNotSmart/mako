@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { bytes, plural, QUALITIES, SKIP_LINES, SOUND_QUALITIES, STEREO, STILL, useApart, useApi, useComing, useMe, useMusic, useSend, type Me } from '@mako/core';
+import { AUTO, bytes, plural, QUALITIES, SKIP_LINES, SOUND_QUALITIES, STEREO, STILL, useApart, useApi, useComing, useMe, useMusic, useSend, type Me } from '@mako/core';
 import { attempt, Avatar, Btn, Group, Icon, Input, Line, PAD, Sheet, st, STEPS, T, Tap, toast, TV } from '../kit.tsx';
 import { useMayKeep } from '../downloads.tsx';
 import { useKept } from '../kept.ts';
@@ -13,7 +13,7 @@ import { UpdateLine } from '../update.tsx';
 import { deviceCaps } from '../../modules/caps';
 
 export default function You() {
-  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get('quality', 0)), kept = useKept(), keeps = useMayKeep(), [sheet, setSheet] = useState<'quality' | 'sound' | 'link' | 'leave' | null>(null), tunes = useHasMusic(), m = useMusic(), split = useApart(), soon = useComing();
+  const s = useSession(), me = useMe().data!, api = useApi(), safe = useSafeAreaInsets(), [auto, setAuto] = useState(() => prefs.get('autoplay', true)), [q, setQ] = useState(() => prefs.get<number>('quality', AUTO)), kept = useKept(), keeps = useMayKeep(), [sheet, setSheet] = useState<'quality' | 'sound' | 'link' | 'leave' | null>(null), tunes = useHasMusic(), m = useMusic(), split = useApart(), soon = useComing();
   return <ScrollView {...STEPS} contentContainerStyle={{ paddingTop: safe.top + (TV ? 36 : 12), paddingBottom: safe.bottom + 30, paddingHorizontal: PAD - 12, alignSelf: 'center', width: '100%', maxWidth: 620 }}>
     <View style={[st.row, { gap: 14, paddingHorizontal: 12, marginBottom: 10 }]}>{!TV && <Tap onPress={() => router.back()} hitSlop={10} accessibilityLabel="Back"><Icon n="left" size={26} /></Tap>}<Avatar name={me.name} hue={me.hue} face={me.face} size={52} /><View style={{ flex: 1 }}><T w={800} s={24}>{me.name}</T><T soft s={14}>{s.name} · {api.base.startsWith('https') ? 'Away from home' : 'At home'}</T></View></View>
     <Line first icon="heart" label="My list" onPress={() => router.push('/list')} />

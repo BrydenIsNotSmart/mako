@@ -1,4 +1,5 @@
-mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod games; mod images; mod insight; mod jellyfin; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod picks; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod remind; mod requests; mod signal; mod soon; mod stream; mod subtitles; mod tunes; mod together; mod tuner;
+mod admin; mod ads; mod alerts; mod app; mod arr; mod auth; mod backups; mod catalog; mod collections; mod control; mod discover; mod downloads; mod dvr; mod extras; mod games; mod images; mod insight; mod jellyfin; mod library; mod listen; mod live; mod look; mod marks; mod meta; mod music; mod parse; mod people; mod picks; mod plan; mod playlists; mod previews; mod probe; mod quality; mod recap; mod remote; mod remind; mod requests; mod search; mod signal; mod soon; mod stream; mod subtitles; mod tunes; mod together; mod tuner;
+mod plex;
 #[cfg(test)]
 mod checks;
 
@@ -39,6 +40,7 @@ fn page(name: &str, f: rust_embed::EmbeddedFile, kept: bool) -> Response {
 fn pictures() -> DefaultBodyLimit { DefaultBodyLimit::max(64 << 20) }
 fn router(app: Arc<app::App>) -> Router {
     let api = Router::new()
+        .merge(plex::routes())
         .route("/server", get(auth::server)).route("/setup", post(auth::setup)).route("/login", post(auth::login)).route("/logout", post(auth::logout))
         .route("/me", get(auth::me).patch(auth::edit_me)).route("/me/face", post(look::photo).layer(pictures())).route("/me/recap", get(recap::mine)).route("/me/history", get(insight::mine)).route("/face/{id}", get(look::picture)).route("/devices", get(auth::devices)).route("/devices/{id}", patch(auth::name_device).delete(auth::drop_device)).route("/sessions", get(auth::sessions))
         .route("/tv/listen", post(control::listen)).route("/tv/state", post(control::report)).route("/tvs", get(control::list)).route("/tvs/{id}", get(control::watch).post(control::order)).route("/announce", post(control::announce))
@@ -54,6 +56,7 @@ fn router(app: Arc<app::App>) -> Router {
         .route("/music/playlists", get(listen::lists)).route("/music/playlists/{id}", get(listen::one_list).post(listen::put)).route("/music/play", post(listen::open)).route("/music/play/{id}", post(listen::heard).delete(listen::close))
         .route("/subtitles", get(subtitles::search).post(subtitles::add)).route("/subtitles/check", post(subtitles::check)).route("/subtitles/{id}", delete(subtitles::remove))
         .route("/downloads", post(downloads::start)).route("/downloads/{id}", get(downloads::one).delete(downloads::stop)).route("/progress", post(catalog::late)).route("/titles/{id}/list", post(catalog::set_listed)).route("/titles/{id}/thumb", post(picks::thumb)).route("/coming", get(soon::list)).route("/live/reminders", get(remind::list)).route("/live/reminders/{id}", delete(remind::drop_one)).route("/live/programmes/{id}/reminder", post(remind::set)).route("/collections", get(collections::list)).route("/collections/{id}", get(collections::one))
+        .route("/titles/{id}/ready", post(previews::ready))
         .route("/titles/{id}/marks", post(marks::again)).route("/titles/{id}/matches", get(library::matches).post(library::set_match)).route("/watched", post(catalog::set_watched)).route("/search", get(catalog::search)).route("/image", get(images::get))
         .route("/play", post(stream::play)).route("/play/{id}", post(stream::ping).get(stream::look).delete(stream::stop)).route("/streams", get(stream::active)).route("/streams/{id}/end", post(stream::end_for))
         .route("/live", get(live::lineup)).route("/live/epg", get(live::epg)).route("/live/now", get(live::on_now)).route("/live/on", get(games::on)).route("/live/teams", get(games::leagues).post(games::follow)).route("/live/teams/{league}", get(games::teams)).route("/live/programmes/{id}", get(live::programme)).route("/live/programmes/{id}/hue", get(live::programme_hue))
@@ -64,7 +67,7 @@ fn router(app: Arc<app::App>) -> Router {
         .route("/requests", get(requests::list).post(requests::add)).route("/requests/{id}", post(requests::answer).delete(requests::remove))
         .route("/apps", get(arr::list)).route("/apps/find", get(arr::find)).route("/apps/{name}", post(arr::edit).delete(arr::remove))
         .route("/status", get(admin::status)).route("/settings", get(admin::settings).patch(admin::edit)).route("/remote/retry", post(remote::retry)).route("/alerts/test", post(alerts::test))
-        .route("/health", get(insight::health)).route("/storage", get(insight::storage)).route("/stats", get(insight::stats)).route("/history", get(insight::history).delete(insight::clear)).route("/log", get(insight::log)).route("/backup", get(insight::backup)).route("/restart", post(insight::restart))
+        .route("/health", get(insight::health)).route("/storage", get(insight::storage)).route("/stats", get(insight::stats)).route("/history", get(insight::history).delete(insight::clear)).route("/log", get(insight::log)).route("/backup", get(insight::backup)).route("/backups", get(backups::all).post(backups::start)).route("/backups/{name}", get(backups::one)).route("/restart", post(insight::restart))
         .route("/live/sources", get(live::sources).post(live::add_source).layer(DefaultBodyLimit::max(64 << 20)))
         .layer(DefaultBodyLimit::max(1 << 20));
     let csp = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -93,7 +96,7 @@ async fn main() -> anyhow::Result<()> {
     let l = tokio::net::TcpListener::bind(("0.0.0.0", app.cfg.port)).await?;
     tracing::info!("Mako is on http://localhost:{}{}", app.cfg.port, remote::lan_ip().map(|i| format!(" and http://{i}:{}", app.cfg.port)).unwrap_or_default());
     { let a = app.clone(); tokio::spawn(async move { stream::detect(&a).await }); }
-    tokio::spawn(library::watch(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(listen::tidy(app.clone())); tokio::spawn(music::run(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(marks::run(app.clone())); tokio::spawn(ads::run(app.clone())); tokio::spawn(collections::run(app.clone())); tokio::spawn(soon::run(app.clone())); tokio::spawn(remind::run(app.clone())); tokio::spawn(discover::run(app.clone())); tokio::spawn(previews::run(app.clone())); tokio::spawn(alerts::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone())); tokio::spawn(jellyfin::run(app.clone()));
+    tokio::spawn(library::watch(app.clone())); tokio::spawn(backups::run(app.clone())); tokio::spawn(stream::tidy(app.clone())); tokio::spawn(listen::tidy(app.clone())); tokio::spawn(music::run(app.clone())); tokio::spawn(live::keep_fresh(app.clone())); tokio::spawn(dvr::run(app.clone())); tokio::spawn(marks::run(app.clone())); tokio::spawn(ads::run(app.clone())); tokio::spawn(collections::run(app.clone())); tokio::spawn(soon::run(app.clone())); tokio::spawn(remind::run(app.clone())); tokio::spawn(discover::run(app.clone())); tokio::spawn(previews::run(app.clone())); tokio::spawn(alerts::run(app.clone())); tokio::spawn(insight::sample(app.clone())); tokio::spawn(requests::run(app.clone())); tokio::spawn(images::forget_passing(app.clone())); tokio::spawn(remote::run(app.clone())); tokio::spawn(jellyfin::run(app.clone()));
     tokio::spawn(remote::serve_tls(app.clone(), r.clone()));
     let _mdns = remote::announce(&app);
     let quit = async {

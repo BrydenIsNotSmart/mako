@@ -243,12 +243,165 @@ function qualityOf(f as object) as object
     w = f.video.width
     out = ["SD"]
     if w > 2600 then out = ["4K"] else if w > 1800 then out = ["1080p"] else if w > 1200 then out = ["720p"]
-    if f.video.hdr = true then out.push("HDR")
+    if some(f.video.dolby) then out.push("Dolby Vision") else if f.video.hdr = true then out.push("HDR")
     most = 0
     for each a in f.audio
         if a.channels > most then most = a.channels
     end for
     if most > 6 then out.push("7.1") else if most > 2 then out.push("5.1")
+    return out
+end function
+function videoCodecName(c as dynamic) as string
+    if not some(c) then return ""
+    low = lcase(c)
+    if low = "hevc" or low = "h265" then return "HEVC"
+    if low = "h264" or low = "avc" then return "H.264"
+    if low = "av1" then return "AV1"
+    if low = "vp9" then return "VP9"
+    if low = "mpeg2video" then return "MPEG-2"
+    if low = "mpeg4" then return "MPEG-4"
+    if low = "vc1" then return "VC-1"
+    return ucase(c)
+end function
+function fileEdition(f as object) as string
+    if f = invalid then return ""
+    if some(f.edition) then return f.edition
+    if not some(f.path) then return ""
+    s = f.path
+    p = s.split("/")
+    base = p[p.count() - 1]
+    bs = base.split("\")
+    base = bs[bs.count() - 1]
+    dot = instr(1, base, ".")
+    stem = base
+    while dot > 0
+        nxt = instr(dot + 1, base, ".")
+        if nxt = 0
+            stem = left(base, dot - 1)
+            exit while
+        end if
+        dot = nxt
+    end while
+    clean = " " + CreateObject("roRegex", "[^a-z0-9]+", "i").replaceAll(CreateObject("roRegex", "['’]", "").replaceAll(lcase(stem), ""), " ").trim() + " "
+    known = [
+        ["directors cut", "Director's Cut"], ["director cut", "Director's Cut"],
+        ["extended cut", "Extended"], ["extended edition", "Extended"], ["extended", "Extended"],
+        ["theatrical cut", "Theatrical"], ["theatrical edition", "Theatrical"], ["theatrical", "Theatrical"],
+        ["final cut", "Final Cut"], ["ultimate cut", "Ultimate Cut"], ["ultimate edition", "Ultimate Edition"],
+        ["special edition", "Special Edition"], ["collectors edition", "Collector's Edition"],
+        ["unrated cut", "Unrated"], ["unrated edition", "Unrated"], ["unrated", "Unrated"],
+        ["assembly cut", "Assembly Cut"], ["open matte", "Open Matte"], ["imax enhanced", "IMAX"], ["imax", "IMAX"],
+        ["remastered", "Remastered"], ["uncut", "Uncut"], ["criterion", "Criterion"], ["redux", "Redux"], ["workprint", "Workprint"], ["3d", "3D"],
+    ]
+    for each pair in known
+        if instr(1, clean, " " + pair[0] + " ") > 0 then return pair[1]
+    end for
+    return ""
+end function
+function versionDups(rows as object) as integer
+    seen = {}
+    dups = 0
+    for each r in rows
+        k = joined(r)
+        if seen.doesExist(k) then dups += 1 else seen[k] = true
+    end for
+    return dups
+end function
+function versionVaries(info as object, field as string) as boolean
+    seen = {}
+    for each x in info
+        seen[x[field]] = true
+    end for
+    return seen.count() > 1
+end function
+' Short labels for versions of the same film, showing only what differs.
+function versionLabels(files as object) as object
+    if files = invalid or files.count() = 0 then return []
+    info = []
+    for each f in files
+        res = ""
+        rng = ""
+        codec = ""
+        if f.video <> invalid
+            w = f.video.width
+            res = "SD"
+            if w > 2600 then res = "4K" else if w > 1800 then res = "1080p" else if w > 1200 then res = "720p"
+            if some(f.video.dolby) then rng = "Dolby Vision" else if f.video.hdr = true then rng = "HDR"
+            codec = videoCodecName(f.video.codec)
+        end if
+        most = 0
+        if f.audio <> invalid
+            for each a in f.audio
+                if a.channels > most then most = a.channels
+            end for
+        end if
+        aud = ""
+        if most > 6 then aud = "7.1" else if most > 2 then aud = "5.1" else if most = 2 then aud = "Stereo" else if most = 1 then aud = "Mono"
+        sz = ""
+        if some(f.size) then sz = bytesOf(f.size)
+        info.push({ ed: fileEdition(f), res: res, range: rng, codec: codec, size: sz, audio: aud })
+    end for
+    edV = versionVaries(info, "ed")
+    resV = versionVaries(info, "res")
+    rangeV = versionVaries(info, "range")
+    allEd = edV
+    edSeen = {}
+    for each x in info
+        if x.ed = "" or edSeen.doesExist(x.ed) then allEd = false
+        edSeen[x.ed] = true
+    end for
+    parts = []
+    for each x in info
+        p = []
+        if edV and x.ed <> "" then p.push(x.ed)
+        if x.res <> "" and not (allEd and not resV and not rangeV) then p.push(x.res)
+        if rangeV
+            if x.range <> ""
+                p.push(x.range)
+            else
+                hasSame = false
+                for each o in info
+                    if o.range <> "" and o.res = x.res and (not edV or o.ed = x.ed) then hasSame = true
+                end for
+                if hasSame then p.push("SDR")
+            end if
+        end if
+        parts.push(p)
+    end for
+    for each k in ["codec", "size", "audio"]
+        cur = versionDups(parts)
+        if cur = 0 then exit for
+        if not versionVaries(info, k) then continue for
+        cand = []
+        for i = 0 to parts.count() - 1
+            r = []
+            for each s in parts[i]
+                r.push(s)
+            end for
+            if info[i][k] <> "" then r.push(info[i][k])
+            cand.push(r)
+        end for
+        if versionDups(cand) < cur then parts = cand
+    end for
+    out = []
+    counts = {}
+    for i = 0 to parts.count() - 1
+        l = joined(parts[i])
+        if l = "" then l = info[i].size
+        if l = "" then l = "Version " + (i + 1).toStr()
+        out.push(l)
+        if counts.doesExist(l) then counts[l] = counts[l] + 1 else counts[l] = 1
+    end for
+    seen = {}
+    for i = 0 to out.count() - 1
+        l = out[i]
+        if counts[l] > 1
+            n = 1
+            if seen.doesExist(l) then n = seen[l] + 1
+            seen[l] = n
+            out[i] = l + " · #" + n.toStr()
+        end if
+    end for
     return out
 end function
 function languageOf(code as dynamic) as string

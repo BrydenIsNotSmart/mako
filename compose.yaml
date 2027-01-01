@@ -14,7 +14,7 @@ services:
       TZ: ${TZ:-Etc/UTC}
       MAKO_TMDB_KEY: ${MAKO_TMDB_KEY:-}
       # NVIDIA_VISIBLE_DEVICES: all
-      # NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+      # NVIDIA_DRIVER_CAPABILITIES: compute,video,utility,graphics
     volumes:
       - mako:/data
       # Change the left side to where your movies and shows are.

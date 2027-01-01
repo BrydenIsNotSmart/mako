@@ -42,10 +42,12 @@ RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/eri
   && ./autogen.sh && ./configure --enable-gui=no && make -j4 comskip && strip comskip
 
 FROM debian:trixie-slim
-# The VA drivers let AMD and Intel graphics convert video. Intel's exist for x86 only.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata ffmpeg libargtable2-0 mesa-va-drivers \
+# The VA drivers let AMD and Intel graphics convert video, and the Vulkan ones turn HDR colours into ordinary ones. Intel's VA driver exists for x86 only.
+# NVIDIA's own files come from its container runtime. The one that names its Vulkan driver asks for a desktop, so a second one names the part that works without.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata ffmpeg libargtable2-0 mesa-va-drivers mesa-vulkan-drivers \
   && if [ "$(dpkg --print-architecture)" = amd64 ]; then apt-get install -y --no-install-recommends intel-media-va-driver; fi \
-  && rm -rf /var/lib/apt/lists/* && mkdir /data && chown 1000:1000 /data
+  && rm -rf /var/lib/apt/lists/* && mkdir /data && chown 1000:1000 /data \
+  && mkdir -p /etc/vulkan/icd.d && echo '{"file_format_version":"1.0.1","ICD":{"library_path":"libEGL_nvidia.so.0","api_version":"1.3.0"}}' > /etc/vulkan/icd.d/mako_nvidia.json
 COPY --from=comskip /src/comskip /usr/local/bin/comskip
 COPY --from=server /src/server/target/release/mako /usr/local/bin/mako
 ENV MAKO_DATA=/data

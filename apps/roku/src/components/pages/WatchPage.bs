@@ -63,7 +63,13 @@ sub enter()
         if some(a.queue) then queue = a.queue
         seed = 0
         if some(a.seed) then seed = a.seed
-        m.p.callFunc("open", a.kind, strOf(a.id), from, queue, seed)
+        fileId = 0
+        if some(a.file)
+            fileId = a.file
+        else if a.kind = "movie" or a.kind = "episode"
+            fileId = savedVersion(a.kind, a.id)
+        end if
+        m.p.callFunc("open", a.kind, strOf(a.id), from, queue, seed, fileId)
     end if
     detailsShow()
     poke()

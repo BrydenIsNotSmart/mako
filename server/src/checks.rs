@@ -181,3 +181,106 @@ fn ids(v: &Value) -> Vec<i64> { v.as_array().unwrap().iter().map(|x| x["id"].as_
     assert_eq!(l.ask("ann", "POST", "/api/music/play", Value::Null).await.0, StatusCode::FORBIDDEN);
     let (s, v) = play(2).await; assert_eq!(s, StatusCode::OK, "{v}");
 }
+#[tokio::test] async fn forgiving_search_and_access_control() {
+    let l = lab().await;
+    for q in [
+        "INSERT INTO titles (id, library_id, kind, key, title, sort, year, rating, overview, age, added) VALUES (10, 1, 'movie', 'dune|1984', 'Dune', 'dune', 1984, 6.3, 'Desert warriors on Arrakis.', 13, 10)",
+        "INSERT INTO titles (id, library_id, kind, key, title, sort, year, rating, overview, age, added) VALUES (11, 1, 'movie', 'dune|2021', 'Dune', 'dune', 2021, 8.1, 'Paul unites with the Fremen on Arrakis.', 13, 11)",
+        "INSERT INTO titles (id, library_id, kind, key, title, sort, year, rating, overview, age, added) VALUES (12, 1, 'movie', 'inception|2010', 'Inception', 'inception', 2010, 8.8, 'A thief steals secrets through shared dreaming.', 13, 12)",
+        "INSERT INTO titles (id, library_id, kind, key, title, sort, year, rating, overview, age, added) VALUES (13, 1, 'movie', 'amelie|2001', 'Amélie', 'amelie', 2001, 8.3, 'A waitress in Paris helps people.', 10, 13)",
+        "INSERT INTO titles (id, library_id, kind, key, title, sort, year, rating, overview, age, added) VALUES (14, 1, 'movie', 'dune story|2015', 'Sand Chronicle', 'sand chronicle', 2015, 9.5, 'A documentary about the desert dune.', 16, 14)",
+        "INSERT INTO titles (id, library_id, kind, key, title, sort, year, rating, overview, age, added) VALUES (15, 2, 'show', 'paddington|2014', 'Paddington', 'paddington', 2014, 7.3, 'A polite bear loves marmalade in London.', 0, 15)",
+        "INSERT INTO episodes (id, title_id, season, number, name, overview, added) VALUES (10, 15, 1, 1, 'Marmalade Morning', 'Paddington visits Windsor Gardens.', 0)",
+        "INSERT INTO files (id, library_id, path, title_id, episode_id, size, mtime, duration, probe, added) VALUES (10, 2, '/private/shows/pad1.mkv', 15, 10, 100, 1, 1800, '{}', 0)",
+    ] { sqlx::query(q).execute(&l.app.db).await.unwrap(); }
+    let find = async |who: &str, q: &str| {
+        let enc: String = q.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        l.get(who, &format!("/api/search?q={enc}")).await
+    };
+    // Exact results first in today's order, overview matches last.
+    assert_eq!(ids(&find("boss", "dune").await["titles"]), vec![11, 10, 14]);
+    // Year narrows exact, fuzzy, and overview matches.
+    assert_eq!(ids(&find("boss", "dune 2021").await["titles"]), vec![11]);
+    assert_eq!(ids(&find("boss", "dnue 2021").await["titles"]), vec![11]);
+    assert_eq!(ids(&find("boss", "arrakis 2021").await["titles"]), vec![11]);
+    // Typos, swaps, accents, first letter, short words.
+    assert_eq!(ids(&find("boss", "incpetion").await["titles"]), vec![12]);
+    assert_eq!(ids(&find("boss", "incpeton").await["titles"]), vec![12]);
+    assert_eq!(ids(&find("boss", "incpeto").await["titles"]), Vec::<i64>::new());
+    assert_eq!(ids(&find("boss", "xncpetion").await["titles"]), Vec::<i64>::new());
+    assert_eq!(ids(&find("boss", "dne").await["titles"]), Vec::<i64>::new());
+    assert_eq!(ids(&find("boss", "amelie").await["titles"]), vec![13]);
+    assert_eq!(ids(&find("boss", "Amélie!").await["titles"]), vec![13]);
+    // Overview whole words from 4 letters only.
+    assert_eq!(ids(&find("boss", "dreaming").await["titles"]), vec![12]);
+    assert_eq!(ids(&find("boss", "dreamin").await["titles"]), Vec::<i64>::new());
+    // Restricted user finds nothing hidden (title, fuzzy, overview, or episode).
+    for q in ["dune", "dnue", "arrakis", "dreaming", "inception", "amelie"] {
+        assert_eq!(ids(&find("kid", q).await["titles"]), Vec::<i64>::new(), "kid saw {q}");
+    }
+    assert_eq!(ids(&find("kid", "paddngton").await["titles"]), vec![15]);
+    assert_eq!(ids(&find("kid", "london").await["titles"]), vec![15]);
+    assert_eq!(ids(&find("kid", "marmalde").await["episodes"]), vec![10]);
+    assert_eq!(ids(&find("kid", "windsor").await["episodes"]), vec![10]);
+    // Index refreshes when a new title is added.
+    sqlx::query("INSERT INTO titles (id, library_id, kind, key, title, sort, year, rating, overview, age, added) VALUES (16, 2, 'show', 'bluey|2018', 'Bluey', 'bluey', 2018, 9.4, 'Heeler family adventures in Brisbane.', 0, 16)").execute(&l.app.db).await.unwrap();
+    assert_eq!(ids(&find("kid", "bleuy").await["titles"]), vec![16]);
+    assert_eq!(ids(&find("kid", "brisbane").await["titles"]), vec![16]);
+}
+#[tokio::test] async fn versions_order_editions_and_chosen_file_flows() {
+    let l = lab().await;
+    let probe = |w: i64, codec: &str| serde_json::to_string(&crate::probe::Probe {
+        read: crate::probe::READS, format: "mov,mp4,m4a,3gp,3g2,mj2".into(), duration: 100.0, kbps: 1000,
+        video: Some(crate::probe::Video { codec: codec.into(), width: w, height: if w > 2600 { 2160 } else { 1080 }, bits: 8, ..Default::default() }),
+        audio: vec![crate::probe::Audio { codec: "aac".into(), channels: 2, default: true, ..Default::default() }],
+        ..Default::default()
+    }).unwrap();
+    let f1 = l.app.cfg.data.join("Alpha (1999) - Director's Cut.mp4");
+    let f2 = l.app.cfg.data.join("Alpha (1999) Extended.mp4");
+    std::fs::write(&f1, b"small-1080p").unwrap();
+    std::fs::write(&f2, b"large-4k-copy").unwrap();
+    // File 1 is smaller; File 20 is larger so files[0] must be 20 (same as default /api/play).
+    sqlx::query("UPDATE files SET path = ?, size = 1000, probe = ? WHERE id = 1").bind(f1.to_str().unwrap()).bind(probe(1920, "h264")).execute(&l.app.db).await.unwrap();
+    sqlx::query("INSERT INTO files (id, library_id, path, title_id, episode_id, size, mtime, duration, probe, added) VALUES (20, 1, ?, 1, NULL, 9000, 1, 6000, ?, 0)").bind(f2.to_str().unwrap()).bind(probe(3840, "hevc")).execute(&l.app.db).await.unwrap();
+    // Add a second version to episode 1 of show 3.
+    sqlx::query("INSERT INTO files (id, library_id, path, title_id, episode_id, size, mtime, duration, probe, added) VALUES (21, 2, '/private/shows/1-4k.mkv', 3, 1, 5000, 1, 1800, ?, 0)").bind(probe(3840, "hevc")).execute(&l.app.db).await.unwrap();
+
+    // Non-admin gets edition without private path; admin gets both; files[0] is largest (20).
+    let ann_t = l.get("ann", "/api/titles/1").await;
+    assert_eq!(ann_t["files"][0]["id"], json!(20));
+    assert_eq!(ann_t["files"][0]["edition"], json!("Extended"));
+    assert!(ann_t["files"][0].get("path").is_none());
+    assert_eq!(ann_t["files"][1]["id"], json!(1));
+    assert_eq!(ann_t["files"][1]["edition"], json!("Director's Cut"));
+    let boss_t = l.get("boss", "/api/titles/1").await;
+    assert!(boss_t["files"][0].get("path").is_some());
+
+    // Show episode with 2 files includes `files` ordered largest first; 1-file episode omits `files`.
+    let show = l.get("boss", "/api/titles/3").await;
+    assert_eq!(show["episodes"][0]["files"][0]["id"], json!(21));
+    assert_eq!(show["episodes"][0]["files"][1]["id"], json!(3));
+    assert!(show["episodes"][1].get("files").is_none());
+
+    // Default /api/play picks files[0] (20); passing file: 1 plays file 1 and reports session.file = 1.
+    let caps = json!({ "containers": ["mp4"], "video": ["h264", "hevc"], "audio": ["aac"] });
+    let (s, p0) = l.ask("ann", "POST", "/api/play", json!({ "kind": "movie", "id": 1, "caps": caps })).await;
+    assert_eq!((s, p0["file"].as_i64()), (StatusCode::OK, Some(20)));
+    let (s, p1) = l.ask("ann", "POST", "/api/play", json!({ "kind": "movie", "id": 1, "file": 1, "caps": caps })).await;
+    assert_eq!((s, p1["file"].as_i64()), (StatusCode::OK, Some(1)));
+    // One that was replaced since gives way to the largest, and never to another film's.
+    for gone in [999, 2] { let (s, p) = l.ask("ann", "POST", "/api/play", json!({ "kind": "movie", "id": 1, "file": gone, "caps": caps })).await; assert_eq!((s, p["file"].as_i64()), (StatusCode::OK, Some(20))); }
+
+    // Download with chosen file serves that exact file.
+    let (s, d) = l.ask("ann", "POST", "/api/downloads", json!({ "kind": "movie", "id": 1, "file": 1 })).await;
+    assert_eq!((s, d["file"].as_i64()), (StatusCode::OK, Some(1)));
+    assert_eq!(l.raw(HOME, "", "GET", d["url"].as_str().unwrap(), Value::Null).await, (StatusCode::OK, b"small-1080p".to_vec()));
+}
+#[tokio::test] async fn backups_are_the_owners() {
+    let l = lab().await;
+    for (method, path) in [("GET", "/api/backups"), ("POST", "/api/backups"), ("GET", "/api/backups/mako-2026-12-31-1830.db")] { for who in ["ann", "kid", ""] { let s = l.ask(who, method, path, Value::Null).await.0; assert!(s == StatusCode::FORBIDDEN || s == StatusCode::UNAUTHORIZED, "{who} {path}: {s}"); } }
+    let (s, v) = l.ask("boss", "POST", "/api/backups", Value::Null).await; assert_eq!(s, StatusCode::OK, "{v}"); let name = v["name"].as_str().unwrap();
+    let v = l.get("boss", "/api/backups").await; assert_eq!((v["copies"].as_array().unwrap().len(), &v["copies"][0]["name"], &v["failed"]), (1, &json!(name), &Value::Null));
+    let (s, b) = l.raw(HOME, "boss", "GET", &format!("/api/backups/{name}"), Value::Null).await; assert!(s == StatusCode::OK && b.starts_with(b"SQLite format 3"));
+    std::fs::write(l.app.cfg.data.join("backups/other.db"), "x").unwrap();
+    for n in ["other.db", "..%2Fmako.db", "%2E%2E%2Fmako.db", "..", "mako.db", "%2Fetc%2Fpasswd"] { assert_ne!(l.raw(HOME, "boss", "GET", &format!("/api/backups/{n}"), Value::Null).await.0, StatusCode::OK, "{n}"); }
+}

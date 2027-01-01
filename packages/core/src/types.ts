@@ -23,8 +23,8 @@ export type ComingItem = (Omit<Card, 'id'> & { id?: number; coming: Coming; tmdb
 /** When a title is on Live TV. */
 export interface Airtime { id: number; start: number; stop: number; sub: string; season: number | null; episode: number | null; fresh: boolean | null; channelId: string; channel: string; num: number; logo: boolean }
 export interface Reminder { id: number; channelId: string; channel: string; num: number; logo: boolean; start: number; stop: number; title: string; sub: string }
-export interface Episode { id: number; titleId: number; season: number; number: number; name: string; overview: string; aired: string | null; still: string | null; runtime: number | null; watched: boolean; progress: number | null }
-export interface MediaFile { id: number; size: number; duration: number; path?: string; video: { codec: string; width: number; height: number; hdr: boolean; bits: number } | null; audio: { codec: string; channels: number; lang: string; title: string }[]; subs: { lang: string; title: string }[] }
+export interface Episode { id: number; titleId: number; season: number; number: number; name: string; overview: string; aired: string | null; still: string | null; runtime: number | null; watched: boolean; progress: number | null; /** Present when an episode has more than one file */ files?: MediaFile[] }
+export interface MediaFile { id: number; size: number; duration: number; path?: string; /** Edition parsed from the file name (Director's Cut, Extended, …) */ edition?: string | null; video: { codec: string; width: number; height: number; hdr: boolean; hlg?: boolean; dolby?: number; bits: number } | null; audio: { codec: string; channels: number; lang: string; title: string }[]; subs: { lang: string; title: string }[] }
 export interface Person { name: string; role: string; image: string | null }
 /** Somebody in front of or behind the camera, with what they are in here and elsewhere. */
 export interface PersonPage { name: string; image: string | null; bio: string; born: string | null; died: string | null; place: string | null; work: string | null; here: (Card & { role: string })[]; away: Find[] }
@@ -129,7 +129,9 @@ export interface Match { provider: string; id: string; title: string; year: numb
 export interface Access { maxAge: number | null; live: boolean; libraries: number[] | null; remote: boolean; record: boolean; request: Asking; download?: boolean; streams: number }
 export interface SignedIn extends Device { user: string; hue: number; face?: string; current: boolean; on: boolean }
 export interface Health { every: number; past: { t: number; cpu: number; mem: number; kbps: number }[]; memory: number | null; cores: number; started: number; known: boolean }
-export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: LibraryKind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number }
+export interface Storage { drives: { holds: string[]; free: number; total: number }[]; libraries: { name: string; kind: LibraryKind; size: number; files: number }[]; recordings: number; rewind: number; artwork: number; database: number; backups?: number }
+/** Copies of the database the server made by itself. `before` is the version whose update it came before. */
+export interface Backups { copies: { name: string; at: number; size: number; before: string | null }[]; failed: string | null }
 export interface Sum { secs: number; plays: number; people: number; converted: number; away: number; bytes: number }
 export interface Stats {
   from: number; days: number; /** The day it is where the server is */ today?: string; since: number | null; total: Sum; before: Sum; /** Day, kind, seconds */ byDay: [string, PlayKind, number][]; /** Weekday (0 is Sunday), hour, seconds */ hours: [number, number, number][];
