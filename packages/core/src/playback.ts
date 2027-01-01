@@ -105,10 +105,9 @@ export class Playback implements EngineEvents {
     if (q !== undefined) this.change(q);
   }
   private apply(step: number) {
-    const memory = this.auto!.applied(step);
-    if (!memory) return;
+    const { lower, ...memory } = this.auto!.applied(step);
     this.prefs.set(this.address, memory);
-    if (!this.announced) { this.notice = `Lowered to ${step}p for your connection`; this.announced = true; }
+    if (lower && !this.announced) { this.notice = `Lowered to ${step}p for your connection`; this.announced = true; }
   }
 
   /** `start` undefined resumes where this person stopped. */

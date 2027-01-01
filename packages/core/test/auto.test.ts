@@ -18,6 +18,10 @@ test('Pairs, local and slow server',()=>{
  const {wait}=setup(); assert.equal(wait(5000,500,x),undefined);assert.equal(wait(5000+dt,500,x),expected);}
  assert.equal(setup().wait(4000,2000,{slow:true}),undefined);assert.equal(setup().wait(4000,2000,{local:true}),720);
 });
+test('At home the fourth short wait within a minute counts',()=>{
+ const run=(gap: number)=>{const {wait}=setup();return [0,1,2,3].map((n)=>wait(5000+n*gap,500,{local:true}))};
+ assert.deepEqual(run(5000),[undefined,undefined,undefined,720]);assert.deepEqual(run(20001),[undefined,undefined,undefined,undefined]);
+});
 test('75%, avoid no-op, 480 floor and cooldown',()=>{
  for(const [bw,expect] of [[11000,1080],[5334,720],[5333,480],[800,480]])assert.equal(setup().wait(5000,2000,{bandwidth:bw}),expect);
  assert.equal(setup().wait(5000,2000,{height:1080,bandwidth:50000}),720);
@@ -29,6 +33,10 @@ test('3 minutes calm, 5 minute hold, 1.6 margin',()=>{
 test('Failed upgrade blocks that tier and doubles calm for remaining tiers',()=>{
  const {check,wait,a}=setup();a.applied(720);check(300000);a.applied(1080);assert.equal(wait(330000,2000,{bandwidth:1000}),480);a.applied(480);
  assert.equal(check(691999,{bandwidth:20000}),undefined);assert.equal(check(692000,{bandwidth:20000}),720);a.applied(720);assert.equal(check(2000000,{bandwidth:20000}),undefined);
+});
+test('What is remembered for the next title goes up again too',()=>{
+ const {a,check}=setup();assert.deepEqual(a.applied(1080),{at:0,quality:1080,lower:true});check(300000);const {lower,...memory}=a.applied(0);
+ assert.equal(lower,false);assert.equal(new Automatic(()=>300001,memory).quality,0);assert.equal(new Automatic(()=>300001,{at:300000,quality:720}).quality,720);
 });
 test('10 min failure expiry, memory expires after one day',()=>{
  const {check,wait,a}=setup();a.applied(1080);wait(600000,2000);a.applied(720);assert.equal(check(902000,{bandwidth:20000}),1080);

@@ -8,7 +8,7 @@ export class Automatic {
   quality: number;
   private now: () => number;
   private changed = -Infinity; private down = -Infinity; private up = -Infinity;
-  private calm = 180_000; private quiet = 0; private skip = 0; private short = -Infinity;
+  private calm = 180_000; private quiet = 0; private skip = 0; private waits: number[] = [];
   private failed = new Set<number>(); private full = false; private wait: number | null = null;
   constructor(now: () => number, memory?: Memory) {
     this.now = now;
@@ -18,7 +18,7 @@ export class Automatic {
     this.reset();
   }
   /** Give a start, pause or seek time to settle, even when the device reports a wait afterwards. */
-  reset() { this.quiet = this.now(); this.skip = this.quiet + 3000; this.wait = null; this.short = -Infinity; }
+  reset() { this.quiet = this.now(); this.skip = this.quiet + 3000; this.wait = null; this.waits = []; }
   waiting() { const t = this.now(); if (t >= this.skip) this.wait ??= t; }
   noRoom() { this.full = true; }
   /** A failed trial can also be a stream that never starts. */
@@ -30,15 +30,15 @@ export class Automatic {
   check(c: Conditions, playing: boolean): number | undefined {
     const t = this.now(), at = this.wait, elapsed = at === null ? 0 : t - at;
     if (playing || elapsed >= 2000) this.wait = null;
-    if (this.full || c.slow) { this.quiet = t; this.short = -Infinity; return; }
+    if (this.full || c.slow) { this.quiet = t; this.waits = []; return; }
     // The server leaves a picture within an eighth of the requested height alone.
     const lower = tiers.filter((q) => !c.height || c.height > q + q / 8);
     if (at !== null) {
       if (elapsed < 250 || (!playing && elapsed < 2000)) return;
       this.quiet = t;
-      const pair = !c.local && at - this.short <= 60_000;
-      this.short = at;
-      if (elapsed < 2000 && !pair) return;
+      // Some players go on after a second of video, so a slow connection can also be many short waits. At home a few mean nothing.
+      this.waits = [...this.waits.filter((x) => at - x <= 60_000), at];
+      if (elapsed < 2000 && this.waits.length < (c.local ? 4 : 2)) return;
       if (t - this.up < 600_000) this.reject(this.quality);
       if (t - this.changed < 20_000) return;
       const options = lower.filter((q) => !this.quality || q < this.quality);
@@ -50,10 +50,11 @@ export class Automatic {
     const cost = next ? rates[tiers.indexOf(next)] : c.original;
     if (!this.failed.has(next) && cost > 0 && c.bandwidth >= cost * 1.6) return next;
   }
-  applied(q: number): Memory | undefined {
-    const at = this.changed = this.now(), lower = q && (!this.quality || q < this.quality);
+  /** What to remember for the next title. Going up counts too, or one bad moment would hold for a whole day. */
+  applied(q: number): Memory & { lower: boolean } {
+    const at = this.changed = this.now(), lower = !!q && (!this.quality || q < this.quality);
     this.quality = q; this.reset();
-    if (lower) { this.down = at; this.up = -Infinity; return { at, quality: q }; }
-    this.up = at;
+    if (lower) { this.down = at; this.up = -Infinity; } else this.up = at;
+    return { at, quality: q, lower };
   }
 }
